@@ -4,8 +4,8 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use text_policy::{
-    DecidingTarget, Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, Repertoire,
-    ReportOptions,
+    Admission, CheckPoint, Edition, Location, MatchKind, Options, PackId, PolicyBuilder, PresetId,
+    Reason, Repertoire, SourceId, Span,
 };
 
 const OPTIONS: Options = Options::for_max_input(4096);
@@ -101,12 +101,9 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
             } else {
                 case.expected_label
             };
-            let eval1 = profile
-                .evaluate_with_options(case.input, OPTIONS, &ReportOptions::default())
-                .unwrap();
-            let acc1 = match eval1.outcome() {
-                Outcome::Pass(acc) => acc,
-                other @ Outcome::Refuse(_) => panic!(
+            let acc1 = match profile.admit(case.input, &OPTIONS).unwrap() {
+                Admission::Pass(acc) => acc,
+                other @ Admission::Refuse(_) => panic!(
                     "expected Pass for case `{}` under field `{}`, got {other:?}",
                     case.name, field_id
                 ),
@@ -119,12 +116,9 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
                 field_id
             );
 
-            let eval2 = profile
-                .evaluate_with_options(acc1.as_str(), OPTIONS, &ReportOptions::default())
-                .unwrap();
-            let acc2 = match eval2.outcome() {
-                Outcome::Pass(acc) => acc,
-                other @ Outcome::Refuse(_) => panic!(
+            let acc2 = match profile.admit(acc1.as_str(), &OPTIONS).unwrap() {
+                Admission::Pass(acc) => acc,
+                other @ Admission::Refuse(_) => panic!(
                     "expected idempotent Pass on reentry for case `{}` under field `{}`, got {other:?}",
                     case.name, field_id
                 ),
@@ -137,11 +131,11 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
                 field_id
             );
             assert!(
-                acc2.ledger().is_empty(),
+                acc2.repairs().is_empty(),
                 "expected empty ledger on reentry for case `{}` under field `{}`, got {:?}",
                 case.name,
                 field_id,
-                acc2.ledger()
+                acc2.repairs()
             );
         }
     }
@@ -165,28 +159,35 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
             ("yoruba_e_dot_acute", "ẹ́"),
             ("guarani_g_tilde", "g\u{0303}"),
         ] {
-            let restricted_eval = restricted
-                .evaluate_with_options(sample, OPTIONS, &ReportOptions::default())
-                .unwrap();
-            match restricted_eval.outcome() {
-                Outcome::Refuse(refused) => {
+            // The letter and its marks are one spelling the pack lacks.
+            match restricted.admit(sample, &OPTIONS).unwrap() {
+                Admission::Refuse(refused) => {
+                    assert_eq!(refused.at(), CheckPoint::Candidate);
+                    let whole = Span::new(SourceId::new(1), 0, sample.len() as u64).unwrap();
+                    let violations: Vec<(&Reason, &Location)> = refused
+                        .violations()
+                        .iter()
+                        .map(|violation| (violation.reason(), violation.location()))
+                        .collect();
                     assert_eq!(
-                        refused.deciding_refusal().target(),
-                        &DecidingTarget::Repertoire,
-                        "expected Repertoire deciding refusal for `{label}` under `{field_id}`"
+                        violations,
+                        [(
+                            &Reason::OutsideRepertoire {
+                                kind: MatchKind::InvalidMarkSequence
+                            },
+                            &Location::Exact(whole)
+                        )],
+                        "`{label}` under `{field_id}`"
                     );
                 }
-                other @ Outcome::Pass(_) => panic!(
+                other @ Admission::Pass(_) => panic!(
                     "expected Refusal under latin@1 for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }
 
-            let unrestricted_eval = unrestricted
-                .evaluate_with_options(sample, OPTIONS, &ReportOptions::default())
-                .unwrap();
-            match unrestricted_eval.outcome() {
-                Outcome::Pass(acc) => assert_eq!(acc.as_str(), sample),
-                other @ Outcome::Refuse(_) => panic!(
+            match unrestricted.admit(sample, &OPTIONS).unwrap() {
+                Admission::Pass(acc) => assert_eq!(acc.as_str(), sample),
+                other @ Admission::Refuse(_) => panic!(
                     "expected Pass under unrestricted for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }

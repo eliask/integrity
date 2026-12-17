@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use super::*;
 use crate::{
-    Action, Attribution, DecidingTarget, MatchKind, Outcome, PackId, PolicyBuilder, PolicyMatcher,
-    PresetId, RefusalClass, RefusalReason, RuleId,
+    Accepted, Action, Admission, CheckPoint, Location, MatchKind, PackId, Policy, PolicyBuilder,
+    PresetId, Reason, RuleId,
 };
 
 macro_rules! ucd {
@@ -15,6 +15,14 @@ macro_rules! ucd {
             $name
         ))
     };
+}
+
+/// The text `policy` accepts, or a panic naming `input`.
+fn accept<'a>(policy: &Policy, input: &'a str) -> Accepted<'a> {
+    match policy.admit(input, &FULL).unwrap() {
+        Admission::Pass(accepted) => accepted,
+        Admission::Refuse(refused) => panic!("{input:?}: {:?}", refused.violations()),
+    }
 }
 
 fn properties(input: &str) -> impl Iterator<Item = (std::ops::RangeInclusive<u32>, &str)> {
@@ -382,15 +390,12 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (PackId::LATIN_V1, "Å\u{0301}", "Ǻ"),
     ] {
         assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
-        let eval = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(pack.into()))
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
-            .unwrap()
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
             .unwrap();
-        assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
-        assert_eq!(eval.accepted().unwrap().as_str(), nfc, "{input:?}");
+        assert_eq!(accept(&policy, input).as_str(), nfc, "{input:?}");
     }
 
     for (pack, input, kind) in [
@@ -466,41 +471,33 @@ fn canonical_spellings_require_admitted_source_scalars() {
         let nfd = REFERENCE.nfd(input.chars());
         assert!(matches(&pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
         assert_eq!(matches(&pack.into(), input), [(0..input.len(), kind)]);
-        let eval = PolicyBuilder::new(Edition::U18_0_2026)
+        let admission = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(pack.into()))
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap()
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
+            .admit(input, &FULL)
             .unwrap();
-        let Outcome::Refuse(refused) = eval.outcome() else {
-            panic!("expected refusal for {pack:?}: {input:?}, got {eval:?}");
+        let Admission::Refuse(refused) = &admission else {
+            panic!("expected refusal for {pack:?}: {input:?}, got {admission:?}");
+        };
+        // The candidate fails before NFC, with the whole input as its one violation.
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{pack:?}: {input:?}");
+        let [violation] = refused.violations() else {
+            panic!("{pack:?}: {input:?} -> {:?}", refused.violations());
         };
         assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::Rule,
-            "{pack:?}: {input:?}"
-        );
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Repertoire,
-            "{pack:?}: {input:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Repertoire,
-                kind,
-            },
+            violation.reason(),
+            &Reason::OutsideRepertoire { kind },
             "{pack:?}: {input:?}"
         );
         assert!(
             matches!(
-                refused.attribution(),
-                Attribution::Exact(s) if s.start() == 0 && u64::try_from(input.len()).ok() == Some(s.end())
+                violation.location(),
+                Location::Exact(s) if s.start() == 0 && u64::try_from(input.len()).ok() == Some(s.end())
             ),
             "{pack:?}: {input:?} -> {:?}",
-            refused.attribution()
+            violation.location()
         );
     }
 }
@@ -618,11 +615,7 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
             matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
             "{input:?}"
         );
-        let eval = profile
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap();
-        assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
-        assert_eq!(eval.accepted().unwrap().as_str(), input);
+        assert_eq!(accept(&profile, input).as_str(), input);
     }
 }
 
@@ -739,15 +732,12 @@ fn generated_spellings_agree_with_pinned_inputs() {
                 .iter()
                 .filter(|_| pack == PackId::CJK_LIMITED_V1),
         ) {
-            let eval = profile
-                .evaluate_with_options(spelling.as_str(), FULL, &ReportOptions::default())
-                .unwrap();
-            assert!(
-                matches!(eval.outcome(), Outcome::Pass(_)),
-                "{pack:?}: {spelling:?}"
-            );
             let nfc: String = spelling.nfc().collect();
-            assert_eq!(eval.accepted().unwrap().as_str(), nfc.as_str());
+            assert_eq!(
+                accept(&profile, spelling).as_str(),
+                nfc.as_str(),
+                "{pack:?}"
+            );
         }
     }
 }
@@ -829,14 +819,11 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
                 additions.push((atomic_number, ch));
             }
             let name = ch.to_string();
-            let eval = profile
-                .evaluate_with_options(name.as_str(), FULL, &ReportOptions::default())
-                .unwrap();
-            assert!(
-                matches!(eval.outcome(), Outcome::Pass(_)),
-                "element {atomic_number} {name:?}"
+            assert_eq!(
+                accept(&profile, &name).as_str(),
+                name.as_str(),
+                "element {atomic_number}"
             );
-            assert_eq!(eval.accepted().unwrap().as_str(), name.as_str());
         }
         assert_eq!(additions, expected_additions);
     }
@@ -852,14 +839,6 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
         .build()
         .unwrap();
     for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {
-        assert_eq!(
-            latin
-                .evaluate_with_options(word, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            word
-        );
+        assert_eq!(accept(&latin, word).as_str(), word);
     }
 }

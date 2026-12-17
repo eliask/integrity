@@ -7,11 +7,10 @@ use std::sync::Mutex;
 
 use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
-    Action, Attribution, BuildError, DecidingTarget, Edition, Evaluation, IngressConfig, Input,
-    LimitBounds, MeasureOutcome, OperationError, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, RepairRecord, Repertoire,
-    ReportOptions, Resource, RuleId, ScriptsOutcome, SectionState, SourceId, Span, Unit,
-    decode_ingress, inspect_input, scripts_present,
+    Action, Admission, Attribution, BuildError, CheckPoint, Direction, Edition, Input, LimitBounds,
+    Location, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError,
+    PolicyStringErrorKind, PresetId, Reason, RepairRecord, Repertoire, Resource, RuleId, SourceId,
+    Span, Unit, Violation,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -336,67 +335,50 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         .build()
         .unwrap();
 
+    // Without and with the refused text kept as a diagnostic.
     let caps = Options::for_max_input(256);
-    let min_opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
-    let full_opts = ReportOptions::new()
-        .counts(true)
-        .findings(64)
-        .observations(64)
-        .refused_candidate(true)
-        .edit_map(true);
+    let both = [caps, caps.with_diagnostic(true)];
 
-    // 1a. Passes with repairs, every allocation of evaluation failing in turn.
-    for opts in [&min_opts, &full_opts] {
+    // 1a. Passes with repairs, every allocation of admission failing in turn.
+    for caps in both {
         sweep(
             "cr",
-            || {
-                cr_profile
-                    .evaluate_with_options(Input::str("a\rb"), caps, opts)
-                    .map(Evaluation::into_outcome)
-            },
-            |outcome| matches!(outcome, Outcome::Pass(acc) if acc.as_str() == "a\nb"),
+            || cr_profile.admit(Input::str("a\rb"), &caps),
+            |admission| matches!(admission, Admission::Pass(acc) if acc.as_str() == "a\nb"),
         );
         let varied = "Cafe\u{301} a\u{A0}b  \u{200B}x \r\n\u{FEFF}y\u{2011}z";
         sweep(
             "prose",
-            || {
-                prose
-                    .evaluate_with_options(Input::str(varied), caps, opts)
-                    .map(Evaluation::into_outcome)
-            },
-            |outcome| matches!(outcome, Outcome::Pass(_)),
+            || prose.admit(Input::str(varied), &caps),
+            |admission| matches!(admission, Admission::Pass(_)),
         );
     }
 
-    // 1b. Refusals: a rule refusal with repairs and a limit refusal with disjoint attribution.
+    // 1b. Refusals: a rule refusal after repairs, a limit refusal after repairs, and a field
+    // refusal with several violations.
     for (profile, input) in [
         (&refuse_profile, "a\u{200B}b\x01"),
         (&limit_refuse_profile, "a\u{200B}b\u{200B}c"),
         (&prose, "a\u{A0}b\u{202E}c\r\n"),
     ] {
-        for opts in [&min_opts, &full_opts] {
+        for caps in both {
             sweep(
                 input,
-                || {
-                    profile
-                        .evaluate_with_options(Input::str(input), caps, opts)
-                        .map(Evaluation::into_outcome)
+                || profile.admit(Input::str(input), &caps),
+                |admission| match admission {
+                    Admission::Refuse(refused) => {
+                        refused.diagnostic().is_some() == caps.diagnostic()
+                    }
+                    Admission::Pass(_) => false,
                 },
-                |outcome| matches!(outcome, Outcome::Refuse(_)),
             );
         }
     }
 
-    // 1c. An input over its cap is not evaluated, with no heap allocation at all.
-    for opts in [&min_opts, &full_opts] {
+    // 1c. An input over its cap is not admitted, with no heap allocation at all.
+    for caps in both {
         let (result, stats) = run_with_probe(Some(0), || {
-            cr_profile
-                .evaluate_with_options(Input::str("a\rb"), Options::for_max_input(0), opts)
-                .map(Evaluation::into_outcome)
+            cr_profile.admit(Input::str("a\rb"), &caps.with_input_bytes(0))
         });
         assert_eq!(stats.alloc_calls, 0);
         assert_eq!(stats.total_requested, 0);
@@ -404,19 +386,14 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
     }
 }
 
-/// Script counting, inspection and measurement give the allocation error, never a panic or a
-/// partial result, whichever allocation fails.
+/// Inspection gives the allocation error, never a panic or a partial result, whichever
+/// allocation fails: its counts, scripts, occurrences and characters.
 #[test]
-fn probe_1d_scripts_inspection_and_measurement_survive_each_allocation_failing() {
+fn probe_1d_inspection_survives_each_allocation_failing() {
     let caps = Options::for_max_input(256);
     let text = "\u{0E20}\u{0E32}\u{0E29}\u{0E32} \u{0645}\u{0631}\u{060C} e\u{301}\u{200B}\r\n";
     let units: Vec<u16> = text.encode_utf16().collect();
     for input in [Input::str(text), Input::utf16_units(&units)] {
-        sweep(
-            "scripts",
-            || scripts_present(Edition::U18_0_2026, input, caps),
-            |outcome| matches!(outcome, ScriptsOutcome::Complete(r) if r.counts().len() == 5),
-        );
         let request = InspectionRequest {
             detail: DetailRequest {
                 occurrences: usize::MAX,
@@ -431,14 +408,10 @@ fn probe_1d_scripts_inspection_and_measurement_survive_each_allocation_failing()
             || inspect(input, &request, &caps),
             |outcome| {
                 matches!(outcome, InspectionOutcome::Complete(i)
-                    if !i.occurrences().is_truncated() && !i.characters().items().is_empty())
+                    if i.scripts().len() == 5
+                        && !i.occurrences().is_truncated()
+                        && !i.characters().items().is_empty())
             },
-        );
-        let observe = ReportOptions::new().counts(true).observations(64);
-        sweep(
-            "measure",
-            || inspect_input(Edition::U18_0_2026, input, caps, &observe),
-            |outcome| matches!(outcome, MeasureOutcome::Complete(m) if !m.observations().is_empty()),
         );
     }
 }
@@ -449,23 +422,21 @@ fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
 
     // Unchanged UTF-16 decoded into owned UTF-8 is charged output bytes once: three output
     // bytes hold "abc", two do not.
     let caps = Options::for_max_input(64).with_storage_bytes(4096);
     let utf16 = [0x0061u16, 0x0062, 0x0063];
-    let ev_u16 = profile
-        .evaluate_with_options(Input::utf16_units(&utf16), caps.with_output_bytes(3), &opts)
-        .unwrap();
-    assert_eq!(ev_u16.accepted().unwrap().as_str(), "abc");
+    let Admission::Pass(accepted) = profile
+        .admit(Input::utf16_units(&utf16), &caps.with_output_bytes(3))
+        .unwrap()
+    else {
+        panic!("expected Pass");
+    };
+    assert_eq!(accepted.as_str(), "abc");
     assert_eq!(
         profile
-            .evaluate_with_options(Input::utf16_units(&utf16), caps.with_output_bytes(2), &opts)
+            .admit(Input::utf16_units(&utf16), &caps.with_output_bytes(2))
             .err(),
         Some(OperationError::Capacity {
             resource: Resource::Output,
@@ -474,115 +445,151 @@ fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
     );
 }
 
+/// Decoding UTF-16 charges its buffers against the storage cap before allocating them, in
+/// admission and inspection alike.
 #[test]
-fn probe_4_decode_ingress_enforces_working_storage_without_allocating() {
-    let orig = SourceId::new(1);
-    let dec = SourceId::new(2);
-    let cfg = IngressConfig::default();
-
-    let utf16le: Vec<u8> = "a€😀".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let utf16native: Vec<u16> = "a€😀".encode_utf16().collect();
+fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    let request = InspectionRequest::new(Edition::U18_0_2026);
+    let text = "a\u{20AC}\u{1F600}";
+    let utf16le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let utf16native: Vec<u16> = text.encode_utf16().collect();
 
     let zero_storage = Options::for_max_input(64).with_storage_bytes(0);
+    // Room for the 64-byte string buffer but not the run buffer of the ingress map, which
+    // fails closed before allocating.
+    let partial_storage = zero_storage.with_storage_bytes(64);
+
+    // Inspection first lays out the edition's features, the same for every text, outside the
+    // storage cap: an empty text, which needs no decoding, allocates only that layout.
+    let (empty, layout) = run_with_probe(None, || inspect("", &request, &zero_storage));
+    assert_eq!(empty, Err(STORAGE_CAPACITY(0)));
 
     for input in [
         Input::utf16_le_bytes(&utf16le),
         Input::utf16_units(&utf16native),
     ] {
-        let (res, stats) =
-            run_with_probe(None, || decode_ingress(input, cfg, orig, dec, zero_storage));
-        assert_eq!(res, Err(STORAGE_CAPACITY(0)));
+        let (admitted, stats) = run_with_probe(None, || profile.admit(input, &zero_storage));
+        assert_eq!(admitted, Err(STORAGE_CAPACITY(0)));
         assert_eq!(stats.alloc_calls, 0);
         assert_eq!(stats.total_requested, 0);
-    }
+        let (inspected, stats) = run_with_probe(None, || inspect(input, &request, &zero_storage));
+        assert_eq!(inspected, Err(STORAGE_CAPACITY(0)));
+        assert_eq!(stats.alloc_calls, layout.alloc_calls);
+        assert_eq!(stats.total_requested, layout.total_requested);
 
-    // Storage large enough for the 64-byte string buffer but too small for the 160-byte
-    // The IngressMap run buffer fails closed before allocating runs.
-    let partial_storage = zero_storage.with_storage_bytes(64);
-    for input in [
-        Input::utf16_le_bytes(&utf16le),
-        Input::utf16_units(&utf16native),
-    ] {
-        let (res, stats) = run_with_probe(None, || {
-            decode_ingress(input, cfg, orig, dec, partial_storage)
-        });
-        assert_eq!(res, Err(STORAGE_CAPACITY(64)));
+        let (admitted, stats) = run_with_probe(None, || profile.admit(input, &partial_storage));
+        assert_eq!(admitted, Err(STORAGE_CAPACITY(64)));
         assert!(stats.peak_requested <= 64);
+        let (inspected, stats) =
+            run_with_probe(None, || inspect(input, &request, &partial_storage));
+        assert_eq!(inspected, Err(STORAGE_CAPACITY(64)));
+        assert!(stats.peak_requested <= 64 + layout.peak_requested);
     }
 }
 
-/// Counts are optional detail: asking for them never needs more storage, so it never turns a
-/// result into a capacity error.
+/// A pass's counts and a refusal's diagnostic need no storage beyond admission itself, so asking
+/// for the diagnostic never turns a result into a capacity error.
 #[test]
-fn probe_5_counts_need_no_storage_beyond_the_evaluation() {
+fn probe_5_the_diagnostic_needs_no_storage_beyond_admission() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::CR_V1, Action::Repair)
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
+    // The same repairs, then a refusal of the line feeds they made.
+    let refusing = profile
+        .clone()
+        .into_builder()
+        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+        .build()
+        .unwrap();
 
     let mut payload = "\r".repeat(10_000);
     payload.push_str("e\u{0301}");
-
     let caps = Options::for_max_input(20_000);
-    let no_counts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
-    let with_counts = ReportOptions::new()
-        .counts(true)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
 
-    let needed = needed_storage(caps, |caps| {
-        profile
-            .evaluate_with_options(Input::str(&payload), caps, &no_counts)
-            .is_ok()
-    });
-    let ev = profile
-        .evaluate_with_options(
-            Input::str(&payload),
-            caps.with_storage_bytes(needed),
-            &with_counts,
-        )
-        .unwrap();
-    assert!(matches!(ev.outcome(), Outcome::Pass(_)));
-    assert_eq!(ev.report().counts_state(), SectionState::Complete);
-    assert_eq!(ev.report().output_counts().unwrap().bytes, 10_002);
+    let needed = needed_storage(caps, |caps| profile.admit(payload.as_str(), &caps).is_ok());
+    let Admission::Pass(accepted) = profile
+        .admit(payload.as_str(), &caps.with_storage_bytes(needed))
+        .unwrap()
+    else {
+        panic!("expected Pass");
+    };
+    assert_eq!(accepted.counts().bytes, 10_002);
+
+    let needed = needed_storage(caps, |caps| refusing.admit(payload.as_str(), &caps).is_ok());
+    let asked = caps.with_storage_bytes(needed).with_diagnostic(true);
+    let Admission::Refuse(refused) = refusing.admit(payload.as_str(), &asked).unwrap() else {
+        panic!("expected Refuse");
+    };
+    assert_eq!(
+        refused.count(text_policy::Subject::Rule(RuleId::LINE_BREAKS_V1)),
+        10_000
+    );
+    let diagnostic = refused.diagnostic().unwrap();
+    assert_eq!(diagnostic.text().len(), 10_003);
+    assert!(diagnostic.text().starts_with('\n'));
 }
 
-/// Every byte an evaluation allocates is within its storage cap: at the smallest cap it
-/// completes under, and one byte below, where it stops with the capacity error.
+/// The most a refusal's witnesses take outside the storage cap. They are detail, bounded by their
+/// number instead: the kept violations grow a heap from four entries in doubling steps, each
+/// with a sort key of at most 48 bytes, then move to a vector of their own, with the spans of
+/// any disjoint location.
+fn witness_detail(admission: &Admission<'_>) -> u64 {
+    let Admission::Refuse(refused) = admission else {
+        return 0;
+    };
+    let kept = refused.violations().len();
+    let violation = size_of::<Violation>();
+    let witnesses = size_of_val(refused.violations());
+    let spans: usize = refused
+        .violations()
+        .iter()
+        .map(|v| match v.location() {
+            Location::Disjoint(set) => set.spans().len(),
+            _ => 0,
+        })
+        .sum();
+    let heap = kept.next_power_of_two().max(4) * (violation + 48);
+    u64::try_from(heap + witnesses + spans * size_of::<Span>()).unwrap()
+}
+
+/// Every byte an admission allocates is within its storage cap, apart from a refusal's witnesses:
+/// at the smallest cap it completes under, and one byte below, where it stops with the capacity
+/// error.
 fn assert_tracked_within_cap(
     label: &str,
     caps: Options,
-    run: impl Fn(Options) -> Result<Outcome<'static>, OperationError>,
+    run: impl Fn(Options) -> Result<Admission<'static>, OperationError>,
 ) {
     let needed = needed_storage(caps, |caps| run(caps).is_ok());
     let at_cap = caps.with_storage_bytes(needed);
     let (result, stats) = run_with_probe(None, || run(at_cap));
-    assert!(result.is_ok(), "{label}");
+    let detail = witness_detail(result.as_ref().unwrap());
     assert!(
-        u64::try_from(stats.peak_requested).unwrap() <= needed,
-        "{label}: observed peak requested {} exceeded the {needed}-byte cap it completes under",
+        u64::try_from(stats.peak_requested).unwrap() <= needed + detail,
+        "{label}: observed peak requested {} exceeded the {needed}-byte cap it completes under \
+         and {detail} bytes of witnesses",
         stats.peak_requested
     );
     let tight = caps.with_storage_bytes(needed - 1);
     let (result, stats) = run_with_probe(None, || run(tight));
     assert_eq!(result.err(), Some(STORAGE_CAPACITY(needed - 1)), "{label}");
     assert!(
-        u64::try_from(stats.peak_requested).unwrap() < needed,
-        "{label}: tight peak requested {} exceeded {}",
+        u64::try_from(stats.peak_requested).unwrap() < needed + detail,
+        "{label}: tight peak requested {} exceeded {} and {detail} bytes of witnesses",
         stats.peak_requested,
         needed - 1
     );
 }
 
 #[test]
-fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
+fn probe_6_limit_refusal_after_repairs_stays_within_mandatory_storage() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
@@ -599,33 +606,35 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
     let mut payload = "a\u{200B}".repeat(10);
     payload.push('b');
 
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
     let caps = Options::for_max_input(128);
 
-    let ev = profile
-        .evaluate_with_options(Input::str(&payload), caps, &opts)
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse, got {:?}", ev.outcome());
+    // Removing the ten ZWSPs leaves eleven bytes over a maximum of none.
+    let Admission::Refuse(refused) = profile.admit(Input::str(&payload), &caps).unwrap() else {
+        panic!("expected Refuse");
     };
+    assert_eq!(refused.at(), CheckPoint::Output);
+    let only: Vec<(&Reason, &Location)> = refused
+        .violations()
+        .iter()
+        .map(|v| (v.reason(), v.location()))
+        .collect();
     assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::MaxLimit {
-            unit: Unit::Bytes,
-            bound: 0,
-        }
+        only,
+        [(
+            &Reason::Limit {
+                unit: Unit::Bytes,
+                direction: Direction::Max,
+                bound: 0,
+                actual: 11,
+            },
+            &Location::WholeField
+        )]
     );
-    assert!(matches!(refused.attribution(), Attribution::Disjoint(s) if s.spans().len() == 11));
 
     assert_tracked_within_cap("limit refusal", caps, |caps| {
         profile
-            .evaluate_with_options(Input::str(&payload), caps, &opts)
-            .and_then(|ev| ev.try_into_owned())
-            .map(Evaluation::into_outcome)
+            .admit(Input::str(&payload), &caps)
+            .and_then(Admission::try_into_owned)
     });
 }
 
@@ -688,29 +697,19 @@ fn probe_8_large_span_sort_oom_and_working_storage_bound() {
         .build()
         .unwrap();
     let payload_cr = "a\r".repeat(200);
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
     let caps = Options::for_max_input(4096);
 
     assert_tracked_within_cap("CR refusal", caps, |caps| {
         profile
-            .evaluate_with_options(Input::str(&payload_cr), caps, &opts)
-            .and_then(|ev| ev.try_into_owned())
-            .map(Evaluation::into_outcome)
+            .admit(Input::str(&payload_cr), &caps)
+            .and_then(Admission::try_into_owned)
     });
 
     let payload_zwsp = "a\u{200B}".repeat(300);
     sweep(
         "zwsp refusal",
-        || {
-            profile
-                .evaluate_with_options(payload_zwsp.as_str(), caps, &opts)
-                .map(Evaluation::into_outcome)
-        },
-        |outcome| matches!(outcome, Outcome::Refuse(_)),
+        || profile.admit(payload_zwsp.as_str(), &caps),
+        |admission| matches!(admission, Admission::Refuse(_)),
     );
 }
 
@@ -722,18 +721,10 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
         .action(RuleId::NON_NFC_V1, Action::Reject)
         .build()
         .unwrap();
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
     let zero_storage = Options::for_max_input(64_000).with_storage_bytes(0);
 
-    let (ev_zero, stats_zero) = run_with_probe(None, || {
-        reject_nfc
-            .evaluate_with_options(marks.as_str(), zero_storage, &opts)
-            .map(Evaluation::into_outcome)
-    });
+    let (ev_zero, stats_zero) =
+        run_with_probe(None, || reject_nfc.admit(marks.as_str(), &zero_storage));
     assert_eq!(ev_zero, Err(STORAGE_CAPACITY(0)));
     assert_eq!(stats_zero.peak_requested, 0);
 
@@ -744,11 +735,8 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
         .unwrap();
     let repair_marks = format!("a{}", "\u{0301}".repeat(4_000));
     let capped = zero_storage.with_storage_bytes(16_384);
-    let (ev_cap, stats_cap) = run_with_probe(None, || {
-        repair_nfc
-            .evaluate_with_options(repair_marks.as_str(), capped, &opts)
-            .map(Evaluation::into_outcome)
-    });
+    let (ev_cap, stats_cap) =
+        run_with_probe(None, || repair_nfc.admit(repair_marks.as_str(), &capped));
     assert_eq!(ev_cap, Err(STORAGE_CAPACITY(16_384)));
     assert!(
         u64::try_from(stats_cap.peak_requested).unwrap() <= capped.storage_bytes(),
@@ -770,11 +758,6 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
         .action(RuleId::CR_V1, Action::Repair)
         .build()
         .unwrap();
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
 
     // 1. PassReplacements::Arena + CompactReplacement::Owned (>20 bytes coalesced NFC replacement)
     //    and PassReplacements::RepeatedByte { buf } (>64 bytes coalesced CR replacement).
@@ -799,33 +782,27 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
         ),
     ] {
         let caps = Options::for_max_input(1024);
-        let ev = profile
-            .evaluate_with_options(Input::str(input_str), caps, &opts)
-            .unwrap();
-        let acc = ev.accepted().unwrap();
+        let Admission::Pass(acc) = profile.admit(Input::str(input_str), &caps).unwrap() else {
+            panic!("{label}: expected Pass");
+        };
         assert_eq!(acc.as_str(), expected_out, "{label}");
-        assert_eq!(acc.ledger().len(), 1, "{label}");
+        assert_eq!(acc.repairs().len(), 1, "{label}");
         assert_eq!(
-            acc.ledger().records().first().unwrap().replacement(),
+            acc.repairs().records().first().unwrap().replacement(),
             expected_out,
             "{label}"
         );
 
         assert_tracked_within_cap(label, caps, |caps| {
             profile
-                .evaluate_with_options(Input::str(input_str), caps, &opts)
-                .and_then(|ev| ev.try_into_owned())
-                .map(Evaluation::into_outcome)
+                .admit(Input::str(input_str), &caps)
+                .and_then(Admission::try_into_owned)
         });
 
         sweep(
             label,
-            || {
-                profile
-                    .evaluate_with_options(Input::str(input_str), caps, &opts)
-                    .map(Evaluation::into_outcome)
-            },
-            |outcome| matches!(outcome, Outcome::Pass(acc) if acc.as_str() == expected_out),
+            || profile.admit(Input::str(input_str), &caps),
+            |admission| matches!(admission, Admission::Pass(acc) if acc.as_str() == expected_out),
         );
     }
 

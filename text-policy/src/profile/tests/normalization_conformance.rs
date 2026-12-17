@@ -1,10 +1,10 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 use crate::Edition;
 
 use crate::accounting::Unmetered;
-use crate::{Action, Exhaustion, Options, PolicyBuilder, Repertoire, ReportOptions, RuleId};
+use crate::{Action, Admission, Exhaustion, Options, PolicyBuilder, Repertoire, RuleId};
 #[cfg(feature = "emoji-data")]
-use crate::{DecidingTarget, Outcome, Policy};
+use crate::{Policy, Subject};
 
 #[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
@@ -25,7 +25,6 @@ fn nfc(input: &str) -> Result<String, Exhaustion> {
 #[test]
 fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let budget = Options::for_max_input(u64::MAX).with_output_bytes(u64::MAX);
-    let opts = ReportOptions::new().counts(false).findings(0);
     let reject_profiles: Vec<(RuleId, Policy)> = RuleId::ALL
         .iter()
         .copied()
@@ -42,15 +41,8 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let matches = |text: &str| {
         let mut matched = Vec::new();
         for &(id, ref profile) in &reject_profiles {
-            if let Outcome::Refuse(refused) = profile
-                .evaluate_with_options(text, budget, &opts)
-                .unwrap()
-                .outcome()
-            {
-                assert_eq!(
-                    refused.deciding_refusal().target(),
-                    &DecidingTarget::Rule(id)
-                );
+            if let Admission::Refuse(refused) = profile.admit(text, &budget).unwrap() {
+                assert_eq!(refused.count(Subject::Rule(id)), refused.total());
                 matched.push(id);
             }
         }
@@ -151,16 +143,10 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         let [c1, c2, c3, c4, c5] = &cols;
         for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
             assert_eq!(&nfc(input).unwrap(), expected, "{row}");
-            assert_eq!(
-                profile
-                    .evaluate_with_options(input.as_str(), budget, &ReportOptions::default())
-                    .unwrap()
-                    .accepted()
-                    .unwrap()
-                    .as_str(),
-                expected,
-                "{row}"
-            );
+            let Admission::Pass(accepted) = profile.admit(input.as_str(), &budget).unwrap() else {
+                panic!("{row}: refused");
+            };
+            assert_eq!(accepted.as_str(), expected, "{row}");
         }
         rows += 1;
     }

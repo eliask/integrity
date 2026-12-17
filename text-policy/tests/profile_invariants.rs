@@ -4,12 +4,11 @@
 use std::collections::BTreeSet;
 
 use text_policy::{
-    Attribution, DecidingRefusal, Edition, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, Repertoire, ReportOptions, SectionState,
+    Admission, Attribution, CheckPoint, Edition, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire,
 };
 use unicode_normalization::UnicodeNormalization;
 
-const FINDINGS_CAP: usize = 100;
 const OPTIONS: Options = Options::for_max_input(4096);
 const FIELDS: [PresetId; 2] = [PresetId::PROSE_V1, PresetId::LABEL_V1];
 const PACKS: [PackId; 4] = [
@@ -233,33 +232,8 @@ fn configurations(field: PresetId) -> Vec<Policy> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Decision {
-    Pass,
-    Refuse(DecidingRefusal),
-}
-
-fn evaluate_decision(profile: &Policy, input: &str, findings: usize) -> (Decision, Option<String>) {
-    let opts = ReportOptions::new().findings(findings);
-    let ev = profile
-        .evaluate_with_options(input, OPTIONS, &opts)
-        .unwrap();
-    if findings > 0 {
-        // A findings list is complete exactly when nothing was left out at the cap.
-        let state = ev.report().findings_state();
-        let omitted = ev.report().omitted_findings();
-        assert!(
-            matches!(
-                (state, omitted),
-                (SectionState::Complete, 0) | (SectionState::Truncated, 1..)
-            ),
-            "{profile:?} on {input:?} findings_state={state:?} omitted_findings={omitted}"
-        );
-    }
-    match ev.outcome() {
-        Outcome::Pass(acc) => (Decision::Pass, Some(acc.as_str().to_owned())),
-        Outcome::Refuse(refused) => (Decision::Refuse(*refused.deciding_refusal()), None),
-    }
+fn admit<'a>(profile: &Policy, input: &'a str, options: &Options) -> Admission<'a> {
+    profile.admit(input, options).unwrap()
 }
 
 #[test]
@@ -271,10 +245,10 @@ fn adding_a_pack_preserves_a_pass() {
         for input in &inputs {
             let decisions: Vec<_> = profiles
                 .iter()
-                .map(|profile| evaluate_decision(profile, input, FINDINGS_CAP).0)
+                .map(|profile| matches!(admit(profile, input, &OPTIONS), Admission::Pass(_)))
                 .collect();
-            for (index, (profile, decision)) in profiles.iter().zip(&decisions).enumerate() {
-                if *decision != Decision::Pass {
+            for (index, (profile, &passes)) in profiles.iter().zip(&decisions).enumerate() {
+                if !passes {
                     continue;
                 }
                 let mask = index + 1;
@@ -285,7 +259,7 @@ fn adding_a_pack_preserves_a_pass() {
                     let expanded = mask | (1 << bit);
                     assert_eq!(
                         decisions.get(expanded - 1),
-                        Some(&Decision::Pass),
+                        Some(&true),
                         "{field} {:?} on {input:?} after adding {}",
                         profile.repertoire().pack_set(),
                         pack.as_str(),
@@ -306,28 +280,19 @@ fn adding_a_pack_preserves_a_pass() {
 fn accepted_output_passes_unchanged_on_reapplication() {
     let inputs = inputs();
     let mut accepted = 0;
-    let opts = ReportOptions::new().findings(FINDINGS_CAP);
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let ev = profile
-                    .evaluate_with_options(input.as_str(), OPTIONS, &opts)
-                    .unwrap();
-                if let Some(acc) = ev.accepted() {
+                if let Admission::Pass(acc) = admit(&profile, input, &OPTIONS) {
                     let output = acc.as_str();
-                    let again = profile
-                        .evaluate_with_options(output, OPTIONS, &opts)
-                        .unwrap();
-                    assert!(
-                        again.accepted().is_some(),
-                        "{profile:?}: {input:?} -> {output:?} failed on reapplication"
-                    );
-                    let again_acc = again.accepted().unwrap();
+                    let Admission::Pass(again_acc) = admit(&profile, output, &OPTIONS) else {
+                        panic!("{profile:?}: {input:?} -> {output:?} failed on reapplication");
+                    };
                     assert_eq!(again_acc.as_str(), output, "{profile:?}: {input:?}");
                     assert!(
-                        again_acc.ledger().is_empty(),
+                        again_acc.repairs().is_empty(),
                         "{profile:?}: {input:?} -> {output:?} repaired again: {:?}",
-                        again_acc.ledger()
+                        again_acc.repairs()
                     );
                     accepted += 1;
                 }
@@ -337,19 +302,38 @@ fn accepted_output_passes_unchanged_on_reapplication() {
     println!("{} inputs, {} reapplications", inputs.len(), accepted);
 }
 
+/// Keeping the refused text changes nothing else: the same pass, or the same refusal with the
+/// text at its failing stage added, and never a capacity error.
 #[test]
-fn retained_findings_cap_preserves_the_verdict() {
+fn keeping_the_refused_text_preserves_the_admission() {
     let inputs = inputs();
+    let kept = OPTIONS.with_diagnostic(true);
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let full = evaluate_decision(&profile, input, FINDINGS_CAP).0;
-                for cap in [0, 1] {
-                    let limited = evaluate_decision(&profile, input, cap).0;
-                    assert_eq!(
-                        limited, full,
-                        "{profile:?} on {input:?} with findings cap {cap}"
-                    );
+                let plain = admit(&profile, input, &OPTIONS);
+                let with_text = admit(&profile, input, &kept);
+                match (&plain, &with_text) {
+                    (Admission::Pass(_), Admission::Pass(_)) => {
+                        assert_eq!(plain, with_text, "{profile:?} on {input:?}");
+                    }
+                    (Admission::Refuse(plain), Admission::Refuse(with_text)) => {
+                        let context = format!("{profile:?} on {input:?}");
+                        assert_eq!(plain.at(), with_text.at(), "{context}");
+                        assert_eq!(plain.violations(), with_text.violations(), "{context}");
+                        assert_eq!(plain.total(), with_text.total(), "{context}");
+                        assert!(plain.counts().eq(with_text.counts()), "{context}");
+                        assert_eq!(plain.diagnostic(), None, "{context}");
+                        // Ingress and repair refusals have no refused text to keep.
+                        let stage =
+                            matches!(plain.at(), CheckPoint::Candidate | CheckPoint::Output);
+                        assert_eq!(
+                            with_text.diagnostic().map(|text| text.at()),
+                            stage.then_some(plain.at()),
+                            "{context}"
+                        );
+                    }
+                    _ => panic!("{profile:?} on {input:?}: {plain:?} but {with_text:?}"),
                 }
             }
         }
@@ -360,15 +344,11 @@ fn retained_findings_cap_preserves_the_verdict() {
 fn repair_ranges_slice_the_original_input() {
     let inputs = inputs();
     let mut repairs = 0;
-    let opts = ReportOptions::new();
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let ev = profile
-                    .evaluate_with_options(input.as_str(), OPTIONS, &opts)
-                    .unwrap();
-                if let Some(acc) = ev.accepted() {
-                    for record in acc.ledger().records() {
+                if let Admission::Pass(acc) = admit(&profile, input, &OPTIONS) {
+                    for record in acc.repairs().records() {
                         match record.attribution() {
                             Attribution::Exact(sp) | Attribution::Covering(sp) => {
                                 let start = usize::try_from(sp.start()).unwrap();

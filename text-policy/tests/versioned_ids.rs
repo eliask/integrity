@@ -1,15 +1,33 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::{BTreeSet, HashSet};
 
 use text_policy::{
-    Action, BuildError, DecidingTarget, Edition, Options, Outcome, PackId, PackSet, PolicyBuilder,
-    PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairImpact, Repertoire, ReportOptions,
-    RuleId, UnknownId,
+    Action, Admission, BuildError, CheckPoint, Edition, Location, MatchKind, Options, PackId,
+    PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, Repertoire, RuleId,
+    SourceId, Span, UnknownId,
 };
 
 const OPTIONS: Options = Options::for_max_input(4096);
+
+fn accepted(policy: &Policy, text: &str) -> String {
+    match policy.admit(text, &OPTIONS).unwrap() {
+        Admission::Pass(accepted) => accepted.as_str().to_owned(),
+        Admission::Refuse(refused) => panic!("{text:?} refused: {refused:?}"),
+    }
+}
+
+fn refused(policy: &Policy, text: &str) -> Refused {
+    match policy.admit(text, &OPTIONS).unwrap() {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("{text:?} passed as {:?}", accepted.as_str()),
+    }
+}
+
+fn exact(start: u64, end: u64) -> Location {
+    Location::Exact(Span::new(SourceId::new(1), start, end).unwrap())
+}
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
@@ -171,30 +189,28 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         .build()
         .unwrap();
     assert!(policy.repertoire().is_unrestricted());
+    assert_eq!(accepted(&policy, "こんにちは"), "こんにちは");
+    let bidi = refused(&policy, "a\u{202E}b");
+    assert_eq!(bidi.at(), CheckPoint::Candidate);
+    let witnesses: Vec<(&Reason, &Location)> = bidi
+        .violations()
+        .iter()
+        .map(|violation| (violation.reason(), violation.location()))
+        .collect();
+    let bidi_kind = MatchKind::Scalar {
+        scalar: '\u{202E}',
+        classes: Edition::U18_0_2026.classes('\u{202E}'),
+    };
     assert_eq!(
-        policy
-            .evaluate_with_options("こんにちは", OPTIONS, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        "こんにちは"
+        witnesses,
+        [(
+            &Reason::Rule {
+                id: RuleId::BIDI_CONTROLS_V1,
+                kind: bidi_kind,
+            },
+            &exact(1, 4)
+        )]
     );
-    let ev_bidi = policy
-        .evaluate_with_options("a\u{202E}b", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    assert!(matches!(
-        ev_bidi.outcome(),
-        Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
-            && refused.deciding_refusal().target() == &DecidingTarget::Rule(RuleId::BIDI_CONTROLS_V1)
-            && matches!(
-                refused.reason(),
-                RefusalReason::Rule {
-                    matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-                    ..
-                }
-            )
-    ));
 
     let latin_policy = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(restricted.clone())
@@ -203,30 +219,24 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     assert_eq!(latin_policy.repertoire(), &restricted);
     assert_eq!(latin_policy.repertoire().pack_set().unwrap(), &packs);
     assert_eq!(latin_policy.rules().count(), 0);
+    assert_eq!(accepted(&latin_policy, "hello"), "hello");
+    // The Cyrillic U+0430 is outside latin@1.
+    let outside = refused(&latin_policy, "p\u{0430}ypal");
+    assert_eq!(outside.at(), CheckPoint::Candidate);
+    let witnesses: Vec<(&Reason, &Location)> = outside
+        .violations()
+        .iter()
+        .map(|violation| (violation.reason(), violation.location()))
+        .collect();
     assert_eq!(
-        latin_policy
-            .evaluate_with_options("hello", OPTIONS, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        "hello"
+        witnesses,
+        [(
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: '\u{0430}' }
+            },
+            &exact(1, 3)
+        )]
     );
-    let ev_rep = latin_policy
-        .evaluate_with_options("pаypal", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    assert!(matches!(
-        ev_rep.outcome(),
-        Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
-            && refused.deciding_refusal().target() == &DecidingTarget::Repertoire
-            && matches!(
-                refused.reason(),
-                RefusalReason::Rule {
-                    matcher: PolicyMatcher::Repertoire,
-                    ..
-                }
-            )
-    ));
 
     let mut all_rules = PolicyBuilder::new(Edition::U18_0_2026).repertoire(restricted);
     for &rule in RuleId::ALL {

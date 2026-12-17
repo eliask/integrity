@@ -10,8 +10,8 @@
 mod sha256;
 
 use text_policy::{
-    Action, Edition, Options, Outcome, Policy, PolicyBuilder, PolicyStringErrorKind, Repertoire,
-    ReportOptions, RuleId,
+    Action, Admission, Edition, Options, Policy, PolicyBuilder, PolicyStringErrorKind, Repertoire,
+    RuleId,
 };
 
 const SHORT: &str = "any:non-nfc@1=repair";
@@ -45,18 +45,13 @@ fn a_pinned_policy_reads_back_and_evaluates_under_its_own_edition() {
             assert_eq!(typed.edition(), edition, "short forms use {}", other.id());
         }
 
-        let evaluation = read
-            .evaluate_with_options(
-                "e\u{0301}",
-                Options::for_max_input(64),
-                &ReportOptions::default(),
-            )
+        let admission = read
+            .admit("e\u{0301}", &Options::for_max_input(64))
             .unwrap();
-        assert_eq!(evaluation.edition(), edition);
-        let Outcome::Pass(accepted) = evaluation.outcome() else {
-            panic!("expected a pass under {}: {evaluation:?}", edition.id());
+        let Admission::Pass(accepted) = admission else {
+            panic!("expected a pass under {}: {admission:?}", edition.id());
         };
-        assert_eq!(accepted.edition(), edition);
+        assert_eq!(accepted.counts().unicode_version, edition.unicode_version());
         assert_eq!(accepted.as_str(), "\u{E9}");
     }
 }

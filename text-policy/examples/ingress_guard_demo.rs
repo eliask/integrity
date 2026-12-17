@@ -3,8 +3,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, DecidingTarget, OperationError, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, Repertoire, ReportOptions, RuleId,
+    Action, Admission, Location, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, RuleId, Subject,
 };
 
 #[derive(Debug)]
@@ -22,11 +22,11 @@ fn fail<T>(msg: &str) -> Result<T, Box<dyn Error>> {
     Err(Box::new(DemoCheckError(msg.to_owned())))
 }
 
-fn format_attribution(attr: &Attribution) -> String {
-    match attr {
-        Attribution::Exact(span) => format!("exact [{}..{})", span.start(), span.end()),
-        Attribution::Covering(span) => format!("covering [{}..{})", span.start(), span.end()),
-        Attribution::Disjoint(set) => {
+fn format_location(location: &Location) -> String {
+    match location {
+        Location::Exact(span) => format!("exact [{}..{})", span.start(), span.end()),
+        Location::Covering(span) => format!("covering [{}..{})", span.start(), span.end()),
+        Location::Disjoint(set) => {
             let parts: Vec<String> = set
                 .spans()
                 .iter()
@@ -34,10 +34,38 @@ fn format_attribution(attr: &Attribution) -> String {
                 .collect();
             format!("disjoint {}", parts.join(", "))
         }
-        Attribution::Inserted(anchor) => format!("inserted @{}", anchor.offset()),
-        Attribution::Unavailable => String::from("unavailable"),
+        Location::WholeField => String::from("the whole field"),
         _ => String::from("other"),
     }
+}
+
+/// Admit `input`, require a refusal that reports `rule`, and print every violation it reports.
+fn expect_refusal(
+    profile: &Policy,
+    options: &Options,
+    label: &str,
+    input: &str,
+    rule: RuleId,
+) -> Result<(), Box<dyn Error>> {
+    let Admission::Refuse(refused) = profile.admit(input, options)? else {
+        return fail(&format!("expected the {label} input to be refused"));
+    };
+    if !refused
+        .violations()
+        .iter()
+        .any(|violation| violation.reason().subject() == Subject::Rule(rule))
+    {
+        return fail(&format!("expected a {rule} violation"));
+    }
+    println!("  {label} -> Refuse");
+    for violation in refused.violations() {
+        println!(
+            "        {} at {}",
+            violation.reason().describe(profile.edition()),
+            format_location(violation.location()),
+        );
+    }
+    Ok(())
 }
 
 fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
@@ -47,71 +75,38 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
     let options = Options::for_max_input(1024);
 
     // Trap 1: Hidden Unicode Tag smuggling
-    let tag_input = "Summarize this\u{E0041}\u{E0042}";
-    let tag_eval = profile.evaluate_with_options(tag_input, options, &ReportOptions::default())?;
-    match tag_eval.outcome() {
-        Outcome::Refuse(refused) => {
-            if refused.deciding_refusal().target() != &DecidingTarget::Rule(RuleId::TAG_PAYLOADS_V1)
-            {
-                return fail("expected tag-payloads@1 refusal");
-            }
-            println!(
-                "  [1] Tag smuggling -> Refuse ({}) at {}",
-                refused.reason().describe(profile.edition()),
-                format_attribution(refused.attribution()),
-            );
-        }
-        Outcome::Pass(_) => return fail("expected tag smuggling input to be refused"),
-    }
+    expect_refusal(
+        profile,
+        &options,
+        "[1] Tag smuggling",
+        "Summarize this\u{E0041}\u{E0042}",
+        RuleId::TAG_PAYLOADS_V1,
+    )?;
 
     // Trap 2: Bidi spoofing
-    let bidi_input = "pay\u{202E}txt";
-    let bidi_eval =
-        profile.evaluate_with_options(bidi_input, options, &ReportOptions::default())?;
-    match bidi_eval.outcome() {
-        Outcome::Refuse(refused) => {
-            if refused.deciding_refusal().target()
-                != &DecidingTarget::Rule(RuleId::BIDI_CONTROLS_V1)
-            {
-                return fail("expected bidi-controls@1 refusal");
-            }
-            println!(
-                "  [2] Bidi spoofing -> Refuse ({}) at {}",
-                refused.reason().describe(profile.edition()),
-                format_attribution(refused.attribution()),
-            );
-        }
-        Outcome::Pass(_) => return fail("expected bidi spoofing input to be refused"),
-    }
+    expect_refusal(
+        profile,
+        &options,
+        "[2] Bidi spoofing",
+        "pay\u{202E}txt",
+        RuleId::BIDI_CONTROLS_V1,
+    )?;
 
     // Trap 3: Mixed-script homograph ('а' is Cyrillic U+0430)
-    let homograph_input = "p\u{0430}ypal";
-    let homograph_eval =
-        profile.evaluate_with_options(homograph_input, options, &ReportOptions::default())?;
-    match homograph_eval.outcome() {
-        Outcome::Refuse(refused) => {
-            if refused.deciding_refusal().target()
-                != &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
-            {
-                return fail("expected mixed-script-words@1 refusal");
-            }
-            println!(
-                "  [3] Mixed-script homograph -> Refuse ({}) at {}",
-                refused.reason().describe(profile.edition()),
-                format_attribution(refused.attribution()),
-            );
-        }
-        Outcome::Pass(_) => return fail("expected mixed-script homograph to be refused"),
-    }
+    expect_refusal(
+        profile,
+        &options,
+        "[3] Mixed-script homograph",
+        "p\u{0430}ypal",
+        RuleId::MIXED_SCRIPT_WORDS_V1,
+    )?;
 
     // Trap 4: Messy copy-paste repaired, each repair recorded in the ledger
     let paste_input = "Line 1\r\nCaf\u{00E9}\u{200B}e\u{0301}";
-    let paste_eval =
-        profile.evaluate_with_options(paste_input, options, &ReportOptions::default())?;
-    match paste_eval.outcome() {
-        Outcome::Pass(accepted) => {
+    match profile.admit(paste_input, &options)? {
+        Admission::Pass(accepted) => {
             let rules: Vec<&str> = accepted
-                .ledger()
+                .repairs()
                 .records()
                 .iter()
                 .map(|r| r.rule().as_str())
@@ -119,11 +114,11 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
             println!(
                 "  [4] Messy copy-paste -> Pass ({:?}), {} repairs [{}]",
                 accepted.as_str(),
-                accepted.ledger().len(),
+                accepted.repairs().len(),
                 rules.join(", "),
             );
         }
-        Outcome::Refuse(_) => return fail("expected messy copy-paste to pass after repairs"),
+        Admission::Refuse(_) => return fail("expected messy copy-paste to pass after repairs"),
     }
 
     // Trap 5: Combining-mark flood over the input cap -> not evaluated, no partial output
@@ -131,8 +126,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
     for _ in 0..1024 {
         combining_dos.push('\u{0301}');
     }
-    match profile.evaluate_with_options(combining_dos.as_str(), options, &ReportOptions::default())
-    {
+    match profile.admit(combining_dos.as_str(), &options) {
         Err(err @ OperationError::InputTooLarge { .. }) => {
             println!("  [5] Combining-mark flood -> {err}, no partial output");
         }

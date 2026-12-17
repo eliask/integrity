@@ -1,6 +1,5 @@
 use text_policy::{
-    Action, Edition, LimitBounds, Options, Outcome, PolicyBuilder, Repertoire, ReportOptions,
-    RuleId, Unit,
+    Action, Admission, Edition, LimitBounds, Options, PolicyBuilder, Repertoire, RuleId, Unit,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,10 +16,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )
         .build()?;
-    let eval =
-        policy.evaluate_with_options("Cafe\u{301} at noon", options, &ReportOptions::default())?;
-    if let Outcome::Pass(accepted) = eval.outcome() {
-        println!("{}", accepted.as_str());
+    match policy.admit("Cafe\u{301} at noon", &options)? {
+        Admission::Pass(accepted) => println!("{}", accepted.as_str()),
+        Admission::Refuse(refused) => {
+            for violation in refused.violations() {
+                println!("refused: {}", violation.reason().describe(policy.edition()));
+            }
+        }
     }
     Ok(())
 }

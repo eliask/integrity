@@ -11,8 +11,8 @@ mod sha256;
 
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Action, BuildError, Input, Options, Outcome, PackSet, PolicyBuilder, PolicyMatcher,
-    RefusalReason, Repertoire, ReportOptions,
+    Action, Admission, BuildError, CheckPoint, Input, Options, PackSet, PolicyBuilder, Reason,
+    Repertoire, Subject,
 };
 use text_policy::{Edition, PackId, Policy, PolicyStringErrorKind, PresetId, RuleId};
 
@@ -276,76 +276,56 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
         .build()
         .unwrap();
+    let options = Options::for_max_input(64);
+    let refused = |input: Input<'_>| match profile.admit(input, &options).unwrap() {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("expected Refuse for {input:?}, got {accepted:?}"),
+    };
 
     assert_eq!(Policy::parse(profile.as_str()).unwrap(), profile);
 
-    // Passing evaluation with repair (NFD -> NFC).
-    let pass_eval = profile
-        .evaluate_with_options(
-            "hie\u{0301}",
-            Options::for_max_input(64),
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let accepted = pass_eval.accepted().unwrap();
+    // Passing admission with repair (NFD -> NFC).
+    let Admission::Pass(accepted) = profile.admit("hie\u{0301}", &options).unwrap() else {
+        panic!("expected the NFD text to pass");
+    };
     assert_eq!(accepted.as_str(), "hié");
-    assert_eq!(accepted.ledger().records().len(), 1);
+    assert_eq!(accepted.repairs().records().len(), 1);
 
     // CR repair runs before controls@1 rejects the resulting LF.
-    let cr_eval = profile
-        .evaluate_with_options(
-            "hi\re\u{0301}",
-            Options::for_max_input(64),
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    assert!(matches!(
-        cr_eval.outcome(),
-        Outcome::Refuse(refused) if matches!(
-            refused.reason(),
-            RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::CONTROLS_V1),
-                ..
-            }
-        )
-    ));
+    let cr = refused(Input::Str("hi\re\u{0301}"));
+    assert_eq!(cr.at(), CheckPoint::Candidate);
+    assert!(cr.violations().iter().any(|violation| matches!(
+        violation.reason(),
+        Reason::Rule {
+            id: RuleId::CONTROLS_V1,
+            ..
+        }
+    )));
 
-    // Scalar refusal formatting through RefusalReason::Display.
-    let bidi_eval = profile
-        .evaluate_with_options(
-            "a\u{202E}b",
-            Options::for_max_input(64),
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(refused) = bidi_eval.outcome() else {
-        panic!("expected Refuse for bidi control");
+    // Scalar refusal formatting through Reason::describe.
+    let bidi = refused(Input::Str("a\u{202E}b"));
+    let [violation] = bidi.violations() else {
+        panic!("expected one violation, got {bidi:?}");
     };
     assert!(matches!(
-        refused.reason(),
-        RefusalReason::Rule {
-            matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
+        violation.reason(),
+        Reason::Rule {
+            id: RuleId::BIDI_CONTROLS_V1,
             ..
         }
     ));
-    let desc = refused.reason().describe(Edition::U18_0_2026).to_string();
+    let desc = violation.reason().describe(Edition::U18_0_2026).to_string();
     if cfg!(feature = "scalar-names") {
         assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
     } else {
         assert_eq!(desc, "bidi-controls@1 matched U+202E");
     }
 
-    let ctrl_eval = profile
-        .evaluate_with_options(
-            Input::Str("a\x07b"),
-            Options::for_max_input(64),
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
-        panic!("expected Refuse for BEL control");
+    let ctrl = refused(Input::Str("a\x07b"));
+    let [ctrl_violation] = ctrl.violations() else {
+        panic!("expected one violation, got {ctrl:?}");
     };
-    let ctrl_desc = ctrl_refused
+    let ctrl_desc = ctrl_violation
         .reason()
         .describe(Edition::U18_0_2026)
         .to_string();
@@ -372,6 +352,7 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
         builder = builder.action(rule, Action::Reject);
     }
     let profile = builder.build().unwrap();
+    let options = Options::for_max_input(64);
 
     for ok in [
         "hello\n",
@@ -381,16 +362,10 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
         "𠮷\u{3000}田",
         "ᚁ\u{1680}ᚂ",
     ] {
-        assert_eq!(
-            profile
-                .evaluate_with_options(ok, Options::for_max_input(64), &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            ok,
-            "{ok:?}"
-        );
+        let Admission::Pass(accepted) = profile.admit(ok, &options).unwrap() else {
+            panic!("expected {ok:?} to pass");
+        };
+        assert_eq!(accepted.as_str(), ok, "{ok:?}");
     }
 
     for (bad, expected_rule) in [
@@ -406,16 +381,18 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
         ),
         ("\u{2800}", RuleId::BLANK_V1),
     ] {
-        let ev = profile
-            .evaluate_with_options(bad, Options::for_max_input(64), &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
+        let Admission::Refuse(refused) = profile.admit(bad, &options).unwrap() else {
             panic!("expected Refuse on {bad:?}");
         };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &text_policy::DecidingTarget::Rule(expected_rule),
-            "{bad:?}"
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{bad:?}");
+        let subjects: Vec<_> = refused
+            .violations()
+            .iter()
+            .map(|violation| violation.reason().subject())
+            .collect();
+        assert!(
+            subjects.contains(&Subject::Rule(expected_rule)),
+            "{bad:?}: {subjects:?}"
         );
     }
 }
