@@ -4,7 +4,7 @@
 
 ## Terminology
 
-- **Deciding refusal tuple:** the normative `core@1` pair `(class, target, source)` returned by `Refused::deciding_refusal`, identifying why an input was refused independently of optional findings. [Evaluation semantics](../spec/core-1.md#deciding-refusal)
+- **Refusal:** every violation at the first stage that fails, as `Admission::Refuse` from `Policy::admit`: exact counts per rule, repertoire, limit and encoding, and the first 64 violations in source order. [Refusals](../spec/core-1.md#refusals)
 - **Idempotence:** re-evaluating an accepted output as decoded text under the same policy within sufficient caps yields `Outcome::Pass` with identical bytes and an empty `RepairLedger`. [Idempotence](../spec/core-1.md#idempotence)
 - **No laundering:** a candidate rejection predicate or repertoire check is never satisfied solely by applying canonical normalization (NFC) first.
 - **Reconstructability:** replaying the repair ledger over the decoded input and the policy reproduces the exact accepted output bytes, and outputs differ from decoded inputs only inside recorded repair ranges. [Repair replay](../spec/core-1.md#repair-replay)
