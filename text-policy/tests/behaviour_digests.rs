@@ -38,11 +38,17 @@
 //!   matches, by exemption in inspection-vocabulary order and then by span. A probe with neither
 //!   has no line.
 //! - `repertoire/ID`: the matches of the pack selected alone, as spans.
-//! - `field/FIELD:REPERTOIRE`: admission by the named field with an unrestricted repertoire
-//!   (`any`) or with `latin@1`. A probe accepted unchanged has no line. Otherwise the line goes
-//!   on with `repair` and the accepted text escaped; with `refuse`, the deciding rule ID or
-//!   `repertoire@1` (a repair conflict adds its cause, such as `still-matches`) and the span of
-//!   the original that the refusal points to.
+//! - `field/FIELD:REPERTOIRE`: the decisions of admission by the named field with an
+//!   unrestricted repertoire (`any`) or with `latin@1`. A probe accepted unchanged has no line.
+//!   Otherwise the line goes on with `repair` and the accepted text escaped, or with `refuse`.
+//! - `refusal/FIELD:REPERTOIRE`: why that field refuses. A probe it does not refuse has no
+//!   line. Otherwise the line goes on with the failing stage (`repair:RULE` for a preliminary
+//!   repair) and every kept violation in order, each `SUBJECT@LOCATION`. The subject is a rule
+//!   ID, `repertoire@1`, `invalid-encoding`, or `max-UNIT=BOUND:ACTUAL` or
+//!   `min-UNIT=BOUND:ACTUAL` for a limit; a repair conflict adds its cause, such as
+//!   `:still-matches`. The location is `START..END` (exact), `~START..END` (covering), spans
+//!   joined by `+` (disjoint) or `field`. A refusal with more violations than it keeps ends with
+//!   `of TOTAL`.
 //!
 //! Only behaviour enters: rule and pack IDs as strings, spans in bytes of the probe, verdicts
 //! and accepted text. An API change that keeps behaviour keeps every digest.
@@ -74,8 +80,8 @@ use text_policy::inspection::{
     DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, Vocabulary, inspect,
 };
 use text_policy::{
-    Attribution, ConflictCause, DecidingTarget, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, RefusalClass, Repertoire, ReportOptions,
+    Admission, CheckPoint, ConflictCause, Direction, Location, Options, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, Reason, Repertoire, Violation,
 };
 
 const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";
@@ -365,89 +371,112 @@ fn fields() -> Vec<(String, Policy)> {
     fields
 }
 
-/// The deciding rule of a refusal, or its class and target for another kind of refusal.
-fn decider(class: RefusalClass, target: DecidingTarget) -> String {
-    let target = match target {
-        DecidingTarget::Rule(rule) => rule.as_str().to_owned(),
-        DecidingTarget::Repertoire => "repertoire@1".to_owned(),
-        DecidingTarget::MaxLimit { unit, bound } => format!("max-{}={bound}", unit.id()),
-        DecidingTarget::MinLimit { unit, bound } => format!("min-{}={bound}", unit.id()),
-        DecidingTarget::Absent => "absent".to_owned(),
-        other => panic!("unknown refusal target {other:?}"),
-    };
-    match class {
-        RefusalClass::Rule | RefusalClass::MaxLimitExceeded | RefusalClass::MinLimitNotMet => {
-            target
-        }
-        RefusalClass::RepairConflict(cause) => {
+/// A violation as `SUBJECT@LOCATION`.
+fn violation(out: &mut String, violation: &Violation) {
+    let _ = match *violation.reason() {
+        Reason::Rule { id, .. } => write!(out, "{id}"),
+        Reason::OutsideRepertoire { .. } => write!(out, "repertoire@1"),
+        Reason::RepairConflict { id, cause } => {
             let cause = match cause {
                 ConflictCause::StillMatches => "still-matches",
                 ConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
                 other => panic!("unknown repair conflict {other:?}"),
             };
-            format!("{target} {cause}")
+            write!(out, "{id}:{cause}")
         }
-        RefusalClass::InvalidEncoding => "invalid-encoding".to_owned(),
-        other => panic!("unknown refusal class {other:?}"),
-    }
+        Reason::Limit {
+            unit,
+            direction,
+            bound,
+            actual,
+        } => {
+            let direction = match direction {
+                Direction::Max => "max",
+                Direction::Min => "min",
+                other => panic!("unknown direction {other:?}"),
+            };
+            write!(out, "{direction}-{}={bound}:{actual}", unit.id())
+        }
+        Reason::InvalidEncoding(_) => write!(out, "invalid-encoding"),
+        ref other => panic!("unknown reason {other:?}"),
+    };
+    out.push('@');
+    let _ = match violation.location() {
+        Location::Exact(span) => write!(out, "{}..{}", span.start(), span.end()),
+        Location::Covering(span) => write!(out, "~{}..{}", span.start(), span.end()),
+        Location::Disjoint(set) => {
+            for (i, span) in set.spans().iter().enumerate() {
+                if i > 0 {
+                    out.push('+');
+                }
+                let _ = write!(out, "{}..{}", span.start(), span.end());
+            }
+            Ok(())
+        }
+        Location::WholeField => write!(out, "field"),
+        other => panic!("unknown location {other:?}"),
+    };
 }
 
-fn span_of(attribution: &Attribution) -> String {
-    match attribution {
-        Attribution::Exact(span) | Attribution::Covering(span) => {
-            format!("{}..{}", span.start(), span.end())
-        }
-        Attribution::Disjoint(set) => {
-            let span = set.covering_span();
-            format!("{}..{}", span.start(), span.end())
-        }
-        Attribution::Inserted(anchor) => format!("@{}", anchor.offset()),
-        Attribution::Unavailable => "-".to_owned(),
-        other => panic!("unknown attribution {other:?}"),
-    }
-}
-
-fn field_digest(
+/// The decision listing and the refusal listing of one field.
+fn field_digests(
     subject: &str,
-    profile: &Policy,
+    policy: &Policy,
     group: Group,
     probes: &mut ProbeSource<'_>,
-) -> Digest {
-    let options = ReportOptions::new().counts(false).findings(0);
-    let mut listing = Listing::new(subject, group);
+) -> Vec<Digest> {
+    let refusal_subject = refusal_subject(subject);
+    let mut decisions = Listing::new(subject, group);
+    let mut refusals = Listing::new(&refusal_subject, group);
     let mut line = String::new();
     probes(&mut |text| {
-        let evaluation = profile
-            .evaluate_with_options(text, OPTIONS, &options)
-            .unwrap();
         line.clear();
-        match evaluation.outcome() {
-            Outcome::Pass(accepted) if accepted.as_str() == text => return,
-            Outcome::Pass(accepted) => {
+        match policy.admit(text, &OPTIONS).unwrap() {
+            Admission::Pass(accepted) if accepted.as_str() == text => {}
+            Admission::Pass(accepted) => {
                 escape(&mut line, text);
                 line.push_str(" repair ");
                 escape(&mut line, accepted.as_str());
+                decisions.line(&line);
             }
-            Outcome::Refuse(refused) => {
+            Admission::Refuse(refused) => {
                 escape(&mut line, text);
-                let deciding = refused.deciding_refusal();
-                let _ = write!(
-                    line,
-                    " refuse {} {}",
-                    decider(deciding.class(), *deciding.target()),
-                    span_of(refused.attribution())
-                );
+                let text_end = line.len();
+                line.push_str(" refuse");
+                decisions.line(&line);
+                line.truncate(text_end);
+                let _ = match refused.at() {
+                    CheckPoint::Repair(rule) => write!(line, " repair:{rule}"),
+                    other => write!(line, " {}", other.id()),
+                };
+                for kept in refused.violations() {
+                    line.push(' ');
+                    violation(&mut line, kept);
+                }
+                if refused.is_truncated() {
+                    let _ = write!(line, " of {}", refused.total());
+                }
+                refusals.line(&line);
             }
         }
-        listing.line(&line);
     });
-    let (lines, hex) = listing.finish();
-    Digest {
-        subject: subject.to_owned(),
-        group,
-        lines,
-        hex,
-    }
+    [(subject.to_owned(), decisions), (refusal_subject, refusals)]
+        .into_iter()
+        .map(|(subject, listing)| {
+            let (lines, hex) = listing.finish();
+            Digest {
+                subject,
+                group,
+                lines,
+                hex,
+            }
+        })
+        .collect()
+}
+
+/// `refusal/FIELD:REPERTOIRE` for `field/FIELD:REPERTOIRE`.
+fn refusal_subject(field: &str) -> String {
+    format!("refusal/{}", field.strip_prefix("field/").unwrap())
 }
 
 /// Decode a TOML basic string body, as `catalogue.toml` writes example texts.
@@ -545,30 +574,33 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
             }
         }
     };
-    let mut digests =
-        std::thread::scope(|scope| {
-            let mut workers = Vec::new();
-            for &group in groups {
-                let probe = &probe;
-                let matchers = &matchers;
-                workers.push(scope.spawn(move || matchers.digest(group, &mut probe(group))));
-                for (subject, profile) in &fields {
-                    workers.push(scope.spawn(move || {
-                        vec![field_digest(subject, profile, group, &mut probe(group))]
-                    }));
-                }
+    let mut digests = std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for &group in groups {
+            let probe = &probe;
+            let matchers = &matchers;
+            workers.push(scope.spawn(move || matchers.digest(group, &mut probe(group))));
+            for (subject, profile) in &fields {
+                workers.push(
+                    scope.spawn(move || field_digests(subject, profile, group, &mut probe(group))),
+                );
             }
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().unwrap())
-                .collect::<Vec<_>>()
-        });
+        }
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
     // Subjects in vocabulary order, each with its groups in order.
     let order: Vec<String> = matchers
         .subjects
         .iter()
         .map(|subject| subject.id.clone())
-        .chain(fields.iter().map(|(subject, _)| subject.clone()))
+        .chain(
+            fields
+                .iter()
+                .flat_map(|(subject, _)| [subject.clone(), refusal_subject(subject)]),
+        )
         .collect();
     digests.sort_by_key(|digest| {
         (
