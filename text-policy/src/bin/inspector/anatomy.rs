@@ -1,8 +1,7 @@
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::ffi::OsStr;
-use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::fmt::{self, Write};
 
 use bounded_unicode::anatomy::{
     DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, ScriptExtensions,
@@ -11,7 +10,8 @@ use bounded_unicode::anatomy::{
 use bounded_unicode::{Edition, Meter, ScalarName};
 use text_policy::{OperationError, escape};
 
-use super::render::{Decision, Output, comma, json_escaped, json_source, json_string, plural};
+use super::records;
+use super::render::{Cut, Head, Output, comma, json_source, report, s};
 use super::{Args, ByteSpan, InputEncoding, Status};
 
 const GRAPHEME_EXCERPT_CAP: usize = 256;
@@ -32,7 +32,7 @@ impl DecodeStatus {
 
     const fn cli_status(self) -> Status {
         match self {
-            Self::Complete => Status::Clear,
+            Self::Complete => Status::Pass,
             Self::Failed => Status::Invalid,
         }
     }
@@ -234,7 +234,13 @@ pub(super) fn run_anatomy(
 ) -> Result<u8, (u8, String)> {
     let input = super::read(file, super::input_cap(args.caps))?;
     if let Err(error) = super::admit(input.len(), args.caps) {
-        return super::stop(out, args, "anatomy", &[("path", file)], error);
+        return super::stop(
+            out,
+            args,
+            Head::plain("anatomy", Status::Pass),
+            &[("path", file)],
+            error,
+        );
     }
     let edition = *edition;
 
@@ -384,7 +390,13 @@ pub(super) fn run_anatomy(
         }
         Err(AllocationFailed) => {
             let error = OperationError::AllocationFailed;
-            return super::stop(out, args, "anatomy", &[("path", file)], error);
+            return super::stop(
+                out,
+                args,
+                Head::plain("anatomy", Status::Pass),
+                &[("path", file)],
+                error,
+            );
         }
     };
 
@@ -405,14 +417,14 @@ pub(super) fn run_anatomy(
         graphemes,
         omitted_graphemes,
     };
-    render_anatomy(out, args, file, &input, &report)?;
-    Ok(report.decode_status.cli_status().exit())
+    let status = render_anatomy(out, args, file, &input, &report)?;
+    Ok(status.exit())
 }
 
-pub(super) fn write_hex(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_hex(out: &mut impl Write, bytes: &[u8]) -> fmt::Result {
     for (i, &b) in bytes.iter().enumerate() {
         if i > 0 {
-            out.write_all(b" ")?;
+            out.write_char(' ')?;
         }
         write!(out, "{b:02X}")?;
     }
@@ -421,12 +433,7 @@ pub(super) fn write_hex(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 
 pub(super) fn format_hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len().saturating_mul(3));
-    for (i, &b) in bytes.iter().enumerate() {
-        if i > 0 {
-            hex.push(' ');
-        }
-        let _ = write!(hex, "{b:02X}");
-    }
+    let _ = write_hex(&mut hex, bytes);
     hex
 }
 
@@ -441,274 +448,298 @@ fn render_anatomy(
     args: &Args,
     file: &OsStr,
     input: &[u8],
+    anatomy: &AnatomyReport,
+) -> Result<Status, (u8, String)> {
+    let head = Head::plain("anatomy", anatomy.decode_status.cli_status());
+    report(out, args, head, &[("path", file)], |out, cut| {
+        let scalars = cut.keep(anatomy.scalars.len(), usize::MAX, 0);
+        let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
+        let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);
+        let omitted_graphemes = anatomy.omitted_graphemes + (anatomy.graphemes.len() - graphemes);
+        if args.json {
+            json_anatomy(
+                out,
+                cut,
+                input,
+                anatomy,
+                (scalars, omitted_scalars),
+                (graphemes, omitted_graphemes),
+            )?;
+            if args.detail && cut.detail() {
+                json_source(out, "source", input)?;
+            }
+            return Ok(());
+        }
+        human_anatomy(
+            out,
+            args,
+            input,
+            anatomy,
+            (scalars, omitted_scalars),
+            (graphemes, omitted_graphemes),
+        )?;
+        if args.detail && cut.detail() {
+            writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
+        }
+        Ok(())
+    })
+}
+
+/// The JSON fields of an anatomy report, with the first `scalars.0` scalars and `graphemes.0`
+/// clusters and the number of each left out.
+fn json_anatomy(
+    out: &mut Output,
+    cut: Cut,
+    input: &[u8],
     report: &AnatomyReport,
-) -> Result<(), (u8, String)> {
-    let status = report.decode_status.cli_status();
-    let decision = report
-        .failure
-        .as_ref()
-        .map(|failure| Decision::AnatomyFailure { failure });
-    let findings_incomplete = report.omitted_scalars > 0 || report.omitted_graphemes > 0;
-    let source = args.detail.then_some(input);
+    scalars: (usize, usize),
+    graphemes: (usize, usize),
+) -> fmt::Result {
+    write!(
+        out,
+        ",\"decode_status\":\"{}\",\"encoding\":\"{}\",\"range\":",
+        report.decode_status.id(),
+        report.encoding.id(),
+    )?;
+    if let Some(ref span) = report.range {
+        write!(out, "[{},{}]", span.start, span.end)?;
+    } else {
+        out.write_str("null")?;
+    }
+    if cut.detail() {
+        write!(
+            out,
+            ",\"availability\":{{\"anatomy\":{},\"scalar_names\":{}}}",
+            report.has_anatomy, report.has_scalar_names
+        )?;
+    }
+    write!(out, ",\"edition\":\"{}\"", report.edition.id())?;
+    if cut.detail() {
+        write!(
+            out,
+            ",\"edition_digest\":\"{}\",\"unicode\":\"{}\"",
+            report.edition.digest(),
+            report.edition.unicode_version()
+        )?;
+    }
+    write!(
+        out,
+        ",\"valid_prefix_end\":{},\"counts\":{{\"bytes\":{},\"scalars\":{},\"utf16_units\":{},\"graphemes\":{}}},\"failure\":",
+        report.valid_prefix_end,
+        report.valid_prefix_end,
+        report.total_scalars,
+        report.total_utf16_units,
+        report.total_graphemes
+    )?;
+    if let Some(ref f) = report.failure {
+        write!(out, "{{\"start\":{},\"end\":{},\"reason\":", f.start, f.end)?;
+        records::string(out, f.reason.as_str(), true)?;
+        let raw = input.get(f.start..f.end).unwrap_or(&[]);
+        write!(out, ",\"raw_hex\":\"{}\"}}", format_hex(raw))?;
+    } else {
+        out.write_str("null")?;
+    }
+    write!(out, ",\"omitted_scalars\":{},\"scalars\":[", scalars.1)?;
+    for (i, s) in report.scalars.iter().take(scalars.0).enumerate() {
+        comma(out, i)?;
+        let cp = u32::from(s.scalar);
+        let raw = input.get(s.start..s.end).unwrap_or(&[]);
+        write!(
+            out,
+            "{{\"index\":{},\"byte_span\":[{},{}],\"utf16_span\":[{},{}],\"scalar\":{},\"codepoint\":\"U+{cp:04X}\",\"escaped\":",
+            s.index, s.start, s.end, s.utf16_start, s.utf16_end, cp
+        )?;
+        records::string(out, &format_escaped_scalar(s.scalar), true)?;
+        write!(
+            out,
+            ",\"raw_hex\":\"{}\",\"general_category\":",
+            format_hex(raw)
+        )?;
+        match s.general_category {
+            Some(gc) => write!(out, "\"{}\"", gc.code())?,
+            None => out.write_str("\"unavailable\"")?,
+        }
+        out.write_str(",\"general_category_name\":")?;
+        match s.general_category {
+            Some(gc) => records::string(out, gc.full_name(), true)?,
+            None => out.write_str("\"unavailable\"")?,
+        }
+        write!(out, ",\"ccc\":{},\"raw_script\":", s.ccc)?;
+        match s.raw_script {
+            Some(sc) => records::string(out, sc.code(), true)?,
+            None => out.write_str("\"unavailable\"")?,
+        }
+        out.write_str(",\"raw_script_name\":")?;
+        match s.raw_script {
+            Some(sc) => records::string(out, sc.name(), true)?,
+            None => out.write_str("\"unavailable\"")?,
+        }
+        out.write_str(",\"script_extensions\":")?;
+        match s.script_extensions {
+            Some(scx) => {
+                out.write_char('[')?;
+                for (j, sc) in scx.iter().enumerate() {
+                    comma(out, j)?;
+                    records::string(out, sc.code(), true)?;
+                }
+                out.write_char(']')?;
+            }
+            None => out.write_str("null")?,
+        }
+        out.write_str(",\"name\":")?;
+        records::string(out, s.name.display_str(), true)?;
+        write!(
+            out,
+            ",\"name_kind\":\"{}\",\"grapheme_index\":{},\"grapheme_boundary_before\":{}}}",
+            s.name.kind_id(),
+            s.grapheme_index,
+            s.grapheme_boundary_before
+        )?;
+    }
+    write!(
+        out,
+        "],\"omitted_graphemes\":{},\"graphemes\":[",
+        graphemes.1
+    )?;
+    for (i, g) in report.graphemes.iter().take(graphemes.0).enumerate() {
+        comma(out, i)?;
+        write!(
+            out,
+            "{{\"index\":{},\"byte_span\":[{},{}],\"utf16_span\":[{},{}],\"scalar_span\":[{},{}],\"escaped\":",
+            g.index,
+            g.byte_start,
+            g.byte_end,
+            g.utf16_start,
+            g.utf16_end,
+            g.scalar_start,
+            g.scalar_end
+        )?;
+        records::string(out, &g.escaped, true)?;
+        out.write_char('}')?;
+    }
+    out.write_char(']')
+}
 
-    out.render_doc(
-        args,
-        "anatomy",
-        status,
-        decision,
-        findings_incomplete,
-        |fields| {
-            fields.full(|out| {
-                if args.json {
-                    write!(
-                        out,
-                        ",\"decode_status\":\"{}\",\"encoding\":\"{}\",\"path\":",
-                        report.decode_status.id(),
-                        report.encoding.id(),
-                    )?;
-                    json_escaped(out, file.as_encoded_bytes())?;
-                    write!(out, ",\"range\":")?;
-                    if let Some(ref span) = report.range {
-                        write!(out, "[{},{}]", span.start, span.end)?;
-                    } else {
-                        write!(out, "null")?;
+/// The human anatomy report after its verdict, with the first `scalars.0` scalars and
+/// `graphemes.0` clusters and the number of each left out.
+fn human_anatomy(
+    out: &mut Output,
+    args: &Args,
+    input: &[u8],
+    report: &AnatomyReport,
+    scalars: (usize, usize),
+    graphemes: (usize, usize),
+) -> fmt::Result {
+    if let Some(ref f) = report.failure {
+        write!(out, " ({} at bytes {}..{})", f.reason, f.start, f.end)?;
+    }
+    writeln!(
+        out,
+        " | {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
+        report.valid_prefix_end,
+        s(report.valid_prefix_end),
+        report.total_scalars,
+        s(report.total_scalars),
+        report.total_utf16_units,
+        s(report.total_utf16_units),
+        report.total_graphemes,
+        s(report.total_graphemes),
+        report.encoding.id(),
+        report.edition.id()
+    )?;
+    if let Some(ref span) = report.range {
+        writeln!(out, "  range    [{}..{})", span.start, span.end)?;
+    }
+    if !report.has_anatomy || !report.has_scalar_names {
+        let avail = |flag: bool| if flag { "available" } else { "unavailable" };
+        writeln!(
+            out,
+            "  availability  anatomy={} scalar-names={}",
+            avail(report.has_anatomy),
+            avail(report.has_scalar_names),
+        )?;
+    }
+    if let Some(ref f) = report.failure {
+        let raw = input.get(f.start..f.end).unwrap_or(&[]);
+        write!(
+            out,
+            "  failure  [{}..{}) {} | hex: ",
+            f.start, f.end, f.reason
+        )?;
+        write_hex(out, raw)?;
+        out.write_char('\n')?;
+    }
+    for scalar in report.scalars.iter().take(scalars.0) {
+        let cp = u32::from(scalar.scalar);
+        let raw = input.get(scalar.start..scalar.end).unwrap_or(&[]);
+        let escaped = format_escaped_scalar(scalar.scalar);
+        write!(
+            out,
+            "  [{}..{}) u16[{}..{})  U+{cp:04X}  \"{escaped}\"  hex: ",
+            scalar.start, scalar.end, scalar.utf16_start, scalar.utf16_end
+        )?;
+        write_hex(out, raw)?;
+        match scalar.general_category {
+            Some(gc) if args.detail => write!(out, "  gc={} ({})", gc.code(), gc.full_name())?,
+            Some(gc) => write!(out, "  gc={}", gc.code())?,
+            None => out.write_str("  gc=unavailable")?,
+        }
+        write!(out, "  ccc={}", scalar.ccc)?;
+        match scalar.raw_script {
+            Some(sc) if args.detail => write!(out, "  sc={} ({})", sc.code(), sc.name())?,
+            Some(sc) => write!(out, "  sc={}", sc.code())?,
+            None => out.write_str("  sc=unavailable")?,
+        }
+        match scalar.script_extensions {
+            Some(scx) => {
+                out.write_str("  scx=[")?;
+                for (j, sc) in scx.iter().enumerate() {
+                    if j > 0 {
+                        out.write_str(", ")?;
                     }
-                    write!(
-                        out,
-                        ",\"availability\":{{\"anatomy\":{},\"scalar_names\":{}}}",
-                        report.has_anatomy, report.has_scalar_names
-                    )?;
-                    write!(out, ",\"edition\":")?;
-                    json_string(out, report.edition.id())?;
-                    write!(out, ",\"edition_digest\":")?;
-                    json_string(out, report.edition.digest())?;
-                    write!(
-                        out,
-                        ",\"unicode\":\"{}\"",
-                        report.edition.unicode_version()
-                    )?;
-                    write!(
-                        out,
-                        ",\"valid_prefix_end\":{},\"counts\":{{\"bytes\":{},\"scalars\":{},\"utf16_units\":{},\"graphemes\":",
-                        report.valid_prefix_end,
-                        report.valid_prefix_end,
-                        report.total_scalars,
-                        report.total_utf16_units
-                    )?;
-                    write!(out, "{}}},\"failure\":", report.total_graphemes)?;
-                    if let Some(ref f) = report.failure {
-                        write!(out, "{{\"start\":{},\"end\":{},\"reason\":", f.start, f.end)?;
-                        json_string(out, f.reason.as_str())?;
-                        write!(out, ",\"raw_hex\":")?;
-                        let raw = input.get(f.start..f.end).unwrap_or(&[]);
-                        json_string(out, &format_hex(raw))?;
-                        write!(out, "}}")?;
-                    } else {
-                        write!(out, "null")?;
-                    }
-                    write!(
-                        out,
-                        ",\"omitted_scalars\":{},\"scalars\":[",
-                        report.omitted_scalars
-                    )?;
-                    for (i, s) in report.scalars.iter().enumerate() {
-                        comma(out, i)?;
-                        let cp = u32::from(s.scalar);
-                        let raw = input.get(s.start..s.end).unwrap_or(&[]);
-                        write!(
-                            out,
-                            "{{\"index\":{},\"byte_span\":[{},{}],\"utf16_span\":[{},{}],\"scalar\":{},\"codepoint\":\"U+{cp:04X}\",\"escaped\":",
-                            s.index, s.start, s.end, s.utf16_start, s.utf16_end, cp
-                        )?;
-                        json_string(out, &format_escaped_scalar(s.scalar))?;
-                        write!(out, ",\"raw_hex\":")?;
-                        json_string(out, &format_hex(raw))?;
-                        write!(out, ",\"general_category\":")?;
-                        match s.general_category {
-                            Some(gc) => write!(out, "\"{}\"", gc.code())?,
-                            None => write!(out, "\"unavailable\"")?,
-                        }
-                        write!(out, ",\"general_category_name\":")?;
-                        match s.general_category {
-                            Some(gc) => json_string(out, gc.full_name())?,
-                            None => write!(out, "\"unavailable\"")?,
-                        }
-                        write!(out, ",\"ccc\":{}", s.ccc)?;
-                        write!(out, ",\"raw_script\":")?;
-                        match s.raw_script {
-                            Some(sc) => json_string(out, sc.code())?,
-                            None => write!(out, "\"unavailable\"")?,
-                        }
-                        write!(out, ",\"raw_script_name\":")?;
-                        match s.raw_script {
-                            Some(sc) => json_string(out, sc.name())?,
-                            None => write!(out, "\"unavailable\"")?,
-                        }
-                        write!(out, ",\"script_extensions\":")?;
-                        match s.script_extensions {
-                            Some(scx) => {
-                                write!(out, "[")?;
-                                for (j, sc) in scx.iter().enumerate() {
-                                    comma(out, j)?;
-                                    json_string(out, sc.code())?;
-                                }
-                                write!(out, "]")?;
-                            }
-                            None => write!(out, "null")?,
-                        }
-                        write!(out, ",\"name\":")?;
-                        json_string(out, s.name.display_str())?;
-                        write!(
-                            out,
-                            ",\"name_kind\":\"{}\",\"grapheme_index\":{},\"grapheme_boundary_before\":{}",
-                            s.name.kind_id(),
-                            s.grapheme_index,
-                            s.grapheme_boundary_before
-                        )?;
-                        write!(out, "}}")?;
-                    }
-                    write!(
-                        out,
-                        "],\"omitted_graphemes\":{},\"graphemes\":[",
-                        report.omitted_graphemes
-                    )?;
-                    for (i, g) in report.graphemes.iter().enumerate() {
-                        comma(out, i)?;
-                        write!(
-                            out,
-                            "{{\"index\":{},\"byte_span\":[{},{}],\"utf16_span\":[{},{}],\"scalar_span\":[{},{}],\"escaped\":",
-                            g.index,
-                            g.byte_start,
-                            g.byte_end,
-                            g.utf16_start,
-                            g.utf16_end,
-                            g.scalar_start,
-                            g.scalar_end
-                        )?;
-                        json_string(out, &g.escaped)?;
-                        write!(out, "}}")?;
-                    }
-                    write!(out, "]")?;
-                    if let Some(source) = source {
-                        json_source(out, "source", source)?;
-                    }
-                    return Ok(());
+                    out.write_str(sc.code())?;
                 }
-
-                // Human output headline suffix
-                write!(
-                    out,
-                    " | {} byte{}, {} scalar{}, {} UTF-16 unit{}",
-                    report.valid_prefix_end,
-                    plural(report.valid_prefix_end),
-                    report.total_scalars,
-                    plural(report.total_scalars),
-                    report.total_utf16_units,
-                    plural(report.total_utf16_units),
-                )?;
-                let graphemes = report.total_graphemes;
-                write!(out, ", {graphemes} grapheme cluster{}", plural(graphemes))?;
-                write!(out, " | {}", report.encoding.id())?;
-                writeln!(out, " | edition {}", report.edition.id())?;
-
-                if let Some(ref span) = report.range {
-                    writeln!(out, "  range    [{}..{})", span.start, span.end)?;
-                }
-                if !report.has_anatomy || !report.has_scalar_names {
-                    let avail = |flag: bool| if flag { "available" } else { "unavailable" };
-                    writeln!(
-                        out,
-                        "  availability  anatomy={} scalar-names={}",
-                        avail(report.has_anatomy),
-                        avail(report.has_scalar_names),
-                    )?;
-                }
-                if let Some(ref f) = report.failure {
-                    let raw = input.get(f.start..f.end).unwrap_or(&[]);
-                    write!(out, "  failure  [{}..{}) {} | hex: ", f.start, f.end, f.reason)?;
-                    write_hex(out, raw)?;
-                    writeln!(out)?;
-                }
-
-                for s in &report.scalars {
-                    let cp = u32::from(s.scalar);
-                    let raw = input.get(s.start..s.end).unwrap_or(&[]);
-                    let escaped = format_escaped_scalar(s.scalar);
-                    write!(
-                        out,
-                        "  [{}..{}) u16[{}..{})  U+{cp:04X}  \"{escaped}\"  hex: ",
-                        s.start, s.end, s.utf16_start, s.utf16_end
-                    )?;
-                    write_hex(out, raw)?;
-                    match s.general_category {
-                        Some(gc) if args.detail => {
-                            write!(out, "  gc={} ({})", gc.code(), gc.full_name())?;
-                        }
-                        Some(gc) => write!(out, "  gc={}", gc.code())?,
-                        None => write!(out, "  gc=unavailable")?,
-                    }
-                    write!(out, "  ccc={}", s.ccc)?;
-                    match s.raw_script {
-                        Some(sc) if args.detail => {
-                            write!(out, "  sc={} ({})", sc.code(), sc.name())?;
-                        }
-                        Some(sc) => write!(out, "  sc={}", sc.code())?,
-                        None => write!(out, "  sc=unavailable")?,
-                    }
-                    match s.script_extensions {
-                        Some(scx) => {
-                            write!(out, "  scx=[")?;
-                            for (j, sc) in scx.iter().enumerate() {
-                                if j > 0 {
-                                    write!(out, ", ")?;
-                                }
-                                write!(out, "{}", sc.code())?;
-                            }
-                            write!(out, "]")?;
-                        }
-                        None => write!(out, "  scx=unavailable")?,
-                    }
-                    let position = if s.grapheme_boundary_before { "start" } else { "cont" };
-                    write!(out, "  G{}:{position}", s.grapheme_index)?;
-                    writeln!(out, "  {}", s.name.display_str())?;
-                }
-                if report.omitted_scalars > 0 {
-                    writeln!(
-                        out,
-                        "  {} scalar{} omitted by the findings cap",
-                        report.omitted_scalars,
-                        plural(report.omitted_scalars)
-                    )?;
-                }
-
-                for g in &report.graphemes {
-                    writeln!(
-                        out,
-                        "  grapheme #{}  [{}..{}) u16[{}..{})  scalars {}..{}  \"{}\"",
-                        g.index,
-                        g.byte_start,
-                        g.byte_end,
-                        g.utf16_start,
-                        g.utf16_end,
-                        g.scalar_start,
-                        g.scalar_end,
-                        g.escaped
-                    )?;
-                }
-                if report.omitted_graphemes > 0 {
-                    writeln!(
-                        out,
-                        "  {} grapheme cluster{} omitted by the findings cap",
-                        report.omitted_graphemes,
-                        plural(report.omitted_graphemes)
-                    )?;
-                }
-
-                if let Some(source) = source {
-                    writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
-                }
-                Ok(())
-            })
-        },
-    )
+                out.write_char(']')?;
+            }
+            None => out.write_str("  scx=unavailable")?,
+        }
+        let position = if scalar.grapheme_boundary_before {
+            "start"
+        } else {
+            "cont"
+        };
+        write!(out, "  G{}:{position}", scalar.grapheme_index)?;
+        writeln!(out, "  {}", scalar.name.display_str())?;
+    }
+    if scalars.1 > 0 {
+        writeln!(
+            out,
+            "  {} further scalar{} not listed",
+            scalars.1,
+            s(scalars.1)
+        )?;
+    }
+    for g in report.graphemes.iter().take(graphemes.0) {
+        writeln!(
+            out,
+            "  grapheme #{}  [{}..{}) u16[{}..{})  scalars {}..{}  \"{}\"",
+            g.index,
+            g.byte_start,
+            g.byte_end,
+            g.utf16_start,
+            g.utf16_end,
+            g.scalar_start,
+            g.scalar_end,
+            g.escaped
+        )?;
+    }
+    if graphemes.1 > 0 {
+        writeln!(
+            out,
+            "  {} further grapheme cluster{} not listed",
+            graphemes.1,
+            s(graphemes.1)
+        )?;
+    }
+    Ok(())
 }

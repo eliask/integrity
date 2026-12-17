@@ -16,7 +16,8 @@ use text_policy::{BuildError, Class, Edition, Input, OperationError, Options};
 use crate::inventory::{Population, scalar_inventory};
 
 use crate::json::{JcsValue, ParseLimits};
-use crate::render::{error_id, json_error, json_string, stop_outcome};
+use crate::records;
+use crate::render::{error_id, json_error, stop_outcome, to_io};
 use crate::sha256::{Sha256, hex_digest, sha256};
 
 const SUMMARY_FORMAT: &str = "inspection-summary-experimental-1";
@@ -148,6 +149,11 @@ fn usage(message: impl Into<String>) -> (u8, String) {
 
 fn output_error(error: io::Error) -> (u8, String) {
     (2, format!("cannot write output ({error})"))
+}
+
+/// A JSON string with every non-ASCII character escaped.
+fn json_string(out: &mut impl Write, value: &str) -> io::Result<()> {
+    to_io(out, |out| records::string(out, value, true))
 }
 
 enum Mode {
@@ -614,7 +620,7 @@ fn write_result(
         }
         Err(error) => {
             write!(out, ",\"outcome\":\"{}\"", stop_outcome(*error))?;
-            json_error(out, *error)?;
+            to_io(out, |out| json_error(out, *error))?;
             write!(out, ",\"counts_complete\":false}}")?;
         }
     }

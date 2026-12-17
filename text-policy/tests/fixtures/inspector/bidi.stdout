@@ -1,5 +1,5 @@
-code-bidi: refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at source 1 bytes 2..5) | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
-  at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point) (bidi-controls@1)
-  at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
+code-bidi: refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at bytes 2..5) | edition u18.0.0-e18.0-cldr49-r1
+  Refused at the candidate check: 1 violation (bidi-controls@1 1)
+  bytes 2..5  bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E)
+  Refused value at the candidate check  \u{00E9}\u{202E}x
   Source "bidi.input"  \u{00E9}\u{202E}x
-  Refused candidate  \u{00E9}\u{202E}x
