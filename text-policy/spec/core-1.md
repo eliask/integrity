@@ -25,7 +25,7 @@ The tuple is `(refusal class, matcher or limit, source)`. The source is the iden
 | Class | Second element |
 | --- | --- |
 | `Rule` | `Rule(id)` or `Repertoire`. |
-| `RepairConflict(cause)` | `Rule(id)` of the failed repair. The catalogue's repairs can give `ChangesGraphemeSegmentation` or `StillMatches`. `SplitsGrapheme` is reserved for a partial-cluster repair conflict. |
+| `RepairConflict(cause)` | `Rule(id)` of the failed repair. The catalogue's repairs can give `ChangesGraphemeSegmentation` or `StillMatches`. |
 | `MaxLimitExceeded` or `MinLimitNotMet` | The unit and configured bound. The class identifies the direction. |
 | `InvalidEncoding` | Absent. The source carries its encoding and offset unit. |
 
@@ -152,7 +152,7 @@ For NFC, start a segment at the first scalar and before every subsequent scalar 
 
 For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. A deletion whose first scalar is a grapheme extender (`Extend` or `SpacingMark`) shortens the cluster before it, so at the end of the run before such a deletion a boundary in the output also agrees with no boundary in the input. The run after the deletion is compared as usual. Compare in ascending input order. The first mismatch gives `ChangesGraphemeSegmentation`. CRLF and CR are already whole line-break clusters. NFC preserves grapheme boundaries under canonical equivalence. Both passes are exempt from the run comparison. [`check_segmentation`](../src/profile/rewrite.rs) · [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
 
-`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. `tp1` has no emoji repair, and the supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
+The pre-1.0 emoji repair had a third cause, `SplitsGrapheme`, for a matched emoji that occupied only part of its enclosing grapheme cluster. `tp1` has no emoji repair, so core@1 has no such cause: the supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
 
 Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the current evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it. [`check_line_end_marks`](../src/profile/rewrite.rs)
 

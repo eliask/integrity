@@ -20,10 +20,10 @@ use crate::location::{AttributedOutcome, EditMap, EditPass, Location};
 use crate::matchers::{self, Event, Matcher};
 use crate::profile::rewrite;
 use crate::{
-    Attribution, BomMode, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion,
-    FindingKind, IngressConfig, Input, Offset, OffsetUnit, OperationError, Options, Policy,
-    PolicyMatcher, RepairConflictCause, RepairLedger, RepairRecord, RuleId, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, Unit,
+    Attribution, BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure,
+    Exhaustion, IngressConfig, Input, MatchKind, Offset, OffsetUnit, OperationError, Options,
+    Policy, PolicyMatcher, RepairLedger, RepairRecord, RuleId, SourceEncoding, SourceId,
+    SourceInfo, SourceStage, Span, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -233,15 +233,12 @@ pub enum Reason {
     /// The input is not valid in its declared encoding.
     InvalidEncoding(EncodingErrorKind),
     /// A rejected rule matched.
-    Rule { id: RuleId, kind: FindingKind },
+    Rule { id: RuleId, kind: MatchKind },
     /// A character or sequence is outside the selected repertoire.
-    OutsideRepertoire { kind: FindingKind },
+    OutsideRepertoire { kind: MatchKind },
     /// A repair failed: its pass would change grapheme segmentation, or the output still matches
     /// the repaired rule.
-    RepairConflict {
-        id: RuleId,
-        cause: RepairConflictCause,
-    },
+    RepairConflict { id: RuleId, cause: ConflictCause },
     /// The output is outside a length limit: `actual` is its length in `unit`.
     Limit {
         unit: Unit,
@@ -265,7 +262,7 @@ impl Reason {
     }
 
     /// The match kind of a rule or repertoire match.
-    pub const fn kind(&self) -> Option<FindingKind> {
+    pub const fn kind(&self) -> Option<MatchKind> {
         match *self {
             Self::Rule { kind, .. } | Self::OutsideRepertoire { kind } => Some(kind),
             _ => None,
@@ -288,8 +285,8 @@ struct DescribedReason<'a> {
 
 impl fmt::Display for DescribedReason<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let matched = |out: &mut fmt::Formatter<'_>, name: &str, kind: FindingKind| {
-            if let FindingKind::Scalar { scalar, .. } = kind
+        let matched = |out: &mut fmt::Formatter<'_>, name: &str, kind: MatchKind| {
+            if let MatchKind::Scalar { scalar, .. } = kind
                 && !self.edition.has_scalar_names()
             {
                 return write!(out, "{name} matched U+{:04X}", u32::from(scalar));
@@ -302,9 +299,8 @@ impl fmt::Display for DescribedReason<'_> {
             Reason::OutsideRepertoire { kind } => matched(out, "repertoire@1", kind),
             Reason::RepairConflict { id, cause } => {
                 let msg = match cause {
-                    RepairConflictCause::StillMatches => "still matches after repair",
-                    RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
-                    RepairConflictCause::ChangesGraphemeSegmentation => {
+                    ConflictCause::StillMatches => "still matches after repair",
+                    ConflictCause::ChangesGraphemeSegmentation => {
                         "would change grapheme boundaries outside the repaired span"
                     }
                 };
@@ -723,7 +719,7 @@ impl Stages<'_> {
                         violations.push(
                             Reason::RepairConflict {
                                 id: rule,
-                                cause: RepairConflictCause::ChangesGraphemeSegmentation,
+                                cause: ConflictCause::ChangesGraphemeSegmentation,
                             },
                             location,
                         )
@@ -935,7 +931,7 @@ fn check(
                 PolicyMatcher::Rule(id) if entry.is_repair_postcondition => {
                     Reason::RepairConflict {
                         id,
-                        cause: RepairConflictCause::StillMatches,
+                        cause: ConflictCause::StillMatches,
                     }
                 }
                 PolicyMatcher::Rule(id) => Reason::Rule { id, kind },

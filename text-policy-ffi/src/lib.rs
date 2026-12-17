@@ -22,9 +22,10 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Action, BomMode, BuildError, Edition, Evaluation, Input, LimitBounds, OperationError, Options,
-    Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind, PresetId, RefusalClass,
-    RepairConflictCause, Repertoire, ReportOptions, Resource, RuleId, Unit,
+    Action, BomMode, BuildError, ConflictCause, Edition, Evaluation, Input, LimitBounds,
+    OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PolicyStringErrorKind, PresetId, RefusalClass, Repertoire, ReportOptions, Resource, RuleId,
+    Unit,
 };
 
 use json::{
@@ -1173,7 +1174,7 @@ pub unsafe extern "C" fn tp_evaluation_refusal_class(eval: *const TpEvaluation) 
             Outcome::Refuse(refused) => match refused.deciding_refusal().class() {
                 RefusalClass::InvalidEncoding => TP_REFUSAL_INVALID_ENCODING,
                 RefusalClass::Rule => TP_REFUSAL_RULE,
-                RefusalClass::RepairConflict(RepairConflictCause::StillMatches) => {
+                RefusalClass::RepairConflict(ConflictCause::StillMatches) => {
                     TP_REFUSAL_STILL_MATCHES
                 }
                 RefusalClass::RepairConflict(_) => TP_REFUSAL_REPAIR_CONFLICT,

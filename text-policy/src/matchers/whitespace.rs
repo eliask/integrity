@@ -3,7 +3,7 @@
 use super::context::{is_horizontal_whitespace, is_line_break};
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Class, Edition, FindingKind, RuleId};
+use crate::{Class, Edition, MatchKind, RuleId};
 
 /// `cr@1`, which replaces a CR or CRLF with LF, or `line-breaks@1`, which also matches every
 /// other hard line break.
@@ -20,13 +20,12 @@ pub(super) fn line_breaks(text: &str, rule: RuleId, emit: &mut Emit<'_>) -> Resu
         let event = match scalar {
             '\r' if chars.as_str().starts_with('\n') => {
                 chars.next();
-                repair(at..at + 2, FindingKind::CrLf)
+                repair(at..at + 2, MatchKind::CrLf)
             }
-            '\r' => repair(at..at + 1, FindingKind::Cr),
-            _ if rule == RuleId::LINE_BREAKS_V1 && is_line_break(scalar) => Event::complete(
-                at..at + scalar.len_utf8(),
-                FindingKind::HardBreak { scalar },
-            ),
+            '\r' => repair(at..at + 1, MatchKind::Cr),
+            _ if rule == RuleId::LINE_BREAKS_V1 && is_line_break(scalar) => {
+                Event::complete(at..at + scalar.len_utf8(), MatchKind::HardBreak { scalar })
+            }
             _ => continue,
         };
         emit(event)?;
@@ -47,13 +46,13 @@ pub(super) fn line_end_whitespace(
         } else if let Some(start) = run.take()
             && is_line_break(scalar)
         {
-            emit(Event::repair(start..at, FindingKind::LineEndWhitespace, ""))?;
+            emit(Event::repair(start..at, MatchKind::LineEndWhitespace, ""))?;
         }
     }
     if let Some(start) = run {
         emit(Event::repair(
             start..text.len(),
-            FindingKind::LineEndWhitespace,
+            MatchKind::LineEndWhitespace,
             "",
         ))?;
     }
@@ -71,13 +70,13 @@ pub(super) fn outer_whitespace(
         if edition.classes(scalar).contains(Class::WhiteSpace) {
             run.get_or_insert(at);
         } else if run.take() == Some(0) {
-            emit(Event::repair(0..at, FindingKind::OuterWhitespace, ""))?;
+            emit(Event::repair(0..at, MatchKind::OuterWhitespace, ""))?;
         }
     }
     if let Some(start) = run {
         emit(Event::repair(
             start..text.len(),
-            FindingKind::OuterWhitespace,
+            MatchKind::OuterWhitespace,
             "",
         ))?;
     }
@@ -99,13 +98,13 @@ pub(super) fn repeated_spaces(
                 run = Some((at, false));
             }
         } else if let Some((start, true)) = run.take() {
-            emit(Event::complete(start..at, FindingKind::RepeatedSpaces))?;
+            emit(Event::complete(start..at, MatchKind::RepeatedSpaces))?;
         }
     }
     if let Some((start, true)) = run {
         emit(Event::complete(
             start..text.len(),
-            FindingKind::RepeatedSpaces,
+            MatchKind::RepeatedSpaces,
         ))?;
     }
     Ok(())
@@ -133,7 +132,7 @@ fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
 /// A nonempty text of whitespace and blank-looking scalars only.
 pub(super) fn blank(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
     if !text.is_empty() && text.chars().all(|scalar| is_blank_scalar(edition, scalar)) {
-        emit(Event::complete(0..text.len(), FindingKind::BlankField))?;
+        emit(Event::complete(0..text.len(), MatchKind::BlankField))?;
     }
     Ok(())
 }

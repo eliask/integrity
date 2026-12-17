@@ -6,7 +6,7 @@ use bounded_unicode::MajorCategory;
 use super::context::is_registered_variation;
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Class, Edition, Exhaustion, FindingKind};
+use crate::{Class, Edition, Exhaustion, MatchKind};
 
 const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
 
@@ -50,7 +50,7 @@ pub(super) fn excessive_marks(
             } else {
                 if mark_count > MAX_CONSECUTIVE_NFD_MARKS {
                     let start = run_start.ok_or(Exhaustion::Internal)?;
-                    emit(Event::complete(start..at, FindingKind::ExcessiveMarks))?;
+                    emit(Event::complete(start..at, MatchKind::ExcessiveMarks))?;
                 }
                 mark_count = 0;
                 run_start = None;
@@ -63,7 +63,7 @@ pub(super) fn excessive_marks(
     {
         emit(Event::complete(
             start..text.len(),
-            FindingKind::ExcessiveMarks,
+            MatchKind::ExcessiveMarks,
         ))?;
     }
     Ok(())
@@ -167,7 +167,7 @@ pub(super) fn detached_marks(
         }
 
         if let Some(start) = bad_start.take() {
-            emit(Event::complete(start..at, FindingKind::InvalidMarkSequence))?;
+            emit(Event::complete(start..at, MatchKind::InvalidMarkSequence))?;
         }
 
         state = match scalar {
@@ -203,7 +203,7 @@ pub(super) fn detached_marks(
     if let Some(start) = bad_start {
         emit(Event::complete(
             start..text.len(),
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ))?;
     }
     Ok(())

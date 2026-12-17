@@ -5,11 +5,11 @@ use std::borrow::Cow;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BomMode, BuildError, Class, DecidingTarget, EncodingErrorKind,
-    FindingKind, FitBoundary, Input, LimitBounds, MeasureOutcome, Offset, OffsetUnit,
-    OperationError, Options, Outcome, PackId, Policy, PolicyBuilder, PolicyMatcher, PresetId,
-    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, Repertoire, ReportOptions,
-    Resource, RuleId, SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input,
+    Action, Attribution, BomMode, BuildError, Class, ConflictCause, DecidingTarget,
+    EncodingErrorKind, FitBoundary, Input, LimitBounds, MatchKind, MeasureOutcome, Offset,
+    OffsetUnit, OperationError, Options, Outcome, PackId, Policy, PolicyBuilder, PolicyMatcher,
+    PresetId, RefusalClass, RefusalReason, RepairImpact, Repertoire, ReportOptions, Resource,
+    RuleId, SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input,
     measure_input,
 };
 
@@ -382,7 +382,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
                 refused.reason(),
                 RefusalReason::Rule {
                     matcher: PolicyMatcher::Repertoire,
-                    kind: FindingKind::OutsideRepertoire { scalar: '\u{212A}' }
+                    kind: MatchKind::OutsideRepertoire { scalar: '\u{212A}' }
                 }
             ));
         }
@@ -397,7 +397,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
         Outcome::Refuse(refused) => {
             assert_eq!(
                 refused.deciding_refusal().class(),
-                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+                RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation)
             );
             assert_eq!(
                 refused.deciding_refusal().target(),
@@ -413,7 +413,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
                 refused.reason(),
                 &RefusalReason::RepairConflict {
                     rule: RuleId::LINE_END_WHITESPACE_V1,
-                    cause: RepairConflictCause::ChangesGraphemeSegmentation,
+                    cause: ConflictCause::ChangesGraphemeSegmentation,
                 }
             );
         }

@@ -5,8 +5,8 @@ use std::borrow::Cow;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BuildError, DecidingTarget, DecompositionTag, FindingKind, Input,
-    LimitBounds, OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    Action, Attribution, BuildError, DecidingTarget, DecompositionTag, Input, LimitBounds,
+    MatchKind, OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
     PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId,
     SourceId, Span, SpanSet, Unit,
 };
@@ -273,7 +273,7 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
                 refused.reason(),
                 &RefusalReason::Rule {
                     matcher: PolicyMatcher::Repertoire,
-                    kind: FindingKind::OutsideRepertoire { scalar },
+                    kind: MatchKind::OutsideRepertoire { scalar },
                 }
             );
             assert_eq!(
@@ -414,97 +414,87 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             multi,
             "Latin　text",
             5..8,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
-        (multi, "á　text", 2..5, FindingKind::IdeographicSpaceContext),
-        (cjk, "　!", 0..3, FindingKind::IdeographicSpaceContext),
-        (cjk, "　ᄀ!", 0..3, FindingKind::IdeographicSpaceContext),
+        (multi, "á　text", 2..5, MatchKind::IdeographicSpaceContext),
+        (cjk, "　!", 0..3, MatchKind::IdeographicSpaceContext),
+        (cjk, "　ᄀ!", 0..3, MatchKind::IdeographicSpaceContext),
         (
             greek,
             "ἀ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ἀ' },
+            MatchKind::OutsideRepertoire { scalar: 'ἀ' },
         ),
         (
             greek,
             "ά",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ά' },
+            MatchKind::OutsideRepertoire { scalar: 'ά' },
         ),
         (
             greek,
             "ϐ",
             0..2,
-            FindingKind::OutsideRepertoire { scalar: 'ϐ' },
+            MatchKind::OutsideRepertoire { scalar: 'ϐ' },
         ),
-        (greek, "α\u{0341}", 0..4, FindingKind::InvalidMarkSequence),
-        (
-            cjk,
-            "ｱ",
-            0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ｱ' },
-        ),
+        (greek, "α\u{0341}", 0..4, MatchKind::InvalidMarkSequence),
+        (cjk, "ｱ", 0..3, MatchKind::OutsideRepertoire { scalar: 'ｱ' }),
         (
             cjk,
             "ゟ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ゟ' },
+            MatchKind::OutsideRepertoire { scalar: 'ゟ' },
         ),
         (
             cjk,
             "ㅥ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ㅥ' },
+            MatchKind::OutsideRepertoire { scalar: 'ㅥ' },
         ),
         (
             cjk,
             "〡",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: '〡' },
+            MatchKind::OutsideRepertoire { scalar: '〡' },
         ),
         (
             cjk,
             "〸",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: '〸' },
+            MatchKind::OutsideRepertoire { scalar: '〸' },
         ),
         (
             multi,
             "Ａ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'Ａ' },
+            MatchKind::OutsideRepertoire { scalar: 'Ａ' },
         ),
         (
             cjk,
             "𠀀",
             0..4,
-            FindingKind::OutsideRepertoire { scalar: '𠀀' },
+            MatchKind::OutsideRepertoire { scalar: '𠀀' },
         ),
         (
             cjk,
             "𠮷",
             0..4,
-            FindingKind::OutsideRepertoire { scalar: '𠮷' },
+            MatchKind::OutsideRepertoire { scalar: '𠮷' },
         ),
         (
             cjk,
             "ㄅ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ㄅ' },
+            MatchKind::OutsideRepertoire { scalar: 'ㄅ' },
         ),
         (
             cjk,
             "ᄀ",
             0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ᄀ' },
+            MatchKind::OutsideRepertoire { scalar: 'ᄀ' },
         ),
-        (cjk, "ᅡ", 0..3, FindingKind::OutsideRepertoire { scalar: 'ᅡ' }),
-        (
-            cjk,
-            "각ᆨ",
-            3..6,
-            FindingKind::OutsideRepertoire { scalar: 'ᆨ' },
-        ),
+        (cjk, "ᅡ", 0..3, MatchKind::OutsideRepertoire { scalar: 'ᅡ' }),
+        (cjk, "각ᆨ", 3..6, MatchKind::OutsideRepertoire { scalar: 'ᆨ' }),
     ] {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
@@ -547,8 +537,7 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {input:?}");
         };
-        let expected_target = if kind == FindingKind::IdeographicSpaceContext && input != "　ᄀ!"
-        {
+        let expected_target = if kind == MatchKind::IdeographicSpaceContext && input != "　ᄀ!" {
             DecidingTarget::Rule(RuleId::NONSTANDARD_SEPARATORS_V1)
         } else {
             DecidingTarget::Repertoire
@@ -576,13 +565,13 @@ fn cjk_fields_refuse_circled_kana() {
             PresetId::PROSE_V1,
             DecidingTarget::Repertoire,
             PolicyMatcher::Repertoire,
-            FindingKind::OutsideRepertoire { scalar: '㋐' },
+            MatchKind::OutsideRepertoire { scalar: '㋐' },
         ),
         (
             PresetId::LABEL_V1,
             DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
             PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-            FindingKind::StyledCompatibility {
+            MatchKind::StyledCompatibility {
                 scalar: '㋐',
                 tag: DecompositionTag::Circle,
             },
@@ -645,7 +634,7 @@ fn mixed_script_checks_letter_and_mark_words() {
         refused.reason(),
         &RefusalReason::Rule {
             matcher: PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-            kind: FindingKind::MixedScriptWord,
+            kind: MatchKind::MixedScriptWord,
         }
     );
     assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 9)));
@@ -785,7 +774,7 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
             refused_rep.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Repertoire,
-                kind: FindingKind::InvalidMarkSequence,
+                kind: MatchKind::InvalidMarkSequence,
             },
             "{text:?}"
         );
@@ -826,7 +815,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
         refused.reason(),
         &RefusalReason::Rule {
             matcher: PolicyMatcher::Repertoire,
-            kind: FindingKind::InvalidMarkSequence,
+            kind: MatchKind::InvalidMarkSequence,
         }
     );
     assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
@@ -841,7 +830,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
                 && r.reason()
                     == &RefusalReason::Rule {
                         matcher: PolicyMatcher::Repertoire,
-                        kind: FindingKind::InvalidMarkSequence,
+                        kind: MatchKind::InvalidMarkSequence,
                     }
     ));
     let two_marks = profile
@@ -858,7 +847,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
                 && r.reason()
                     == &RefusalReason::Rule {
                         matcher: PolicyMatcher::Repertoire,
-                        kind: FindingKind::InvalidMarkSequence,
+                        kind: MatchKind::InvalidMarkSequence,
                     }
                 && r.attribution() == &Attribution::Exact(span(2, 6))
     ));
@@ -875,7 +864,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
             .report()
             .findings()
             .iter()
-            .filter(|finding| finding.kind() == FindingKind::InvalidMarkSequence)
+            .filter(|finding| finding.kind() == MatchKind::InvalidMarkSequence)
             .map(|finding| finding.attribution().clone());
         assert_eq!(
             runs.next(),
@@ -917,7 +906,7 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Repertoire,
-                kind: FindingKind::InvalidMarkSequence,
+                kind: MatchKind::InvalidMarkSequence,
             }
         );
         assert_eq!(

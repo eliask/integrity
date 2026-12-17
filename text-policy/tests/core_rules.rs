@@ -14,11 +14,11 @@ use std::ops::Range;
 use bounded_unicode::Meter;
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BuildError, Class, DecidingTarget, DecompositionTag, FindingKind,
-    FitBoundary, Input, LimitBounds, Offset, OperationError, Options, Outcome, PackId, PackSet,
-    Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairLedger, Repertoire, ReportOptions, Resource, RuleId, SectionState,
-    SourceId, Span, SpanSet, Unit,
+    Action, Attribution, BuildError, Class, ConflictCause, DecidingTarget, DecompositionTag,
+    FitBoundary, Input, LimitBounds, MatchKind, Offset, OperationError, Options, Outcome, PackId,
+    PackSet, Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason,
+    RepairLedger, Repertoire, ReportOptions, Resource, RuleId, SectionState, SourceId, Span,
+    SpanSet, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -97,8 +97,8 @@ fn span(start: Offset, end: Offset) -> Span {
     Span::new(ORIG, start, end).unwrap()
 }
 
-fn scalar_kind(scalar: char) -> FindingKind {
-    FindingKind::Scalar {
+fn scalar_kind(scalar: char) -> MatchKind {
+    MatchKind::Scalar {
         scalar,
         classes: Edition::U18_0_2026.classes(scalar),
     }
@@ -282,8 +282,8 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
-fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, FindingKind)> {
-    let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, FindingKind)> {
+fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
+    let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, MatchKind)> {
         input
             .char_indices()
             .filter(|&(_, ch)| pred(ch))
@@ -296,9 +296,9 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
             .into_iter()
             .map(|r| {
                 let kind = if r.len() == 2 {
-                    FindingKind::CrLf
+                    MatchKind::CrLf
                 } else {
-                    FindingKind::Cr
+                    MatchKind::Cr
                 };
                 (r, kind)
             })
@@ -311,13 +311,13 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         while i < bytes.len() {
             let ch = input[i..].chars().next().unwrap();
             if ch == '\r' && bytes.get(i + 1) == Some(&b'\n') {
-                out.push((i..i + 2, FindingKind::CrLf));
+                out.push((i..i + 2, MatchKind::CrLf));
                 i += 2;
             } else if ch == '\r' {
-                out.push((i..i + 1, FindingKind::Cr));
+                out.push((i..i + 1, MatchKind::Cr));
                 i += 1;
             } else if LINE_BREAKS.contains(&ch) {
-                out.push((i..i + ch.len_utf8(), FindingKind::HardBreak { scalar: ch }));
+                out.push((i..i + ch.len_utf8(), MatchKind::HardBreak { scalar: ch }));
                 i += ch.len_utf8();
             } else {
                 i += ch.len_utf8();
@@ -348,7 +348,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
         return independent_line_ends(input)
             .into_iter()
-            .map(|r| (r, FindingKind::LineEndWhitespace))
+            .map(|r| (r, MatchKind::LineEndWhitespace))
             .collect();
     }
     if rule == RuleId::OUTER_WHITESPACE_V1 {
@@ -358,7 +358,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         return [0..start, end..input.len()]
             .into_iter()
             .filter(|r| !r.is_empty())
-            .map(|r| (r, FindingKind::OuterWhitespace))
+            .map(|r| (r, MatchKind::OuterWhitespace))
             .collect();
     }
     if rule == RuleId::REPEATED_SPACES_V1 {
@@ -369,7 +369,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
                 let &(start, first) = run.first()?;
                 let &(last, scalar) = run.last()?;
                 (run.len() >= 2 && HORIZONTAL.contains(&first))
-                    .then_some((start..last + scalar.len_utf8(), FindingKind::RepeatedSpaces))
+                    .then_some((start..last + scalar.len_utf8(), MatchKind::RepeatedSpaces))
             })
             .collect();
     }
@@ -416,7 +416,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         Edition::U18_0_2026
             .normalization_changes(input, true, &mut NoopMeter, |change, _| {
                 let start = change.start();
-                out.push((start..start + change.source().len(), FindingKind::NonNfc));
+                out.push((start..start + change.source().len(), MatchKind::NonNfc));
                 Ok(())
             })
             .unwrap();
@@ -450,10 +450,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         .collect()
 }
 
-fn independent_repertoire_matches(
-    packs: &PackSet,
-    input: &str,
-) -> Vec<(Range<usize>, FindingKind)> {
+fn independent_repertoire_matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let single = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(*packs))
         .build()
@@ -550,7 +547,7 @@ impl ReferenceField {
 
         if rule == RuleId::LINE_END_WHITESPACE_V1 && line_end_marks_conflict(input) {
             return Err((
-                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation),
+                RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation),
                 DecidingTarget::Rule(rule),
             ));
         }
@@ -613,7 +610,7 @@ impl ReferenceField {
             let original = clusters(input);
             if segmentation_changed(input, &next, &original, unchanged) {
                 return Err((
-                    RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation),
+                    RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation),
                     DecidingTarget::Rule(rule),
                 ));
             }
@@ -701,7 +698,7 @@ fn reference_evaluate(policy: &Policy, input: &str) -> RefOutcome {
                         if !independent_rule_matches(rule, candidate).is_empty() {
                             if include_repairs && has_repair(rule) {
                                 return Some((
-                                    RefusalClass::RepairConflict(RepairConflictCause::StillMatches),
+                                    RefusalClass::RepairConflict(ConflictCause::StillMatches),
                                     DecidingTarget::Rule(rule),
                                 ));
                             }
@@ -1759,7 +1756,7 @@ fn scalar_rules_report_distinct_findings() {
             reason,
             RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(rule),
-                kind: FindingKind::Scalar { scalar, classes },
+                kind: MatchKind::Scalar { scalar, classes },
             }
         );
         assert!(eval_rule(other, text).is_ok());
@@ -1812,7 +1809,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-                kind: FindingKind::StyledCompatibility { scalar, tag },
+                kind: MatchKind::StyledCompatibility { scalar, tag },
             }
         );
     }
@@ -1892,11 +1889,11 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
             scalar_kind('\u{E0001}'),
         ),
         ("\u{E007F}", 0..4, scalar_kind('\u{E007F}')),
-        (&flag[..flag.len() - 4], 4..24, FindingKind::TagPayload),
+        (&flag[..flag.len() - 4], 4..24, MatchKind::TagPayload),
         (
             "🏴\u{E007A}\u{E007A}\u{E007F}",
             4..12,
-            FindingKind::TagPayload,
+            MatchKind::TagPayload,
         ),
     ] {
         let ev = profile
@@ -2111,7 +2108,7 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
         };
         assert_eq!(
             refused.deciding_refusal().class(),
-            RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+            RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation)
         );
         assert_eq!(
             refused.deciding_refusal().target(),
@@ -2648,7 +2645,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
-                kind: FindingKind::Scalar {
+                kind: MatchKind::Scalar {
                     scalar,
                     classes: Edition::U18_0_2026.classes(scalar),
                 },
@@ -2729,7 +2726,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{2028}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{2028}',
                 classes: Edition::U18_0_2026.classes('\u{2028}'),
             },
@@ -2737,7 +2734,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{2029}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{2029}',
                 classes: Edition::U18_0_2026.classes('\u{2029}'),
             },
@@ -2745,7 +2742,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "\u{1680}",
             0..3,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2753,7 +2750,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{1680}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2761,7 +2758,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "᚛\u{1680}᚜",
             3..6,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2769,37 +2766,33 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "ᚁ\u{1680}\u{1680}\u{1680}b",
             6..9,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
-        ("\u{3000}", 0..3, FindingKind::IdeographicSpaceContext),
-        (
-            "\u{3000}\u{3000}",
-            0..3,
-            FindingKind::IdeographicSpaceContext,
-        ),
+        ("\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
+        ("\u{3000}\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
         (
             "  \u{3000}\u{3000}abc",
             2..5,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
         (
             "東\u{3000}\u{0301}\u{3000}a",
             8..11,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
-        ("a\u{3000}b", 1..4, FindingKind::IdeographicSpaceContext),
+        ("a\u{3000}b", 1..4, MatchKind::IdeographicSpaceContext),
         (
             "a\u{3099}\u{3000}b",
             4..7,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
         (
             "x\u{3000}\u{3099}",
             1..4,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
     ] {
         let ev = profile
@@ -2885,7 +2878,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
-                kind: FindingKind::ExcessiveMarks,
+                kind: MatchKind::ExcessiveMarks,
             }
         );
 
@@ -3026,7 +3019,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
-                kind: FindingKind::InvalidMarkSequence,
+                kind: MatchKind::InvalidMarkSequence,
             }
         );
     }
@@ -3230,7 +3223,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     };
     assert_eq!(
         conflict.deciding_refusal().class(),
-        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+        RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation)
     );
 
     // paste-debris@1 runs before outer-whitespace@1 so "\u{200B} a" trims to "a".
@@ -3365,7 +3358,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     };
     assert_eq!(
         conflict.deciding_refusal().class(),
-        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+        RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation)
     );
 }
 
@@ -3414,7 +3407,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::BLANK_V1),
-                kind: FindingKind::BlankField,
+                kind: MatchKind::BlankField,
             }
         );
 
@@ -3733,7 +3726,7 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     };
     let invisible = (RefusalClass::Rule, RuleId::INVISIBLES_V1);
     let debris_again = (
-        RefusalClass::RepairConflict(RepairConflictCause::StillMatches),
+        RefusalClass::RepairConflict(ConflictCause::StillMatches),
         RuleId::PASTE_DEBRIS_V1,
     );
     // A joiner after a virama: reordering puts a mark of a higher class after the virama, or

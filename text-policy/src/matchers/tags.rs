@@ -2,7 +2,7 @@
 
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Edition, Exhaustion, FindingKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 fn payload(c: char) -> Option<u8> {
     u32::from(c)
@@ -68,7 +68,7 @@ pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<
                 .and_then(|id| std::str::from_utf8(id).ok())
                 .is_some_and(|id| edition.is_flag_id(id));
         if !flag && !legacy {
-            emit(Event::complete(at..end, FindingKind::TagPayload))?;
+            emit(Event::complete(at..end, MatchKind::TagPayload))?;
         }
         previous = Some((at, c));
     }

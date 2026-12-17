@@ -28,8 +28,8 @@ use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::sha256::{hex_digest, sha256};
 use crate::{
-    BuildError, Class, Classes, Counts, EncodingFailure, Exhaustion, FindingKind, IngressConfig,
-    Input, OperationError, Options, PackId, PackSet, RuleId, Span,
+    BuildError, Class, Classes, Counts, EncodingFailure, Exhaustion, IngressConfig, Input,
+    MatchKind, OperationError, Options, PackId, PackSet, RuleId, Span,
 };
 
 pub use crate::matchers::InvisibleExemption;
@@ -426,7 +426,7 @@ impl FeatureCount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Occurrence {
     feature: FeatureKind,
-    kind: Option<FindingKind>,
+    kind: Option<MatchKind>,
     location: Span,
 }
 
@@ -437,7 +437,7 @@ impl Occurrence {
     }
 
     /// What a rule or pack matched; `None` for an exemption.
-    pub const fn kind(&self) -> Option<FindingKind> {
+    pub const fn kind(&self) -> Option<MatchKind> {
         self.kind
     }
 

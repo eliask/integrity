@@ -15,10 +15,10 @@ mod support {
 use support::replay::{RawReplayRecord, Replay, replay_raw};
 use text_policy::Edition;
 use text_policy::{
-    Attribution, DecidingTarget, EncodingErrorKind, Evaluation, FindingKind, FitBoundary,
-    IngressConfig, IngressDecode, IngressMode, Input, OffsetUnit, Options, Outcome, Policy,
-    PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, ReportOptions,
-    RuleId, SourceEncoding, SourceId, SourceStage, Span, SpanSet, Unit, decode_ingress,
+    Attribution, ConflictCause, DecidingTarget, EncodingErrorKind, Evaluation, FitBoundary,
+    IngressConfig, IngressDecode, IngressMode, Input, MatchKind, OffsetUnit, Options, Outcome,
+    Policy, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, ReportOptions, RuleId,
+    SourceEncoding, SourceId, SourceStage, Span, SpanSet, Unit, decode_ingress,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -216,11 +216,10 @@ fn parse_rule_id(s: &str, ctx: &str) -> Result<RuleId, String> {
     RuleId::from_id(s).ok_or_else(|| format!("{ctx}: unknown rule ID {s:?}"))
 }
 
-fn parse_conflict_cause(s: &str, ctx: &str) -> Result<RepairConflictCause, String> {
+fn parse_conflict_cause(s: &str, ctx: &str) -> Result<ConflictCause, String> {
     match s {
-        "changes_grapheme_segmentation" => Ok(RepairConflictCause::ChangesGraphemeSegmentation),
-        "splits_grapheme" => Ok(RepairConflictCause::SplitsGrapheme),
-        "still_matches" => Ok(RepairConflictCause::StillMatches),
+        "changes_grapheme_segmentation" => Ok(ConflictCause::ChangesGraphemeSegmentation),
+        "still_matches" => Ok(ConflictCause::StillMatches),
         other => Err(format!("{ctx}: unknown conflict cause {other:?}")),
     }
 }
@@ -602,7 +601,7 @@ fn verify_refuse_expectations(
                     .as_str()
                     .ok_or_else(|| format!("{ctx}.match_kind: expected string"))?;
                 if mk_str == "crlf" {
-                    ensure_eq(kind, &FindingKind::CrLf, &format!("{ctx}.reason.kind"))?;
+                    ensure_eq(kind, &MatchKind::CrLf, &format!("{ctx}.reason.kind"))?;
                 } else {
                     return Err(format!("{ctx}: unknown match_kind {mk_str:?}"));
                 }

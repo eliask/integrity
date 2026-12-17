@@ -5,7 +5,7 @@ use bounded_unicode::{JoiningType, ScriptSet};
 
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Edition, Exhaustion, FindingKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
 /// one is written without spaces between words, and the Highly Restrictive combinations do not
@@ -73,7 +73,7 @@ pub(super) fn mixed_script_words(
             if let Some(start) = start.take()
                 && failed
             {
-                emit(Event::complete(start..$at, FindingKind::MixedScriptWord))?;
+                emit(Event::complete(start..$at, MatchKind::MixedScriptWord))?;
             }
             possible_scripts = None;
             possible_groups = all_word_script_groups;
@@ -155,7 +155,7 @@ pub(super) fn mixed_script_words(
     {
         emit(Event::complete(
             start..text.len(),
-            FindingKind::MixedScriptWord,
+            MatchKind::MixedScriptWord,
         ))?;
     }
     Ok(())

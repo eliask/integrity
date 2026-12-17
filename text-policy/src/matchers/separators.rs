@@ -6,7 +6,7 @@ use bounded_unicode::{Script, ScriptSet};
 use super::context::{CJK_PUNCTUATION, resolve_script_set};
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Edition, FindingKind};
+use crate::{Edition, MatchKind};
 
 fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
     ogam.is_some_and(|ogam| {
@@ -39,7 +39,7 @@ pub(super) fn nonstandard_separators(
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = chars.next() {
         let span = at..at + scalar.len_utf8();
-        let kind = || FindingKind::Scalar {
+        let kind = || MatchKind::Scalar {
             scalar,
             classes: edition.classes(scalar),
         };
@@ -81,7 +81,7 @@ pub(super) fn nonstandard_separators(
                 prev_cjk = false;
                 cjk_space_run = Some(has_cjk);
                 if !has_cjk {
-                    emit(Event::complete(span, FindingKind::IdeographicSpaceContext))?;
+                    emit(Event::complete(span, MatchKind::IdeographicSpaceContext))?;
                 }
             }
             _ if edition.is_mark(scalar) => {}

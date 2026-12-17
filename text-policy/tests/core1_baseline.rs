@@ -19,10 +19,10 @@ use std::ops::Range;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BuildError, DecidingTarget, FindingKind, FitBoundary, IngressConfig,
-    IngressMode, Input, LimitBounds, Offset, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
-    Repertoire, ReportOptions, RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
+    Action, Attribution, BuildError, ConflictCause, DecidingTarget, FitBoundary, IngressConfig,
+    IngressMode, Input, LimitBounds, MatchKind, Offset, Options, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions,
+    RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -208,7 +208,7 @@ fn assert_refusal(
                     assert_eq!(actual_matcher, &matcher, "{id}");
                     if let Some(match_kind) = expected.get("match_kind") {
                         assert_eq!(match_kind.as_str(), Some("crlf"), "{id}");
-                        assert_eq!(kind, &FindingKind::CrLf, "{id}");
+                        assert_eq!(kind, &MatchKind::CrLf, "{id}");
                     }
                 }
                 other => panic!("{id}: expected Rule reason, got {other:?}"),
@@ -224,8 +224,7 @@ fn assert_refusal(
                 panic!("{id}: expected rule matcher for repair_conflict");
             };
             let cause = match jcs_str(expected, "cause") {
-                "changes_grapheme_segmentation" => RepairConflictCause::ChangesGraphemeSegmentation,
-                "splits_grapheme" => RepairConflictCause::SplitsGrapheme,
+                "changes_grapheme_segmentation" => ConflictCause::ChangesGraphemeSegmentation,
                 other => panic!("{id}: unknown conflict cause {other}"),
             };
             assert_eq!(

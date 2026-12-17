@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
-use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId};
+use crate::{Edition, Exhaustion, MatchKind, PackSet, PolicyMatcher, RuleId};
 
 pub(crate) mod context;
 mod debris;
@@ -30,7 +30,7 @@ pub(crate) enum Event<'a> {
     /// replaces it with.
     Complete {
         span: Range<usize>,
-        kind: FindingKind,
+        kind: MatchKind,
         replacement: Option<Replacement<'a>>,
     },
     /// A scalar the matcher passes because of its context, and the exemption that passes it.
@@ -52,7 +52,7 @@ pub(crate) enum Replacement<'a> {
 }
 
 impl Event<'_> {
-    pub(crate) const fn complete(span: Range<usize>, kind: FindingKind) -> Self {
+    pub(crate) const fn complete(span: Range<usize>, kind: MatchKind) -> Self {
         Self::Complete {
             span,
             kind,
@@ -60,7 +60,7 @@ impl Event<'_> {
         }
     }
 
-    const fn repair(span: Range<usize>, kind: FindingKind, replacement: &'static str) -> Self {
+    const fn repair(span: Range<usize>, kind: MatchKind, replacement: &'static str) -> Self {
         Self::Complete {
             span,
             kind,
@@ -170,7 +170,7 @@ fn non_nfc(
     edition.normalization_changes(text, true, &mut meter, |change, meter| {
         let event = Event::Complete {
             span: change.start()..change.start() + change.source().len(),
-            kind: FindingKind::NonNfc,
+            kind: MatchKind::NonNfc,
             replacement: Some(Replacement::Normalized {
                 scalars: change.normalized_scalars(),
                 utf8_len: change.normalized_utf8_len(),

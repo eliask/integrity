@@ -7,7 +7,7 @@ use super::context::{
 };
 use super::{Emit, Event, emoji};
 use crate::accounting::{MatchBreak, Unmetered};
-use crate::{Class, Edition, Exhaustion, FindingKind};
+use crate::{Class, Edition, Exhaustion, MatchKind};
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,7 +83,7 @@ pub(super) fn invisibles(
                 prev_zwsp = Some(scalar);
             }
             if !tag_payload && let Some(start) = payload_start.take() {
-                emit(Event::complete(start..at, FindingKind::TagPayload))?;
+                emit(Event::complete(start..at, MatchKind::TagPayload))?;
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
                 continue;
@@ -122,14 +122,14 @@ pub(super) fn invisibles(
                 }
                 None => emit(Event::complete(
                     at..end,
-                    FindingKind::Scalar { scalar, classes },
+                    MatchKind::Scalar { scalar, classes },
                 ))?,
             }
         }
         if let Some(start) = payload_start {
             emit(Event::complete(
                 start..base + cluster.len(),
-                FindingKind::TagPayload,
+                MatchKind::TagPayload,
             ))?;
         }
         Ok(())

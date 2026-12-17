@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
 use text_policy::{
-    Action, BuildError, Edition, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError,
+    Action, BuildError, Edition, Input, LimitBounds, MatchKind, MeasureOutcome, OperationError,
     Options, Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId,
     Repertoire, ReportOptions, Resource, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
@@ -848,7 +848,7 @@ struct RawDiagnostics {
 
 struct RawObservation {
     span: ByteSpan,
-    kind: FindingKind,
+    kind: MatchKind,
 }
 
 fn raw_diagnostics(edition: Edition, bytes: &[u8], findings_cap: usize) -> RawDiagnostics {
@@ -869,7 +869,7 @@ fn raw_diagnostics(edition: Edition, bytes: &[u8], findings_cap: usize) -> RawDi
                 let start = at + offset;
                 keep(RawObservation {
                     span: start..start + scalar.len_utf8(),
-                    kind: FindingKind::Scalar { scalar, classes },
+                    kind: MatchKind::Scalar { scalar, classes },
                 });
             }
         }
@@ -878,7 +878,7 @@ fn raw_diagnostics(edition: Edition, bytes: &[u8], findings_cap: usize) -> RawDi
         if invalid > 0 {
             keep(RawObservation {
                 span: at..at + invalid,
-                kind: FindingKind::MalformedUtf8,
+                kind: MatchKind::MalformedUtf8,
             });
             at += invalid;
         }

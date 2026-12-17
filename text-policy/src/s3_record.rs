@@ -58,9 +58,9 @@ use std::path::{Path, PathBuf};
 use crate::evaluation::{DECIDING_STAGE, RecordedStage};
 use crate::json::{JcsValue, ParseLimits};
 use crate::{
-    Action, Attribution, BomMode, Edition, FindingKind, Input, LimitBounds, Options, Outcome,
-    PackId, PackSet, Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalReason,
-    RepairConflictCause, Repertoire, ReportOptions, RuleId, Unit,
+    Action, Attribution, BomMode, ConflictCause, Edition, Input, LimitBounds, MatchKind, Options,
+    Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalReason,
+    Repertoire, ReportOptions, RuleId, Unit,
 };
 
 const EDITION: Edition = Edition::U18_0_2026;
@@ -838,15 +838,14 @@ fn matcher_name(matcher: PolicyMatcher) -> String {
     }
 }
 
-fn cause(cause: RepairConflictCause) -> &'static str {
+fn cause(cause: ConflictCause) -> &'static str {
     match cause {
-        RepairConflictCause::StillMatches => "still-matches",
-        RepairConflictCause::SplitsGrapheme => "splits-grapheme",
-        RepairConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
+        ConflictCause::StillMatches => "still-matches",
+        ConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
     }
 }
 
-fn match_token(out: &mut String, policy: &Policy, matcher: PolicyMatcher, kind: FindingKind) {
+fn match_token(out: &mut String, policy: &Policy, matcher: PolicyMatcher, kind: MatchKind) {
     if let PolicyMatcher::Rule(rule) = matcher
         && policy.action(rule) == Action::Repair
     {
@@ -922,7 +921,7 @@ fn record(
                     }
                     RefusalReason::RepairConflict {
                         rule,
-                        cause: RepairConflictCause::StillMatches,
+                        cause: ConflictCause::StillMatches,
                     } => {
                         let _ = write!(line, "S:{rule}");
                     }

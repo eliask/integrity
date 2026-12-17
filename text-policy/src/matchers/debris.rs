@@ -5,7 +5,7 @@ use super::context::{
 };
 use super::{Emit, Event};
 use crate::accounting::MatchBreak;
-use crate::{Edition, FindingKind};
+use crate::{Edition, MatchKind};
 
 /// Every U+00AD, U+2060 and U+FEFF, U+200B outside a word break and U+200C beside a space,
 /// punctuation or an end of the text.
@@ -38,7 +38,7 @@ pub(super) fn paste_debris(
             let classes = edition.classes(scalar);
             emit(Event::repair(
                 at..end,
-                FindingKind::Scalar { scalar, classes },
+                MatchKind::Scalar { scalar, classes },
                 "",
             ))?;
         }

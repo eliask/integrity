@@ -11,7 +11,7 @@ use bounded_unicode::MajorCategory;
 use text_policy::Edition;
 use text_policy::{
     Action, Attribution, BuildError, Class, DecidingTarget, DecompositionTag, EncodingErrorKind,
-    Evaluation, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError, Options, Outcome,
+    Evaluation, Input, LimitBounds, MatchKind, MeasureOutcome, OperationError, Options, Outcome,
     PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions,
     Resource, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
 };
@@ -64,7 +64,7 @@ fn checked(input: &[u8], rule: RuleId, options: Options) -> Result<Evaluation<'_
         .evaluate_with_options(Input::utf8_bytes(input), options, &ALL_FINDINGS)
 }
 
-fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKind)> {
+fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, MatchKind)> {
     let eval = checked(text.as_bytes(), rule, FULL).unwrap();
     assert!(matches!(
         eval.outcome(),
@@ -159,7 +159,7 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
         .iter()
         .find(|o| exact_range(o.attribution()) == (2..5))
         .unwrap();
-    let FindingKind::Scalar { classes, .. } = obs.kind() else {
+    let MatchKind::Scalar { classes, .. } = obs.kind() else {
         panic!("expected scalar")
     };
     assert_eq!(
@@ -276,7 +276,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             .observations()
             .iter()
             .filter_map(|o| match o.kind() {
-                FindingKind::Scalar { scalar, classes } => {
+                MatchKind::Scalar { scalar, classes } => {
                     Some((exact_range(o.attribution()), scalar, classes))
                 }
                 _ => None,
@@ -336,14 +336,14 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 };
                 if refuses {
                     let kind = if rule == RuleId::STYLED_ALPHANUMERICS_V1 {
-                        FindingKind::StyledCompatibility {
+                        MatchKind::StyledCompatibility {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
                     } else if rule == RuleId::INVISIBLES_V1 && has(Class::TagPayload) {
-                        FindingKind::TagPayload
+                        MatchKind::TagPayload
                     } else {
-                        FindingKind::Scalar {
+                        MatchKind::Scalar {
                             scalar: c,
                             classes: Edition::U18_0_2026.classes(c),
                         }
@@ -554,7 +554,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             .unwrap();
         assert_eq!(
             (payload_source, payload_kind),
-            (4..flag.len() - 4, FindingKind::TagPayload),
+            (4..flag.len() - 4, MatchKind::TagPayload),
             "{id}"
         );
     }
@@ -604,7 +604,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             refused.reason(),
             &RefusalReason::Rule {
                 matcher: PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-                kind: FindingKind::TagPayload,
+                kind: MatchKind::TagPayload,
             },
             "{input:?}"
         );
@@ -619,7 +619,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             causes,
             [(
                 PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-                FindingKind::TagPayload,
+                MatchKind::TagPayload,
                 expected_range
             )]
         );

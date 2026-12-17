@@ -1,9 +1,9 @@
 use std::fmt::{self, Write as _};
 
 use text_policy::{
-    Affinity, Anchor, Attribution, Counts, Edition, EncodingErrorKind, EncodingFailure, Evaluation,
-    FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher, RefusalClass, RefusalReason,
-    Refused, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord, ScriptsOutcome,
+    Affinity, Anchor, Attribution, ConflictCause, Counts, Edition, EncodingErrorKind,
+    EncodingFailure, Evaluation, FitBoundary, LimitReport, MatchKind, Outcome, PolicyMatcher,
+    RefusalClass, RefusalReason, Refused, RepairImpact, RepairLedger, RepairRecord, ScriptsOutcome,
     SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
 };
 
@@ -264,11 +264,10 @@ fn refusal_class_str(class: RefusalClass) -> &'static str {
     }
 }
 
-fn repair_conflict_cause_str(cause: RepairConflictCause) -> &'static str {
+fn repair_conflict_cause_str(cause: ConflictCause) -> &'static str {
     match cause {
-        RepairConflictCause::StillMatches => "still_matches",
-        RepairConflictCause::SplitsGrapheme => "splits_grapheme",
-        RepairConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
+        ConflictCause::StillMatches => "still_matches",
+        ConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
         _ => "unknown",
     }
 }
@@ -294,28 +293,28 @@ fn unit_str(unit: Unit) -> &'static str {
     unit.id()
 }
 
-fn finding_kind_str(kind: FindingKind) -> &'static str {
+fn finding_kind_str(kind: MatchKind) -> &'static str {
     match kind {
-        FindingKind::Scalar { .. } => "scalar",
-        FindingKind::StyledCompatibility { .. } => "styled_compatibility",
-        FindingKind::MalformedUtf8 => "malformed_utf8",
-        FindingKind::TagPayload => "tag_payload",
-        FindingKind::FlagTagSequence => "flag_tag_sequence",
-        FindingKind::LegacyLanguageTag => "legacy_language_tag",
-        FindingKind::Emoji => "emoji",
-        FindingKind::NonNfc => "non_nfc",
-        FindingKind::CrLf => "crlf",
-        FindingKind::Cr => "cr",
-        FindingKind::HardBreak { .. } => "hard_break",
-        FindingKind::LineEndWhitespace => "line_end_whitespace",
-        FindingKind::OuterWhitespace => "outer_whitespace",
-        FindingKind::RepeatedSpaces => "repeated_spaces",
-        FindingKind::OutsideRepertoire { .. } => "outside_repertoire",
-        FindingKind::InvalidMarkSequence => "invalid_mark_sequence",
-        FindingKind::ExcessiveMarks => "excessive_marks",
-        FindingKind::BlankField => "blank_field",
-        FindingKind::IdeographicSpaceContext => "ideographic_space_context",
-        FindingKind::MixedScriptWord => "mixed_script_word",
+        MatchKind::Scalar { .. } => "scalar",
+        MatchKind::StyledCompatibility { .. } => "styled_compatibility",
+        MatchKind::MalformedUtf8 => "malformed_utf8",
+        MatchKind::TagPayload => "tag_payload",
+        MatchKind::FlagTagSequence => "flag_tag_sequence",
+        MatchKind::LegacyLanguageTag => "legacy_language_tag",
+        MatchKind::Emoji => "emoji",
+        MatchKind::NonNfc => "non_nfc",
+        MatchKind::CrLf => "crlf",
+        MatchKind::Cr => "cr",
+        MatchKind::HardBreak { .. } => "hard_break",
+        MatchKind::LineEndWhitespace => "line_end_whitespace",
+        MatchKind::OuterWhitespace => "outer_whitespace",
+        MatchKind::RepeatedSpaces => "repeated_spaces",
+        MatchKind::OutsideRepertoire { .. } => "outside_repertoire",
+        MatchKind::InvalidMarkSequence => "invalid_mark_sequence",
+        MatchKind::ExcessiveMarks => "excessive_marks",
+        MatchKind::BlankField => "blank_field",
+        MatchKind::IdeographicSpaceContext => "ideographic_space_context",
+        MatchKind::MixedScriptWord => "mixed_script_word",
         _ => "unknown",
     }
 }
@@ -540,7 +539,7 @@ pub(crate) fn serialize_report_json(out: &mut Sink<'_>, eval: &Evaluation<'stati
         write_attribution(out, f.attribution())?;
         out.write_str(",\"decomposition_tag\":")?;
         let tag = match f.kind() {
-            FindingKind::StyledCompatibility { tag, .. } => Some(tag.name()),
+            MatchKind::StyledCompatibility { tag, .. } => Some(tag.name()),
             _ => None,
         };
         write_opt_str_val(out, tag)?;

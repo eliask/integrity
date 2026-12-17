@@ -4,7 +4,7 @@ use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
 use super::{Emit, Event};
 use crate::accounting::{MatchBreak, Unmetered};
-use crate::{Edition, Exhaustion, FindingKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
     .union(SequenceFacts::VALID_FLAG_TAG)
@@ -99,7 +99,7 @@ pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result
         if joined(edition, cluster)? {
             return emit(Event::complete(
                 base..base + cluster.len(),
-                FindingKind::Emoji,
+                MatchKind::Emoji,
             ));
         }
         let mut i = 0;
@@ -113,10 +113,7 @@ pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result
             }
             let len = longest(edition, tail);
             if len > 0 {
-                emit(Event::complete(
-                    base + i..base + i + len,
-                    FindingKind::Emoji,
-                ))?;
+                emit(Event::complete(base + i..base + i + len, MatchKind::Emoji))?;
                 i += len;
             } else {
                 i += first.len_utf8();

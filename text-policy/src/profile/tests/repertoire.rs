@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use super::*;
 use crate::{
-    Action, Attribution, DecidingTarget, FindingKind, Outcome, PackId, PolicyBuilder,
-    PolicyMatcher, PresetId, RefusalClass, RefusalReason, RuleId,
+    Action, Attribution, DecidingTarget, MatchKind, Outcome, PackId, PolicyBuilder, PolicyMatcher,
+    PresetId, RefusalClass, RefusalReason, RuleId,
 };
 
 macro_rules! ucd {
@@ -292,7 +292,7 @@ fn hangul_partial(syllable: char) -> String {
     partial
 }
 
-pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, FindingKind)> {
+pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let mut findings = Vec::new();
     let indexes: Vec<_> = packs
         .iter()
@@ -332,7 +332,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Findin
                     .next()
                     .is_some_and(|ch| cjk_scalar(ch) || hangul_end(letter_end, input).is_some());
                 if !previous_cjk && !next_cjk {
-                    findings.push((start..letter_end, FindingKind::IdeographicSpaceContext));
+                    findings.push((start..letter_end, MatchKind::IdeographicSpaceContext));
                     previous_cjk = false;
                     continue;
                 }
@@ -345,7 +345,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Findin
                     .iter()
                     .any(|&i| REFERENCE.members[i][scalar as usize])
             {
-                findings.push((start..letter_end, FindingKind::OutsideRepertoire { scalar }));
+                findings.push((start..letter_end, MatchKind::OutsideRepertoire { scalar }));
                 continue;
             }
             let mut end = letter_end;
@@ -365,7 +365,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Findin
                 if !mark && indexes.iter().copied().any(admitted) {
                     continue;
                 }
-                findings.push((start..end, FindingKind::InvalidMarkSequence));
+                findings.push((start..end, MatchKind::InvalidMarkSequence));
             }
         }
     }
@@ -397,62 +397,62 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (
             PackId::GREEK_LIMITED_V1,
             "Ω",
-            FindingKind::OutsideRepertoire { scalar: 'Ω' },
+            MatchKind::OutsideRepertoire { scalar: 'Ω' },
         ),
         (
             PackId::LATIN_V1,
             "Å",
-            FindingKind::OutsideRepertoire { scalar: 'Å' },
+            MatchKind::OutsideRepertoire { scalar: 'Å' },
         ),
         (
             PackId::LATIN_V1,
             "K",
-            FindingKind::OutsideRepertoire { scalar: 'K' },
+            MatchKind::OutsideRepertoire { scalar: 'K' },
         ),
         (
             PackId::LATIN_V1,
             "e\u{0340}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::LATIN_V1,
             "e\u{0341}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::LATIN_V1,
             "i\u{0344}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "α\u{0340}\u{0345}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "α\u{0341}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "Ω\u{0343}\u{0345}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "ι\u{0344}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::CYRILLIC_LIMITED_V1,
             "и\u{0340}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
         (
             PackId::CYRILLIC_LIMITED_V1,
             "г\u{0341}",
-            FindingKind::InvalidMarkSequence,
+            MatchKind::InvalidMarkSequence,
         ),
     ]
     .into_iter()
@@ -460,7 +460,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (
             pack,
             ";",
-            FindingKind::OutsideRepertoire { scalar: '\u{037e}' },
+            MatchKind::OutsideRepertoire { scalar: '\u{037e}' },
         )
     })) {
         let nfd = REFERENCE.nfd(input.chars());

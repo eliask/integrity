@@ -75,7 +75,7 @@ pub use policy::{
     PolicyBuilder, PresetId,
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
-pub use profile::{BuildError, PackId, PackSet, RepairConflictCause, Repertoire, Unit};
+pub use profile::{BuildError, ConflictCause, PackId, PackSet, Repertoire, Unit};
 #[cfg(feature = "anatomy")]
 pub use scripts::{ScriptsOutcome, ScriptsReport, scripts_present};
 
@@ -339,10 +339,11 @@ impl DecompositionTag {
     }
 }
 
-/// A finding names its original character or sequence.
+/// What a match found: its original character or sequence, such as a scalar, a break kind or a
+/// mixed-script word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum FindingKind {
+pub enum MatchKind {
     Scalar { scalar: char, classes: Classes },
     StyledCompatibility { scalar: char, tag: DecompositionTag },
     MalformedUtf8,
@@ -365,7 +366,7 @@ pub enum FindingKind {
     MixedScriptWord,
 }
 
-impl FindingKind {
+impl MatchKind {
     /// The scalar for a single-character finding.
     pub fn scalar(self) -> Option<char> {
         match self {

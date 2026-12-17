@@ -20,11 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use bounded_unicode::{MajorCategory, ScalarClasses};
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BomMode, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
-    Input, LimitBounds, MeasureOutcome, Offset, OperationError, Options, Outcome, PackId, PackSet,
-    Policy, PolicyBuilder, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
-    RepairImpact, RepairLedger, Repertoire, ReportOptions, Resource, RuleId, SourceEncoding,
-    SourceId, Span, Unit, measure_input,
+    Action, Attribution, BomMode, ConflictCause, DecidingRefusal, DecidingTarget,
+    EncodingErrorKind, Evaluation, Input, LimitBounds, MeasureOutcome, Offset, OperationError,
+    Options, Outcome, PackId, PackSet, Policy, PolicyBuilder, PresetId, RefusalClass,
+    RefusalReason, RepairImpact, RepairLedger, Repertoire, ReportOptions, Resource, RuleId,
+    SourceEncoding, SourceId, Span, Unit, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -396,7 +396,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         Outcome::Refuse(refused) => {
             assert_eq!(
                 refused.deciding_refusal().class(),
-                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+                RefusalClass::RepairConflict(ConflictCause::ChangesGraphemeSegmentation)
             );
             assert_eq!(
                 refused.deciding_refusal().target(),

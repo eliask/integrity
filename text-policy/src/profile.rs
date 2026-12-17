@@ -59,11 +59,13 @@ impl std::str::FromStr for Unit {
     }
 }
 
+/// Why a repair the policy authorizes cannot be applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
-pub enum RepairConflictCause {
+pub enum ConflictCause {
+    /// The output still matches the repaired rule.
     StillMatches,
-    SplitsGrapheme,
+    /// The repair would change grapheme boundaries outside the repaired span.
     ChangesGraphemeSegmentation,
 }
 
@@ -372,7 +374,7 @@ mod tests {
     ))]
     use crate::Exhaustion;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    use crate::FindingKind;
+    use crate::MatchKind;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     use crate::accounting::MatchControl;
     #[cfg(feature = "edition-u18")]
@@ -406,7 +408,7 @@ mod tests {
     const FULL: Options = Options::for_max_input(4096).with_output_bytes(4096);
 
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, FindingKind)> {
+    fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, MatchKind)> {
         let mut matches = Vec::new();
         let mut acct = crate::accounting::Accounting::new(None);
         crate::matchers::run(

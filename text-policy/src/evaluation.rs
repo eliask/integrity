@@ -18,9 +18,9 @@ use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
 use crate::location::{EditMap, EditPass, SourceList};
 use crate::matchers::{self, Event, Matcher};
-use crate::profile::{RepairConflictCause, rewrite};
+use crate::profile::{ConflictCause, rewrite};
 use crate::{
-    Attribution, Classes, Counts, EncodingFailure, FindingKind, IngressConfig, Input, Offset,
+    Attribution, Classes, Counts, EncodingFailure, IngressConfig, Input, MatchKind, Offset,
     OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RuleId,
     SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit,
 };
@@ -216,7 +216,7 @@ fn try_cow_into_owned(cow: Cow<'_, str>) -> Result<Cow<'static, str>, OperationE
 #[non_exhaustive]
 pub enum RefusalClass {
     Rule,
-    RepairConflict(RepairConflictCause),
+    RepairConflict(ConflictCause),
     MaxLimitExceeded,
     MinLimitNotMet,
     InvalidEncoding,
@@ -340,11 +340,11 @@ impl MinLimitViolation {
 pub enum RefusalReason {
     Rule {
         matcher: PolicyMatcher,
-        kind: FindingKind,
+        kind: MatchKind,
     },
     RepairConflict {
         rule: RuleId,
-        cause: RepairConflictCause,
+        cause: ConflictCause,
     },
     MaxLimitExceeded(MaxLimitViolation),
     MinLimitNotMet(MinLimitViolation),
@@ -374,7 +374,7 @@ impl fmt::Display for DescribedRefusal<'_> {
                     PolicyMatcher::Rule(id) => id.as_str(),
                     PolicyMatcher::Repertoire => "repertoire@1",
                 };
-                if let FindingKind::Scalar { scalar, .. } = kind
+                if let MatchKind::Scalar { scalar, .. } = kind
                     && !self.edition.has_scalar_names()
                 {
                     return write!(out, "{name} matched U+{:04X}", u32::from(*scalar));
@@ -383,9 +383,8 @@ impl fmt::Display for DescribedRefusal<'_> {
             }
             RefusalReason::RepairConflict { rule, cause } => {
                 let msg = match cause {
-                    RepairConflictCause::StillMatches => "still matches after repair",
-                    RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
-                    RepairConflictCause::ChangesGraphemeSegmentation => {
+                    ConflictCause::StillMatches => "still matches after repair",
+                    ConflictCause::ChangesGraphemeSegmentation => {
                         "would change grapheme boundaries outside the repaired span"
                     }
                 };
@@ -504,7 +503,7 @@ impl LimitReport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyFinding {
     matcher: PolicyMatcher,
-    kind: FindingKind,
+    kind: MatchKind,
     attribution: Attribution,
 }
 
@@ -515,7 +514,7 @@ impl PolicyFinding {
     }
 
     /// Classification of the matched character or sequence.
-    pub const fn kind(&self) -> FindingKind {
+    pub const fn kind(&self) -> MatchKind {
         self.kind
     }
 
@@ -528,7 +527,7 @@ impl PolicyFinding {
 /// Neutral Unicode scalar observation independent of policy rule selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextObservation {
-    kind: FindingKind,
+    kind: MatchKind,
     scalar: Option<char>,
     classes: Classes,
     attribution: Attribution,
@@ -536,7 +535,7 @@ pub struct TextObservation {
 
 impl TextObservation {
     /// Classification payload for this observation.
-    pub const fn kind(&self) -> FindingKind {
+    pub const fn kind(&self) -> MatchKind {
         self.kind
     }
 
@@ -965,7 +964,7 @@ const fn recorded_stage(detail: &RefusalDetail) -> RecordedStage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DecidingMatch {
     pub(crate) matcher: PolicyMatcher,
-    pub(crate) kind: FindingKind,
+    pub(crate) kind: MatchKind,
     pub(crate) is_repair_postcondition: bool,
     pub(crate) span: Range<usize>,
 }
@@ -1212,13 +1211,13 @@ fn bytes_fit_boundary(text: &str, max: u64) -> FitBoundary {
 enum RefusalDetail {
     Rule {
         matcher: PolicyMatcher,
-        kind: FindingKind,
+        kind: MatchKind,
         attribution: Attribution,
         stage: StageKind,
     },
     RepairConflict {
         rule: RuleId,
-        cause: RepairConflictCause,
+        cause: ConflictCause,
         attribution: Attribution,
         stage: Option<StageKind>,
     },
@@ -1459,7 +1458,7 @@ fn run_core_with_modes(
                     changed = true;
                 }
                 Ok(rewrite::PassOutcome::Conflict) => {
-                    let cause = RepairConflictCause::ChangesGraphemeSegmentation;
+                    let cause = ConflictCause::ChangesGraphemeSegmentation;
                     let Some(mut sources) = first.take() else {
                         return CoreOutcome::Failed(Exhaustion::Internal);
                     };
@@ -1617,7 +1616,7 @@ fn run_core_with_modes(
                         };
                         RefusalDetail::RepairConflict {
                             rule,
-                            cause: RepairConflictCause::StillMatches,
+                            cause: ConflictCause::StillMatches,
                             attribution: attr,
                             stage: Some(StageKind::Output),
                         }
@@ -1907,11 +1906,7 @@ fn finish_refusal_evaluation<'a>(
             attribution,
             stage,
         } => {
-            let is_prelim = matches!(
-                cause,
-                RepairConflictCause::ChangesGraphemeSegmentation
-                    | RepairConflictCause::SplitsGrapheme
-            );
+            let is_prelim = matches!(cause, ConflictCause::ChangesGraphemeSegmentation);
             (
                 RefusalReason::RepairConflict { rule, cause },
                 DecidingRefusal::new(
@@ -2462,8 +2457,7 @@ fn compute_refuse_counts(
     if matches!(
         reason,
         RefusalReason::RepairConflict {
-            cause: RepairConflictCause::ChangesGraphemeSegmentation
-                | RepairConflictCause::SplitsGrapheme,
+            cause: ConflictCause::ChangesGraphemeSegmentation,
             ..
         }
     ) {
@@ -2525,7 +2519,7 @@ fn compute_refuse_counts(
 fn record_collected_finding(
     matcher: PolicyMatcher,
     span: Range<usize>,
-    kind: FindingKind,
+    kind: MatchKind,
     pass_idx: usize,
     edit_map: &EditMap,
     cap: usize,
@@ -2626,7 +2620,7 @@ fn collect_observations(
             &mut observations,
             &mut observations_cap,
             TextObservation {
-                kind: FindingKind::Scalar { scalar, classes },
+                kind: MatchKind::Scalar { scalar, classes },
                 scalar: Some(scalar),
                 classes,
                 attribution,

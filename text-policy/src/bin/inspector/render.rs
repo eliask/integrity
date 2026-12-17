@@ -4,12 +4,11 @@ use std::io::{self, Write};
 
 use bounded_unicode::anatomy::DecodeFailure;
 use text_policy::{
-    Affinity, Attribution, BomMode, Counts, DecidingRefusal, DecidingTarget, Edition,
-    EncodingFailure, Evaluation, FindingKind, FitBoundary, LimitBounds, LimitReport, MeasureReport,
-    Offset, OffsetUnit, OperationError, Outcome, Policy, PolicyFinding, PolicyMatcher,
-    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairRecord, Resource,
-    SectionState, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, TextObservation, Unit,
-    escape,
+    Affinity, Attribution, BomMode, ConflictCause, Counts, DecidingRefusal, DecidingTarget,
+    Edition, EncodingFailure, Evaluation, FitBoundary, LimitBounds, LimitReport, MatchKind,
+    MeasureReport, Offset, OffsetUnit, OperationError, Outcome, Policy, PolicyFinding,
+    PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, RepairRecord, Resource, SectionState,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, TextObservation, Unit, escape,
 };
 
 use super::{Args, Check, RawDiagnostics, RawObservation, Status, names};
@@ -364,7 +363,7 @@ impl fmt::Display for ReasonFmt<'_> {
                     _ => "unknown",
                 };
                 write!(out, "{name} matched ")?;
-                if *kind == FindingKind::TagPayload {
+                if *kind == MatchKind::TagPayload {
                     let is_invisibles = matches!(
                         matcher,
                         PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1"
@@ -377,7 +376,7 @@ impl fmt::Display for ReasonFmt<'_> {
                 }
                 if let Some(scalar) = kind.scalar() {
                     let tag = match kind {
-                        FindingKind::StyledCompatibility { tag, .. } => Some(*tag),
+                        MatchKind::StyledCompatibility { tag, .. } => Some(*tag),
                         _ => None,
                     };
                     let cp = u32::from(scalar);
@@ -393,13 +392,13 @@ impl fmt::Display for ReasonFmt<'_> {
                     out.write_str(&kind.label(self.1))?;
                 }
                 match kind {
-                    FindingKind::OutsideRepertoire { .. } => {
+                    MatchKind::OutsideRepertoire { .. } => {
                         out.write_str(" outside the selected repertoire")?;
                     }
-                    FindingKind::IdeographicSpaceContext => {
+                    MatchKind::IdeographicSpaceContext => {
                         out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
                     }
-                    FindingKind::Scalar {
+                    MatchKind::Scalar {
                         scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                         ..
                     } if matches!(
@@ -806,9 +805,8 @@ pub(super) fn json_deciding_refusal(
     write!(out, "{{\"class\":\"{class}\"")?;
     if let RefusalClass::RepairConflict(cause) = deciding.class() {
         let c = match cause {
-            RepairConflictCause::StillMatches => "still_matches",
-            RepairConflictCause::SplitsGrapheme => "splits_grapheme",
-            RepairConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
+            ConflictCause::StillMatches => "still_matches",
+            ConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
             _ => "unknown",
         };
         write!(out, ",\"cause\":\"{c}\"")?;
@@ -963,7 +961,7 @@ pub(super) fn json_finding(
     } else {
         json_string(out, &kind.label(edition))?;
     }
-    if let FindingKind::Scalar { classes, .. } = kind {
+    if let MatchKind::Scalar { classes, .. } = kind {
         write!(out, ",\"classes\":[")?;
         for (i, class) in classes.iter().enumerate() {
             comma(out, i)?;
@@ -971,7 +969,7 @@ pub(super) fn json_finding(
         }
         write!(out, "]")?;
     }
-    if let FindingKind::StyledCompatibility { tag, .. } = kind {
+    if let MatchKind::StyledCompatibility { tag, .. } = kind {
         write!(out, ",\"decomposition_tag\":")?;
         json_string(out, tag.name())?;
     }
@@ -1018,7 +1016,7 @@ fn json_raw_observation(
     } else {
         json_string(out, &obs.kind.label(edition))?;
     }
-    if let FindingKind::Scalar { classes, .. } = obs.kind {
+    if let MatchKind::Scalar { classes, .. } = obs.kind {
         write!(out, ",\"classes\":[")?;
         for (i, class) in classes.iter().enumerate() {
             comma(out, i)?;
@@ -1037,28 +1035,28 @@ fn json_raw_observation(
     write!(out, "}}")
 }
 
-fn kind_id(kind: FindingKind) -> &'static str {
+fn kind_id(kind: MatchKind) -> &'static str {
     match kind {
-        FindingKind::Scalar { .. } => "scalar",
-        FindingKind::StyledCompatibility { .. } => "styled_compatibility",
-        FindingKind::MalformedUtf8 => "malformed_utf8",
-        FindingKind::TagPayload => "tag_payload",
-        FindingKind::FlagTagSequence => "flag_tag_sequence",
-        FindingKind::LegacyLanguageTag => "legacy_language_tag",
-        FindingKind::Emoji => "emoji",
-        FindingKind::NonNfc => "non_nfc",
-        FindingKind::CrLf => "crlf",
-        FindingKind::Cr => "cr",
-        FindingKind::HardBreak { .. } => "hard_break",
-        FindingKind::LineEndWhitespace => "line_end_whitespace",
-        FindingKind::OuterWhitespace => "outer_whitespace",
-        FindingKind::RepeatedSpaces => "repeated_spaces",
-        FindingKind::OutsideRepertoire { .. } => "outside_repertoire",
-        FindingKind::InvalidMarkSequence => "invalid_mark_sequence",
-        FindingKind::ExcessiveMarks => "excessive_marks",
-        FindingKind::BlankField => "blank_field",
-        FindingKind::IdeographicSpaceContext => "ideographic_space_context",
-        FindingKind::MixedScriptWord => "mixed_script_word",
+        MatchKind::Scalar { .. } => "scalar",
+        MatchKind::StyledCompatibility { .. } => "styled_compatibility",
+        MatchKind::MalformedUtf8 => "malformed_utf8",
+        MatchKind::TagPayload => "tag_payload",
+        MatchKind::FlagTagSequence => "flag_tag_sequence",
+        MatchKind::LegacyLanguageTag => "legacy_language_tag",
+        MatchKind::Emoji => "emoji",
+        MatchKind::NonNfc => "non_nfc",
+        MatchKind::CrLf => "crlf",
+        MatchKind::Cr => "cr",
+        MatchKind::HardBreak { .. } => "hard_break",
+        MatchKind::LineEndWhitespace => "line_end_whitespace",
+        MatchKind::OuterWhitespace => "outer_whitespace",
+        MatchKind::RepeatedSpaces => "repeated_spaces",
+        MatchKind::OutsideRepertoire { .. } => "outside_repertoire",
+        MatchKind::InvalidMarkSequence => "invalid_mark_sequence",
+        MatchKind::ExcessiveMarks => "excessive_marks",
+        MatchKind::BlankField => "blank_field",
+        MatchKind::IdeographicSpaceContext => "ideographic_space_context",
+        MatchKind::MixedScriptWord => "mixed_script_word",
         _ => "unknown",
     }
 }
@@ -1177,7 +1175,7 @@ pub(super) fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Resu
 pub(super) fn human_kind_detail(
     out: &mut impl Write,
     edition: Edition,
-    kind: FindingKind,
+    kind: MatchKind,
 ) -> io::Result<()> {
     if let Some(scalar) = kind.scalar() {
         write!(
@@ -1186,15 +1184,15 @@ pub(super) fn human_kind_detail(
             names::name(edition, scalar),
             u32::from(scalar)
         )?;
-        if let FindingKind::Scalar { classes, .. } = kind {
+        if let MatchKind::Scalar { classes, .. } = kind {
             for class in classes.iter() {
                 write!(out, ", {}", class.name())?;
             }
         }
-        if let FindingKind::StyledCompatibility { tag, .. } = kind {
+        if let MatchKind::StyledCompatibility { tag, .. } = kind {
             write!(out, ", {}", tag.name())?;
         }
-        if kind == FindingKind::IdeographicSpaceContext {
+        if kind == MatchKind::IdeographicSpaceContext {
             write!(out, ", {}", kind.label(edition))?;
         }
         write!(out, ")")
@@ -1604,7 +1602,7 @@ pub(super) fn measure_report(
                             raw.observations
                                 .iter()
                                 .find(|obs| {
-                                    !matches!(obs.kind, FindingKind::Scalar { scalar: ' ', .. })
+                                    !matches!(obs.kind, MatchKind::Scalar { scalar: ' ', .. })
                                 })
                                 .map_or(&[][..], std::slice::from_ref)
                         };

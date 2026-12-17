@@ -34,8 +34,8 @@ use crate::s3_record::{
     record_dir, texts,
 };
 use crate::{
-    Admission, CheckPoint, Direction, Location, Options, Policy, Reason, RepairConflictCause,
-    Subject, Unit, Violation, WITNESSES,
+    Admission, CheckPoint, ConflictCause, Direction, Location, Options, Policy, Reason, Subject,
+    Unit, Violation, WITNESSES,
 };
 
 const OPTIONS: Options = Options::for_max_input(1 << 16).with_diagnostic(true);
@@ -78,13 +78,13 @@ fn token(violation: &Violation) -> String {
         }
         Reason::RepairConflict {
             id,
-            cause: RepairConflictCause::StillMatches,
+            cause: ConflictCause::StillMatches,
         } => {
             let _ = write!(out, "S:{id}");
         }
         Reason::RepairConflict { id, cause } => {
             let cause = match cause {
-                RepairConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
+                ConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
                 _ => "splits-grapheme",
             };
             let _ = write!(out, "X:{id}:{cause}");

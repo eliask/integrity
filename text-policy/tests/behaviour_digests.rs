@@ -74,8 +74,8 @@ use text_policy::inspection::{
     DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, Vocabulary, inspect,
 };
 use text_policy::{
-    Attribution, DecidingTarget, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
+    Attribution, ConflictCause, DecidingTarget, Options, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, RefusalClass, Repertoire, ReportOptions,
 };
 
 const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";
@@ -381,9 +381,8 @@ fn decider(class: RefusalClass, target: DecidingTarget) -> String {
         }
         RefusalClass::RepairConflict(cause) => {
             let cause = match cause {
-                RepairConflictCause::StillMatches => "still-matches",
-                RepairConflictCause::SplitsGrapheme => "splits-grapheme",
-                RepairConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
+                ConflictCause::StillMatches => "still-matches",
+                ConflictCause::ChangesGraphemeSegmentation => "changes-grapheme-segmentation",
                 other => panic!("unknown repair conflict {other:?}"),
             };
             format!("{target} {cause}")
