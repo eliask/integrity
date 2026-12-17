@@ -20,6 +20,7 @@ class App:
         self.ep = self.ix = None
         self.inbox, self.held, self.reached, self.dead, self.emit = [], False, False, False, None
         self.prefs, self.n, self.oseq, self.keys = dict(prefs or {}), 0, 0, 0
+        self.done, self.lose, self.deaf, self.fuse = {}, 0, 0, 0   # results by operation (idempotent retry); test hooks
 
     def obs(self, ev, **kv):
         self.oseq += 1
@@ -42,11 +43,16 @@ class App:
                 self.emit({"t": "pref", "k": k, "v": v})
             self.start()
         elif t in ("key", "op"):
+            if t == "op" and self.deaf:                     # test hook: the message is lost in transit
+                self.deaf -= 1
+                return
+            if t == "op" and (m["op"] in self.done or any(x.get("op") == m["op"] for x in self.inbox)):
+                return self.repeat(m)                       # a retry: report the earlier result, no second effect
             if t == "op":
                 if "c" in m:
                     self.obs("path.read", reader=self.ep, data=desc(m["c"]))
                 self.emit({"t": "received", "op": m["op"]})
-            if m["ep"] != self.ep:
+            if self.misaddressed(m):
                 return self.result(m, "refused", reason="wrong-endpoint")
             self.inbox.append(m)
             self.run()
@@ -70,6 +76,14 @@ class App:
         elif t == "set":                                    # the owner changes its own preference
             self.prefs[m["k"]] = m["v"]
             self.emit({"t": "pref", "k": m["k"], "v": m["v"]})
+        elif t == "lose":                                   # test hook: the next results never reach the session
+            self.lose = m["n"]
+        elif t == "deaf":                                   # test hook: the next op messages never arrive
+            self.deaf = m["n"]
+        elif t == "newix":                                  # test hook: the application starts a new interaction now
+            self.fresh()
+        elif t == "fuse":                                   # test hook: ... after this many more inbox items
+            self.fuse = m["after"]
         elif t == "consume":
             self.consume(m["n"])
         elif t == "exit":
@@ -78,18 +92,43 @@ class App:
     def run(self):
         while self.inbox and not self.held:
             x = self.inbox.pop(0)
-            self.effect(x) if x["t"] == "op" else self.key(x)
+            self.process(x)
+            if self.fuse:
+                self.fuse -= 1
+                if not self.fuse:
+                    self.fresh()
         if self.held and self.inbox and not self.reached:
             self.reached = True
             self.obs("barrier.reached", point="before:apply")
 
+    def process(self, x):
+        self.effect(x) if x["t"] == "op" else self.key(x)
+
+    def misaddressed(self, m):
+        return m["ep"] != self.ep
+
+    def stale(self, m):
+        return m["ix"] != self.ix
+
+    def fresh(self):
+        self.new_interaction("redraw")
+
+    def repeat(self, m):
+        if m["op"] in self.done:
+            self.emit(self.done[m["op"]])
+
     def result(self, m, outcome, extent=0, reason=None):
-        self.emit({"t": "result", "op": m["op"], "outcome": outcome, "extent": extent, "n": m["n"],
-                   "reason": reason, "rules": self.rules()})
+        r = {"t": "result", "op": m["op"], "outcome": outcome, "extent": extent, "n": m["n"],
+             "reason": reason, "rules": self.rules()}
+        self.done[m["op"]] = r
+        if self.lose:
+            self.lose -= 1
+        else:
+            self.emit(r)
 
     def effect(self, m):
         self.obs("op.interpreted", op=m["op"], **{"as": "content"}, extent=m["n"], rules=self.rules())
-        if m["ix"] != self.ix:                              # validated where the effect happens
+        if self.stale(m):                                   # validated where the effect happens
             self.obs("op.refused", op=m["op"], reason="expired", rules=self.rules())
             return self.result(m, "expired", reason="interaction-changed")
         if "c" in m:
@@ -116,8 +155,16 @@ class Editor(App):
     edit_name = "insert"
 
     def start(self):
-        self.text, self.undo, self.hist, self.groups = "", [], [], 0
+        self.text, self.undo, self.hist, self.groups, self.abandoned = "", [], [], 0, []
         self.new_interaction("start")
+
+    def decode(self, c):
+        return c.decode()
+
+    def fresh(self):
+        self.abandoned.append(self.text)
+        self.text, self.undo = "", []
+        self.new_interaction("redraw")
 
     def commit(self, text, **src):
         self.groups += 1
@@ -128,7 +175,7 @@ class Editor(App):
 
     def apply(self, m, c):
         try:
-            s = c.decode()
+            s = self.decode(c)
         except UnicodeDecodeError:
             return "refused", 0, "invalid-utf8"
         if s:
@@ -154,7 +201,8 @@ class Editor(App):
             self.commit(k, key=self.keys)
 
     def state(self):
-        return {"text": self.text, "undo": [[g, s, src] for g, s, src in self.undo], "hist": self.hist, "ix": self.ix}
+        return {"text": self.text, "undo": [[g, s, src] for g, s, src in self.undo], "hist": self.hist, "ix": self.ix,
+                "abandoned": self.abandoned}
 
 
 class StreamReader(App):

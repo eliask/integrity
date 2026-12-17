@@ -123,16 +123,9 @@ class Session:
                                               len(content), by, route, content, parent=parent)
         rules = {"interaction": op.ix, "recipient": op.ep, "interp": RULE, "policy": self.policy, **(ep.view.eff if ep else {})}
         self.ev("op.authorized", op=op.id, recipient=op.ep, interaction=op.ix, content=desc(content), extent=op.n, rules=rules)
-        if by not in self.rights:
-            return self.refuse(op, "unauthorized", rules)
-        if ep is None or not ep.alive:
-            return self.refuse(op, "no-recipient", rules)
-        if op.ix != ep.ix:
-            return self.refuse(op, "expired", rules)
-        if route == "message" and op.n > self.max_content:
-            return self.refuse(op, "too-large", rules)
-        if len(ep.pend) >= self.max_out:
-            return self.refuse(op, "busy", rules)
+        reason = self.admit(op, ep, by, route)
+        if reason:
+            return self.refuse(op, reason, rules)
         ep.seq += 1
         m = {"t": "op", "ep": ep.id, "seq": ep.seq, "op": op.id, "ix": op.ix, "n": op.n}
         if route == "message":
@@ -144,12 +137,39 @@ class Session:
                 f.write(content)
             os.chmod(op.ref, 0o400)
             m["ref"] = op.ref
-        ep.link.send(m)
+        self.send(ep, m, op)
         if route == "message":
             self.ev("path.receipt", op=op.id, path="link", accepted=op.n)
         self.ev("op.submitted", op=op.id, route=route, extent_offered=op.n, rules=rules)
         op.status = "sent"
         ep.pend.append(op.id)
+        return op
+
+    def admit(self, op, ep, by, route):
+        """The refusal reason at admission, or None."""
+        if op.by not in self.rights:
+            return "unauthorized"
+        if ep is None or not ep.alive:
+            return "no-recipient"
+        if op.ix != ep.ix:
+            return "expired"
+        if route == "message" and op.n > self.max_content:
+            return "too-large"
+        if len(ep.pend) >= self.max_out:
+            return "busy"
+
+    def send(self, ep, m, op=None):
+        ep.link.send(m)
+
+    def retry(self, op):
+        """Resend an operation that has no terminal status (its result or the message itself was lost). The
+        application applies it at most once and reports the same result again."""
+        if not op.terminal:
+            ep = self.eps[op.ep]
+            ep.seq += 1
+            m = {"t": "op", "ep": ep.id, "seq": ep.seq, "op": op.id, "ix": op.ix, "n": op.n}
+            m.update({"c": op.content} if op.route == "message" else {"ref": op.ref})
+            self.send(ep, m, op)
         return op
 
     def refuse(self, op, reason, rules):
@@ -182,18 +202,21 @@ class Session:
     def cancel(self, op, by="user"):
         if by not in (op.by, "user"):
             return "unauthorized"
-        if op.terminal:
+        if op.status == "partial":                          # drop the unaccepted rest; the accepted prefix stays
+            self.release(op)
+            op.cancel = "rest-released"
+        elif op.terminal:
             op.cancel = "too-late"
         else:
             op.cancel = "requested"
-            self.eps[op.ep].link.send({"t": "cancel", "op": op.id})
+            self.send(self.eps[op.ep], {"t": "cancel", "op": op.id}, op)
         return op.cancel
 
     def key(self, k):
         ep = self.views[self.focused].fg
         if ep:
             ep.seq += 1
-            ep.link.send({"t": "key", "ep": ep.id, "seq": ep.seq, "k": k})
+            self.send(ep, {"t": "key", "ep": ep.id, "seq": ep.seq, "k": k})
 
     # ---- receiving from applications
     def pump(self):
