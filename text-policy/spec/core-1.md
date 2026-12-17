@@ -70,37 +70,37 @@ With signature stripping enabled, the UTF-16LE bytes `FF FE 61 00 62` report the
 
 Each row was run with the current inspector, UTF-8 ingress, default caps and the pinned UCD 18 tables. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`. Every rule or pack name in that column has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. A bare matcher ID in a tuple means `Rule(id)`. The final column is the current inspector's original byte evidence, half-open.
 
-The guard annotations in rows 12, 17 and 18 give the normative evaluation stage. On row 12, the schema-5 inspector reports `deciding_refusal.source: 1` (referencing source `1`, `"stage":"original"`) and `attribution: {"kind":"exact","source":1,"span":[0,3]}` because `[0,3)` is in the original input. The candidate guard decides the refusal, and the tuple's source is `input`.
+The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Row 17 fails at the output check, after NFC reorders the virama; row 18 at the candidate check, before NFC could put the virama last.
 
-| # | Input | Options | Deciding class, matcher or limit, source | Current byte evidence |
+| # | Input | Options | Failing check | Violations in order, with original byte ranges |
 | --- | --- | --- | --- | --- |
-| 1 | `\x03a\u202e` | `-R controls -R bidi-controls` | `(Rule, bidi-controls@1, input)` | `[2,5)` |
-| 2 | `\u202ea\U000e0061` | `-R bidi-controls -R tag-payloads` | `(Rule, tag-payloads@1, input)` | `[4,8)` |
-| 3 | `\u202ea\U0001f600` | `-R bidi-controls -R emoji` | `(Rule, emoji@1, input)` | `[4,8)` |
-| 4 | `x\u202e\u2066` | `-R bidi-controls` | `(Rule, bidi-controls@1, input)` | `[1,4)` |
-| 5 | `\u200ba\r` | `-R paste-debris -R cr` | `(Rule, cr@1, input)` | `[4,5)` |
-| 6 | `\ta\r\n` | `-R controls-except-tab-lf -R line-breaks` | `(Rule, line-breaks@1, input)` | `[2,4)`, CRLF |
-| 7 | `\ue000a\U0001d400` | `-R private-use -R styled-alphanumerics` | `(Rule, styled-alphanumerics@1, input)` | `[4,8)` |
-| 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | `(Rule, private-use@1, input)` | `[4,7)` |
-| 9 | `p\u0430ypal` | `P` | `(Rule, Repertoire, input)` | `[1,3)` |
-| 10 | `p\u0430ypal` | `L -A cyrillic-limited` | `(Rule, mixed-script-words@1, input)` | `[0,7)` |
-| 11 | `\u0301a` | `P` | `(Rule, detached-marks@1, input)` | `[0,2)` |
-| 12 | `\u212a` | `P` | `(Rule, Repertoire, input)` | `[0,3)`, candidate |
-| 13 | `a  b\nc` | `L` | `(Rule, line-breaks@1, input)` | `[4,5)` |
-| 14 | `a \u0301` | `P` | `(RepairConflict(ChangesGraphemeSegmentation), line-end-whitespace@1, input)` | `[0,1)` and `[2,4)` |
-| 15 | `\u202e\U0001f600\u0301` | `-R bidi-controls -E emoji` | `(RepairConflict(SplitsGrapheme), emoji@1, input)` in pre-1.0 baseline (`tp1` and the current crate reject `emoji@1=repair` with `NoRepair`) | `[3,9)` |
-| 16 | `\u202ea\u200b\u0301` | `-R bidi-controls -E paste-debris` | `(RepairConflict(ChangesGraphemeSegmentation), paste-debris@1, input)` | `[3,4)` and `[7,9)` |
-| 17 | `\u0915\u0301\u094d\u200d` | `-R invisibles -E non-nfc` | `(Rule, invisibles@1, input)` | `[8,11)`, output guard after NFC reorders the virama |
-| 18 | `\u0915\u094d\u0334\u200d` | `-R invisibles -E non-nfc` | `(Rule, invisibles@1, input)` | `[8,11)`, candidate guard before NFC could put the virama last |
-| 19 | `\x03\xff\xfe` | `-R controls -M bytes=0` | `(InvalidEncoding, absent, input)` | `[1,2)` |
-| 20 | `a\xe2\x82` | `-R controls` | `(InvalidEncoding, absent, input)` | `[1,3)` |
-| 21 | `a\u202e` | `-R bidi-controls -M bytes=0` | `(Rule, bidi-controls@1, input)` | `[1,4)` |
-| 22 | `\u00e9` | `-M bytes=1` | `(MaxLimitExceeded, (bytes, 1), input)` | No match span. Only the byte maximum is configured. |
-| 23 | `\U0001f600` | `-M utf16=1` | `(MaxLimitExceeded, (utf16, 1), input)` | No match span. Only the UTF-16 maximum is configured. |
-| 24 | `e\u0301` | `-M scalars=1` | `(MaxLimitExceeded, (scalars, 1), input)` | No match span. Only the scalar maximum is configured. |
-| 25 | `ab` | `-M graphemes=1` | `(MaxLimitExceeded, (graphemes, 1), input)` | No match span. Only the grapheme maximum is configured. |
+| 1 | `\x03a\u202e` | `-R controls -R bidi-controls` | Candidate | `controls@1` `[0,1)`; `bidi-controls@1` `[2,5)` |
+| 2 | `\u202ea\U000e0061` | `-R bidi-controls -R tag-payloads` | Candidate | `bidi-controls@1` `[0,3)`; `tag-payloads@1` `[4,8)` |
+| 3 | `\u202ea\U0001f600` | `-R bidi-controls -R emoji` | Candidate | `bidi-controls@1` `[0,3)`; `emoji@1` `[4,8)` |
+| 4 | `x\u202e\u2066` | `-R bidi-controls` | Candidate | `bidi-controls@1` `[1,4)`; `bidi-controls@1` `[4,7)` |
+| 5 | `\u200ba\r` | `-R paste-debris -R cr` | Candidate | `paste-debris@1` `[0,3)`; `cr@1` `[4,5)` |
+| 6 | `\ta\r\n` | `-R controls-except-tab-lf -R line-breaks` | Candidate | `line-breaks@1` `[2,4)`, CRLF |
+| 7 | `\ue000a\U0001d400` | `-R private-use -R styled-alphanumerics` | Candidate | `private-use@1` `[0,3)`; `styled-alphanumerics@1` `[4,8)` |
+| 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | Candidate | `unassigned@1` `[0,3)`; `private-use@1` `[4,7)` |
+| 9 | `p\u0430ypal` | `P` | Candidate | `Repertoire` `[1,3)` |
+| 10 | `p\u0430ypal` | `L -A cyrillic-limited` | Candidate | `mixed-script-words@1` `[0,7)` |
+| 11 | `\u0301a` | `P` | Candidate | `detached-marks@1` `[0,2)`; `Repertoire` `[0,2)` |
+| 12 | `\u212a` | `P` | Candidate | `Repertoire` `[0,3)` |
+| 13 | `a  b\nc` | `L` | Candidate | `repeated-spaces@1` `[1,3)`; `line-breaks@1` `[4,5)` |
+| 14 | `a \u0301` | `P` | Repair `line-end-whitespace@1` | `RepairConflict(ChangesGraphemeSegmentation)` of `line-end-whitespace@1` at `[0,1)` and `[2,4)` |
+| 15 | `\u202e\U0001f600\u0301` | `-R bidi-controls -E emoji` | None: `tp1` and the current crate reject `emoji@1=repair` with `NoRepair` | The pre-1.0 baseline gave `RepairConflict(SplitsGrapheme)` of `emoji@1` at `[3,9)` |
+| 16 | `\u202ea\u200b\u0301` | `-R bidi-controls -E paste-debris` | Repair `paste-debris@1` | `RepairConflict(ChangesGraphemeSegmentation)` of `paste-debris@1` at `[3,4)` and `[7,9)` |
+| 17 | `\u0915\u0301\u094d\u200d` | `-R invisibles -E non-nfc` | Output | `invisibles@1` `[8,11)` |
+| 18 | `\u0915\u094d\u0334\u200d` | `-R invisibles -E non-nfc` | Candidate | `invisibles@1` `[8,11)` |
+| 19 | `\x03\xff\xfe` | `-R controls -M bytes=0` | Ingress | `InvalidEncoding` `[1,2)` |
+| 20 | `a\xe2\x82` | `-R controls` | Ingress | `InvalidEncoding` `[1,3)` |
+| 21 | `a\u202e` | `-R bidi-controls -M bytes=0` | Candidate | `bidi-controls@1` `[1,4)` |
+| 22 | `\u00e9` | `-M bytes=1` | Output | Byte maximum 1, actual 2, whole field |
+| 23 | `\U0001f600` | `-M utf16=1` | Output | UTF-16 maximum 1, actual 2, whole field |
+| 24 | `e\u0301` | `-M scalars=1` | Output | Scalar maximum 1, actual 2, whole field |
+| 25 | `ab` | `-M graphemes=1` | Output | Grapheme maximum 1, actual 2, whole field |
 
-The command used was the following build and inspector invocation (with current rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. In schema-5 JSON output, the inspector emits `"class":"invalid_encoding"` (`reason: "invalid UTF-8 at ..."`) for encoding refusals and `"class":"max_limit_exceeded"` (`target: {"kind":"max_limit",...}` with `"limits":[...]`) for every maximum. Rows 22–25 identify the limit through the single configured bound and the reported overage. Row 15 records the pre-1.0 emoji repair conflict, which `tp1` and the current crate reject with `NoRepair` (checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs)).
+The command used was the following build and inspector invocation (with current rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. In the JSON report (schema 6), `refusal.at` is the failing check, `refusal.counts` the exact count per subject and `refusal.violations` the violations in order, each with its reason and location; a limit's reason gives its unit, direction, bound and actual count. Row 15 is checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs).
 
 ```sh
 cargo build --locked --offline -p text-policy --bin text-inspect
@@ -110,7 +110,7 @@ printf '%b' '\x03a\u202e' |
 
 ### Known change from pre-1.0 behaviour
 
-With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output. `core@1` decides `(MaxLimitExceeded, (scalars, 2), input)` for both, since scalars precede UTF-16 in final-output unit order. In the pre-1.0 baseline, `"ab\r"` decided the UTF-16 maximum when the repaired recount reached `a`, while unchanged `"ab\n"` decided the scalar maximum.
+With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output, and both refuse with the same two violations: the scalar maximum (bound 2, actual 3), then the UTF-16 maximum (bound 0, actual 3). In the pre-1.0 baseline, `"ab\r"` decided the UTF-16 maximum when the repaired recount reached `a`, while unchanged `"ab\n"` decided the scalar maximum.
 
 ```sh
 printf '%b' 'ab\r' | target/debug/text-inspect --json --detail --findings 0 \
