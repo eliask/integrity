@@ -3,11 +3,20 @@
 #   run-guest.sh linux618|suite OUT    conformance.py om-* cases on Linux, rows in OUT/<guest>.jsonl
 #   run-guest.sh openbsd77 OUT         bsdrecord.c on OpenBSD, events in OUT/openbsd77.events.jsonl
 #   run-guest.sh controls OUT          both guests, then controls.jsonl from the rows
+#   run-guest.sh records linux618|openbsd77 OUT
+#                                      bsdrecord.c record comparison: every cell and the successor
+#                                      histories on each transport the guest has, into OUT/records-<guest>/
+#                                      (run it under the guest's run.lock: the cost cell is a timing run)
 # Extra arguments after OUT go to conformance.py (for example --deterministic-runs 1).
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$here/../../.." && pwd)
-guest=${1:?usage: run-guest.sh linux618|suite|openbsd77|controls OUT}
+guest=${1:?usage: run-guest.sh linux618|suite|openbsd77|controls|records GUEST OUT}
+out_guest=
+if [[ $guest == records ]]; then
+    out_guest=${2:?records needs linux618 or openbsd77}
+    shift
+fi
 out=${2:?OUT}
 shift 2
 mkdir -p "$out"
@@ -50,7 +59,39 @@ openbsd() {
     wc -l "$out/openbsd77.events.jsonl"
 }
 
+records() {
+    local name=$1 script t v dir=$out/records-$1 cold=
+    script=$(vm "$name")
+    mkdir -p "$dir"
+    [[ $name == openbsd77 ]] && export VM_USER=root
+    "$script" ssh 'rm -rf -- rc && mkdir rc'
+    "$script" ssh 'cat > rc/bsdrecord.c' < "$here/bsdrecord.c"
+    "$script" ssh 'cd rc && cc -Wall -O0 -o bsdrecord bsdrecord.c -lutil' > "$dir/build.txt" 2>&1
+    {
+        sha256sum "$here/bsdrecord.c"
+        "$script" ssh 'uname -srvm; echo "vCPUs: $(sysctl -n hw.ncpu 2>/dev/null || nproc)"'
+    } > "$dir/env.txt"
+    # A file whose pages are not resident: OpenBSD drops them by remounting the empty /usr/obj.
+    if [[ $name == openbsd77 ]]; then
+        "$script" ssh 'dd if=/dev/urandom of=/usr/obj/cold.bin bs=4096 count=2 2>/dev/null; sync'
+        cold="RC_COLDFILE=/usr/obj/cold.bin RC_COLD='umount /usr/obj && mount /usr/obj'"
+        transports='remote seqpacket stream ttyframe'
+    else
+        "$script" ssh 'dd if=/dev/urandom of=/tmp/cold.bin bs=4096 count=2 2>/dev/null; sync'
+        cold="RC_COLDFILE=/tmp/cold.bin"
+        transports='seqpacket stream ttyframe'
+    fi
+    for t in $transports; do
+        "$script" ssh "cd rc && $cold ./bsdrecord all $t" > "$dir/cells-$t.jsonl" 2> "$dir/cells-$t.err" || true
+        for v in "" unread tagged "tagged unread"; do
+            "$script" ssh "cd rc && ./bsdrecord successor $t $v" > "$dir/successor-$t-${v// /-}.jsonl" 2>> "$dir/successor.err" || true
+        done
+        wc -l "$dir/cells-$t.jsonl"
+    done
+}
+
 case $guest in
+    records) records "$out_guest" ;;
     linux618 | suite) linux "$guest" "$@" ;;
     openbsd77) openbsd ;;
     controls)
