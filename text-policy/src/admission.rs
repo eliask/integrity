@@ -314,7 +314,7 @@ impl fmt::Display for DescribedReason<'_> {
             } => write!(
                 out,
                 "{actual} {} is over the maximum of {bound}",
-                unit_words(unit)
+                unit_words(unit, actual)
             ),
             Reason::Limit {
                 unit,
@@ -324,18 +324,22 @@ impl fmt::Display for DescribedReason<'_> {
             } => write!(
                 out,
                 "{actual} {} is under the minimum of {bound}",
-                unit_words(unit)
+                unit_words(unit, actual)
             ),
         }
     }
 }
 
-const fn unit_words(unit: Unit) -> &'static str {
-    match unit {
-        Unit::Bytes => "bytes",
-        Unit::Scalars => "scalars",
-        Unit::Utf16Units => "UTF-16 units",
-        Unit::Graphemes => "grapheme clusters",
+const fn unit_words(unit: Unit, count: u64) -> &'static str {
+    match (unit, count == 1) {
+        (Unit::Bytes, false) => "bytes",
+        (Unit::Bytes, true) => "byte",
+        (Unit::Scalars, false) => "scalars",
+        (Unit::Scalars, true) => "scalar",
+        (Unit::Utf16Units, false) => "UTF-16 units",
+        (Unit::Utf16Units, true) => "UTF-16 unit",
+        (Unit::Graphemes, false) => "grapheme clusters",
+        (Unit::Graphemes, true) => "grapheme cluster",
     }
 }
 

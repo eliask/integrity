@@ -463,11 +463,6 @@ fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
     // fails closed before allocating.
     let partial_storage = zero_storage.with_storage_bytes(64);
 
-    // Inspection first lays out the edition's features, the same for every text, outside the
-    // storage cap: an empty text, which needs no decoding, allocates only that layout.
-    let (empty, layout) = run_with_probe(None, || inspect("", &request, &zero_storage));
-    assert_eq!(empty, Err(STORAGE_CAPACITY(0)));
-
     for input in [
         Input::utf16_le_bytes(&utf16le),
         Input::utf16_units(&utf16native),
@@ -478,8 +473,8 @@ fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
         assert_eq!(stats.total_requested, 0);
         let (inspected, stats) = run_with_probe(None, || inspect(input, &request, &zero_storage));
         assert_eq!(inspected, Err(STORAGE_CAPACITY(0)));
-        assert_eq!(stats.alloc_calls, layout.alloc_calls);
-        assert_eq!(stats.total_requested, layout.total_requested);
+        assert_eq!(stats.alloc_calls, 0);
+        assert_eq!(stats.total_requested, 0);
 
         let (admitted, stats) = run_with_probe(None, || profile.admit(input, &partial_storage));
         assert_eq!(admitted, Err(STORAGE_CAPACITY(64)));
@@ -487,7 +482,7 @@ fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
         let (inspected, stats) =
             run_with_probe(None, || inspect(input, &request, &partial_storage));
         assert_eq!(inspected, Err(STORAGE_CAPACITY(64)));
-        assert!(stats.peak_requested <= 64 + layout.peak_requested);
+        assert!(stats.peak_requested <= 64);
     }
 }
 

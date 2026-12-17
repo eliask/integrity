@@ -572,10 +572,7 @@ pub fn inspect<'a>(
 ) -> Result<InspectionOutcome, OperationError> {
     let input = input.into();
     options.admit_input(input)?;
-    let layout = Layout::new(request.edition).map_err(|error| match error {
-        BuildError::AllocationFailed => OperationError::AllocationFailed,
-        _ => OperationError::Internal,
-    })?;
+    let layout = Layout::new(request.edition).map_err(|_| OperationError::Internal)?;
     let mut storage = StorageAccount::new(options.storage_bytes());
     let mut acct = Accounting::new(Some(&mut storage));
     let (text, map, signature) = match decode_ingress_tracked(
@@ -607,14 +604,15 @@ struct Layout {
     edition: Edition,
     /// Feature index per `GeneralCategory` discriminant.
     general_categories: [Option<usize>; 30],
-    classes: Vec<(Class, usize)>,
-    /// Raw scripts in code order; `Script` features start at `script_base` and
-    /// `Script_Extensions` features at `extension_base`, in the same order.
-    scripts: Vec<RawScript>,
+    /// Each class with a feature of its own, in class order.
+    classes: [Option<(Class, usize)>; Class::ALL.len()],
+    /// `Script` features start at `script_base` and `Script_Extensions` features at
+    /// `extension_base`, each in the edition's script order.
     script_base: usize,
     extension_base: usize,
-    rules: Vec<(RuleId, usize)>,
-    packs: Vec<(PackId, usize)>,
+    /// Each rule and pack this build can run, in catalogue order.
+    rules: [Option<(RuleId, usize)>; RuleId::ALL.len()],
+    packs: [Option<(PackId, usize)>; PackId::ALL.len()],
     exemptions: [Option<usize>; 5],
     len: usize,
 }
@@ -639,31 +637,30 @@ impl Layout {
             }
             len += 1;
         }
-        // Inspection runs this per call, so its storage is reserved fallibly.
-        let mut classes = reserved(Class::ALL.len())?;
-        for class in Class::ALL {
+        // Inspection lays out the vocabulary on every call, so the layout allocates nothing.
+        let mut classes = [None; Class::ALL.len()];
+        for (slot, class) in classes.iter_mut().zip(Class::ALL) {
             if class_feature_id(class).is_some() {
-                classes.push((class, len));
+                *slot = Some((class, len));
                 len += 1;
             }
         }
-        let mut scripts = reserved(edition.raw_scripts().count())?;
-        scripts.extend(edition.raw_scripts());
+        let scripts = edition.raw_scripts().count();
         let script_base = len;
-        len += scripts.len();
+        len += scripts;
         let extension_base = len;
-        len += scripts.len();
-        let mut rules = reserved(RuleId::ALL.len())?;
-        for &rule in RuleId::ALL {
+        len += scripts;
+        let mut rules = [None; RuleId::ALL.len()];
+        for (slot, &rule) in rules.iter_mut().zip(RuleId::ALL) {
             if check_rule_feature(rule).is_ok() {
-                rules.push((rule, len));
+                *slot = Some((rule, len));
                 len += 1;
             }
         }
-        let mut packs = reserved(PackId::ALL.len())?;
-        for &pack in PackId::ALL {
+        let mut packs = [None; PackId::ALL.len()];
+        for (slot, &pack) in packs.iter_mut().zip(PackId::ALL) {
             if repertoire::check_pack_feature(pack).is_ok() {
-                packs.push((pack, len));
+                *slot = Some((pack, len));
                 len += 1;
             }
         }
@@ -680,7 +677,6 @@ impl Layout {
             edition,
             general_categories,
             classes,
-            scripts,
             script_base,
             extension_base,
             rules,
@@ -699,19 +695,19 @@ impl Layout {
         let classes = self
             .classes
             .iter()
+            .flatten()
             .map(|&(class, _)| FeatureKind::Class(class));
-        let scripts = self
-            .scripts
+        let scripts = self.edition.raw_scripts().map(FeatureKind::Script);
+        let extensions = self.edition.raw_scripts().map(FeatureKind::ScriptExtension);
+        let rules = self
+            .rules
             .iter()
-            .map(|&script| FeatureKind::Script(script));
-        let extensions = self
-            .scripts
-            .iter()
-            .map(|&script| FeatureKind::ScriptExtension(script));
-        let rules = self.rules.iter().map(|&(rule, _)| FeatureKind::Rule(rule));
+            .flatten()
+            .map(|&(rule, _)| FeatureKind::Rule(rule));
         let packs = self
             .packs
             .iter()
+            .flatten()
             .map(|&(pack, _)| FeatureKind::Repertoire(pack));
         let exemptions = InvisibleExemption::ALL
             .into_iter()
@@ -732,19 +728,6 @@ impl Layout {
             .chain(exemptions)
     }
 
-    fn script_offset(&self, script: RawScript) -> Result<usize, Exhaustion> {
-        self.scripts
-            .binary_search(&script)
-            .map_err(|_| Exhaustion::Internal)
-    }
-}
-
-fn reserved<T>(len: usize) -> Result<Vec<T>, BuildError> {
-    let mut items = Vec::new();
-    items
-        .try_reserve_exact(len)
-        .map_err(|_| BuildError::AllocationFailed)?;
-    Ok(items)
 }
 
 struct Run<'r> {
@@ -793,7 +776,7 @@ impl Run<'_> {
             all: detail.occurrences,
         };
         let features = self.request.features;
-        for &(rule, index) in &layout.rules {
+        for &(rule, index) in layout.rules.iter().flatten() {
             if features.has_rule(rule) {
                 self.count_matches(
                     text,
@@ -806,7 +789,7 @@ impl Run<'_> {
             }
         }
         if features.has_packs() {
-            for &(pack, index) in &layout.packs {
+            for &(pack, index) in layout.packs.iter().flatten() {
                 let packs = PackSet::single(pack);
                 self.count_matches(
                     text,
@@ -891,20 +874,20 @@ impl Run<'_> {
             .ok_or(Exhaustion::Internal)?;
         bump(counts, category)?;
         let classes = edition.classes(scalar);
-        for &(class, index) in &layout.classes {
+        for &(class, index) in layout.classes.iter().flatten() {
             if classes.contains(class) {
                 bump(counts, index)?;
             }
         }
         let script = edition.raw_script(scalar).ok_or(Exhaustion::Internal)?;
-        bump(counts, layout.script_offset(script)? + layout.script_base)?;
+        bump(counts, script.index() + layout.script_base)?;
         let extensions = edition
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
         for extension in extensions.iter() {
             bump(
                 counts,
-                layout.script_offset(extension)? + layout.extension_base,
+                extension.index() + layout.extension_base,
             )?;
         }
         Ok(())
