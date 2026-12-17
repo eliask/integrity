@@ -66,11 +66,11 @@ Each widget ran, then `sleep 30` ran, and the test pressed `^Z` or `^\` during i
 
 <!-- END TABLE: zle-master-leak -->
 
-On master, `^Z` and `^\` failed in 0 of 20 trials after `zle -M hi; zle -I` and after a warning followed by `zle -I`, because the suspend and quit characters were undefined in the command. With the fix both worked in 20 of 20. A bare `zle -I` was not affected in any build.
+On master, `^Z` and `^\` failed in all 20 trials after `zle -M hi; zle -I` and after a warning followed by `zle -I`, because the suspend and quit characters were undefined in the command. With the fix both worked in 20 of 20. A bare `zle -I` was not affected in any build.
 
 ### Why the candidate is wrong
 
-The candidate dropped the test and restored `shttyinfo` whenever `ZLRF_NOSETTY` is set. That also closed the leak, but it undoes terminal changes between two `zle -I` calls. The manual allows a widget to run `zle -I`, change the terminal with `stty`, and call `zle -I` again; commit 24279 of 2007 made such changes stick. In the last row, the widget ran `stty -ixon` between two `zle -I` calls. IXON should then be off in the next command. It was on in 20 of 20 trials under the candidate, because the second `zle -I` restored the old settings over the `stty` change. Master and the fix left it off. [`leak-candidate.patch`](zle-master/patches/leak-candidate.patch)
+The candidate dropped the test and restored `shttyinfo` whenever `ZLRF_NOSETTY` is set. That also closed the leak, but it undoes terminal changes between two `zle -I` calls. The manual allows several `zle -I` calls before control returns to the editor, and since 2007 terminal changes made after `zle -I` reach the shell ([zsh-workers 24279][24279]); it does not say what happens to a change made between two calls. In the last row, the widget ran `stty -ixon` between two `zle -I` calls. IXON should then be off in the next command. It was on in 20 of 20 trials under the candidate, because the second `zle -I` restored the old settings over the `stty` change. Master and the fix left it off. [`leak-candidate.patch`](zle-master/patches/leak-candidate.patch)
 
 ### `make check`
 
@@ -230,3 +230,4 @@ The scripts are in [`zle-master/`](zle-master/), with [`SHA256SUMS`](zle-master/
 5. `tables.py SUMMARY` prints Markdown tables from a summary file. `uv run --offline --no-project python -I scripts/check-paste-tables.py` compares this page's tables with [`run1/summary.jsonl`](zle-master/run1/summary.jsonl) and [`run2/summary.jsonl`](zle-master/run2/summary.jsonl).
 
 [invalidate]: https://github.com/zsh-users/zsh/blob/9e406d540a75fd8da0aec701d914f397520a0c87/Src/Zle/zle_thingy.c#L822-L846
+[24279]: https://github.com/zsh-users/zsh/commit/1ee6295909c893c55693232a12f10cd8625a7260
