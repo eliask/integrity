@@ -868,7 +868,7 @@ def findings_tables():
         numeric=("Components investigated", "Findings", "Defects", "Limitations", "Trade-offs", "Specification gaps"))
 
     summary = (f"This page lists {len(findings)} findings in {investigated} components: " + ", ".join(
-        f"{len(by_layer[layer])} in the {layer} layer" for layer in layers) + ".")
+        f"{layer} {len(by_layer[layer])}" for layer in layers) + ".")
 
     def state(record):
         if record["status"] in ("merged", "released", "accepted"):

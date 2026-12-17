@@ -6,7 +6,7 @@ A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+
 
 <!-- BEGIN TABLE: findings-summary -->
 
-This page lists 47 findings in 35 components: 8 in the PDF extraction layer, 8 in the Terminal layer, 24 in the Multiplexer layer, 7 in the Shell and line editor layer.
+This page lists 47 findings in 35 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 7.
 
 <!-- END TABLE: findings-summary -->
 
@@ -20,7 +20,7 @@ Four terms recur. The **tty** is the kernel's terminal device: it turns Ctrl+C i
 4. **Which multiplexers pass it on?** The incident ran through Zellij, so we built one suite that sends the same pastes directly and through tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS. No multiplexer passed every case. [Conformance results](../paste/evidence/2026-12-14-conformance.md) · F-012, F-013, F-022 to F-043
 5. **Why does the shell run the rest?** The tty acts on the control before the shell reads it, and an interrupt also discards the input queued before it, including the opening paste marker. The shell then sees the rest of the paste as typing. [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line) · F-010, F-011
 6. **Can the shell protect itself?** Partly. Setting NOFLSH keeps the marker, and a drain after an interrupt clears queued input, but a late write outlasts the drain and the rest of a paste still reaches the shell when its reader exits normally. [Guard results](../paste/evidence/2026-12-10-default-guard.md) · [Holding a paste for the foreground job](../paste/evidence/2026-12-11-recipient-bound.md) · F-014, F-015, F-045 to F-047
-7. **Is this a flaw of some layer, or of the interface?** The interface. Paste, keystrokes and control actions share one byte stream with no origin and no recipient, so no layer can recover the distinction once it is lost. Bracketed paste cannot stop a paste from containing its own end marker, and nothing tells a stalled paste from a finished one. [Limits of local guarantees](limits-of-local-integrity.md) · F-040 to F-042
+7. **Is this a flaw of some layer, or of the interface?** Both. Each layer has defects it can fix, but paste, keystrokes and control actions share one byte stream with no origin and no recipient. Three separate properties suffer from that: where a paste starts and ends, which program it reaches, and whether its bytes stay data. No single layer restores all three on its own. Bracketed paste cannot stop a paste from containing its own end marker, and nothing tells a stalled paste from a finished one. [Limits of local guarantees](limits-of-local-integrity.md) · F-040 to F-042
 
 ## Everything found, in order
 
@@ -302,6 +302,12 @@ Each row is a report, reply or change on a public tracker or in a release, with 
 | 2026-12-09 | Reported to PyMuPDF as #5350. · [PyMuPDF #5350](https://github.com/pymupdf/PyMuPDF/issues/5350) | F-005 |
 | 2026-12-09 | Reported to the newtxmath maintainer as msharpe #7. · [msharpe #7](https://github.com/LaTeX-Package-Repositories/msharpe/issues/7) | F-008 |
 | 2026-12-09 | Reported to WezTerm as #8455. · [wezterm #8455](https://github.com/wezterm/wezterm/issues/8455) | F-009 |
+| 2026-12-09 | Reported to Zellij as #6114. · [zellij #6114](https://github.com/zellij-org/zellij/issues/6114) | F-012 |
+| 2026-12-10 | pdf.js merges PR #22721, the fix for #22718. · [pdf.js #22721](https://github.com/mozilla/pdf.js/pull/22721) | F-001 |
+| 2026-12-11 | Reported to tmux as #6003, with a patch in PR #6006. · [tmux #6003](https://github.com/tmux/tmux/issues/6003) | F-013 |
+| 2026-12-11 | Reported to xterm.js as #6402. · [xterm.js #6402](https://github.com/xtermjs/xterm.js/issues/6402) | F-016 |
+| 2026-12-14 | Zellij merges PR #6155, closing #6114; a pasted Ctrl+C no longer interrupts the program reading the paste. · [zellij #6155](https://github.com/zellij-org/zellij/pull/6155) | F-012 |
+| 2026-12-14 | tmux commits 44854257 for #6006: keys inside a bracketed paste are marked, so control characters are escaped before they are written to a pane. · [tmux commit](https://github.com/tmux/tmux/commit/448542579c30bcb18c1561f3e3afb4374322436e) | F-013 |
 | 2026-12-15 | Reported to Alacritty as #9131. · [alacritty #9131](https://github.com/alacritty/alacritty/issues/9131) | F-018 |
 | 2026-12-15 | Results shared with herdr as discussion #6461. · [herdr #6461](https://github.com/herdrdev/herdr/discussions/6461) | F-037 |
 | 2026-12-15 | Results shared with TUIOS as discussion #3145. · [tuios #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145) | F-038 |

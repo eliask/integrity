@@ -907,6 +907,42 @@ url = "https://github.com/mozilla/pdf.js/issues/22718"
 
 [[events]]
 date = 2026-12-09
+finding = "F-012"
+text = "Reported to Zellij as #6114."
+url = "https://github.com/zellij-org/zellij/issues/6114"
+
+[[events]]
+date = 2026-12-10
+finding = "F-001"
+text = "pdf.js merges PR #22721, the fix for #22718."
+url = "https://github.com/mozilla/pdf.js/pull/22721"
+
+[[events]]
+date = 2026-12-11
+finding = "F-013"
+text = "Reported to tmux as #6003, with a patch in PR #6006."
+url = "https://github.com/tmux/tmux/issues/6003"
+
+[[events]]
+date = 2026-12-11
+finding = "F-016"
+text = "Reported to xterm.js as #6402."
+url = "https://github.com/xtermjs/xterm.js/issues/6402"
+
+[[events]]
+date = 2026-12-14
+finding = "F-013"
+text = "tmux commits 44854257 for #6006: keys inside a bracketed paste are marked, so control characters are escaped before they are written to a pane."
+url = "https://github.com/tmux/tmux/commit/448542579c30bcb18c1561f3e3afb4374322436e"
+
+[[events]]
+date = 2026-12-14
+finding = "F-012"
+text = "Zellij merges PR #6155, closing #6114; a pasted Ctrl+C no longer interrupts the program reading the paste."
+url = "https://github.com/zellij-org/zellij/pull/6155"
+
+[[events]]
+date = 2026-12-09
 finding = "F-003"
 text = "Reported to Ghostscript as bug 710206."
 url = "https://bugs.ghostscript.com/show_bug.cgi?id=710206"
