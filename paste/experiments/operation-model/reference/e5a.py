@@ -24,7 +24,7 @@ def e7_rows():
     rules = {
         "boundaries": lambda r: r["r_counterpart"] == "Op.n plus message framing (link.py)" or r["r_counterpart"] == "ordered inbox, control messages"
         or (r["r_counterpart"] == "Session.paste" and ("submits an operation" in r["reason"] or "No timing heuristic" in r["reason"])),
-        "lifetime": lambda r: r["r_counterpart"] in ("Session.retire", "none (gap in the model)"),
+        "lifetime": lambda r: r["r_counterpart"] == "Session.retire" or (r["r_counterpart"] == "none (gap in the model)" and r["mechanism"] == "flush or drain"),
         "validation": lambda r: r["r_counterpart"] == "effect-time validation",
         "lifetime+validation": lambda r: r["r_counterpart"] == "Endpoint publication; effect-time validation (apps.effect)",
         "completion": lambda r: r["r_counterpart"] == "op.acknowledged status/evidence",
@@ -118,7 +118,7 @@ def main(raw, summary):
         "validation": dict(
             e7=e7["validation"], covered_by="lifetime covers a recipient that exited or was replaced (endpoint-bound operations); it cannot cover an interaction change inside a living recipient, nor invalid content",
             comp="per-context paste detection copies in the application (readline, zsh); sentinel and echo probes to learn whether the application is still at the same prompt (in-band query 42 rows, 2,060 lines, of which only the part about the current prompt); a confirmation step (5 rows, 222 lines)",
-            necessary="yes", note="the shared 26 rows of 'endpoint publication; effect-time validation' split between this and lifetime: " + "%d rows %d lines" % e7["lifetime+validation"][:2]),
+            necessary="yes", note="the shared rows are R's 'endpoint publication; effect-time validation': a paste goes to the live endpoint of the displayed interaction, which accepts or refuses it (mostly 2004 mode tracking, 20 of 26)"),
         "completion": dict(
             e7=e7["completion"], covered_by="nothing: the session cannot learn extent, refusal or cancel outcome from receipts; the application's own events are not available to a session",
             comp="timeouts that guess the end of activity (11 rows, 330 lines); probes with sentinels and reading terminal settings to infer that the application finished; a bounded wait before releasing a snapshot",
@@ -131,7 +131,8 @@ def main(raw, summary):
             for k in dd:
                 dims.setdefault(k, []).append(h)
         add(row_kind="capability", ablation=c, history=" ; ".join(f"{k}: {','.join(v)}" for k, v in sorted(dims.items(), key=lambda kv: DIMS.index(kv[0]))),
-            judgments_violated=",".join(sorted(dims, key=DIMS.index)), e7_rows=d["e7"][0], e7_lines=d["e7"][1], e7_mechanisms=d["comp"],
+            judgments_violated=",".join(sorted(dims, key=DIMS.index)), e7_rows=f"{d['e7'][0]} (+{e7['lifetime+validation'][0]} shared with {'validation' if c == 'lifetime' else 'lifetime'})" if c in ("lifetime", "validation") else d["e7"][0],
+            e7_lines=f"{d['e7'][1]} (+{e7['lifetime+validation'][1]} shared)" if c in ("lifetime", "validation") else d["e7"][1], e7_mechanisms=d["comp"],
             covered_by=d["covered_by"], necessary=d["necessary"], note=d["note"] + "; E7 mechanisms by R's stated reason: " + d["e7"][2],
             evidence="measured (judgments); deduction (E7 rows, compensation)")
     fields = ["row_kind", "ablation", "history", "runs", "judgments_violated", "inconclusive", "failed_checks", "e7_rows", "e7_lines",
