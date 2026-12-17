@@ -692,6 +692,223 @@ def extraction_tables():
     }
 
 
+FINDING_CLASSES = ("defect", "limitation", "trade-off", "specification gap")
+FINDING_PROPERTIES = (
+    "interpretation", "framing", "recipient continuity", "fidelity", "implementation",
+    "delivery", "observability", "state lifetime", "interoperability",
+)
+FINDING_STATUSES = ("confirmed", "disputed", "accepted", "merged", "released")
+FINDING_BASES = ("measured", "source reading")
+SINCE_BASES = {
+    "release": "Observed on a release",
+    "development revision": "Observed on a development revision",
+    "source history": "Traced in source history",
+    "protocol design": "Read from the protocol",
+    "not traced": "Not traced",
+}
+SYSTEMIC = ("limitation", "specification gap")
+
+
+def page_link(target):
+    """A link target written relative to the repository root, made relative to the findings page."""
+    if re.match(r"https?://", target):
+        return target
+    if not (ROOT / target.partition("#")[0]).exists():
+        raise ValueError(f"findings link target does not exist: {target}")
+    return "../" + target
+
+
+def finding_links(items, field):
+    links = []
+    for item in items:
+        text, separator, target = item.partition("|")
+        if not separator or not text.strip() or not target.strip():
+            raise ValueError(f"{field} must be written as text|target: {item!r}")
+        links.append(f"[{text}]({page_link(target.strip())})")
+    return links
+
+
+def findings_data():
+    data = load("findings")
+    layers = data["layers"]
+    findings = data["findings"]
+    if not findings:
+        raise ValueError("the findings ledger has no records")
+    seen = {}
+    previous = None
+    for record in findings:
+        ident = record["id"]
+        if ident != f"F-{len(seen) + 1:03d}" or ident in seen:
+            raise ValueError(f"{ident}: findings must be numbered F-001, F-002, ... in order")
+        if previous and record["discovered"] < previous:
+            raise ValueError(f"{ident}: findings must be in discovery order")
+        previous = record["discovered"]
+        for field, allowed in (("layer", layers), ("classification", FINDING_CLASSES),
+                               ("property", FINDING_PROPERTIES), ("status", FINDING_STATUSES),
+                               ("basis", FINDING_BASES), ("since_basis", SINCE_BASES)):
+            if record[field] not in allowed:
+                raise ValueError(f"{ident}: {field} {record[field]!r} is not one of {list(allowed)}")
+        for field in ("component", "finding", "since_text", "remeasured"):
+            prose(record[field], f"{ident} {field}")
+        if not record["ev"]:
+            raise ValueError(f"{ident}: every finding needs evidence")
+        if "since" in record and record["since_basis"] not in ("release", "source history", "protocol design"):
+            raise ValueError(f"{ident}: only a release, source history or the protocol design gives a dated earliest occurrence")
+        if record["through"] != "incident" and record["through"] not in seen:
+            raise ValueError(f"{ident}: through must name an earlier finding or the incident")
+        for ref in record.get("refs", []):
+            if ref.count("|") != 2 or ref.rsplit("|", 1)[1] not in ("filed", "tracked"):
+                raise ValueError(f"{ident}: refs must be written as text|url|filed or tracked: {ref!r}")
+        if record.get("report"):
+            page_link(record["report"])
+        seen[ident] = record
+    for event in data["events"]:
+        if event["finding"] not in seen:
+            raise ValueError(f"event on {event['date']} names an unknown finding {event['finding']}")
+        prose(event["text"], f"event {event['finding']} {event['date']}")
+        if bool(event.get("private")) == bool(event.get("url")):
+            raise ValueError(f"event {event['finding']} {event['date']} needs a public url, or private = true")
+    return data
+
+
+def record_label(url):
+    """A short name for a public record from its URL."""
+    patterns = (
+        (r"github\.com/[^/]+/([^/]+)/(?:issues|pull|discussions)/(\d+)$", lambda m: f"{m[1]} #{m[2]}"),
+        (r"github\.com/[^/]+/([^/]+)/commit/", lambda m: f"{m[1]} commit"),
+        (r"work_items/(\d+)$", lambda m: f"Poppler #{m[1]}"),
+        (r"bugs\.ghostscript\.com/show_bug\.cgi\?id=(\d+)", lambda m: f"Ghostscript bug {m[1]}"),
+        (r"issues\.chromium\.org/issues/(\d+)", lambda m: f"Chromium issue {m[1]}"),
+        (r"latex-project\.org/news/", lambda m: "LaTeX News 43"),
+    )
+    for pattern, label in patterns:
+        if match := re.search(pattern, url):
+            return label(match)
+    raise ValueError(f"no label for the public record {url}")
+
+
+def ids(records, limit=12):
+    names = [record["id"] for record in records]
+    return ", ".join(names) if 0 < len(names) <= limit else ""
+
+
+def findings_tables():
+    data = findings_data()
+    layers = [layer for layer in data["layers"] if any(f["layer"] == layer for f in data["findings"])]
+    findings = data["findings"]
+    count = Counter(f["classification"] for f in findings)
+    by_layer = {layer: [f for f in findings if f["layer"] == layer] for layer in layers}
+    components = {layer: [] for layer in layers}
+    for group in data["components"]:
+        if group["layer"] in components:
+            components[group["layer"]] += group["names"]
+    investigated = sum(len(names) for names in components.values())
+
+    def status_cell(record):
+        status = record["status"]
+        return f"[{status}]({page_link(record['report'])})" if record.get("report") else status
+
+    ledger = markdown_table(
+        ["ID", "Found", "Layer", "Component", "Finding", "Class", "Property", "Status", "Evidence"],
+        [[f["id"], f["discovered"].isoformat(), f["layer"], f["component"], f["finding"],
+          f["classification"], f["property"], status_cell(f), " · ".join(finding_links(f["ev"], f["id"]))]
+         for f in findings])
+
+    def upstream(record):
+        links = finding_links([ref.rsplit("|", 1)[0] for ref in record.get("refs", [])], record["id"])
+        if any(event["finding"] == record["id"] and event.get("private") for event in data["events"]):
+            links.append("private correspondence")
+        return " · ".join(links) or "—"
+
+    provenance = markdown_table(
+        ["ID", "Earliest occurrence established", "Basis", "Upstream", "Measured again", "Found through"],
+        [[f["id"], f["since_text"], SINCE_BASES[f["since_basis"]], upstream(f), f["remeasured"],
+          f["through"].replace("incident", "the incident")] for f in findings])
+
+    filed = {ref.split("|")[1] for f in findings for ref in f.get("refs", []) if ref.endswith("|filed")}
+    private = [e for e in data["events"] if e.get("private")]
+    dated = [f for f in findings if f["since_basis"] in ("release", "source history") and "since" in f
+             and f["classification"] == "defect"]
+    rows = [
+        ["Components investigated", str(investigated), ""],
+        ["Independent findings", str(len(findings)), ""],
+        ["Confirmed implementation defects (measured)", str(sum(
+            f["classification"] == "defect" and f["basis"] == "measured" for f in findings)), ""],
+        ["Defects read from source only", str(sum(
+            f["classification"] == "defect" and f["basis"] == "source reading" for f in findings)),
+         ids([f for f in findings if f["classification"] == "defect" and f["basis"] == "source reading"])],
+        ["Architectural limitations", str(count["limitation"]), ids([f for f in findings if f["classification"] == "limitation"])],
+        ["Specification gaps", str(count["specification gap"]),
+         ids([f for f in findings if f["classification"] == "specification gap"])],
+        ["Trade-offs", str(count["trade-off"]), ids([f for f in findings if f["classification"] == "trade-off"])],
+        ["Public upstream reports we filed", str(len(filed)), ""],
+        ["Private threads with maintainers", str(len({e["finding"] for e in private})), ""],
+    ]
+    for status, label in (("accepted", "Accepted corrections"), ("merged", "Merged corrections, not yet released"),
+                          ("released", "Released corrections"), ("disputed", "Findings a maintainer disputes or declined")):
+        matching = [f for f in findings if f["status"] == status]
+        rows.append([label, str(len(matching)), ids(matching)])
+    if dated:
+        oldest = min(dated, key=lambda f: f["since"])
+        rows.append(["Oldest defect measured on a release", oldest["since"].isoformat(), oldest["id"]])
+    traced = [f for f in findings if f["since_basis"] == "source history"]
+    if traced:
+        oldest = min(traced, key=lambda f: f["since"])
+        rows.append(["Oldest cause traced in source history", oldest["since"].isoformat(), oldest["id"]])
+    open_systemic = [f for f in findings if f["classification"] in SYSTEMIC
+                     and f["status"] not in ("merged", "released")]
+    rows.append(["Systemic problems still open", str(len(open_systemic)), ids(open_systemic)])
+    aggregates = markdown_table(["Measure", "Count", "Findings"], rows)
+
+    layer_counts = markdown_table(
+        ["Layer", "Components investigated", "Findings", "Defects", "Limitations", "Trade-offs", "Specification gaps"],
+        [[layer, str(len(components[layer])), str(len(by_layer[layer]))] + [
+            str(sum(f["classification"] == name for f in by_layer[layer])) for name in FINDING_CLASSES]
+         for layer in layers],
+        numeric=("Components investigated", "Findings", "Defects", "Limitations", "Trade-offs", "Specification gaps"))
+
+    summary = (f"This page lists {len(findings)} findings in {investigated} components: " + ", ".join(
+        f"{len(by_layer[layer])} in the {layer} layer" for layer in layers) + ".")
+
+    def state(record):
+        if record["status"] in ("merged", "released", "accepted"):
+            return record["status"].capitalize() + (" upstream" if record["status"] == "merged" else "")
+        if record["status"] == "disputed":
+            return "Declined or disputed"
+        if record.get("unreported"):
+            return "Not yet reported"
+        reported = any(ref.endswith("|filed") for ref in record.get("refs", [])) or any(
+            event["finding"] == record["id"] and event.get("private") for event in data["events"])
+        return "Reported, pending" if reported else "No upstream report linked"
+
+    adoption_rows = []
+    quiet = defaultdict(list)
+    for f in findings:
+        label = state(f)
+        if f["status"] != "confirmed" or f.get("reason"):
+            adoption_rows.append([label, f["id"], f["component"], f.get("reason", "")])
+        else:
+            quiet[label].append(f["id"])
+    order = ["Released", "Merged upstream", "Accepted", "Declined or disputed", "Reported, pending",
+             "Not yet reported", "No upstream report linked"]
+    adoption_rows.sort(key=lambda row: order.index(row[0]))
+    for label in order:
+        if quiet[label]:
+            adoption_rows.append([label, ", ".join(quiet[label]), "", ""])
+    adoption = markdown_table(["State", "Finding", "Component", "Why, or what is left"], adoption_rows)
+
+    events = sorted(data["events"], key=lambda e: (e["date"], e["finding"]))
+    timeline = markdown_table(
+        ["Date", "Event", "Finding"],
+        [[e["date"].isoformat(),
+          e["text"] + (" · private correspondence, no public record" if e.get("private")
+                       else f" · [{record_label(e['url'])}]({e['url']})"), e["finding"]] for e in events])
+    return {
+        "findings-summary": summary, "ledger": ledger, "provenance": provenance, "aggregates": aggregates,
+        "layer-counts": layer_counts, "adoption": adoption, "timeline": timeline,
+    }, len(findings)
+
+
 def outside_fences(markdown):
     fence = ""
     for line in markdown.split("\n"):
@@ -763,6 +980,7 @@ def main():
     args = parser.parse_args()
     try:
         reports, report_count = report_index()
+        findings = findings_tables()
         pages = {
             "paste/comparisons/terminals.md": terminal_tables(),
             "paste/comparisons/shells.md": shell_tables(),
@@ -772,6 +990,7 @@ def main():
             "paste/evidence/2026-12-15-tmux-stages.md": tmux_stage_tables(),
             "paste/evidence/2026-12-15-edit-line.md": edit_line_tables(),
             "paste/evidence/2026-12-16-zle-noflsh.md": zle_noflsh_tables(),
+            "docs/from-a-pdf-to-the-kernel.md": findings[0],
         }
         updates = {}
         for page, tables in pages.items():
@@ -792,8 +1011,9 @@ def main():
             sys.exit(f"Review the table differences, then run {COMMAND} --write to regenerate.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         sys.exit(f"Paste tables: {error}")
-    comparison_count = sum(len(tables) for tables in pages.values()) - len(reports)
-    print(f"{comparison_count} comparison tables and {report_count} report statuses match the Markdown.")
+    comparison_count = sum(len(tables) for tables in pages.values()) - len(reports) - len(findings[0])
+    print(f"{comparison_count} comparison tables, {report_count} report statuses and {findings[1]} findings "
+          "match the Markdown.")
 
 
 if __name__ == "__main__":

@@ -224,6 +224,47 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(validator.replace_tables("index.md", fenced, tables), fenced)
 
 
+class FindingsTests(unittest.TestCase):
+    def tables_for(self, change=None):
+        data = validator.load("findings")
+        if change:
+            change(data)
+        with patch.dict(validator.findings_data.__globals__, {"load": lambda name: data}):
+            return validator.findings_tables()
+
+    def test_each_finding_has_one_class_and_the_counts_add_up(self):
+        tables, count = self.tables_for()
+        data = validator.load("findings")
+        self.assertEqual(count, len(data["findings"]))
+        classes = {f["classification"] for f in data["findings"]}
+        self.assertLessEqual(classes, set(validator.FINDING_CLASSES))
+        rows = [line.split(" | ") for line in tables["layer-counts"].splitlines()[2:]]
+        self.assertEqual(sum(int(row[2]) for row in rows), count)
+        self.assertEqual(sum(int(cell) for row in rows for cell in row[3:6]) + sum(
+            int(row[6].rstrip(" |")) for row in rows), count)
+
+    def test_findings_reject_unknown_vocabulary_and_missing_evidence(self):
+        cases = {
+            "classification": lambda data: data["findings"][0].update(classification="bug"),
+            "property": lambda data: data["findings"][0].update(property="speed"),
+            "status": lambda data: data["findings"][0].update(status="fixed"),
+            "needs evidence": lambda data: data["findings"][0].update(ev=[]),
+            "does not exist": lambda data: data["findings"][0].update(ev=["Gone|paste/no-such-page.md"]),
+            "in order": lambda data: data["findings"].reverse(),
+            "unknown finding": lambda data: data["events"][0].update(finding="F-999"),
+            "public url": lambda data: data["events"][0].update(url="", private=True) or data["events"][0].update(
+                url="https://example.org/x"),
+        }
+        for message, change in cases.items():
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.tables_for(change)
+
+    def test_a_private_event_has_no_link_and_a_public_event_has_one(self):
+        tables, _ = self.tables_for()
+        for line in tables["timeline"].splitlines()[2:]:
+            self.assertEqual("private correspondence" in line, "](" not in line.split(" | ")[1], line)
+
+
 class MarkdownReferenceTests(unittest.TestCase):
     def check_references(self, markdown):
         problems = []
