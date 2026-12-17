@@ -626,7 +626,7 @@ impl ReferenceField {
     }
 }
 
-/// Every matcher from highest to lowest priority, as `core-1.md` "Matcher order" lists them.
+/// Every matcher in the order admission checks them.
 const MATCHER_ORDER: [PolicyMatcher; 25] = [
     PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
     PolicyMatcher::Rule(RuleId::EMOJI_V1),
@@ -922,7 +922,7 @@ fn matcher_priority_beats_source_position_and_builder_order() {
 }
 
 #[test]
-fn provisional_run_match_stops_after_required_evidence() {
+fn a_run_refusal_is_the_same_beside_a_later_matcher() {
     let tail = " ".repeat(1_000);
     let marks = "\u{0301}".repeat(1_000);
     let latin = Repertoire::packs(PackId::LATIN_V1.into());

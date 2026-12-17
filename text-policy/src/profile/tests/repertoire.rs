@@ -638,12 +638,15 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
             for input in [format!("{ch}\u{3000}!"), format!("!\u{3000}{ch}")] {
                 let expected = matches(&packs, &input);
                 let mut actual = Vec::new();
-                super::super::repertoire::matches(
+                crate::matchers::run(
                     Edition::U18_0_2026,
-                    &packs,
                     &input,
-                    |span, kind| {
-                        actual.push((span.unwrap(), kind));
+                    crate::matchers::Matcher::Repertoire(&packs),
+                    &mut crate::accounting::Accounting::new(None),
+                    |event, _| {
+                        if let crate::matchers::Event::Complete { span, kind, .. } = event {
+                            actual.push((span, kind));
+                        }
                         Ok(crate::accounting::MatchControl::Continue)
                     },
                 )

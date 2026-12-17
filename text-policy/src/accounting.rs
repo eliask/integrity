@@ -10,14 +10,14 @@ use crate::execution::{
     shrink_tracked_vec_exact,
 };
 
-/// Control flow returned by matcher probes.
+/// What a matcher's sink returns: go on, or stop the matcher because the consumer has decided.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MatchControl<T = ()> {
     Continue,
     Decided(T),
 }
 
-/// Internal loop-break adapter for `bounded_unicode` visitors.
+/// Why a matcher stopped before the end of the text: its sink decided, or it failed.
 pub(crate) enum MatchBreak {
     Decided,
     Exhausted(Exhaustion),

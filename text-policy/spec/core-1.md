@@ -31,39 +31,11 @@ The tuple is `(refusal class, matcher or limit, source)`. The source is the iden
 
 Match kind and position, offending scalar or malformed bytes, exact or approximate source ranges, counts, overage, fitting boundary, additional findings, and diagnostic candidates are evidence. The first chosen match supplies evidence for the tuple. A budget increase may refine that evidence. It must preserve every proven verdict and tuple and every proven passing output. Exhaustion before a mandatory result is established yields `Incomplete`. Failing to complete the mandatory ledger for a would-be pass also yields `Incomplete`. The findings cap applies to optional findings. A report section that finds more entries than its cap keeps the first ones, counts the rest and is `Truncated`; only a section that lists everything it found is `Complete`.
 
-### Matcher order
+### Active matchers
 
-Read the table from highest to lowest priority. Each rule's catalogue descriptor fixes its matcher priority. At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher uses its own frozen match boundaries. Repertoire has its own place in the order and is displayed as `repertoire@1` by the current inspector.
+At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries. When several active matchers match at one stage, the refusal names one of them; which one is not part of this contract. The current inspector displays the repertoire as `repertoire@1`.
 
-| Priority | Matcher |
-| --- | --- |
-| 1 | `tag-payloads@1` |
-| 2 | `emoji@1` |
-| 3 | `bidi-controls@1` |
-| 4 | `invisibles@1` |
-| 5 | `controls@1` |
-| 6 | `controls-except-tab-lf@1` |
-| 7 | `controls-except-lf@1` |
-| 8 | `styled-alphanumerics@1` |
-| 9 | `private-use@1` |
-| 10 | `unassigned@1` |
-| 11 | `non-nfc@1` |
-| 12 | `cr@1` |
-| 13 | `line-breaks@1` |
-| 14 | `paste-debris@1` |
-| 15 | `space-variants@1` |
-| 16 | `hyphen-variants@1` |
-| 17 | `nonstandard-separators@1` |
-| 18 | `line-end-whitespace@1` |
-| 19 | `outer-whitespace@1` |
-| 20 | `repeated-spaces@1` |
-| 21 | `detached-marks@1` |
-| 22 | `excessive-marks@1` |
-| 23 | `blank@1` |
-| 24 | Repertoire |
-| 25 | `mixed-script-words@1` |
-
-`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 are admitted (while `cjk-limited@1` under Repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings). [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
+For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 are admitted (while `cjk-limited@1` under Repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings). [`Matcher` and `run` in matchers.rs](../src/matchers.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ### Tie-break table
 
@@ -73,10 +45,9 @@ Take the first applicable refusal in evaluation order.
 | --- | --- | --- |
 | Invalid encoding and any text violation | A proven encoding error comes first. The first malformed subsequence in source order supplies evidence. A valid scalar prefix truncated solely by a budget boundary requires more intake to decide. | `evaluate_one_shot` and `evaluate_shared` invoke `decode_ingress_tracked` before evaluation. `decode_ingress_impl` emits the first `EncodingFailure` and excludes budget cuts (`Incomplete`). [evaluation.rs](../src/evaluation.rs) · [ingress.rs](../src/ingress.rs) |
 | Conflicts in preliminary repair passes, or one such conflict and any later rule violation | Use the first failing repair pass. For line-end trimming, its mark preflight comes before boundary comparison. Passes that compare boundaries use the first mismatch in unchanged runs in input order. | `run_core` returns `CoreOutcome::Refuse` at the failing pass. `rewrite::apply_repair` checks `check_line_end_marks` before constructing the output and `check_segmentation` stops at the first mismatch. [evaluation.rs](../src/evaluation.rs) · [rewrite.rs](../src/profile/rewrite.rs) |
-| Two matchers at one stage, one with an earlier text position | Higher-priority matcher wins anywhere in the field. For the selected matcher, take its first match in left-to-right matcher order. A proven prefix of a match may decide before its complete evidence is available. | `CompiledPlan` iterates `ALL_MATCHERS` in priority order. `check_matchers` keeps the first `MatchControl::Decided` match (retaining any earlier provisional kind). `scan::run_rule` and `repertoire::matches` provide match order, including provisional (`None`-span) match events. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) · [scan.rs](../src/scan.rs) · [repertoire.rs](../src/profile/repertoire.rs) |
-| Repertoire and `mixed-script-words@1` | Repertoire wins at either stage, even when the mixed-script word starts earlier. | `ALL_MATCHERS` places `PolicyMatcher::Repertoire` immediately before `RuleId::MIXED_SCRIPT_WORDS_V1`. `check_matchers` invokes `repertoire::matches` at that priority. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
+| Two matchers at one stage | The refusal names one of them, with that matcher's first complete occurrence. Which matcher it names is not part of this contract. | `check_matchers` reports the first complete occurrence of the first matcher in the plan's list that matches. [evaluation.rs](../src/evaluation.rs) · [matchers.rs](../src/matchers.rs) |
 | Candidate rejection and any output rejection, repair postcondition or limit | Candidate rejection wins. Evaluation does not enter the NFC pass. | `run_core` returns `CoreOutcome::Refuse` when the pre-NFC `check_matchers` pass over `candidate_matchers` reports a match. [evaluation.rs](../src/evaluation.rs) |
-| Output rejection and failed repair postcondition | Higher-priority matcher wins in the common matcher list. The winning action determines the class. | `CompiledPlan` adds repair postconditions to `output_matchers_after_nfc` and `postcondition_matchers`. `check_matchers` and `run_core` select `RefusalDetail::Rule` or `RefusalDetail::RepairConflict` (`StillMatches`) inside the same loop. CR and NFC postconditions are established by construction. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
+| Output rejection and failed repair postcondition | The refusal names one of them, as for two matchers at one stage. A rejected rule gives `Rule`, a repaired one `RepairConflict(StillMatches)`. | `CompiledPlan` adds repair postconditions to `output_matchers_after_nfc` and `postcondition_matchers`. `check_matchers` and `run_core` select `RefusalDetail::Rule` or `RefusalDetail::RepairConflict` (`StillMatches`) inside the same loop. CR and NFC postconditions are established by construction. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
 | Output rule failure and field limit | The output matcher wins. | `run_core` returns `CoreOutcome::Refuse` before calling `OutputMeter::evaluate_limits` if the output `check_matchers` pass has decided a refusal. [evaluation.rs](../src/evaluation.rs) |
 | Several exceeded maxima | For both unchanged and repaired output, take the first exceeded maximum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Both unchanged and repaired evaluation select the first exceeded maximum in `Unit::ALL` order (`bytes`, `scalars`, `utf16`, `graphemes`) in `OutputMeter::evaluate_limits`, deferring lower-priority units during streaming recount while a higher-priority unit can still exceed. The deciding tuple is `(RefusalClass::MaxLimitExceeded, DecidingTarget::MaxLimit { unit, bound }, source)`, verified against `core-1-baseline.json`. [`OutputMeter` and `OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`core-1-baseline.json`](vectors/core-1-baseline.json) |
 | Several unmet minima | Take the first unmet minimum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Minima configured via `PolicyBuilder::limit` are checked in `Unit::ALL` order in `OutputMeter::evaluate_limits` and decide `(RefusalClass::MinLimitNotMet, DecidingTarget::MinLimit { unit, bound }, source)`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`PolicyBuilder::limit`](../src/policy.rs) |
@@ -147,7 +118,7 @@ printf '%b' 'ab\n' | target/debug/text-inspect --json --detail \
   --repair cr@1 --limit scalars=2 --limit utf16=0 -
 ```
 
-The `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` test exercises `StillMatches` directly, and `CompiledPlan` with `check_matchers` establishes its priority relative to a rejection. [`a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` and `CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
+The `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` test exercises `StillMatches` directly. `check_matchers` runs repair postconditions in the same output check as rejected rules. [`a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` and `CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ## Repair replay
 
@@ -161,7 +132,7 @@ For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input byte range `[0
 
 The catalogue descriptor for each repairable rule fixes its repair priority. Read the table from first to last and run one pass for each rule the policy selects for repair. The rule ID identifies the pass. A pass with zero edits contributes zero records. Run the candidate guards after the selected preliminary passes. Run the NFC pass if selected and the candidate passes its guards.
 
-Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+2029. Horizontal whitespace is `White_Space` in the selected edition excluding those scalars. [`is_line_break` and `line_end_whitespace`](../src/scan.rs)
+Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+2029. Horizontal whitespace is `White_Space` in the selected edition excluding those scalars. [`is_line_break` in context.rs](../src/matchers/context.rs) · [`line_end_whitespace` in whitespace.rs](../src/matchers/whitespace.rs)
 
 | Rule | Elementary replacement |
 | --- | --- |

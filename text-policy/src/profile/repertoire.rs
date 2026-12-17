@@ -1,11 +1,12 @@
 use std::cmp::Ordering;
 use std::fmt;
-use std::ops::Range;
 
 use crate::Edition;
-use crate::accounting::MatchControl;
+use crate::accounting::MatchBreak;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
+use crate::matchers::context::CJK_PUNCTUATION;
+use crate::matchers::{Emit, Event};
 #[cfg(any(
     feature = "pack-latin",
     feature = "pack-greek",
@@ -14,7 +15,6 @@ use crate::ids::{IndexSet, index_set_words};
 use crate::range_value;
 use crate::{BuildError, Exhaustion, FindingKind, UnknownId};
 
-const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
@@ -561,46 +561,27 @@ fn cjk_on_right(
             && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
 }
 
-const fn is_contextual_trigger(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{200B}'
-            | '\u{200C}'
-            | '\u{200D}'
-            | '\u{00AD}'
-            | '\u{2060}'
-            | '\u{FEFF}'
-            | '\u{3000}'
-            | '\u{1680}'
-    )
-}
-
+/// Each scalar outside the packs, each U+3000 with no CJK character beside it under
+/// `cjk-limited`, and each combining sequence that no pack spells, from its base or from a
+/// mark without one.
 pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut saw_trigger = false;
-    matches_with_triggers(edition, packs, text, &mut saw_trigger, emit)
-}
-
-pub(crate) fn matches_with_triggers(
-    edition: Edition,
-    packs: &PackSet,
-    text: &str,
-    saw_trigger: &mut bool,
-    mut emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
+    emit: &mut Emit<'_>,
+) -> Result<(), MatchBreak> {
     let tables = edition.tables();
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
     let mut next = chars.next();
     while let Some((start, scalar)) = next {
-        if is_contextual_trigger(scalar) {
-            *saw_trigger = true;
-        }
+        let outside = |scalar: char| {
+            Event::complete(
+                start..start + scalar.len_utf8(),
+                FindingKind::OutsideRepertoire { scalar },
+            )
+        };
         let detached = edition.is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && edition.modern_hangul_lead(scalar);
@@ -609,28 +590,12 @@ pub(crate) fn matches_with_triggers(
             && !hangul_lead
             && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
         {
-            if matches!(
-                emit(
-                    Some(start..start + scalar.len_utf8()),
-                    FindingKind::OutsideRepertoire { scalar },
-                )?,
-                MatchControl::Decided(())
-            ) {
-                return Ok(MatchControl::Decided(()));
-            }
+            emit(outside(scalar))?;
             previous_cjk = false;
             next = chars.next();
             continue;
         }
         let mut invalid = detached;
-        if invalid
-            && matches!(
-                emit(None, FindingKind::InvalidMarkSequence)?,
-                MatchControl::Decided(())
-            )
-        {
-            return Ok(MatchControl::Decided(()));
-        }
         next = chars.next();
         let mut last_base = scalar;
         let mut current_cjk = cjk && cjk_neighbor(tables, scalar);
@@ -643,28 +608,15 @@ pub(crate) fn matches_with_triggers(
                 next = chars.next();
             }
         } else if hangul_lead {
-            if matches!(
-                emit(
-                    Some(start..start + scalar.len_utf8()),
-                    FindingKind::OutsideRepertoire { scalar },
-                )?,
-                MatchControl::Decided(())
-            ) {
-                return Ok(MatchControl::Decided(()));
-            }
+            emit(outside(scalar))?;
             previous_cjk = false;
             continue;
         }
         if space && !previous_cjk && !cjk_on_right(edition, next, &chars)? {
-            if matches!(
-                emit(
-                    Some(start..start + scalar.len_utf8()),
-                    FindingKind::IdeographicSpaceContext,
-                )?,
-                MatchControl::Decided(())
-            ) {
-                return Ok(MatchControl::Decided(()));
-            }
+            emit(Event::complete(
+                start..start + scalar.len_utf8(),
+                FindingKind::IdeographicSpaceContext,
+            ))?;
             previous_cjk = false;
             continue;
         }
@@ -707,30 +659,19 @@ pub(crate) fn matches_with_triggers(
                         }
                     }
                 }
-                // Once no spelling can extend this prefix, only the range needs lookahead.
-                if invalid
-                    && matches!(
-                        emit(None, FindingKind::InvalidMarkSequence)?,
-                        MatchControl::Decided(())
-                    )
-                {
-                    return Ok(MatchControl::Decided(()));
-                }
             }
             next = chars.next();
         }
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
-            if matches!(
-                emit(Some(start..end), FindingKind::InvalidMarkSequence)?,
-                MatchControl::Decided(())
-            ) {
-                return Ok(MatchControl::Decided(()));
-            }
+            emit(Event::complete(
+                start..end,
+                FindingKind::InvalidMarkSequence,
+            ))?;
         }
     }
-    Ok(MatchControl::Continue)
+    Ok(())
 }
 
 #[cfg(test)]

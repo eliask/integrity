@@ -1,0 +1,66 @@
+//! Rules that judge each scalar by itself.
+
+use super::{Emit, Event};
+use crate::accounting::MatchBreak;
+use crate::{Class, Edition, FindingKind, RuleId, range_value};
+
+pub(super) fn scalar_rule(
+    edition: Edition,
+    text: &str,
+    rule: RuleId,
+    emit: &mut Emit<'_>,
+) -> Result<(), MatchBreak> {
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = chars.next() {
+        let span = at..at + scalar.len_utf8();
+        let classes = edition.classes(scalar);
+        let kind = FindingKind::Scalar { scalar, classes };
+        let event = match rule {
+            RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
+                Event::complete(span, kind)
+            }
+            RuleId::CONTROLS_V1 if classes.contains(Class::Control) => Event::complete(span, kind),
+            // A CR that starts a CRLF is part of a line break.
+            RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+                if classes.contains(Class::Control)
+                    && !matches!(scalar, '\t' | '\n')
+                    && !(scalar == '\r' && chars.as_str().starts_with('\n')) =>
+            {
+                Event::complete(span, kind)
+            }
+            RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
+                Event::complete(span, kind)
+            }
+            RuleId::STYLED_ALPHANUMERICS_V1 => {
+                match range_value(edition.tables().styled_compatibility, scalar) {
+                    Some(tag) => {
+                        Event::complete(span, FindingKind::StyledCompatibility { scalar, tag })
+                    }
+                    None => continue,
+                }
+            }
+            RuleId::PRIVATE_USE_V1 if classes.contains(Class::PrivateUse) => {
+                Event::complete(span, kind)
+            }
+            RuleId::UNASSIGNED_V1
+                if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) =>
+            {
+                Event::complete(span, kind)
+            }
+            RuleId::SPACE_VARIANTS_V1
+                if matches!(
+                    scalar,
+                    '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+                ) =>
+            {
+                Event::repair(span, kind, " ")
+            }
+            RuleId::HYPHEN_VARIANTS_V1 if matches!(scalar, '\u{2010}' | '\u{2011}') => {
+                Event::repair(span, kind, "-")
+            }
+            _ => continue,
+        };
+        emit(event)?;
+    }
+    Ok(())
+}

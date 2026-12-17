@@ -11,7 +11,6 @@
 //! real corpora. [`InspectionPlan::feature_digest`] identifies the exact vocabulary, so a consumer
 //! trained on one edition's features cannot silently read another's.
 
-use std::cell::RefCell;
 use std::fmt;
 use std::ops::Range;
 
@@ -19,21 +18,21 @@ use crate::Edition;
 use bounded_unicode::{GeneralCategory, RawScript};
 
 use crate::accounting::{Accounting, MatchControl};
-use crate::checks;
 use crate::execution::{StorageAccount, grow_tracked_vec};
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::json::{JcsObject, JcsValue};
+use crate::matchers::{self, Event, Matcher};
 use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::sha256::{hex_digest, sha256};
 use crate::{
     BuildError, Class, EncodingFailure, Exhaustion, IngressConfig, Input, OperationError, Options,
-    PackId, PackSet, RuleId, SourceId, scan,
+    PackId, PackSet, RuleId, SourceId,
 };
 
 mod inventory;
 
-pub use crate::checks::InvisibleExemption;
+pub use crate::matchers::InvisibleExemption;
 pub use inventory::{
     Population, Probes, ScalarInventory, SingletonPopulation, for_each_probe, scalar_inventory,
 };
@@ -129,26 +128,6 @@ const fn class_feature_id(class: Class) -> Option<&'static str> {
 }
 
 impl InvisibleExemption {
-    /// Every exemption, in identifier order of the inspection vocabulary.
-    pub const ALL: [Self; 5] = [
-        Self::ViramaJoiner,
-        Self::JoiningZwnj,
-        Self::WordBreakZwsp,
-        Self::RegisteredVariation,
-        Self::EmojiSequence,
-    ];
-
-    /// Short identifier, as in `exempt/invisibles@1/word-break-zwsp`.
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::ViramaJoiner => "virama-joiner",
-            Self::JoiningZwnj => "joining-zwnj",
-            Self::WordBreakZwsp => "word-break-zwsp",
-            Self::RegisteredVariation => "registered-variation",
-            Self::EmojiSequence => "emoji-sequence",
-        }
-    }
-
     const fn index(self) -> usize {
         match self {
             Self::ViramaJoiner => 0,
@@ -461,16 +440,17 @@ impl InspectionPlan {
             detail_complete: true,
         };
         for &(rule, index) in &self.rules {
-            self.count_rule(text, rule, index, &mut collector, acct)?;
+            self.count_matches(text, Matcher::Rule(rule), index, &mut collector, acct)?;
         }
         for &(pack, index) in &self.packs {
             let packs = PackSet::single(pack);
-            repertoire::matches(self.edition, &packs, text, |span, _| {
-                if let Some(span) = span {
-                    collector.record(index, span)?;
-                }
-                Ok(MatchControl::Continue)
-            })?;
+            self.count_matches(
+                text,
+                Matcher::Repertoire(&packs),
+                index,
+                &mut collector,
+                acct,
+            )?;
         }
         let Collector {
             counts,
@@ -529,57 +509,31 @@ impl InspectionPlan {
             .map_err(|_| Exhaustion::Internal)
     }
 
-    fn count_rule(
+    /// Count each occurrence `matcher` reports under the feature at `index`, and each exemption
+    /// it names under that exemption's feature.
+    fn count_matches(
         &self,
         text: &str,
-        rule: RuleId,
+        matcher: Matcher<'_>,
         index: usize,
         collector: &mut Collector,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        let edition = self.edition;
-        match rule {
-            RuleId::NON_NFC_V1 => {
-                scan::run_non_nfc(edition, text, acct, |span, _| {
-                    collector.record(index, span)?;
-                    Ok(MatchControl::Continue)
-                })?;
+        matchers::run(self.edition, text, matcher, acct, |event, _| {
+            match event {
+                Event::Complete { span, .. } => collector.record(index, span)?,
+                Event::Exempt { span, exemption } => {
+                    let feature = self
+                        .exemptions
+                        .get(exemption.index())
+                        .copied()
+                        .flatten()
+                        .ok_or(Exhaustion::Internal)?;
+                    collector.record(feature, span)?;
+                }
             }
-            RuleId::INVISIBLES_V1 => {
-                let shared = RefCell::new(collector);
-                checks::invisible(
-                    edition,
-                    text,
-                    |span, _| {
-                        let mut collector =
-                            shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-                        collector.record(index, span)?;
-                        Ok(MatchControl::Continue)
-                    },
-                    |span, exemption| {
-                        let mut collector =
-                            shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-                        let exempt = self
-                            .exemptions
-                            .get(exemption.index())
-                            .copied()
-                            .flatten()
-                            .ok_or(Exhaustion::Internal)?;
-                        collector.record(exempt, span)
-                    },
-                )?;
-            }
-            _ => {
-                scan::run_rule(edition, text, rule, |span, _| {
-                    // A matcher reports `None` when a match becomes certain and the completed
-                    // span later; only completed spans count.
-                    if let Some(span) = span {
-                        collector.record(index, span)?;
-                    }
-                    Ok(MatchControl::Continue)
-                })?;
-            }
-        }
+            Ok(MatchControl::Continue)
+        })?;
         Ok(())
     }
 }
