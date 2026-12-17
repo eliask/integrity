@@ -1,0 +1,25 @@
+diff --git a/Src/Zle/zle_thingy.c b/Src/Zle/zle_thingy.c
+index ce9639531..63c064521 100644
+--- a/Src/Zle/zle_thingy.c
++++ b/Src/Zle/zle_thingy.c
+@@ -827,14 +827,17 @@ bin_zle_invalidate(UNUSED(char *name), UNUSED(char **args), UNUSED(Options ops),
+      * true if a completion widget is active.
+      */
+     if (zleactive) {
+-	int wastrashed = trashedzle;
+ 	trashzle();
+-	if (!wastrashed && (zlereadflags & ZLRF_NOSETTY)) {
++	if (!fetchttyinfo && (zlereadflags & ZLRF_NOSETTY)) {
+ 	    /*
+ 	     * We normally wouldn't have restored the terminal
+ 	     * in this case, but as it's at user request we do
+ 	     * so (hence the apparently illogical sense of the
+-	     * second part of the test).
++	     * second part of the test).  Do so even if the display
++	     * was already trashed, e.g. by zle -M or a warning, as
++	     * that left zle's settings in place.  But not after an
++	     * earlier zle -I, which restored them already: the
++	     * terminal may have been changed on purpose since.
+ 	     */
+ 	    settyinfo(&shttyinfo);
+ 	}

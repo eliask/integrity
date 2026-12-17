@@ -1,0 +1,9 @@
+Without a terminal (make check, 5 scripts fail in every build):
+stock: 72 successful test scripts, 5 failures, 3 skipped
+leak-fix: 72 successful test scripts, 5 failures, 3 skipped
+noflsh-scan2: 72 successful test scripts, 5 failures, 3 skipped
+Under a terminal (make check on a pseudoterminal):
+stock: 77 successful test scripts, 0 failures, 3 skipped
+leak-fix: 77 successful test scripts, 0 failures, 3 skipped
+noflsh: 77 successful test scripts, 0 failures, 3 skipped
+noflsh-scan2b: 77 successful test scripts, 0 failures, 3 skipped

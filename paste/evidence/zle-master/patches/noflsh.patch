@@ -1,0 +1,16 @@
+diff --git a/Src/Zle/zle_main.c b/Src/Zle/zle_main.c
+index a4b31bc11..6f434e7b8 100644
+--- a/Src/Zle/zle_main.c
++++ b/Src/Zle/zle_main.c
+@@ -237,6 +237,11 @@ zsetterm(void)
+ #ifdef HAS_TIO
+     if (unset(FLOWCONTROL))
+ 	ti.tio.c_iflag &= ~IXON;
++# ifdef NOFLSH
++    /* An interrupt while editing must not discard queued input such as
++     * the opening marker of a bracketed paste. */
++    ti.tio.c_lflag |= NOFLSH;
++# endif
+     ti.tio.c_lflag &= ~(ICANON | ECHO
+ # ifdef FLUSHO
+ 			| FLUSHO

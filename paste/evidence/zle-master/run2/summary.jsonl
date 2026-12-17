@@ -1,0 +1,25 @@
+{"experiment": "typeahead", "label": "A widget running `sleep 3`", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget in a 3 s shell loop", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A completion function running `sleep 3`", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`zle-line-finish` running `sleep 2`", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sched +1 sleep 2`, firing at the prompt", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sleep 60`", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"busy.icanon": 20, "busy.ixon": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "One write", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 0 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 5 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 20 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 100 ms apart, `^C` starting the second", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "One write", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "One write", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 100 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 100 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 300 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 300 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 500 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 500 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh-scan2", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}

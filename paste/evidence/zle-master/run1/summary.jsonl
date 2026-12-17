@@ -1,0 +1,90 @@
+{"experiment": "leak", "label": "no widget, then ^Z", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "no widget, then ^Z", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "no widget, then ^Z", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "no widget, then ^\\", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "no widget, then ^\\", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "no widget, then ^\\", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^Z", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^Z", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^Z", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^\\", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^\\", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I`, then ^\\", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^Z", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "cmd.quit_undef": 20, "cmd.susp_undef": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^Z", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^Z", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^\\", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "cmd.quit_undef": 20, "cmd.susp_undef": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^\\", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -M hi; zle -I`, then ^\\", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^Z", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "cmd.quit_undef": 20, "cmd.susp_undef": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^Z", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^Z", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^\\", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "cmd.quit_undef": 20, "cmd.susp_undef": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^\\", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`cd` to a missing directory, then `zle -I`, then ^\\", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^Z", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^Z", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^Z", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^\\", "build": "stock", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^\\", "build": "leak-candidate", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "cmd.ixon": 20, "key_worked": 20}}
+{"experiment": "leak", "label": "`zle -I; stty -ixon; zle -I`, then ^\\", "build": "leak-fix", "valid": 20, "invalid": 0, "counts": {"cmd.icanon": 20, "key_worked": 20}}
+{"experiment": "typeahead", "label": "A widget running `sleep 3`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget running `sleep 3`", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20, "ran": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget running `sleep 3`", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget in a 3 s shell loop", "build": "stock", "valid": 20, "invalid": 1, "counts": {"busy.ixon": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget in a 3 s shell loop", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20, "ran": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A widget in a 3 s shell loop", "build": "noflsh-scan", "valid": 20, "invalid": 1, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A completion function running `sleep 3`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A completion function running `sleep 3`", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20, "ran": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "A completion function running `sleep 3`", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`zle-line-finish` running `sleep 2`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`zle-line-finish` running `sleep 2`", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20, "ran": 16, "ran_after_next_key": 4}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`zle-line-finish` running `sleep 2`", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sched +1 sleep 2`, firing at the prompt", "build": "stock", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sched +1 sleep 2`, firing at the prompt", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20, "tail_ran": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sched +1 sleep 2`, firing at the prompt", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"busy.ixon": 20, "busy.noflsh": 20, "busy.quit_undef": 20, "busy.susp_undef": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sleep 60`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"busy.icanon": 20, "busy.ixon": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sleep 60`", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"busy.icanon": 20, "busy.ixon": 20}, "buffers": {"": 20}}
+{"experiment": "typeahead", "label": "`sleep 60`", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"busy.icanon": 20, "busy.ixon": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "One write", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "One write", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "One write", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 0 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 0 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 0 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 5}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 5 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 2}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 5 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 5 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 20 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 20 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 20 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 100 ms apart, `^C` starting the second", "build": "stock", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 100 ms apart, `^C` starting the second", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 100 ms apart, `^C` starting the second", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 50 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "prompt", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "One write", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "One write", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"echo one|echo PW\"\"NED|": 20}}
+{"experiment": "widget-paste", "label": "One write", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 100 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 100 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"echo one|echo PW\"\"NED|": 20}}
+{"experiment": "widget-paste", "label": "Two writes 100 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 300 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 300 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {}, "buffers": {"echo one|echo PW\"\"NED|": 20}}
+{"experiment": "widget-paste", "label": "Two writes 300 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 2}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 500 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 500 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 500 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}
+{"experiment": "widget-paste", "label": "Two writes 1000 ms apart, `^C` ending the first", "build": "noflsh-scan", "valid": 20, "invalid": 0, "counts": {"ran": 20}, "buffers": {"": 20}}

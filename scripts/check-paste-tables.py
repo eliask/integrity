@@ -551,6 +551,63 @@ def zle_noflsh_tables():
     return tables
 
 
+def zle_master_tables():
+    """zsh master with each zle -I fix, and with NOFLSH and the typeahead scan, from the per-cell
+    counts that zle-master/trials.py saved in the run1 and run2 summary.jsonl files. The scan
+    column is build noflsh-scan2; run1 also holds the first version of it, noflsh-scan."""
+    cells = {}
+    for run in ("run1", "run2"):
+        for row in json_rows(EVIDENCE / f"zle-master/{run}/summary.jsonl"):
+            if run == "run2" and row["build"] == "noflsh-scan":
+                continue  # the first scan, measured again beside the second; run1 has it
+            key = (row["experiment"], row["label"], row["build"])
+            if key in cells:
+                raise ValueError(f"zle-master: duplicate row for {key}")
+            cells[key] = row
+
+    def labels(experiment):
+        return list(dict.fromkeys(label for exp, label, _ in cells if exp == experiment))
+
+    def rate(row, field):
+        return f"{row['counts'].get(field, 0)}/{row['valid']}"
+
+    def ran(row):
+        cell = rate(row, "ran")
+        if row["counts"].get("ran_after_next_key"):
+            cell += f", after the next key {rate(row, 'ran_after_next_key')}"
+        if row["counts"].get("tail_ran"):
+            cell += f", without its first letter {rate(row, 'tail_ran')}"
+        return cell + (f" ({row['invalid']} invalid)" if row["invalid"] else "")
+
+    names = {"stock": "master", "leak-candidate": "candidate", "leak-fix": "fix"}
+    leak_rows = []
+    for label in labels("leak"):
+        if not label.endswith("^Z"):
+            continue
+        widget = label.removesuffix(", then ^Z")
+        for build, name in names.items():
+            z = cells["leak", label, build]
+            q = cells["leak", widget + ", then ^\\", build]
+            leak_rows.append([widget, name, rate(z, "key_worked"), rate(q, "key_worked"),
+                              rate(z, "cmd.susp_undef"), rate(q, "cmd.quit_undef"), rate(z, "cmd.ixon")])
+
+    def versus(experiment, first):
+        return markdown_table(
+            [first, "Stock ran", "NOFLSH ran", "NOFLSH and scan ran"],
+            [[label, *(ran(cells[experiment, label, build])
+                       for build in ("stock", "noflsh", "noflsh-scan2"))]
+             for label in labels(experiment)])
+
+    return {
+        "zle-master-leak": markdown_table(
+            ["Widget before `sleep 30`", "Build", "^Z suspended it", "^\\ quit it", "VSUSP undefined",
+             "VQUIT undefined", "IXON on"], leak_rows),
+        "zle-master-typeahead": versus("typeahead", "ZLE or the command was busy"),
+        "zle-master-prompt": versus("prompt", "Paste at the prompt"),
+        "zle-master-widget-paste": versus("widget-paste", "Paste while a widget runs `sleep 3`"),
+    }
+
+
 def tmux_stage_tables():
     """Probe and regress results per tmux build. Probes print PASS, FAIL or INVALID; regress scripts
     exit 0 to pass and 101 to skip."""
@@ -990,6 +1047,7 @@ def main():
             "paste/evidence/2026-12-15-tmux-stages.md": tmux_stage_tables(),
             "paste/evidence/2026-12-15-edit-line.md": edit_line_tables(),
             "paste/evidence/2026-12-16-zle-noflsh.md": zle_noflsh_tables(),
+            "paste/evidence/2026-12-17-zle-master.md": zle_master_tables(),
             "docs/from-a-pdf-to-the-kernel.md": findings[0],
         }
         updates = {}

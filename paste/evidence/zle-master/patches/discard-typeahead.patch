@@ -1,0 +1,68 @@
+diff --git a/Src/Zle/zle_main.c b/Src/Zle/zle_main.c
+index 6f434e7b8..098d2d8f4 100644
+--- a/Src/Zle/zle_main.c
++++ b/Src/Zle/zle_main.c
+@@ -962,6 +962,40 @@ getbyte(long do_keytmout, int *timeout, int full)
+     return lastchar = ret;
+ }
+ 
++/*
++ * With NOFLSH an interrupt no longer makes the terminal discard input
++ * typed ahead of it, so discard it here once the interrupt has stopped
++ * ZLE.  If that input opens a bracketed paste, discard the rest of the
++ * paste too, waiting for each byte as long as bracketedstring() does;
++ * otherwise the part of a paste after a pasted ^C would be read as typing.
++ * The interrupt is held back meanwhile, so that only a new one, not any
++ * other signal, cuts the wait short.
++ */
++
++/**/
++void
++discardtypeahead(void)
++{
++    static const char begesc[] = "\033[200~", endesc[] = "\033[201~";
++    const char *want = begesc;
++    int pos = 0, c, timeout, intr = errflag & ERRFLAG_INT;
++
++    errflag &= ~ERRFLAG_INT;
++    for (;;) {
++	if (want == begesc && !kungetct && !read_poll(SHTTY, &c, 0, 0))
++	    break;
++	if ((c = getbyte(1L, &timeout, 0)) == EOF)
++	    break;
++	if (!pos || c != want[pos++])
++	    pos = (c == *want);
++	if (!want[pos]) {
++	    want = (want == begesc) ? endesc : begesc;
++	    pos = 0;
++	}
++    }
++    errflag |= intr;
++}
++
+ 
+ /*
+  * Get a full character rather than just a single byte.
+@@ -1381,6 +1415,9 @@ zleread(char **lp, char **rp, int flags, int context, char *init, char *finish)
+     if (done && !exit_pending && !errflag)
+ 	zlecallhook(finish, NULL);
+ 
++    if (errflag & ERRFLAG_INT)
++	discardtypeahead();
++
+     statusline = NULL;
+     invalidatelist();
+     trashzle();
+diff --git a/Src/Zle/zle_tricky.c b/Src/Zle/zle_tricky.c
+index 8f8776da3..ecc38beb8 100644
+--- a/Src/Zle/zle_tricky.c
++++ b/Src/Zle/zle_tricky.c
+@@ -891,6 +891,8 @@ docomplete(int lst)
+      * There's a race here that the user might hit ^C just
+      * after completion exited anyway, but that's inevitable.
+      */
++    if (errflag & ERRFLAG_INT)
++	discardtypeahead();
+     errflag &= ~ERRFLAG_INT;
+ 
+     return dat[1];
