@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::Edition;
 use text_policy::inspection::{
-    CountUnit, DetailRequest, FeatureKind, Inspection, InspectionOutcome, InspectionRequest,
-    Vocabulary, inspect,
+    CountUnit, DetailRequest, FeatureKind, FeatureSelection, Inspection, InspectionOutcome,
+    InspectionRequest, Vocabulary, inspect,
 };
 use text_policy::{
     Action, Admission, Location, OperationError, Options, PackId, PackSet, PolicyBuilder, Reason,
@@ -336,6 +336,55 @@ fn counts_do_not_depend_on_retained_spans() {
     assert_eq!(spans(&inspection, "rule/invisibles@1"), [(1, 4)]);
     assert_eq!(count(&counts(&one, text), "rule/invisibles@1"), 2);
     assert!(inspection.occurrences().is_truncated());
+}
+
+/// The occurrences kept within a cap are the first of the whole list, by feature in vocabulary
+/// order and then by location, although `invisibles@1` reports its exemptions, which come last,
+/// before the rules after it run.
+#[test]
+fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() {
+    let listed = |inspection: &Inspection| -> Vec<(String, u64, u64)> {
+        inspection
+            .occurrences()
+            .items()
+            .iter()
+            .map(|o| {
+                let at = o.location();
+                (o.feature().to_string(), at.start(), at.end())
+            })
+            .collect()
+    };
+    let capped = |occurrences| {
+        let mut request = plan(usize::MAX);
+        request.detail.occurrences = occurrences;
+        request
+    };
+    // Arabic letters joined across a non-joiner, three times, with a trailing space. The
+    // exemptions are reported before outer-whitespace@1 runs.
+    let text = "\u{0628}\u{200C}\u{0628} ".repeat(3);
+    let mut two = capped(2);
+    two.features = FeatureSelection::PROPERTIES
+        .with_rule(RuleId::INVISIBLES_V1)
+        .with_rule(RuleId::OUTER_WHITESPACE_V1);
+    let two = inspect_text(&two, &text);
+    assert_eq!(
+        listed(&two)
+            .iter()
+            .map(|(feature, _, _)| feature.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "rule/outer-whitespace@1",
+            "exempt/invisibles@1/joining-zwnj"
+        ]
+    );
+    assert!(two.occurrences().is_truncated());
+    for text in SAMPLES.iter().copied().chain([text.as_str()]) {
+        let whole = listed(&inspect_text(&capped(usize::MAX), text));
+        for cap in [0, 1, 2, 3, 5, 8, 13] {
+            let kept = listed(&inspect_text(&capped(cap), text));
+            assert_eq!(kept, whole[..cap.min(whole.len())], "{text:?} {cap}");
+        }
+    }
 }
 
 #[test]

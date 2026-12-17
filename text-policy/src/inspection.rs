@@ -12,6 +12,7 @@
 //! [`Vocabulary::feature_digest`] identifies the exact vocabulary, so a consumer trained on one
 //! edition's features cannot silently read another's.
 
+use std::collections::BinaryHeap;
 use std::fmt;
 
 use crate::Edition;
@@ -768,8 +769,7 @@ impl Run<'_> {
         }
         let mut occurrences = Occurrences {
             counts,
-            kept: Vec::new(),
-            kept_cap: 0,
+            kept: BinaryHeap::new(),
             total: 0,
             per_feature: detail.occurrences_per_feature,
             all: detail.occurrences,
@@ -802,24 +802,25 @@ impl Run<'_> {
         }
         let Occurrences {
             counts,
-            mut kept,
+            kept,
             total,
             ..
         } = occurrences;
+        let mut kept = kept.into_vec();
         // Occurrences with equal keys are equal, so the unstable sort, which allocates nothing,
         // gives the one order.
-        kept.sort_unstable_by_key(|(index, occurrence)| {
+        kept.sort_unstable_by_key(|kept| {
             (
-                *index,
-                occurrence.location.start(),
-                occurrence.location.end(),
+                kept.feature,
+                kept.occurrence.location.start(),
+                kept.occurrence.location.end(),
             )
         });
         let mut items = Vec::new();
         items
             .try_reserve_exact(kept.len())
             .map_err(|_| Exhaustion::AllocationFailed)?;
-        items.extend(kept.into_iter().map(|(_, occurrence)| occurrence));
+        items.extend(kept.into_iter().map(|kept| kept.occurrence));
         let occurrences = Detail::new(items, total);
         let mut feature_counts = Vec::new();
         let mut feature_counts_cap = 0usize;
@@ -944,16 +945,52 @@ fn bump(counts: &mut [u64], index: usize) -> Result<(), Exhaustion> {
 /// on no storage cap.
 struct Occurrences {
     counts: Vec<u64>,
-    kept: Vec<(usize, Occurrence)>,
-    kept_cap: usize,
+    /// The first `all` occurrences by feature and then by report, the last of them on top.
+    kept: BinaryHeap<Kept>,
     total: u64,
     per_feature: usize,
     all: usize,
 }
 
+/// A kept occurrence, ordered by its feature's place in the vocabulary and then by when its
+/// matcher reported it. Each matcher reports in text order, but `invisibles@1` reports the
+/// exemptions, which come last in the vocabulary, during its own run.
+struct Kept {
+    feature: usize,
+    report: u64,
+    occurrence: Occurrence,
+}
+
+impl Kept {
+    const fn key(&self) -> (usize, u64) {
+        (self.feature, self.report)
+    }
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Kept {}
+
+impl PartialOrd for Kept {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Kept {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
 impl Occurrences {
-    /// Count an occurrence of the feature at `feature`, and keep it while the feature has fewer
-    /// than `per_feature` kept and the inspection fewer than `all`.
+    /// Count an occurrence of the feature at `feature`. Keep it if it is among the first
+    /// `per_feature` of its feature and the first `all` of the inspection, by feature and then
+    /// by text order, whatever order the features are reported in.
     fn record(
         &mut self,
         feature: usize,
@@ -965,18 +1002,28 @@ impl Occurrences {
             .copied()
             .ok_or(Exhaustion::Internal)?;
         bump(&mut self.counts, feature)?;
+        let report = self.total;
         self.total = self.total.saturating_add(1);
-        if count >= u64::try_from(self.per_feature).unwrap_or(u64::MAX)
-            || self.kept.len() >= self.all
-        {
+        if count >= u64::try_from(self.per_feature).unwrap_or(u64::MAX) || self.all == 0 {
             return Ok(());
         }
-        let needed = self.kept.len().checked_add(1).ok_or(Exhaustion::Internal)?;
-        if needed > self.kept_cap {
-            grow_tracked_vec(&mut self.kept, &mut self.kept_cap, needed, true, None)
-                .map_err(Accounting::map_storage_fail)?;
+        if self.kept.len() >= self.all {
+            match self.kept.peek() {
+                Some(last) if (feature, report) < last.key() => {
+                    self.kept.pop();
+                }
+                _ => return Ok(()),
+            }
+        } else {
+            self.kept
+                .try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
         }
-        self.kept.push((feature, occurrence()?));
+        self.kept.push(Kept {
+            feature,
+            report,
+            occurrence: occurrence()?,
+        });
         Ok(())
     }
 }
