@@ -19,19 +19,15 @@ static void check(int cond, const char *msg) {
     }
 }
 
-static char *read_json_alloc(
-    tp_status_t (*fn)(const TpEvaluation *, uint8_t *, size_t, size_t *),
-    const TpEvaluation *eval,
-    size_t *out_size
-) {
+/* The admission's JSON, NUL-terminated, in a buffer the caller frees. */
+static char *admission_json(const TpAdmission *admission, size_t *out_size) {
     size_t needed = 0;
-    tp_status_t st = fn(eval, NULL, 0, &needed);
-    check(st == TP_STATUS_BUFFER_TOO_SMALL || st == TP_STATUS_OK, "size probe");
+    tp_status_t st = tp_admission_json(admission, NULL, 0, &needed);
+    check(st == TP_STATUS_BUFFER_TOO_SMALL, "admission json size probe");
     char *buf = malloc(needed + 1);
     check(buf != NULL, "malloc");
     size_t written = 0;
-    st = fn(eval, (uint8_t *)buf, needed, &written);
-    check(st == TP_STATUS_OK, "json read");
+    check(tp_admission_json(admission, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "admission json");
     check(written == needed, "written == needed");
     buf[written] = '\0';
     if (out_size != NULL) {
@@ -40,10 +36,25 @@ static char *read_json_alloc(
     return buf;
 }
 
+/* The inspection's JSON, NUL-terminated, in a buffer the caller frees. */
+static char *inspection_json(const TpInspection *inspection) {
+    size_t needed = 0;
+    tp_status_t st = tp_inspection_json(inspection, NULL, 0, &needed);
+    check(st == TP_STATUS_BUFFER_TOO_SMALL, "inspection json size probe");
+    char *buf = malloc(needed + 1);
+    check(buf != NULL, "malloc");
+    size_t written = 0;
+    check(tp_inspection_json(inspection, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "inspection json");
+    check(written == needed, "written == needed");
+    buf[written] = '\0';
+    return buf;
+}
+
 int main(void) {
-    check(tp_abi_version() == TP_ABI_VERSION, "abi version == 1");
-    check(tp_evaluation_outcome(NULL) == TP_OUTCOME_INVALID, "null outcome invalid");
-    check(tp_evaluation_refusal_class(NULL) == TP_REFUSAL_NONE, "null refusal none");
+    check(tp_abi_version() == TP_ABI_VERSION, "abi version");
+    check(TP_ABI_VERSION == 2, "abi version 2");
+    check(tp_admission_outcome(NULL) == TP_OUTCOME_INVALID, "null admission invalid");
+    check(tp_inspection_outcome(NULL) == TP_INSPECTION_INVALID, "null inspection invalid");
 
     /* 1. Query the installed editions JSON. */
     size_t ed_len = 0;
@@ -56,21 +67,25 @@ int main(void) {
     check(strstr(ed_json, "u18.0.0-e18.0-cldr49-r1") != NULL, "edition id present");
     free(ed_json);
 
-    /* 2. The strict reader refuses a short form, with a diagnostic and without leaks. */
+    /* 2. The strict reader refuses a short form with its kind, its bytes and a diagnostic. */
     const char *short_policy = "prose@1:any";
     TpPolicy *bad_policy = NULL;
+    tp_policy_error_t error;
     uint8_t err_buf[128];
     size_t err_len = 0;
     tp_status_t bad_st = tp_policy_parse(
         (const uint8_t *)short_policy,
         strlen(short_policy),
         &bad_policy,
+        &error,
         err_buf,
         sizeof(err_buf),
         &err_len
     );
     check(bad_st == TP_STATUS_POLICY_ERROR, "short form refused");
     check(bad_policy == NULL, "refused policy stays null");
+    check(error.kind == TP_POLICY_ERROR_INVALID_SYNTAX, "short form is invalid syntax");
+    check(error.start <= error.end && error.end <= strlen(short_policy), "short form span");
     check(err_len > 0, "short form diagnostic non-empty");
 
     /* 3. Build prose@1 with any character, stripping an encoded signature. */
@@ -103,130 +118,114 @@ int main(void) {
     check(err_len == 0, "err_len zero on success");
     tp_policy_builder_free(builder);
 
-    /* 4. Evaluate UTF-8 bytes with BOM + NFC. */
+    /* 4. Admit UTF-8 bytes with a signature and a decomposed letter. */
     tp_options_t options;
     memset(&options, 0, sizeof(options));
     check(tp_options_for_max_input(1024, &options) == TP_STATUS_OK, "options init");
     check(options.input_bytes == 1024 && options.output_bytes == 4096, "default caps");
 
-    tp_report_options_t opts;
-    memset(&opts, 0, sizeof(opts));
-    check(tp_report_options_default(&opts) == TP_STATUS_OK, "options default");
-    opts.edit_map = 1;
-
     const uint8_t utf8_in[] = {0xEF, 0xBB, 0xBF, 'e', 0xCC, 0x81, ' ', 'a'};
-    TpEvaluation *eval_pass = NULL;
+    TpAdmission *passed = NULL;
     check(
-        tp_evaluate_bytes(
-            policy,
-            TP_ENCODING_UTF8,
-            utf8_in,
-            sizeof(utf8_in),
-            &options,
-            &opts,
-            &eval_pass
-        ) == TP_STATUS_OK,
-        "evaluate utf8 pass"
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, utf8_in, sizeof(utf8_in), &options, 0, &passed)
+            == TP_STATUS_OK,
+        "admit utf8"
     );
-    check(tp_evaluation_outcome(eval_pass) == TP_OUTCOME_PASS, "outcome pass");
+    check(tp_admission_outcome(passed) == TP_OUTCOME_PASS, "outcome pass");
 
     const uint8_t *acc_ptr = NULL;
     size_t acc_len = 0;
-    check(tp_evaluation_accepted_utf8(eval_pass, &acc_ptr, &acc_len) == TP_STATUS_OK, "accepted ok");
+    check(tp_admission_accepted_utf8(passed, &acc_ptr, &acc_len) == TP_STATUS_OK, "accepted ok");
     const uint8_t expected_out[] = {0xC3, 0xA9, ' ', 'a'};
     check(acc_len == sizeof(expected_out), "accepted len");
     check(memcmp(acc_ptr, expected_out, acc_len) == 0, "accepted bytes NFC");
 
-    char *ledger = read_json_alloc(tp_evaluation_ledger_json, eval_pass, NULL);
-    check(strstr(ledger, "\"non-nfc@1\"") != NULL, "ledger has non-nfc@1");
-    free(ledger);
-
-    size_t report_len = 0;
-    char *report = read_json_alloc(tp_evaluation_report_json, eval_pass, &report_len);
-    check(strstr(report, "\"consumed_signature\":[0,3]") != NULL, "report has consumed_signature");
-    check(strstr(report, "\"usage\"") == NULL, "report has no usage");
-    free(report);
+    size_t pass_len = 0;
+    char *pass_json = admission_json(passed, &pass_len);
+    check(strstr(pass_json, "\"rule\":\"non-nfc@1\"") != NULL, "pass repairs name non-nfc@1");
+    check(strstr(pass_json, "\"consumed_signature\":[0,3]") != NULL, "pass ingress consumed the signature");
+    free(pass_json);
 
     /* A buffer one byte short gets the needed length and no bytes. */
-    uint8_t *short_buf = malloc(report_len);
+    uint8_t *short_buf = malloc(pass_len);
     check(short_buf != NULL, "short buffer malloc");
-    memset(short_buf, 0xA5, report_len);
+    memset(short_buf, 0xA5, pass_len);
     size_t short_len = 0;
     check(
-        tp_evaluation_report_json(eval_pass, short_buf, report_len - 1, &short_len)
-            == TP_STATUS_BUFFER_TOO_SMALL,
-        "report into a short buffer"
+        tp_admission_json(passed, short_buf, pass_len - 1, &short_len) == TP_STATUS_BUFFER_TOO_SMALL,
+        "admission json into a short buffer"
     );
-    check(short_len == report_len, "short buffer gets the needed length");
-    for (size_t i = 0; i < report_len; i++) {
+    check(short_len == pass_len, "short buffer gets the needed length");
+    for (size_t i = 0; i < pass_len; i++) {
         check(short_buf[i] == 0xA5, "short buffer untouched");
     }
     free(short_buf);
-    tp_evaluation_free(eval_pass);
+    tp_admission_free(passed);
 
-    /* 5. Evaluate native UTF-16 lone surrogate -> Refuse + refusal_json. */
+    /* 5. A lone surrogate in native UTF-16 is refused at ingress, located in code units. */
     const uint16_t utf16_bad[] = {0x0061u, 0xDC00u};
-    TpEvaluation *eval_ref = NULL;
+    TpAdmission *refused = NULL;
+    check(tp_admit_utf16(policy, utf16_bad, 2, &options, 1, &refused) == TP_STATUS_OK, "admit utf16");
+    check(tp_admission_outcome(refused) == TP_OUTCOME_REFUSE, "outcome refuse");
     check(
-        tp_evaluate_utf16(policy, utf16_bad, 2, &options, &opts, &eval_ref) == TP_STATUS_OK,
-        "evaluate utf16 lone surrogate"
+        tp_admission_accepted_utf8(refused, &acc_ptr, &acc_len) == TP_STATUS_UNSUPPORTED
+            && acc_ptr == NULL && acc_len == 0,
+        "no accepted text on a refusal"
     );
-    check(tp_evaluation_outcome(eval_ref) == TP_OUTCOME_REFUSE, "outcome refuse");
-    check(tp_evaluation_refusal_class(eval_ref) == TP_REFUSAL_INVALID_ENCODING, "invalid encoding");
+    char *refusal = admission_json(refused, NULL);
+    check(strstr(refusal, "{\"at\":{\"stage\":\"ingress\"}") == refusal, "refused at ingress");
     check(
-        tp_evaluation_accepted_utf8(eval_ref, &acc_ptr, &acc_len) == TP_STATUS_UNSUPPORTED,
-        "accepted_utf8 rejected on refuse"
+        strstr(refusal, "\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\"reason\":"
+                        "{\"error\":\"unpaired_low_surrogate\",\"kind\":\"invalid_encoding\"}") != NULL,
+        "refusal locates the surrogate"
     );
-    char *refusal = read_json_alloc(tp_evaluation_refusal_json, eval_ref, NULL);
-    check(strstr(refusal, "\"unpaired_low_surrogate\"") != NULL, "refusal json kind");
     free(refusal);
-    tp_evaluation_free(eval_ref);
+    tp_admission_free(refused);
 
-    /* 6. Zero-initialized options fail closed: a non-empty input is not evaluated. */
+    /* 6. Zeroed caps fail closed: a non-empty input is not read. */
     tp_options_t zero_options;
     memset(&zero_options, 0, sizeof(zero_options));
-    TpEvaluation *eval_zero = NULL;
+    TpAdmission *none = NULL;
     check(
-        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_options, NULL, &eval_zero)
-            == TP_STATUS_INPUT_TOO_LARGE,
-        "evaluate with zero options"
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_options, 0, &none)
+            == TP_STATUS_INPUT_TOO_LARGE && none == NULL,
+        "admit with zero options"
     );
-    check(eval_zero == NULL, "no evaluation over the input cap");
 
-    /* One byte over the input cap is not evaluated, malformed from its first byte or not. */
+    /* One byte over the input cap is not read, malformed from its first byte or not. */
+    tp_inspection_request_t request;
+    memset(&request, 0, sizeof(request));
+    TpInspection *not_inspected = NULL;
     const uint8_t malformed[] = {0xFF, 'a', 'b'};
     tp_options_t two = options;
     two.input_bytes = 2;
     check(
-        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, malformed, 3, &two, NULL, &eval_zero)
-            == TP_STATUS_INPUT_TOO_LARGE && eval_zero == NULL,
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, malformed, 3, &two, 0, &none)
+            == TP_STATUS_INPUT_TOO_LARGE && none == NULL,
         "malformed input over the cap"
+    );
+    check(
+        tp_inspect_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, &request, &two,
+            &not_inspected
+        ) == TP_STATUS_INPUT_TOO_LARGE && not_inspected == NULL,
+        "inspection over the cap"
     );
     const uint16_t lone[] = {0xDC00u, 0x0061u};
     tp_options_t three = options;
     three.input_bytes = 3;
     check(
-        tp_evaluate_utf16(policy, lone, 2, &three, NULL, &eval_zero) == TP_STATUS_INPUT_TOO_LARGE
-            && eval_zero == NULL,
+        tp_admit_utf16(policy, lone, 2, &three, 0, &none) == TP_STATUS_INPUT_TOO_LARGE && none == NULL,
         "UTF-16 over the cap counts two bytes a unit"
     );
-    uint8_t scripts_out[256];
-    size_t scripts_out_len = 1;
-    check(
-        tp_scripts_bytes(
-            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, &two,
-            scripts_out, sizeof(scripts_out), &scripts_out_len
-        ) == TP_STATUS_INPUT_TOO_LARGE && scripts_out_len == 0,
-        "scripts over the cap"
-    );
     three.input_bytes = 4;
-    TpEvaluation *eval_at_cap = NULL;
+    TpAdmission *at_cap = NULL;
     check(
-        tp_evaluate_utf16(policy, lone, 2, &three, NULL, &eval_at_cap) == TP_STATUS_OK
-            && tp_evaluation_refusal_class(eval_at_cap) == TP_REFUSAL_INVALID_ENCODING,
-        "UTF-16 at the cap is evaluated"
+        tp_admit_utf16(policy, lone, 2, &three, 0, &at_cap) == TP_STATUS_OK
+            && tp_admission_outcome(at_cap) == TP_OUTCOME_REFUSE,
+        "UTF-16 at the cap is admitted"
     );
-    tp_evaluation_free(eval_at_cap);
+    tp_admission_free(at_cap);
 
 #ifdef SMOKE_HAS_MMAP
     /* The cap is checked before any byte is read: these pages fault when touched. */
@@ -236,21 +235,20 @@ int main(void) {
     tp_options_t under = options;
     under.input_bytes = unread_len - 1;
     check(
-        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, unread, unread_len, &under, NULL, &eval_zero)
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, unread, unread_len, &under, 0, &none)
             == TP_STATUS_INPUT_TOO_LARGE,
         "unread bytes over the cap"
     );
     check(
-        tp_evaluate_utf16(policy, unread, unread_len / 2, &under, NULL, &eval_zero)
-            == TP_STATUS_INPUT_TOO_LARGE,
+        tp_admit_utf16(policy, unread, unread_len / 2, &under, 0, &none) == TP_STATUS_INPUT_TOO_LARGE,
         "unread units over the cap"
     );
     check(
-        tp_scripts_utf16(
-            (const uint8_t *)edition, strlen(edition), unread, unread_len / 2, &under,
-            scripts_out, sizeof(scripts_out), &scripts_out_len
+        tp_inspect_utf16(
+            (const uint8_t *)edition, strlen(edition), unread, unread_len / 2, &request, &under,
+            &not_inspected
         ) == TP_STATUS_INPUT_TOO_LARGE,
-        "unread script input over the cap"
+        "unread inspection input over the cap"
     );
     check(munmap(unread, unread_len) == 0, "munmap");
 #endif
@@ -266,9 +264,10 @@ int main(void) {
 
     TpPolicy *parsed = NULL;
     check(
-        tp_policy_parse(ps_ptr, ps_len, &parsed, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
+        tp_policy_parse(ps_ptr, ps_len, &parsed, &error, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
         "parse pinned string"
     );
+    check(error.kind == 0 && error.start == 0 && error.end == 0, "no error on success");
     const uint8_t *parsed_ptr = NULL;
     size_t parsed_len = 0;
     check(tp_policy_string(parsed, &parsed_ptr, &parsed_len) == TP_STATUS_OK, "parsed policy string");
@@ -282,51 +281,43 @@ int main(void) {
     TpPolicy *bad_string = NULL;
     check(
         tp_policy_parse(
-            (const uint8_t *)edited, ps_len, &bad_string, err_buf, sizeof(err_buf), &err_len
+            (const uint8_t *)edited, ps_len, &bad_string, &error, err_buf, sizeof(err_buf), &err_len
         ) == TP_STATUS_POLICY_ERROR,
         "edited checksum refused"
     );
     check(bad_string == NULL, "refused string stays null");
+    check(error.kind == TP_POLICY_ERROR_CHECKSUM_MISMATCH, "checksum mismatch kind");
+    check(error.start == ps_len - 16 && error.end == ps_len, "checksum span");
     check(err_len > 0 && err_len <= sizeof(err_buf), "checksum diagnostic");
     check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
 
-    /* 8. Scripts in UTF-8 text: "Caf\u00e9 \u0430" has four Latin scalars and one Cyrillic. */
+    /* 8. Inspect UTF-8 text: "Caf" U+00E9 " " U+0430 has four Latin scalars and one Cyrillic. */
     const char *mixed = "Caf\xc3\xa9 \xd0\xb0";
-    size_t scripts_len = 0;
-    check(
-        tp_scripts_bytes(
-            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &options, NULL, 0, &scripts_len
-        ) == TP_STATUS_BUFFER_TOO_SMALL,
-        "scripts probe"
-    );
     const char *absent = "u99.0.0-e99.0-cldr99-r1";
-    size_t absent_len = 0;
     check(
-        tp_scripts_bytes(
+        tp_inspect_bytes(
             (const uint8_t *)absent, strlen(absent), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &options, NULL, 0, &absent_len
-        ) == TP_STATUS_UNSUPPORTED,
-        "scripts refuse an edition this build does not install"
+            strlen(mixed), &request, &options, &not_inspected
+        ) == TP_STATUS_UNSUPPORTED && not_inspected == NULL,
+        "inspection refuses an edition this build does not install"
     );
-    char *scripts = malloc(scripts_len + 1);
-    check(scripts != NULL, "scripts malloc");
-    size_t scripts_written = 0;
+    TpInspection *inspected = NULL;
     check(
-        tp_scripts_bytes(
+        tp_inspect_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &options, (uint8_t *)scripts, scripts_len, &scripts_written
-        ) == TP_STATUS_OK && scripts_written == scripts_len,
-        "scripts json"
+            strlen(mixed), &request, &options, &inspected
+        ) == TP_STATUS_OK,
+        "inspect utf8"
     );
-    scripts[scripts_written] = '\0';
+    check(tp_inspection_outcome(inspected) == TP_INSPECTION_COMPLETE, "inspection complete");
+    char *scripts = inspection_json(inspected);
     check(
-        strstr(scripts, "{\"counts\":[{\"scalars\":4,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},"
-                        "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]") == scripts,
-        "scripts counts"
+        strstr(scripts, "\"scripts\":[{\"scalars\":4,\"scripts\":[\"Latn\"]},"
+                        "{\"scalars\":1,\"scripts\":[\"Cyrl\"]}]}") != NULL,
+        "inspection scripts"
     );
-    check(strstr(scripts, "\"outcome\":\"complete\"") != NULL, "scripts complete");
     free(scripts);
+    tp_inspection_free(inspected);
 
     /* 9. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);

@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "kind": "semantic-conformance",
   "semantics": "core@1",
   "edition": "u18.0.0-e18.0-cldr49-r1",
@@ -15,33 +15,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9 @name",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 8,
+            "graphemes": 7,
+            "scalars": 7,
+            "utf16_units": 7
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  3
+                ]
+              },
+              "surviving": [
+                0,
+                2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -58,33 +66,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  3
+                ]
+              },
+              "surviving": [
+                0,
+                2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -110,36 +126,44 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9 @name",
-        "consumed_signature": [
-          0,
-          3
-        ],
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
+        "accepted": {
+          "counts": {
+            "bytes": 8,
+            "graphemes": 7,
+            "scalars": 7,
+            "utf16_units": 7
+          },
+          "ingress": {
+            "consumed_signature": [
               0,
               3
             ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                3,
-                6
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                0,
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  3,
+                  6
+                ]
+              },
+              "surviving": [
+                0,
+                2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -157,30 +181,38 @@
       "expected": {
         "outcome": "pass",
         "output": "a",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "paste-debris@1",
-            "impact": "layout",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 1,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 3
-              ]
-            },
-            "final_span": null
-          }
-        ]
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "paste-debris@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  3
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -197,33 +229,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\ufeff\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16-native",
-          "offset_unit": "utf16-units"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              3,
-              6
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                1,
-                3
+        "accepted": {
+          "counts": {
+            "bytes": 5,
+            "graphemes": 2,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16",
+            "offset_unit": "utf16_units"
+          },
+          "repairs": [
+            {
+              "before": [
+                3,
+                6
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": [
+                3,
+                5
               ]
-            },
-            "final_span": [
-              3,
-              5
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -239,33 +279,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16-native",
-          "offset_unit": "utf16-units"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16",
+            "offset_unit": "utf16_units"
+          },
+          "repairs": [
+            {
+              "before": [
+                0,
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  2
+                ]
+              },
+              "surviving": [
                 0,
                 2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -285,36 +333,44 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9",
-        "consumed_signature": [
-          0,
-          2
-        ],
-        "source": {
-          "encoding": "utf-16le",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                2,
-                6
-              ]
-            },
-            "final_span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": [
               0,
               2
-            ]
-          }
-        ]
+            ],
+            "encoding": "utf-16le",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                0,
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  2,
+                  6
+                ]
+              },
+              "surviving": [
+                0,
+                2
+              ]
+            }
+          ]
+        }
       }
     },
     {
@@ -332,33 +388,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16le",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16le",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
-                4
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  4
+                ]
+              },
+              "surviving": [
+                0,
+                2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -388,33 +452,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9 @name",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16be",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 8,
+            "graphemes": 7,
+            "scalars": 7,
+            "utf16_units": 7
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16be",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
-                4
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  4
+                ]
+              },
+              "surviving": [
+                0,
+                2
               ]
-            },
-            "final_span": [
-              0,
-              2
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -434,36 +506,44 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9",
-        "consumed_signature": [
-          0,
-          2
-        ],
-        "source": {
-          "encoding": "utf-16be",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                2,
-                6
-              ]
-            },
-            "final_span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": [
               0,
               2
-            ]
-          }
-        ]
+            ],
+            "encoding": "utf-16be",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                0,
+                3
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  2,
+                  6
+                ]
+              },
+              "surviving": [
+                0,
+                2
+              ]
+            }
+          ]
+        }
       }
     },
     {
@@ -479,21 +559,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "invalid_utf8",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            1,
-            2
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    2
+                  ]
+                },
+                "reason": {
+                  "error": "invalid_utf8",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -510,21 +609,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "invalid_utf8",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            1,
-            3
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    3
+                  ]
+                },
+                "reason": {
+                  "error": "invalid_utf8",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -540,21 +658,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "unpaired_low_surrogate",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            1,
-            2
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16-native",
-          "offset_unit": "utf16-units"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    2
+                  ]
+                },
+                "reason": {
+                  "error": "unpaired_low_surrogate",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -570,21 +707,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "unpaired_high_surrogate",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            1
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16-native",
-          "offset_unit": "utf16-units"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    1
+                  ]
+                },
+                "reason": {
+                  "error": "unpaired_high_surrogate",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -603,24 +759,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "odd_utf16_byte_length",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            4,
-            5
-          ]
-        },
-        "consumed_signature": [
-          0,
-          2
-        ],
-        "source": {
-          "encoding": "utf-16le",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    5
+                  ]
+                },
+                "reason": {
+                  "error": "odd_utf16_byte_length",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -639,24 +811,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "unpaired_high_surrogate",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            2,
-            4
-          ]
-        },
-        "consumed_signature": [
-          0,
-          2
-        ],
-        "source": {
-          "encoding": "utf-16be",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    2,
+                    4
+                  ]
+                },
+                "reason": {
+                  "error": "unpaired_high_surrogate",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -673,21 +861,40 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "invalid_encoding"
-        },
-        "encoding_error_kind": "odd_utf16_byte_length",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            2,
-            3
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-16be",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    2,
+                    3
+                  ]
+                },
+                "reason": {
+                  "error": "odd_utf16_byte_length",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -701,67 +908,75 @@
       "expected": {
         "outcome": "pass",
         "output": "a\n\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              4,
-              5
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 3,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 4,
                 5
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  5
+                ]
+              },
+              "surviving": [
+                1,
+                2
               ]
             },
-            "final_span": [
-              1,
-              2
-            ]
-          },
-          {
-            "rule": "paste-debris@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              4
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 1,
                 4
-              ]
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "paste-debris@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  4
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              2,
-              3
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                5,
-                6
-              ]
-            },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                2,
+                3
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  5,
+                  6
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -774,121 +989,129 @@
       "expected": {
         "outcome": "pass",
         "output": "a-\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              11,
-              13
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 4,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 11,
                 13
-              ]
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  11,
+                  13
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              3
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 1,
                 3
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
+                3,
+                6
+              ],
+              "impact": "layout",
+              "replacement": "-",
+              "rule": "hyphen-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  7
+                ]
+              },
+              "surviving": [
+                1,
+                2
               ]
             },
-            "final_span": null
-          },
-          {
-            "rule": "hyphen-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              3,
-              6
-            ],
-            "replacement": "-",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                4,
-                7
-              ]
-            },
-            "final_span": [
-              1,
-              2
-            ]
-          },
-          {
-            "rule": "outer-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              0,
-              2
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 0,
-                3
-              ]
+                2
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "outer-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  3
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "outer-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              7,
-              9
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                10,
-                13
-              ]
-            },
-            "final_span": null
-          },
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              2,
-              5
-            ],
-            "replacement": "\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 7,
-                10
-              ]
+                9
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "outer-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  10,
+                  13
+                ]
+              },
+              "surviving": null
             },
-            "final_span": [
-              2,
-              4
-            ]
-          }
-        ]
+            {
+              "before": [
+                2,
+                5
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  7,
+                  10
+                ]
+              },
+              "surviving": [
+                2,
+                4
+              ]
+            }
+          ]
+        }
       }
     },
     {
@@ -901,96 +1124,104 @@
       "expected": {
         "outcome": "pass",
         "output": "a\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              9,
-              10
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 2,
+            "graphemes": 2,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 9,
                 10
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  9,
+                  10
+                ]
+              },
+              "surviving": [
+                1,
+                2
               ]
             },
-            "final_span": [
-              1,
-              2
-            ]
-          },
-          {
-            "rule": "paste-debris@1",
-            "impact": "layout",
-            "pass_input_range": [
-              3,
-              6
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 3,
                 6
-              ]
-            },
-            "final_span": null
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              6
-            ],
-            "replacement": "  ",
-            "attribution": {
-              "kind": "disjoint",
-              "spans": [
-                [
-                  1,
-                  3
-                ],
-                [
-                  6,
-                  9
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "paste-debris@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  3,
+                  6
                 ]
-              ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              1,
-              3
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "disjoint",
-              "spans": [
-                [
-                  1,
-                  3
-                ],
-                [
-                  6,
-                  9
+            {
+              "before": [
+                1,
+                6
+              ],
+              "impact": "layout",
+              "replacement": "  ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "disjoint",
+                "spans": [
+                  [
+                    1,
+                    3
+                  ],
+                  [
+                    6,
+                    9
+                  ]
                 ]
-              ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                1,
+                3
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "disjoint",
+                "spans": [
+                  [
+                    1,
+                    3
+                  ],
+                  [
+                    6,
+                    9
+                  ]
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -1003,104 +1234,112 @@
       "expected": {
         "outcome": "pass",
         "output": "a",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              1
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 1,
+            "graphemes": 1,
+            "scalars": 1,
+            "utf16_units": 1
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 1
-              ]
-            },
-            "final_span": null
-          },
-          {
-            "rule": "paste-debris@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              4
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                1,
-                4
-              ]
-            },
-            "final_span": null
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              4,
-              6
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                7,
-                9
-              ]
-            },
-            "final_span": null
-          },
-          {
-            "rule": "outer-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              0,
-              3
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "disjoint",
-              "spans": [
-                [
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
                   0,
                   1
-                ],
-                [
-                  4,
-                  6
                 ]
-              ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "outer-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              4,
-              5
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                7,
-                9
-              ]
+            {
+              "before": [
+                1,
+                4
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "paste-debris@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  4
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                4,
+                6
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  7,
+                  9
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
+                0,
+                3
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "outer-whitespace@1",
+              "source": {
+                "kind": "disjoint",
+                "spans": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    4,
+                    6
+                  ]
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
+                4,
+                5
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "outer-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  7,
+                  9
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -1113,121 +1352,129 @@
       "expected": {
         "outcome": "pass",
         "output": "a\n\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              3,
-              4
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 3,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 3,
                 4
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  3,
+                  4
+                ]
+              },
+              "surviving": [
+                1,
+                2
               ]
             },
-            "final_span": [
-              1,
-              2
-            ]
-          },
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              8,
-              10
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 8,
                 10
-              ]
-            },
-            "final_span": [
-              2,
-              3
-            ]
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              3
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                1,
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  8,
+                  10
+                ]
+              },
+              "surviving": [
+                2,
                 3
               ]
             },
-            "final_span": null
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              5,
-              8
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
+                1,
+                3
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
                 5,
                 8
-              ]
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  5,
+                  8
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              1,
-              2
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 1,
-                3
-              ]
+                2
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              3,
-              5
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                4,
-                8
-              ]
-            },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                3,
+                5
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  8
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -1240,47 +1487,55 @@
       "expected": {
         "outcome": "pass",
         "output": "",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              0,
-              5
-            ],
-            "replacement": "  ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                0,
-                5
-              ]
-            },
-            "final_span": null
+        "accepted": {
+          "counts": {
+            "bytes": 0,
+            "graphemes": 0,
+            "scalars": 0,
+            "utf16_units": 0
           },
-          {
-            "rule": "outer-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              0,
-              2
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 5
-              ]
+              ],
+              "impact": "layout",
+              "replacement": "  ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  5
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                0,
+                2
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "outer-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  5
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -1293,33 +1548,41 @@
       "expected": {
         "outcome": "pass",
         "output": "q\u0300\u0315\u0345",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              7
-            ],
-            "replacement": "q\u0300\u0315\u0345",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 7,
+            "graphemes": 1,
+            "scalars": 4,
+            "utf16_units": 4
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                0,
+                7
+              ],
+              "impact": "spelling",
+              "replacement": "q\u0300\u0315\u0345",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  7
+                ]
+              },
+              "surviving": [
                 0,
                 7
               ]
-            },
-            "final_span": [
-              0,
-              7
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -1332,33 +1595,41 @@
       "expected": {
         "outcome": "pass",
         "output": "\u00e9\u00e9",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              6
-            ],
-            "replacement": "\u00e9\u00e9",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 4,
+            "graphemes": 2,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 6
+              ],
+              "impact": "spelling",
+              "replacement": "\u00e9\u00e9",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  6
+                ]
+              },
+              "surviving": [
+                0,
+                4
               ]
-            },
-            "final_span": [
-              0,
-              4
-            ]
-          }
-        ]
+            }
+          ]
+        }
       }
     },
     {
@@ -1371,53 +1642,61 @@
       "expected": {
         "outcome": "pass",
         "output": " \u0300\u0315",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              0,
-              2
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 5,
+            "graphemes": 1,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 0,
                 2
-              ]
-            },
-            "final_span": [
-              0,
-              1
-            ]
-          },
-          {
-            "rule": "non-nfc@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              0,
-              5
-            ],
-            "replacement": " \u0300\u0315",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  2
+                ]
+              },
+              "surviving": [
                 0,
-                6
+                1
               ]
             },
-            "final_span": [
-              0,
-              5
-            ]
-          }
-        ]
+            {
+              "before": [
+                0,
+                5
+              ],
+              "impact": "spelling",
+              "replacement": " \u0300\u0315",
+              "rule": "non-nfc@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  0,
+                  6
+                ]
+              },
+              "surviving": [
+                0,
+                5
+              ]
+            }
+          ]
+        }
       }
     },
     {
@@ -1429,21 +1708,88 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "bidi-controls@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            2,
-            5
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "bidi-controls@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "controls@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u0003a\u202e"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    1
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cc"
+                    ],
+                    "kind": "scalar",
+                    "name": "END OF TEXT",
+                    "scalar": 3
+                  },
+                  "rule": "controls@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    2,
+                    5
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT OVERRIDE",
+                    "scalar": 8238
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
         }
       }
     },
@@ -1456,21 +1802,84 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "tag-payloads@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            4,
-            8
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "tag-payloads@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "bidi-controls@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u202ea\udb40\udc61"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT OVERRIDE",
+                    "scalar": 8238
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    8
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "tag_payload",
+                    "name": "tag payload"
+                  },
+                  "rule": "tag-payloads@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
         }
       }
     },
@@ -1483,21 +1892,84 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "emoji@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            4,
-            8
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "emoji@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "bidi-controls@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u202ea\ud83d\ude00"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT OVERRIDE",
+                    "scalar": 8238
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    8
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "emoji",
+                    "name": "emoji"
+                  },
+                  "rule": "emoji@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
         }
       }
     },
@@ -1510,22 +1982,51 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "line-breaks@1"
-        },
-        "match_kind": "crlf",
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            2,
-            4
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "line-breaks@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\ta\r\n"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    2,
+                    4
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "crlf",
+                    "name": "CRLF"
+                  },
+                  "rule": "line-breaks@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1538,23 +2039,78 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "repertoire"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            5,
-            7
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "diagnostic_candidate": "a\u03b1b \u0430"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "repertoire"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "mixed-script-words@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "a\u03b1b \u0430"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    4
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "mixed_script_word",
+                    "name": "word with incompatible scripts"
+                  },
+                  "rule": "mixed-script-words@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    5,
+                    7
+                  ]
+                },
+                "reason": {
+                  "kind": "repertoire",
+                  "match": {
+                    "kind": "outside_repertoire",
+                    "name": "CYRILLIC SMALL LETTER A",
+                    "scalar": 1072
+                  }
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
       }
     },
     {
@@ -1566,21 +2122,51 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "mixed-script-words@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            7
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "mixed-script-words@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "p\u0430ypal"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    7
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "mixed_script_word",
+                    "name": "word with incompatible scripts"
+                  },
+                  "rule": "mixed-script-words@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1593,23 +2179,51 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "repertoire"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            3
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "diagnostic_candidate": "\u212a"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "repertoire"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u212a"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "repertoire",
+                  "match": {
+                    "kind": "outside_repertoire",
+                    "name": "KELVIN SIGN",
+                    "scalar": 8490
+                  }
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
       }
     },
     {
@@ -1621,21 +2235,57 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "invisibles@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            8,
-            11
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "invisibles@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "\u0915\u094d\u0301\u200d"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    8,
+                    11
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Join_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "ZERO WIDTH JOINER",
+                    "scalar": 8205
+                  },
+                  "rule": "invisibles@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1648,21 +2298,57 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "invisibles@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            8,
-            11
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "invisibles@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u0915\u094d\u0334\u200d"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    8,
+                    11
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Join_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "ZERO WIDTH JOINER",
+                    "scalar": 8205
+                  },
+                  "rule": "invisibles@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1675,28 +2361,50 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "repair_conflict",
-          "cause": "changes_grapheme_segmentation",
-          "rule": "paste-debris@1"
-        },
-        "attribution": {
-          "kind": "disjoint",
-          "spans": [
-            [
-              3,
-              4
+        "refusal": {
+          "at": {
+            "rule": "paste-debris@1",
+            "stage": "repair"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "paste-debris@1"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "rule": "paste-debris@1",
+                  "stage": "repair"
+                },
+                "location": {
+                  "kind": "disjoint",
+                  "spans": [
+                    [
+                      3,
+                      4
+                    ],
+                    [
+                      7,
+                      9
+                    ]
+                  ]
+                },
+                "reason": {
+                  "cause": "changes_grapheme_segmentation",
+                  "kind": "repair_conflict",
+                  "rule": "paste-debris@1"
+                }
+              }
             ],
-            [
-              7,
-              9
-            ]
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1710,30 +2418,38 @@
       "expected": {
         "outcome": "pass",
         "output": "\u0628\u060c \u0645",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "paste-debris@1",
-            "impact": "layout",
-            "pass_input_range": [
-              4,
-              7
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 7,
+            "graphemes": 4,
+            "scalars": 4,
+            "utf16_units": 4
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 4,
                 7
-              ]
-            },
-            "final_span": null
-          }
-        ]
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "paste-debris@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  7
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       }
     },
     {
@@ -1745,28 +2461,50 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "repair_conflict",
-          "cause": "changes_grapheme_segmentation",
-          "rule": "paste-debris@1"
-        },
-        "attribution": {
-          "kind": "disjoint",
-          "spans": [
-            [
-              0,
-              2
+        "refusal": {
+          "at": {
+            "rule": "paste-debris@1",
+            "stage": "repair"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "paste-debris@1"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "rule": "paste-debris@1",
+                  "stage": "repair"
+                },
+                "location": {
+                  "kind": "disjoint",
+                  "spans": [
+                    [
+                      0,
+                      2
+                    ],
+                    [
+                      5,
+                      6
+                    ]
+                  ]
+                },
+                "reason": {
+                  "cause": "changes_grapheme_segmentation",
+                  "kind": "repair_conflict",
+                  "rule": "paste-debris@1"
+                }
+              }
             ],
-            [
-              5,
-              6
-            ]
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1779,28 +2517,50 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "repair_conflict",
-          "cause": "changes_grapheme_segmentation",
-          "rule": "line-end-whitespace@1"
-        },
-        "attribution": {
-          "kind": "disjoint",
-          "spans": [
-            [
-              0,
-              1
+        "refusal": {
+          "at": {
+            "rule": "line-end-whitespace@1",
+            "stage": "repair"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "line-end-whitespace@1"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "rule": "line-end-whitespace@1",
+                  "stage": "repair"
+                },
+                "location": {
+                  "kind": "disjoint",
+                  "spans": [
+                    [
+                      0,
+                      1
+                    ],
+                    [
+                      2,
+                      4
+                    ]
+                  ]
+                },
+                "reason": {
+                  "cause": "changes_grapheme_segmentation",
+                  "kind": "repair_conflict",
+                  "rule": "line-end-whitespace@1"
+                }
+              }
             ],
-            [
-              2,
-              4
-            ]
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1813,21 +2573,57 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "bidi-controls@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            1,
-            4
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "bidi-controls@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "a\u202e"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    4
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT OVERRIDE",
+                    "scalar": 8238
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -1840,29 +2636,70 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "max_limit_exceeded",
-          "limit": {
-            "unit": "scalars",
-            "bound": 2
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab\n"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
           }
-        },
-        "over_by": 1,
-        "fit_boundary": {
-          "kind": "fits_through",
-          "offset": 2
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            3
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
         }
       }
     },
@@ -1875,29 +2712,116 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "max_limit_exceeded",
-          "limit": {
-            "unit": "bytes",
-            "bound": 3
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "graphemes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "e\u0301a"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 4,
+                  "bound": 3,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 1,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "graphemes"
+                }
+              }
+            ],
+            "total": 4,
+            "truncated": false
           }
-        },
-        "over_by": 1,
-        "fit_boundary": {
-          "kind": "fits_through",
-          "offset": 3
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            4
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
         }
       }
     },
@@ -1910,28 +2834,70 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "max_limit_exceeded",
-          "limit": {
-            "unit": "graphemes",
-            "bound": 0
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "graphemes"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "min",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "a"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 1,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "graphemes"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 1,
+                  "bound": 2,
+                  "direction": "min",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
           }
-        },
-        "over_by": 1,
-        "fit_boundary": {
-          "kind": "no_fit"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            1
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
         }
       }
     },
@@ -1944,25 +2910,70 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "min_limit_not_met",
-          "limit": {
-            "unit": "scalars",
-            "bound": 2
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "min",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "min",
+                "kind": "limit",
+                "unit": "graphemes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "a"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 1,
+                  "bound": 2,
+                  "direction": "min",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 1,
+                  "bound": 2,
+                  "direction": "min",
+                  "kind": "limit",
+                  "unit": "graphemes"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
           }
-        },
-        "actual": 1,
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            1
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
         }
       }
     },
@@ -1975,28 +2986,47 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "max_limit_exceeded",
-          "limit": {
-            "unit": "bytes",
-            "bound": 2
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "\ud83d\ude00"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 4,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
           }
-        },
-        "over_by": 2,
-        "fit_boundary": {
-          "kind": "no_fit"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            0,
-            4
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
         }
       }
     },
@@ -2009,31 +3039,47 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "min_limit_not_met",
-          "limit": {
-            "unit": "bytes",
-            "bound": 4
-          }
-        },
-        "actual": 2,
-        "attribution": {
-          "kind": "disjoint",
-          "spans": [
-            [
-              0,
-              1
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "min",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 4,
+                  "direction": "min",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              }
             ],
-            [
-              4,
-              5
-            ]
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -2047,12 +3093,20 @@
       "expected": {
         "outcome": "pass",
         "output": "0\ufe00",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": []
+        "accepted": {
+          "counts": {
+            "bytes": 4,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
       },
       "reentry": {
         "outcome": "pass",
@@ -2075,12 +3129,20 @@
       "expected": {
         "outcome": "pass",
         "output": "\u3402\udb40\udd00",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": []
+        "accepted": {
+          "counts": {
+            "bytes": 7,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
       },
       "reentry": {
         "outcome": "pass",
@@ -2103,12 +3165,20 @@
       "expected": {
         "outcome": "pass",
         "output": "\u2018\ufe00",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": []
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
       },
       "reentry": {
         "outcome": "pass",
@@ -2131,12 +3201,20 @@
       "expected": {
         "outcome": "pass",
         "output": "\u1820\u180b",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": []
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
       },
       "reentry": {
         "outcome": "pass",
@@ -2158,21 +3236,56 @@
       },
       "expected": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "rule",
-          "matcher": "invisibles@1"
-        },
-        "attribution": {
-          "kind": "exact",
-          "span": [
-            1,
-            4
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "invisibles@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "A\ufe00"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    4
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Variation_Selector",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "VARIATION SELECTOR-1",
+                    "scalar": 65024
+                  },
+                  "rule": "invisibles@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     }
@@ -2307,55 +3420,85 @@
       "first_pass": {
         "outcome": "pass",
         "output": "a \u0301\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              4,
-              5
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 5,
+            "graphemes": 3,
+            "scalars": 4,
+            "utf16_units": 4
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 4,
                 5
-              ]
-            },
-            "final_span": null
-          }
-        ]
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  5
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       },
       "reentry": {
         "outcome": "refuse",
-        "deciding_refusal": {
-          "class": "repair_conflict",
-          "cause": "changes_grapheme_segmentation",
-          "rule": "line-end-whitespace@1"
-        },
-        "attribution": {
-          "kind": "disjoint",
-          "spans": [
-            [
-              0,
-              1
+        "refusal": {
+          "at": {
+            "rule": "line-end-whitespace@1",
+            "stage": "repair"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "line-end-whitespace@1"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "rule": "line-end-whitespace@1",
+                  "stage": "repair"
+                },
+                "location": {
+                  "kind": "disjoint",
+                  "spans": [
+                    [
+                      0,
+                      1
+                    ],
+                    [
+                      2,
+                      4
+                    ]
+                  ]
+                },
+                "reason": {
+                  "cause": "changes_grapheme_segmentation",
+                  "kind": "repair_conflict",
+                  "rule": "line-end-whitespace@1"
+                }
+              }
             ],
-            [
-              2,
-              4
-            ]
-          ]
-        },
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
+            "total": 1,
+            "truncated": false
+          }
         }
       }
     },
@@ -2369,131 +3512,147 @@
       "first_pass": {
         "outcome": "pass",
         "output": "a\n\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": [
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              3,
-              4
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+        "accepted": {
+          "counts": {
+            "bytes": 3,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
                 3,
                 4
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  3,
+                  4
+                ]
+              },
+              "surviving": [
+                1,
+                2
               ]
             },
-            "final_span": [
-              1,
-              2
-            ]
-          },
-          {
-            "rule": "cr@1",
-            "impact": "spelling",
-            "pass_input_range": [
-              8,
-              10
-            ],
-            "replacement": "\n",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 8,
                 10
-              ]
-            },
-            "final_span": [
-              2,
-              3
-            ]
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              1,
-              3
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                1,
+              ],
+              "impact": "spelling",
+              "replacement": "\n",
+              "rule": "cr@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  8,
+                  10
+                ]
+              },
+              "surviving": [
+                2,
                 3
               ]
             },
-            "final_span": null
-          },
-          {
-            "rule": "space-variants@1",
-            "impact": "layout",
-            "pass_input_range": [
-              5,
-              8
-            ],
-            "replacement": " ",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
+                1,
+                3
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
                 5,
                 8
-              ]
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  5,
+                  8
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              1,
-              2
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
+            {
+              "before": [
                 1,
-                3
-              ]
+                2
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  1,
+                  3
+                ]
+              },
+              "surviving": null
             },
-            "final_span": null
-          },
-          {
-            "rule": "line-end-whitespace@1",
-            "impact": "discarded-whitespace",
-            "pass_input_range": [
-              3,
-              5
-            ],
-            "replacement": "",
-            "attribution": {
-              "kind": "exact",
-              "span": [
-                4,
-                8
-              ]
-            },
-            "final_span": null
-          }
-        ]
+            {
+              "before": [
+                3,
+                5
+              ],
+              "impact": "discarded_whitespace",
+              "replacement": "",
+              "rule": "line-end-whitespace@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  4,
+                  8
+                ]
+              },
+              "surviving": null
+            }
+          ]
+        }
       },
       "reentry": {
         "outcome": "pass",
         "output": "a\n\n",
-        "consumed_signature": null,
-        "source": {
-          "encoding": "utf-8",
-          "offset_unit": "bytes"
-        },
-        "ledger": []
+        "accepted": {
+          "counts": {
+            "bytes": 3,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
       }
     }
   ]

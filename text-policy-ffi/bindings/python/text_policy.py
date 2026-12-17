@@ -1,4 +1,10 @@
-"""Zero-dependency Python ctypes bindings for the text-policy C11 ABI (version 1)."""
+"""Zero-dependency Python ctypes bindings for the text-policy C11 ABI (version 2).
+
+Two operations: `Policy.admit` says whether a policy accepts a text and returns `Accepted` or
+`Refused`; `inspect` counts what a text contains under one edition and returns `Inspection` or
+`InvalidEncoding`. The records inside them (counts, repairs, violations, occurrences,
+characters) are the dicts and lists of the C library's JSON, described in `text_policy.h`.
+"""
 
 from __future__ import annotations
 
@@ -7,11 +13,12 @@ import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 
 
 class Status(IntEnum):
@@ -33,6 +40,12 @@ class Outcome(IntEnum):
     REFUSE = 2
 
 
+class InspectionOutcome(IntEnum):
+    INVALID = 0
+    COMPLETE = 1
+    INVALID_ENCODING = 2
+
+
 class Encoding(IntEnum):
     UTF8 = 1
     UTF16_NATIVE = 2
@@ -40,14 +53,22 @@ class Encoding(IntEnum):
     UTF16_BE = 4
 
 
-class RefusalClass(IntEnum):
-    NONE = 0
-    INVALID_ENCODING = 1
-    RULE = 2
-    STILL_MATCHES = 3
-    REPAIR_CONFLICT = 4
-    MAX_LIMIT = 5
-    MIN_LIMIT = 6
+class PolicyErrorKind(IntEnum):
+    """What is wrong with a policy string `Policy.parse` refuses."""
+
+    INVALID_SYNTAX = 1
+    UNSUPPORTED_VERSION = 2
+    UNSUPPORTED_EDITION = 3
+    UNKNOWN_ID = 4
+    DUPLICATE = 5
+    REDUNDANT_SETTING = 6
+    NONCANONICAL = 7
+    CHECKSUM_MISMATCH = 8
+    UNEXPECTED_CHECKSUM = 9
+    NO_REPAIR = 10
+    CONFLICTING_LIMITS = 11
+    INTEGER_OUT_OF_RANGE = 12
+    FEATURE_DISABLED = 13
 
 
 STATUS_OK = int(Status.OK)
@@ -65,19 +86,16 @@ OUTCOME_INVALID = int(Outcome.INVALID)
 OUTCOME_PASS = int(Outcome.PASS)
 OUTCOME_REFUSE = int(Outcome.REFUSE)
 
+INSPECTION_INVALID = int(InspectionOutcome.INVALID)
+INSPECTION_COMPLETE = int(InspectionOutcome.COMPLETE)
+INSPECTION_INVALID_ENCODING = int(InspectionOutcome.INVALID_ENCODING)
+
 ENCODING_UTF8 = int(Encoding.UTF8)
 ENCODING_UTF16_NATIVE = int(Encoding.UTF16_NATIVE)
 ENCODING_UTF16_LE = int(Encoding.UTF16_LE)
 ENCODING_UTF16_BE = int(Encoding.UTF16_BE)
 
-REFUSAL_NONE = int(RefusalClass.NONE)
-REFUSAL_INVALID_ENCODING = int(RefusalClass.INVALID_ENCODING)
-REFUSAL_RULE = int(RefusalClass.RULE)
-REFUSAL_STILL_MATCHES = int(RefusalClass.STILL_MATCHES)
-REFUSAL_REPAIR_CONFLICT = int(RefusalClass.REPAIR_CONFLICT)
-REFUSAL_MAX_LIMIT = int(RefusalClass.MAX_LIMIT)
-REFUSAL_MIN_LIMIT = int(RefusalClass.MIN_LIMIT)
-
+_U32_MAX = (1 << 32) - 1
 _U64_MAX = (1 << 64) - 1
 
 # Builder constants of the C ABI, by the names the policy string uses.
@@ -87,11 +105,73 @@ _BOMS = {"text": 1, "strip": 2}
 
 
 class TextPolicyError(Exception):
-    """Error raised when a text-policy ABI call fails or a handle is misused."""
+    """Error raised when a text-policy ABI call fails or a handle is misused.
 
-    def __init__(self, status: int, message: str) -> None:
+    A policy string `Policy.parse` refuses also gives its `kind`, a `PolicyErrorKind`, and
+    `span`, the `(start, end)` byte range of the string that shows the defect.
+    """
+
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        kind: PolicyErrorKind | None = None,
+        span: tuple[int, int] | None = None,
+    ) -> None:
         self.status = Status(status) if status in Status._value2member_map_ else status
+        self.kind = kind
+        self.span = span
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Accepted:
+    """A pass: the accepted text, its `counts`, the input's form (`ingress`) and every repair."""
+
+    outcome: ClassVar[Outcome] = Outcome.PASS
+    text: str
+    counts: dict[str, int]
+    ingress: dict[str, Any]
+    repairs: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Refused:
+    """A refusal: the stage that failed (`at`), the exact number of violations of each subject
+    (`counts`), the first violations in order (`violations`: `items`, `total`, `truncated`), and
+    the refused text at the failing stage when asked for and kept (`diagnostic`)."""
+
+    outcome: ClassVar[Outcome] = Outcome.REFUSE
+    at: dict[str, str]
+    counts: list[dict[str, Any]]
+    violations: dict[str, Any]
+    diagnostic: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Inspection:
+    """What a text contains: its `counts`, each counted feature with a nonzero count
+    (`features`), one entry per `Script_Extensions` value (`scripts`), the occurrences and
+    characters kept (`occurrences`, `characters`: `items`, `total`, `truncated`) and the input's
+    form (`ingress`)."""
+
+    outcome: ClassVar[InspectionOutcome] = InspectionOutcome.COMPLETE
+    characters: dict[str, Any]
+    counts: dict[str, int]
+    features: list[dict[str, Any]]
+    ingress: dict[str, Any]
+    occurrences: dict[str, Any]
+    scripts: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class InvalidEncoding:
+    """An input malformed in its encoding, so nothing was counted: the `error` and the
+    `location` of the first malformed subsequence."""
+
+    outcome: ClassVar[InspectionOutcome] = InspectionOutcome.INVALID_ENCODING
+    error: str
+    location: dict[str, Any]
 
 
 class _TpPolicy(ctypes.Structure):
@@ -102,13 +182,18 @@ class _TpPolicyBuilder(ctypes.Structure):
     pass
 
 
-class _TpEvaluation(ctypes.Structure):
+class _TpAdmission(ctypes.Structure):
+    pass
+
+
+class _TpInspection(ctypes.Structure):
     pass
 
 
 _TpPolicyPtr = ctypes.POINTER(_TpPolicy)
 _TpPolicyBuilderPtr = ctypes.POINTER(_TpPolicyBuilder)
-_TpEvaluationPtr = ctypes.POINTER(_TpEvaluation)
+_TpAdmissionPtr = ctypes.POINTER(_TpAdmission)
+_TpInspectionPtr = ctypes.POINTER(_TpInspection)
 
 
 class tp_options_t(ctypes.Structure):
@@ -142,33 +227,25 @@ class tp_options_t(ctypes.Structure):
         return out
 
 
-class tp_report_options_t(ctypes.Structure):
-    """C ABI `tp_report_options_t` (12 bytes)."""
+Options = tp_options_t
 
+
+class _tp_policy_error_t(ctypes.Structure):
     _fields_ = [
-        ("counts", ctypes.c_uint8),
-        ("refused_candidate", ctypes.c_uint8),
-        ("edit_map", ctypes.c_uint8),
-        ("_reserved", ctypes.c_uint8),
-        ("findings", ctypes.c_uint32),
-        ("observations", ctypes.c_uint32),
+        ("kind", ctypes.c_uint32),
+        ("start", ctypes.c_uint64),
+        ("end", ctypes.c_uint64),
     ]
 
-    @classmethod
-    def default(
-        cls,
-        lib_path: str | os.PathLike[str] | None = None,
-    ) -> tp_report_options_t:
-        """Populate the documented default report options."""
-        lib = _get_library(lib_path)
-        out = cls()
-        status = lib.tp_report_options_default(ctypes.byref(out))
-        _check_status(status, "tp_report_options_default")
-        return out
 
-
-Options = tp_options_t
-ReportOptions = tp_report_options_t
+class _tp_inspection_request_t(ctypes.Structure):
+    _fields_ = [
+        ("occurrences", ctypes.c_uint32),
+        ("occurrences_per_feature", ctypes.c_uint32),
+        ("characters", ctypes.c_uint32),
+        ("matchers", ctypes.c_uint8),
+        ("skip_plain_whitespace", ctypes.c_uint8),
+    ]
 
 
 def _check_u64(value: int, name: str) -> int:
@@ -176,6 +253,12 @@ def _check_u64(value: int, name: str) -> int:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer")
     if value < 0 or value > _U64_MAX:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} out of u64 range")
+    return value
+
+
+def _check_u32(value: int, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= _U32_MAX:
+        raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer from 0 to {_U32_MAX}")
     return value
 
 
@@ -236,160 +319,74 @@ def _discover_library_path() -> Path:
 
 
 def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
-    u8_ptr = ctypes.POINTER(ctypes.c_uint8)
+    u8 = ctypes.c_uint8
+    u32 = ctypes.c_uint32
+    size = ctypes.c_size_t
+    u8_ptr = ctypes.POINTER(u8)
     u16_ptr = ctypes.POINTER(ctypes.c_uint16)
-    size_ptr = ctypes.POINTER(ctypes.c_size_t)
+    size_ptr = ctypes.POINTER(size)
     options_ptr = ctypes.POINTER(tp_options_t)
-    report_ptr = ctypes.POINTER(tp_report_options_t)
+    request_ptr = ctypes.POINTER(_tp_inspection_request_t)
 
-    cdll.tp_abi_version.argtypes = []
-    cdll.tp_abi_version.restype = ctypes.c_uint32
+    def declare(name: str, restype: Any, *argtypes: Any) -> None:
+        fn = getattr(cdll, name)
+        fn.argtypes = list(argtypes)
+        fn.restype = restype
 
-    cdll.tp_editions_json.argtypes = [u8_ptr, ctypes.c_size_t, size_ptr]
-    cdll.tp_editions_json.restype = ctypes.c_uint32
+    declare("tp_abi_version", u32)
+    declare("tp_editions_json", u32, u8_ptr, size, size_ptr)
+    declare("tp_options_for_max_input", u32, ctypes.c_uint64, options_ptr)
 
-    cdll.tp_options_for_max_input.argtypes = [ctypes.c_uint64, options_ptr]
-    cdll.tp_options_for_max_input.restype = ctypes.c_uint32
-
-    cdll.tp_report_options_default.argtypes = [report_ptr]
-    cdll.tp_report_options_default.restype = ctypes.c_uint32
-
-    cdll.tp_policy_parse.argtypes = [
+    declare(
+        "tp_policy_parse",
+        u32,
         u8_ptr,
-        ctypes.c_size_t,
+        size,
         ctypes.POINTER(_TpPolicyPtr),
+        ctypes.POINTER(_tp_policy_error_t),
         u8_ptr,
-        ctypes.c_size_t,
+        size,
         size_ptr,
-    ]
-    cdll.tp_policy_parse.restype = ctypes.c_uint32
+    )
+    declare("tp_policy_free", None, _TpPolicyPtr)
+    declare("tp_policy_string", u32, _TpPolicyPtr, ctypes.POINTER(u8_ptr), size_ptr)
 
-    cdll.tp_policy_free.argtypes = [_TpPolicyPtr]
-    cdll.tp_policy_free.restype = None
-
-    cdll.tp_policy_builder_new.argtypes = [u8_ptr, ctypes.c_size_t, ctypes.POINTER(_TpPolicyBuilderPtr)]
-    cdll.tp_policy_builder_new.restype = ctypes.c_uint32
-    for name in ("tp_policy_builder_preset", "tp_policy_builder_repertoire_pack"):
-        getattr(cdll, name).argtypes = [_TpPolicyBuilderPtr, u8_ptr, ctypes.c_size_t]
-        getattr(cdll, name).restype = ctypes.c_uint32
-    cdll.tp_policy_builder_action.argtypes = [_TpPolicyBuilderPtr, u8_ptr, ctypes.c_size_t, ctypes.c_uint32]
-    cdll.tp_policy_builder_action.restype = ctypes.c_uint32
-    cdll.tp_policy_builder_repertoire_any.argtypes = [_TpPolicyBuilderPtr]
-    cdll.tp_policy_builder_repertoire_any.restype = ctypes.c_uint32
-    cdll.tp_policy_builder_limit.argtypes = [
-        _TpPolicyBuilderPtr,
-        ctypes.c_uint32,
-        ctypes.c_uint8,
-        ctypes.c_uint64,
-        ctypes.c_uint8,
-        ctypes.c_uint64,
-    ]
-    cdll.tp_policy_builder_limit.restype = ctypes.c_uint32
-    cdll.tp_policy_builder_bom.argtypes = [_TpPolicyBuilderPtr, ctypes.c_uint32]
-    cdll.tp_policy_builder_bom.restype = ctypes.c_uint32
-    cdll.tp_policy_builder_build.argtypes = [
+    declare("tp_policy_builder_new", u32, u8_ptr, size, ctypes.POINTER(_TpPolicyBuilderPtr))
+    declare("tp_policy_builder_preset", u32, _TpPolicyBuilderPtr, u8_ptr, size)
+    declare("tp_policy_builder_repertoire_pack", u32, _TpPolicyBuilderPtr, u8_ptr, size)
+    declare("tp_policy_builder_action", u32, _TpPolicyBuilderPtr, u8_ptr, size, u32)
+    declare("tp_policy_builder_repertoire_any", u32, _TpPolicyBuilderPtr)
+    declare(
+        "tp_policy_builder_limit", u32, _TpPolicyBuilderPtr, u32, u8, ctypes.c_uint64, u8, ctypes.c_uint64
+    )
+    declare("tp_policy_builder_bom", u32, _TpPolicyBuilderPtr, u32)
+    declare(
+        "tp_policy_builder_build",
+        u32,
         _TpPolicyBuilderPtr,
         ctypes.POINTER(_TpPolicyPtr),
         u8_ptr,
-        ctypes.c_size_t,
+        size,
         size_ptr,
-    ]
-    cdll.tp_policy_builder_build.restype = ctypes.c_uint32
-    cdll.tp_policy_builder_free.argtypes = [_TpPolicyBuilderPtr]
-    cdll.tp_policy_builder_free.restype = None
+    )
+    declare("tp_policy_builder_free", None, _TpPolicyBuilderPtr)
 
-    cdll.tp_policy_string.argtypes = [
-        _TpPolicyPtr,
-        ctypes.POINTER(u8_ptr),
-        size_ptr,
-    ]
-    cdll.tp_policy_string.restype = ctypes.c_uint32
+    out_admission = ctypes.POINTER(_TpAdmissionPtr)
+    declare("tp_admit_bytes", u32, _TpPolicyPtr, u32, u8_ptr, size, options_ptr, u8, out_admission)
+    declare("tp_admit_utf16", u32, _TpPolicyPtr, u16_ptr, size, options_ptr, u8, out_admission)
+    declare("tp_admission_free", None, _TpAdmissionPtr)
+    declare("tp_admission_outcome", u32, _TpAdmissionPtr)
+    declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
+    declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
-    cdll.tp_evaluate_bytes.argtypes = [
-        _TpPolicyPtr,
-        ctypes.c_uint32,
-        u8_ptr,
-        ctypes.c_size_t,
-        options_ptr,
-        report_ptr,
-        ctypes.POINTER(_TpEvaluationPtr),
-    ]
-    cdll.tp_evaluate_bytes.restype = ctypes.c_uint32
-
-    cdll.tp_evaluate_utf16.argtypes = [
-        _TpPolicyPtr,
-        u16_ptr,
-        ctypes.c_size_t,
-        options_ptr,
-        report_ptr,
-        ctypes.POINTER(_TpEvaluationPtr),
-    ]
-    cdll.tp_evaluate_utf16.restype = ctypes.c_uint32
-
-    cdll.tp_scripts_bytes.argtypes = [
-        u8_ptr,
-        ctypes.c_size_t,
-        ctypes.c_uint32,
-        u8_ptr,
-        ctypes.c_size_t,
-        options_ptr,
-        u8_ptr,
-        ctypes.c_size_t,
-        size_ptr,
-    ]
-    cdll.tp_scripts_bytes.restype = ctypes.c_uint32
-
-    cdll.tp_scripts_utf16.argtypes = [
-        u8_ptr,
-        ctypes.c_size_t,
-        u16_ptr,
-        ctypes.c_size_t,
-        options_ptr,
-        u8_ptr,
-        ctypes.c_size_t,
-        size_ptr,
-    ]
-    cdll.tp_scripts_utf16.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_free.argtypes = [_TpEvaluationPtr]
-    cdll.tp_evaluation_free.restype = None
-
-    cdll.tp_evaluation_outcome.argtypes = [_TpEvaluationPtr]
-    cdll.tp_evaluation_outcome.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_accepted_utf8.argtypes = [
-        _TpEvaluationPtr,
-        ctypes.POINTER(u8_ptr),
-        size_ptr,
-    ]
-    cdll.tp_evaluation_accepted_utf8.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_refusal_class.argtypes = [_TpEvaluationPtr]
-    cdll.tp_evaluation_refusal_class.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_refusal_json.argtypes = [
-        _TpEvaluationPtr,
-        u8_ptr,
-        ctypes.c_size_t,
-        size_ptr,
-    ]
-    cdll.tp_evaluation_refusal_json.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_ledger_json.argtypes = [
-        _TpEvaluationPtr,
-        u8_ptr,
-        ctypes.c_size_t,
-        size_ptr,
-    ]
-    cdll.tp_evaluation_ledger_json.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_report_json.argtypes = [
-        _TpEvaluationPtr,
-        u8_ptr,
-        ctypes.c_size_t,
-        size_ptr,
-    ]
-    cdll.tp_evaluation_report_json.restype = ctypes.c_uint32
+    out_inspection = ctypes.POINTER(_TpInspectionPtr)
+    declare(
+        "tp_inspect_bytes", u32, u8_ptr, size, u32, u8_ptr, size, request_ptr, options_ptr, out_inspection
+    )
+    declare("tp_inspect_utf16", u32, u8_ptr, size, u16_ptr, size, request_ptr, options_ptr, out_inspection)
+    declare("tp_inspection_free", None, _TpInspectionPtr)
+    declare("tp_inspection_outcome", u32, _TpInspectionPtr)
+    declare("tp_inspection_json", u32, _TpInspectionPtr, u8_ptr, size, size_ptr)
 
     version = cdll.tp_abi_version()
     if version != ABI_VERSION:
@@ -432,6 +429,10 @@ def _read_sized_bytes(call: Any, context: str, initial_cap: int = 512) -> bytes:
     if out_len.value == 0:
         return b""
     return ctypes.string_at(buf, out_len.value)
+
+
+def _read_json(call: Any, context: str) -> Any:
+    return json.loads(_read_sized_bytes(call, context, 1024).decode("utf-8"))
 
 
 def _read_borrowed_bytes(call: Any, context: str) -> bytes:
@@ -499,8 +500,13 @@ def _check_builder(status: int, context: str, what: str) -> None:
     _check_status(status, context, what)
 
 
-def _make_policy(call: Callable[[Any, Any, int, Any], int], context: str) -> _TpPolicyPtr:
-    """Run a call that makes a policy, raising its full diagnostic on a policy error."""
+def _make_policy(
+    call: Callable[[Any, Any, int, Any], int],
+    context: str,
+    error: _tp_policy_error_t | None = None,
+) -> _TpPolicyPtr:
+    """Run a call that makes a policy, raising its full diagnostic on a policy error, with the
+    kind and span `error` receives."""
     err_cap = 4096
     err_buf = (ctypes.c_uint8 * err_cap)()
     err_len = ctypes.c_size_t(0)
@@ -513,95 +519,13 @@ def _make_policy(call: Callable[[Any, Any, int, Any], int], context: str) -> _Tp
     if status == STATUS_POLICY_ERROR:
         shown = min(err_len.value, err_cap)
         detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
-        raise TextPolicyError(status, detail)
+        if error is None:
+            raise TextPolicyError(status, detail)
+        raise TextPolicyError(status, detail, PolicyErrorKind(error.kind), (error.start, error.end))
     _check_status(status, context)
     if not out_policy:
         raise TextPolicyError(STATUS_INTERNAL_ERROR, f"{context} returned NULL policy")
     return out_policy
-
-
-class Evaluation:
-    """Single-owner evaluation handle returned by `Policy.evaluate`."""
-
-    def __init__(self, lib: ctypes.CDLL, ptr: _TpEvaluationPtr) -> None:
-        self._lib = lib
-        self._free_fn = lib.tp_evaluation_free
-        self._ptr: _TpEvaluationPtr | None = ptr
-
-    def _require_ptr(self) -> _TpEvaluationPtr:
-        if not self._ptr:
-            raise TextPolicyError(STATUS_INVALID_ARGUMENT, "Evaluation handle is closed")
-        return self._ptr
-
-    def close(self) -> None:
-        ptr = getattr(self, "_ptr", None)
-        if ptr:
-            self._ptr = None
-            free_fn = getattr(self, "_free_fn", None)
-            if free_fn is not None:
-                free_fn(ptr)
-
-    def __enter__(self) -> Evaluation:
-        self._require_ptr()
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        self.close()
-
-    @property
-    def outcome(self) -> Outcome:
-        ptr = self._require_ptr()
-        return Outcome(self._lib.tp_evaluation_outcome(ptr))
-
-    @property
-    def accepted_bytes(self) -> bytes:
-        ptr = self._require_ptr()
-        return _read_borrowed_bytes(
-            lambda out_p, out_l: self._lib.tp_evaluation_accepted_utf8(ptr, out_p, out_l),
-            "tp_evaluation_accepted_utf8",
-        )
-
-    @property
-    def accepted(self) -> str:
-        return self.accepted_bytes.decode("utf-8")
-
-    @property
-    def refusal_class(self) -> RefusalClass:
-        ptr = self._require_ptr()
-        return RefusalClass(self._lib.tp_evaluation_refusal_class(ptr))
-
-    @property
-    def refusal(self) -> dict[str, Any] | None:
-        ptr = self._require_ptr()
-        if self.outcome != Outcome.REFUSE:
-            return None
-        raw = _read_sized_bytes(
-            lambda buf, cap, out_l: self._lib.tp_evaluation_refusal_json(ptr, buf, cap, out_l),
-            "tp_evaluation_refusal_json",
-        )
-        return json.loads(raw.decode("utf-8"))
-
-    @property
-    def ledger(self) -> list[dict[str, Any]]:
-        ptr = self._require_ptr()
-        raw = _read_sized_bytes(
-            lambda buf, cap, out_l: self._lib.tp_evaluation_ledger_json(ptr, buf, cap, out_l),
-            "tp_evaluation_ledger_json",
-        )
-        return json.loads(raw.decode("utf-8"))
-
-    @property
-    def report(self) -> dict[str, Any]:
-        ptr = self._require_ptr()
-        raw = _read_sized_bytes(
-            lambda buf, cap, out_l: self._lib.tp_evaluation_report_json(ptr, buf, cap, out_l),
-            "tp_evaluation_report_json",
-            initial_cap=1024,
-        )
-        return json.loads(raw.decode("utf-8"))
 
 
 class Policy:
@@ -620,20 +544,23 @@ class Policy:
     ) -> Policy:
         """Parse a pinned `tp1:` string, as `policy_string` gives it.
 
-        Every other spelling is refused, including a short form such as `prose@1:any`;
-        make a new policy with `Policy.build`.
+        Every other spelling is refused, including a short form such as `prose@1:any`, with a
+        `TextPolicyError` whose `kind` says what is wrong and `span` which bytes show it. Make a
+        new policy with `Policy.build`.
         """
         if not isinstance(pinned, str):
             raise TypeError(f"policy string must be str, got {type(pinned).__name__}")
         lib = _get_library(lib_path)
         buf, length = _bytes_arg(pinned.encode("utf-8", "surrogatepass"))
+        error = _tp_policy_error_t()
         return cls(
             lib,
             _make_policy(
                 lambda out, err_buf, err_cap, err_len: lib.tp_policy_parse(
-                    buf, length, out, err_buf, err_cap, err_len
+                    buf, length, out, ctypes.byref(error), err_buf, err_cap, err_len
                 ),
                 "tp_policy_parse",
+                error,
             ),
         )
 
@@ -758,42 +685,112 @@ class Policy:
             "tp_policy_string",
         ).decode("ascii")
 
-    def evaluate(
+    def admit(
         self,
         input_data: str | bytes | bytearray | memoryview,
         options: tp_options_t,
-        report: tp_report_options_t | None = None,
         *,
         encoding: str | int | None = None,
-    ) -> Evaluation:
-        """Evaluate text (`str` via native UTF-16 code units) or encoded bytes under this policy.
+        diagnostic: bool = False,
+    ) -> Accepted | Refused:
+        """Admit text (`str` as native UTF-16 code units) or encoded bytes under this policy.
 
-        A call that needs more than a cap in `options` raises `TextPolicyError` with
-        `STATUS_INPUT_TOO_LARGE` (checked before the input is copied), `STATUS_OUTPUT_CAPACITY`
-        or `STATUS_STORAGE_CAPACITY`, and gives no result.
+        Returns `Accepted` or `Refused`; locations count bytes, or UTF-16 code units for a
+        `str`. `diagnostic=True` asks a refusal at the candidate or the output to keep the
+        refused text at that stage. A call that needs more than a cap in `options` raises
+        `TextPolicyError` with `STATUS_INPUT_TOO_LARGE` (checked before the input is copied),
+        `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`.
         """
         ptr = self._require_ptr()
         _check_options(options)
-        if report is not None and not isinstance(report, tp_report_options_t):
-            raise TypeError(f"report must be tp_report_options_t or None, got {type(report).__name__}")
-        report_ref = ctypes.byref(report) if report is not None else None
-        out_eval = _TpEvaluationPtr()
-
+        lib = self._lib
         units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+        keep = int(bool(diagnostic))
+        out = _TpAdmissionPtr()
         if units:
-            status = self._lib.tp_evaluate_utf16(
-                ptr, buf, length, ctypes.byref(options), report_ref, ctypes.byref(out_eval)
-            )
-            _check_status(status, "tp_evaluate_utf16")
+            status = lib.tp_admit_utf16(ptr, buf, length, ctypes.byref(options), keep, ctypes.byref(out))
         else:
-            status = self._lib.tp_evaluate_bytes(
-                ptr, int(enc), buf, length, ctypes.byref(options), report_ref, ctypes.byref(out_eval)
-            )
-            _check_status(status, "tp_evaluate_bytes")
+            status = lib.tp_admit_bytes(ptr, int(enc), buf, length, ctypes.byref(options), keep, ctypes.byref(out))
+        _check_status(status, "tp_admit")
+        try:
+            record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
+            outcome = lib.tp_admission_outcome(out)
+            if outcome == OUTCOME_PASS:
+                accepted = _read_borrowed_bytes(
+                    lambda p, n: lib.tp_admission_accepted_utf8(out, p, n), "tp_admission_accepted_utf8"
+                )
+                return Accepted(text=accepted.decode("utf-8"), **record)
+            if outcome == OUTCOME_REFUSE:
+                return Refused(diagnostic=record.pop("diagnostic", None), **record)
+            raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
+        finally:
+            lib.tp_admission_free(out)
 
-        if not out_eval:
-            raise TextPolicyError(STATUS_INTERNAL_ERROR, "evaluation handle was NULL")
-        return Evaluation(self._lib, out_eval)
+
+def inspect(
+    edition: str,
+    input_data: str | bytes | bytearray | memoryview,
+    options: tp_options_t,
+    *,
+    encoding: str | int | None = None,
+    matchers: bool = True,
+    occurrences: int = 0,
+    occurrences_per_feature: int = 0,
+    characters: int = 0,
+    skip_plain_whitespace: bool = False,
+    lib_path: str | os.PathLike[str] | None = None,
+) -> Inspection | InvalidEncoding:
+    """Count what a text (`str` as native UTF-16 code units) or encoded bytes contains under the
+    installed `edition`, with no policy.
+
+    Scalar properties and scripts are always counted; `matchers` also counts every rule's and
+    pack's matches. `occurrences` and `occurrences_per_feature` keep that many occurrences in all
+    and of each feature, and `characters` that many characters with an inspection class;
+    `skip_plain_whitespace` leaves U+0020 and U+000A out of them. Counts never depend on what is
+    kept. Returns `Inspection`, or `InvalidEncoding` for a malformed input. An edition the
+    library does not install raises `TextPolicyError` with `STATUS_UNSUPPORTED`, and the caps in
+    `options` raise as in `Policy.admit`.
+    """
+    lib = _get_library(lib_path)
+    _check_options(options)
+    request = _tp_inspection_request_t(
+        _check_u32(occurrences, "occurrences"),
+        _check_u32(occurrences_per_feature, "occurrences_per_feature"),
+        _check_u32(characters, "characters"),
+        int(bool(matchers)),
+        int(bool(skip_plain_whitespace)),
+    )
+    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+    edition_buf, edition_len = _id_arg(edition, "edition")
+    out = _TpInspectionPtr()
+    if units:
+        status = lib.tp_inspect_utf16(
+            edition_buf, edition_len, buf, length, ctypes.byref(request), ctypes.byref(options), ctypes.byref(out)
+        )
+    else:
+        status = lib.tp_inspect_bytes(
+            edition_buf,
+            edition_len,
+            int(enc),
+            buf,
+            length,
+            ctypes.byref(request),
+            ctypes.byref(options),
+            ctypes.byref(out),
+        )
+    if status == STATUS_UNSUPPORTED:
+        raise TextPolicyError(status, f"this library does not install edition {edition!r}")
+    _check_status(status, "tp_inspect")
+    try:
+        record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
+        outcome = lib.tp_inspection_outcome(out)
+        if outcome == INSPECTION_COMPLETE:
+            return Inspection(**record)
+        if outcome == INSPECTION_INVALID_ENCODING:
+            return InvalidEncoding(**record)
+        raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_inspection_outcome returned {outcome}")
+    finally:
+        lib.tp_inspection_free(out)
 
 
 def _check_options(options: Any) -> None:
@@ -854,7 +851,7 @@ def _input_buffer(
     if _input_size(data) > input_cap:
         raise TextPolicyError(
             STATUS_INPUT_TOO_LARGE,
-            f"input not evaluated: longer than the {input_cap}-byte input cap",
+            f"input not read: longer than the {input_cap}-byte input cap",
         )
     raw = _encode_utf16(data) if isinstance(data, str) else data
     if enc == Encoding.UTF16_NATIVE:
@@ -867,74 +864,18 @@ def _input_buffer(
     return False, enc, _copy_input(raw, False), len(raw)
 
 
-def scripts(
-    edition: str,
-    input_data: str | bytes | bytearray | memoryview,
-    options: tp_options_t,
-    *,
-    encoding: str | int | None = None,
-    lib_path: str | os.PathLike[str] | None = None,
-) -> dict[str, Any]:
-    """Count the scripts a text uses, from the Script_Extensions data of installed `edition`.
-
-    Returns the `tp_scripts_*` JSON as a dict: `outcome` (`complete` or `invalid-encoding`),
-    `counts` (most scalars first, each with `scalars` and the `scripts` of one Script_Extensions
-    value), `edition` and `encoding`. A character several scripts share counts once, under all
-    of them. An edition the library does not install raises `TextPolicyError` with
-    `STATUS_UNSUPPORTED`; the caps in `options` raise as in `Policy.evaluate`.
-    """
-    lib = _get_library(lib_path)
-    _check_options(options)
-    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
-    edition_buf, edition_len = _bytes_arg(edition.encode("utf-8"))
-    if units:
-        raw = _read_sized_bytes(
-            lambda out, cap, out_l: lib.tp_scripts_utf16(
-                edition_buf, edition_len, buf, length, ctypes.byref(options), out, cap, out_l
-            ),
-            "tp_scripts_utf16",
-            1024,
-        )
-    else:
-        raw = _read_sized_bytes(
-            lambda out, cap, out_l: lib.tp_scripts_bytes(
-                edition_buf, edition_len, int(enc), buf, length, ctypes.byref(options), out, cap, out_l
-            ),
-            "tp_scripts_bytes",
-            1024,
-        )
-    return json.loads(raw.decode("utf-8"))
-
-
-def iter_u16_units(units: list[int] | tuple[int, ...]) -> bytes:
-    """Pack integer UTF-16 code units into native-endian bytes for `utf-16-native` testing."""
-    arr = (ctypes.c_uint16 * len(units))(*units)
-    return bytes(arr)
-
-
 __all__ = [
     "ABI_VERSION",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
-    "Encoding",
-    "Evaluation",
+    "INSPECTION_COMPLETE",
+    "INSPECTION_INVALID",
+    "INSPECTION_INVALID_ENCODING",
     "OUTCOME_INVALID",
     "OUTCOME_PASS",
     "OUTCOME_REFUSE",
-    "Options",
-    "Outcome",
-    "Policy",
-    "REFUSAL_INVALID_ENCODING",
-    "REFUSAL_MAX_LIMIT",
-    "REFUSAL_MIN_LIMIT",
-    "REFUSAL_NONE",
-    "REFUSAL_REPAIR_CONFLICT",
-    "REFUSAL_RULE",
-    "REFUSAL_STILL_MATCHES",
-    "RefusalClass",
-    "ReportOptions",
     "STATUS_ALLOCATION_FAILED",
     "STATUS_BUFFER_TOO_SMALL",
     "STATUS_INPUT_TOO_LARGE",
@@ -945,10 +886,19 @@ __all__ = [
     "STATUS_POLICY_ERROR",
     "STATUS_STORAGE_CAPACITY",
     "STATUS_UNSUPPORTED",
+    "Accepted",
+    "Encoding",
+    "Inspection",
+    "InspectionOutcome",
+    "InvalidEncoding",
+    "Options",
+    "Outcome",
+    "Policy",
+    "PolicyErrorKind",
+    "Refused",
     "Status",
     "TextPolicyError",
     "editions",
-    "scripts",
+    "inspect",
     "tp_options_t",
-    "tp_report_options_t",
 ]

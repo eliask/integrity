@@ -18,13 +18,20 @@ struct BuilderDeleter {
     void operator()(TpPolicyBuilder* b) const noexcept { tp_policy_builder_free(b); }
 };
 
-struct EvalDeleter {
-    void operator()(TpEvaluation* e) const noexcept { tp_evaluation_free(e); }
+struct AdmissionDeleter {
+    void operator()(TpAdmission* a) const noexcept { tp_admission_free(a); }
+};
+
+struct InspectionDeleter {
+    void operator()(TpInspection* i) const noexcept { tp_inspection_free(i); }
 };
 
 using PolicyPtr = std::unique_ptr<TpPolicy, PolicyDeleter>;
 using BuilderPtr = std::unique_ptr<TpPolicyBuilder, BuilderDeleter>;
-using EvalPtr = std::unique_ptr<TpEvaluation, EvalDeleter>;
+using AdmissionPtr = std::unique_ptr<TpAdmission, AdmissionDeleter>;
+using InspectionPtr = std::unique_ptr<TpInspection, InspectionDeleter>;
+
+const std::string kEdition = "u18.0.0-e18.0-cldr49-r1";
 
 void require(bool cond, const char* msg) {
     if (!cond) {
@@ -47,9 +54,8 @@ std::string read_json_buf(Fn&& fn) {
 const uint8_t* bytes(const std::string& text) { return reinterpret_cast<const uint8_t*>(text.data()); }
 
 PolicyPtr preset_policy(const std::string& preset) {
-    const std::string edition = "u18.0.0-e18.0-cldr49-r1";
     TpPolicyBuilder* raw_builder = nullptr;
-    require(tp_policy_builder_new(bytes(edition), edition.size(), &raw_builder) == TP_STATUS_OK, "builder new");
+    require(tp_policy_builder_new(bytes(kEdition), kEdition.size(), &raw_builder) == TP_STATUS_OK, "builder new");
     const BuilderPtr builder(raw_builder);
     require(tp_policy_builder_preset(builder.get(), bytes(preset), preset.size()) == TP_STATUS_OK, "preset");
     require(tp_policy_builder_repertoire_any(builder.get()) == TP_STATUS_OK, "repertoire any");
@@ -76,11 +82,25 @@ std::string policy_string(const TpPolicy* policy) {
     return std::string(reinterpret_cast<const char*>(ptr), len);
 }
 
-std::string eval_accepted_utf8(const TpEvaluation* ev) {
+AdmissionPtr admit(const TpPolicy* policy, const std::string& text, const tp_options_t& options) {
+    TpAdmission* raw = nullptr;
+    require(
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, bytes(text), text.size(), &options, 0, &raw) == TP_STATUS_OK,
+        "admit utf8");
+    return AdmissionPtr(raw);
+}
+
+std::string accepted_utf8(const TpAdmission* admission) {
     const uint8_t* ptr = nullptr;
     size_t len = 0;
-    require(tp_evaluation_accepted_utf8(ev, &ptr, &len) == TP_STATUS_OK, "accepted utf8");
+    require(tp_admission_accepted_utf8(admission, &ptr, &len) == TP_STATUS_OK, "accepted utf8");
     return std::string(reinterpret_cast<const char*>(ptr), len);
+}
+
+std::string admission_json(const TpAdmission* admission) {
+    return read_json_buf([&](uint8_t* buf, size_t cap, size_t* len) {
+        return tp_admission_json(admission, buf, cap, len);
+    });
 }
 
 }  // namespace
@@ -90,14 +110,10 @@ int main() {
 
     const std::string editions = read_json_buf(
         [](uint8_t* buf, size_t cap, size_t* len) { return tp_editions_json(buf, cap, len); });
-    require(editions.find("u18.0.0-e18.0-cldr49-r1") != std::string::npos, "compiled edition");
+    require(editions.find(kEdition) != std::string::npos, "compiled edition");
 
     tp_options_t options{};
     require(tp_options_for_max_input(4096, &options) == TP_STATUS_OK, "options init");
-
-    tp_report_options_t opts{};
-    require(tp_report_options_default(&opts) == TP_STATUS_OK, "report options init");
-    opts.edit_map = 1;
 
     const PolicyPtr label = preset_policy("label@1");
     const PolicyPtr prose = preset_policy("prose@1");
@@ -107,100 +123,78 @@ int main() {
     require(pinned.rfind("tp1:u18.0.0-e18.0-cldr49-r1:any:", 0) == 0, "pinned string prefix");
     TpPolicy* parsed_raw = nullptr;
     require(
-        tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, 0, nullptr) == TP_STATUS_OK,
+        tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, nullptr, 0, nullptr) == TP_STATUS_OK,
         "parse pinned string");
     const PolicyPtr parsed(parsed_raw);
     require(policy_string(parsed.get()) == pinned, "pinned string round trip");
 
-    // UTF-8 repair and ledger under label@1
+    // UTF-8 repairs under label@1.
     const std::string repair_input = "  hi e\xCC\x81  ";
-    TpEvaluation* ev_raw = nullptr;
-    require(
-        tp_evaluate_bytes(
-            label.get(),
-            TP_ENCODING_UTF8,
-            reinterpret_cast<const uint8_t*>(repair_input.data()),
-            repair_input.size(),
-            &options,
-            &opts,
-            &ev_raw) == TP_STATUS_OK,
-        "evaluate utf8");
-    const EvalPtr ev(ev_raw);
-    require(tp_evaluation_outcome(ev.get()) == TP_OUTCOME_PASS, "label repair pass");
-    require(eval_accepted_utf8(ev.get()) == "hi \xC3\xA9", "repaired utf8 output");
+    const AdmissionPtr repaired = admit(label.get(), repair_input, options);
+    require(tp_admission_outcome(repaired.get()) == TP_OUTCOME_PASS, "label repair pass");
+    require(accepted_utf8(repaired.get()) == "hi \xC3\xA9", "repaired utf8 output");
+    const std::string repairs = admission_json(repaired.get());
+    require(repairs.find("\"rule\":\"outer-whitespace@1\"") != std::string::npos, "outer whitespace repair");
+    require(repairs.find("\"rule\":\"non-nfc@1\"") != std::string::npos, "non-nfc repair");
 
-    const std::string ledger = read_json_buf([&](uint8_t* buf, size_t cap, size_t* len) {
-        return tp_evaluation_ledger_json(ev.get(), buf, cap, len);
-    });
-    require(ledger.find("outer-whitespace@1") != std::string::npos, "ledger outer whitespace");
-    require(ledger.find("non-nfc@1") != std::string::npos, "ledger non-nfc");
-
-    // Native UTF-16 lone surrogate refusal
+    // A native UTF-16 lone surrogate is refused at ingress.
     const std::u16string bad_u16 = {u'a', static_cast<char16_t>(0xD800), u'b'};
-    TpEvaluation* u16_raw = nullptr;
+    TpAdmission* u16_raw = nullptr;
     require(
-        tp_evaluate_utf16(
-            prose.get(),
-            reinterpret_cast<const uint16_t*>(bad_u16.data()),
-            bad_u16.size(),
-            &options,
-            &opts,
-            &u16_raw) == TP_STATUS_OK,
-        "evaluate utf16");
-    const EvalPtr ev_u16(u16_raw);
-    require(tp_evaluation_outcome(ev_u16.get()) == TP_OUTCOME_REFUSE, "lone surrogate refuse");
+        tp_admit_utf16(
+            prose.get(), reinterpret_cast<const uint16_t*>(bad_u16.data()), bad_u16.size(), &options, 0, &u16_raw)
+            == TP_STATUS_OK,
+        "admit utf16");
+    const AdmissionPtr lone(u16_raw);
+    require(tp_admission_outcome(lone.get()) == TP_OUTCOME_REFUSE, "lone surrogate refuse");
     require(
-        tp_evaluation_refusal_class(ev_u16.get()) == TP_REFUSAL_INVALID_ENCODING,
-        "lone surrogate refusal class");
+        admission_json(lone.get()).find("\"error\":\"unpaired_high_surrogate\"") != std::string::npos,
+        "lone surrogate refusal");
 
-    // Registered non-emoji variation sequences vs unregistered selector under prose@1
+    // Registered non-emoji variation sequences pass prose@1; an unregistered selector does not.
     for (const char* valid_vs : {"0\xEF\xB8\x80", "\xE3\x90\x82\xF3\xA0\x84\x80", "\xE2\x80\x98\xEF\xB8\x80"}) {
-        TpEvaluation* vs_raw = nullptr;
         require(
-            tp_evaluate_bytes(
-                prose.get(),
-                TP_ENCODING_UTF8,
-                reinterpret_cast<const uint8_t*>(valid_vs),
-                std::strlen(valid_vs),
-                &options,
-                &opts,
-                &vs_raw) == TP_STATUS_OK,
-            "evaluate registered vs");
-        const EvalPtr ev_vs(vs_raw);
-        require(tp_evaluation_outcome(ev_vs.get()) == TP_OUTCOME_PASS, "registered vs pass");
+            tp_admission_outcome(admit(prose.get(), valid_vs, options).get()) == TP_OUTCOME_PASS,
+            "registered vs pass");
     }
-
-    const char* bad_vs = "A\xEF\xB8\x80";
-    TpEvaluation* bad_vs_raw = nullptr;
+    const AdmissionPtr bad_vs = admit(prose.get(), "A\xEF\xB8\x80", options);
+    require(tp_admission_outcome(bad_vs.get()) == TP_OUTCOME_REFUSE, "unregistered vs refuse");
     require(
-        tp_evaluate_bytes(
-            prose.get(),
-            TP_ENCODING_UTF8,
-            reinterpret_cast<const uint8_t*>(bad_vs),
-            std::strlen(bad_vs),
-            &options,
-            &opts,
-            &bad_vs_raw) == TP_STATUS_OK,
-        "evaluate unregistered vs");
-    const EvalPtr ev_bad_vs(bad_vs_raw);
-    require(tp_evaluation_outcome(ev_bad_vs.get()) == TP_OUTCOME_REFUSE, "unregistered vs refuse");
-    require(tp_evaluation_refusal_class(ev_bad_vs.get()) == TP_REFUSAL_RULE, "unregistered vs rule");
+        admission_json(bad_vs.get()).find("\"rule\":\"invisibles@1\"") != std::string::npos,
+        "unregistered vs violates invisibles@1");
 
-    // An output cap below the repaired text stops the call with no evaluation.
+    // An output cap below the repaired text stops the call with no admission.
     tp_options_t short_output = options;
     short_output.output_bytes = 4;
-    TpEvaluation* capped_raw = nullptr;
+    TpAdmission* capped_raw = nullptr;
     require(
-        tp_evaluate_bytes(
-            label.get(),
-            TP_ENCODING_UTF8,
-            reinterpret_cast<const uint8_t*>(repair_input.data()),
-            repair_input.size(),
-            &short_output,
-            &opts,
-            &capped_raw) == TP_STATUS_OUTPUT_CAPACITY,
+        tp_admit_bytes(
+            label.get(), TP_ENCODING_UTF8, bytes(repair_input), repair_input.size(), &short_output, 0, &capped_raw)
+            == TP_STATUS_OUTPUT_CAPACITY,
         "output cap");
-    require(capped_raw == nullptr, "no evaluation past the output cap");
+    require(capped_raw == nullptr, "no admission past the output cap");
+
+    // Inspection locates a zero width space in UTF-16 code units.
+    const std::u16string zwsp = {u'a', static_cast<char16_t>(0x200B), u'b'};
+    tp_inspection_request_t request{};
+    request.matchers = 1;
+    request.occurrences = 8;
+    request.occurrences_per_feature = 8;
+    TpInspection* inspection_raw = nullptr;
+    require(
+        tp_inspect_utf16(
+            bytes(kEdition), kEdition.size(), reinterpret_cast<const uint16_t*>(zwsp.data()), zwsp.size(),
+            &request, &options, &inspection_raw) == TP_STATUS_OK,
+        "inspect utf16");
+    const InspectionPtr inspection(inspection_raw);
+    require(tp_inspection_outcome(inspection.get()) == TP_INSPECTION_COMPLETE, "inspection complete");
+    const std::string counted = read_json_buf([&](uint8_t* buf, size_t cap, size_t* len) {
+        return tp_inspection_json(inspection.get(), buf, cap, len);
+    });
+    require(
+        counted.find("{\"feature\":\"rule/invisibles@1\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}")
+            != std::string::npos,
+        "zero width space in code units");
 
     return 0;
 }

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  INSPECTION_COMPLETE,
+  INSPECTION_INVALID_ENCODING,
   OUTCOME_PASS,
   OUTCOME_REFUSE,
-  REFUSAL_INVALID_ENCODING,
-  REFUSAL_RULE,
-  ReportOptions,
   Options,
+  POLICY_ERROR_CHECKSUM_MISMATCH,
   STATUS_INPUT_TOO_LARGE,
   STATUS_INVALID_ARGUMENT,
   STATUS_OUTPUT_CAPACITY,
@@ -34,33 +34,47 @@ const STORAGE_PER_INPUT_BYTE = 160;
 
 const tp = await loadTextPolicy(await readFile(WASM_URL));
 
-function u16ArrayToLeBytes(units) {
-  const bytes = new Uint8Array(units.length * 2);
-  const dv = new DataView(bytes.buffer);
-  for (let i = 0; i < units.length; i += 1) {
-    dv.setUint16(i * 2, units[i], true);
-  }
-  return bytes;
-}
-
-function checkAttribution(actual, expected, ctx) {
-  assert.equal(actual.kind, expected.kind, `${ctx}.kind`);
-  if (expected.kind === "exact" || expected.kind === "covering") {
-    assert.deepEqual(actual.span, expected.span, `${ctx}.span`);
-  } else if (expected.kind === "disjoint") {
-    assert.deepEqual(actual.spans, expected.spans, `${ctx}.spans`);
+/** Run `fn` with a policy built from `options`, disposing it afterwards. */
+function withPolicy(options, fn) {
+  const policy = tp.Policy.build(options);
+  try {
+    return fn(policy);
+  } finally {
+    policy.dispose();
   }
 }
 
-test("ABI metadata, editions, default options, report options, and wasm alloc(0)", async () => {
-  assert.equal(tp.abiVersion, 1);
+function u16ArrayToNativeBytes(units) {
+  return new Uint8Array(new Uint16Array(units).buffer);
+}
+
+function ruleViolation(rule, span, scalar, name, classes) {
+  return {
+    at: { stage: "candidate" },
+    location: { kind: "exact", span },
+    reason: { kind: "rule", match: { classes, kind: "scalar", name, scalar }, rule },
+  };
+}
+
+function acceptedRecord({ counts, ingress, repairs }) {
+  return { counts, ingress, repairs };
+}
+
+function refusalRecord({ at, counts, diagnostic, violations }) {
+  return diagnostic === null ? { at, counts, violations } : { at, counts, diagnostic, violations };
+}
+
+const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
+
+test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
+  assert.equal(tp.abiVersion, 2);
 
   // Also verify loadTextPolicy() default path and WebAssembly.Module instantiation.
   const tpDefault = await loadTextPolicy();
-  assert.equal(tpDefault.abiVersion, 1);
+  assert.equal(tpDefault.abiVersion, 2);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.abiVersion, 1);
+  assert.equal(tpFromModule.abiVersion, 2);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -71,95 +85,110 @@ test("ABI metadata, editions, default options, report options, and wasm alloc(0)
   assert.equal(options.outputBytes, 4096);
   assert.equal(options.storageBytes, STORAGE_PER_INPUT_BYTE * 1024 + 65_536);
 
-  const opts = tp.ReportOptions.default();
-  assert.equal(opts.counts, true);
-  assert.equal(opts.refusedCandidate, false);
-  assert.equal(opts.editMap, false);
-  assert.equal(opts.findings, 64);
-  assert.equal(opts.observations, 0);
-
   const zeroPtr = tp.wasm.alloc(0);
   assert.notEqual(zeroPtr, 0);
   assert.equal(zeroPtr % 8, 0);
   tp.wasm.dealloc(zeroPtr, 0);
 });
 
-test("a capped findings list reads truncated and findings name their characters", () => {
-  const policy = tp.Policy.build({
-    ...NO_RULES,
-    actions: { "bidi-controls@1": "reject", "space-variants@1": "reject" },
-  });
+test("a refusal lists its violations in order and names their characters", () => {
+  const actions = { "bidi-controls@1": "reject", "space-variants@1": "reject" };
   const options = tp.Options.forMaxInput(1024);
-  const text = "a\u00A0b\u00A0c\u202Ed";
-  const reports = {};
-  let refusal = null;
-  try {
-    for (const findings of [0, 1, 8]) {
-      const ev = policy.evaluate(text, options, new ReportOptions({ findings }));
-      try {
-        reports[findings] = ev.report;
-        if (findings === 8) {
-          refusal = ev.refusal;
-        }
-      } finally {
-        ev.dispose();
-      }
-    }
-  } finally {
-    policy.dispose();
-  }
-  assert.deepEqual(reports[8].findings_state, { kind: "complete" });
-  assert.deepEqual(
-    reports[8].findings.map((f) => [f.name, f.scalar]),
-    [
-      ["RIGHT-TO-LEFT OVERRIDE", 0x202e],
-      ["NO-BREAK SPACE", 0xa0],
-      ["NO-BREAK SPACE", 0xa0],
+  const text = "a\u{A0}b\u{A0}c\u{202E}d";
+  const [refused, plain] = withPolicy({ ...NO_RULES, actions }, (policy) => [
+    policy.admit(text, options, { diagnostic: true }),
+    policy.admit(text, options),
+  ]);
+  assert.equal(refused.outcome, OUTCOME_REFUSE);
+  assert.deepEqual(refused.at, { stage: "candidate" });
+  const nbsp = ["space-variants@1", 0xa0, "NO-BREAK SPACE", ["White_Space"]];
+  const rlo = ["bidi-controls@1", 0x202e, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"]];
+  // A JS string passes as UTF-16: each of these characters takes one code unit.
+  assert.deepEqual(refused.violations, {
+    items: [
+      ruleViolation(nbsp[0], [1, 2], ...nbsp.slice(1)),
+      ruleViolation(nbsp[0], [3, 4], ...nbsp.slice(1)),
+      ruleViolation(rlo[0], [5, 6], ...rlo.slice(1)),
     ],
-  );
-  assert.deepEqual([refusal.name, refusal.scalar], ["RIGHT-TO-LEFT OVERRIDE", 0x202e]);
-  assert.deepEqual(reports[1].findings_state, { kind: "truncated" });
-  assert.deepEqual([reports[1].findings.length, reports[1].omitted_findings], [1, 2]);
-  assert.deepEqual(reports[0].findings_state, { kind: "omitted" });
+    total: 3,
+    truncated: false,
+  });
+  assert.deepEqual(refused.counts, [
+    { count: 1, subject: { kind: "rule", rule: "bidi-controls@1" } },
+    { count: 2, subject: { kind: "rule", rule: "space-variants@1" } },
+  ]);
+  assert.deepEqual(refused.diagnostic, { at: { stage: "candidate" }, text });
+  assert.equal(plain.diagnostic, null);
+  assert.deepEqual(plain.violations, refused.violations);
 });
 
-test("scripts counts each Script_Extensions value within the caps", () => {
+test("inspect counts each Script_Extensions value once", () => {
   const options = tp.Options.forMaxInput(4096);
-  // "ภาษาไทย" (Thai) beside an Arabic word with a comma.
-  const text = "\u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22 \u0645\u0631\u062D\u0628\u0627\u060C";
-  const result = tp.scripts(EDITION_ID, text, options);
-  assert.equal(result.outcome, "complete");
-  assert.equal(result.edition, EDITION_ID);
-  assert.deepEqual(
-    result.counts.map((c) => [c.scripts.map((s) => s.code), c.scalars]),
-    [
-      [["Thai"], 7],
-      [["Arab"], 5],
-      [["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"], 1],
-    ],
-  );
-  assert.deepEqual(result.counts[1].scripts, [{ code: "Arab", name: "Arabic" }]);
-  assert.deepEqual(Object.keys(result), ["counts", "edition", "encoding", "outcome"]);
-  assert.deepEqual(tp.scripts(EDITION_ID, new TextEncoder().encode(text), options), result);
+  // Seven Thai letters beside an Arabic word with a comma.
+  const text = "\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22} \u{645}\u{631}\u{62D}\u{628}\u{627}\u{60C}";
+  const result = tp.inspect(EDITION_ID, text, options, { matchers: false });
+  assert.equal(result.outcome, INSPECTION_COMPLETE);
+  assert.deepEqual(result.scripts, [
+    { scalars: 7, scripts: ["Thai"] },
+    { scalars: 5, scripts: ["Arab"] },
+    { scalars: 1, scripts: ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"] },
+  ]);
+  assert.deepEqual(result.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
+  assert.ok(!result.features.some((f) => f.feature.startsWith("rule/")));
+  const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { matchers: false });
+  assert.deepEqual([fromBytes.scripts, fromBytes.counts], [result.scripts, result.counts]);
 
-  // Caps too small for the input or the counts throw their status.
-  for (const [caps, status] of [
-    [{ inputBytes: text.length * 2 - 1 }, STATUS_INPUT_TOO_LARGE],
-    [{ storageBytes: 0 }, STATUS_STORAGE_CAPACITY],
-  ]) {
-    assert.throws(
-      () => tp.scripts(EDITION_ID, text, new Options({ ...options, ...caps })),
-      (err) => err instanceof TextPolicyError && err.status === status,
-    );
-  }
-  const invalid = tp.scripts(EDITION_ID, "a\uDC00", options);
-  assert.equal(invalid.outcome, "invalid-encoding");
-  assert.equal(invalid.encoding.kind, "unpaired_low_surrogate");
-  assert.throws(() => tp.scripts(EDITION_ID, text, {}), TextPolicyError);
+  assert.deepEqual(tp.inspect(EDITION_ID, "a\u{DC00}", options), {
+    outcome: INSPECTION_INVALID_ENCODING,
+    error: "unpaired_low_surrogate",
+    location: { kind: "exact", span: [1, 2] },
+  });
+  assert.throws(() => tp.inspect(EDITION_ID, text, {}), TextPolicyError);
   assert.throws(
-    () => tp.scripts("u99.0.0-e99.0-cldr99-r1", text, options),
+    () => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
   );
+  assert.throws(
+    () => tp.inspect(EDITION_ID, text, options, { occurrences: -1 }),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
+  );
+  // Calls refused after their buffers are in WASM memory free them.
+  const memBefore = tp.wasm.memory.buffer.byteLength;
+  for (let i = 0; i < 10_000; i += 1) {
+    assert.throws(() => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options), TextPolicyError);
+  }
+  assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
+});
+
+test("inspect locates occurrences and characters in the input's units", () => {
+  const options = tp.Options.forMaxInput(4096);
+  // U+1F600 takes two UTF-16 units and four UTF-8 bytes before the zero width space.
+  const text = "\u{1F600}a\u{200B}b";
+  const zwsp = { classes: ["Cf", "Default_Ignorable_Code_Point"], kind: "scalar", name: "ZERO WIDTH SPACE", scalar: 0x200b };
+  const detail = { occurrences: 64, occurrencesPerFeature: 8, characters: 8 };
+  for (const [input, span] of [
+    [text, [3, 4]],
+    [new TextEncoder().encode(text), [5, 8]],
+  ]) {
+    const result = tp.inspect(EDITION_ID, input, options, detail);
+    const location = { kind: "exact", span };
+    assert.ok(
+      result.occurrences.items.some(
+        (o) => JSON.stringify(o) === JSON.stringify({ feature: "rule/invisibles@1", location, match: zwsp }),
+      ),
+      JSON.stringify(result.occurrences),
+    );
+    assert.deepEqual(result.characters, {
+      items: [{ classes: zwsp.classes, location, name: "ZERO WIDTH SPACE", scalar: 0x200b }],
+      total: 1,
+      truncated: false,
+    });
+    assert.ok(result.features.some((f) => f.feature === "rule/emoji@1" && f.count === 1));
+  }
+  // Keeping less changes no count.
+  const counted = tp.inspect(EDITION_ID, text, options);
+  assert.deepEqual(counted.features, tp.inspect(EDITION_ID, text, options, detail).features);
+  assert.deepEqual(counted.characters, { items: [], total: 1, truncated: true });
 });
 
 test("Policy.build refuses what it cannot make", () => {
@@ -257,6 +286,7 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     policy.dispose();
   }
   assert.throws(() => policy.policyString(), TextPolicyError);
+  assert.throws(() => policy.admit("a", tp.Options.forMaxInput(8)), TextPolicyError);
 });
 
 test("policy strings parse, build and refuse like the vectors", async () => {
@@ -281,13 +311,17 @@ test("policy strings parse, build and refuse like the vectors", async () => {
       built.dispose();
     }
   }
+  // Each refused string gives the kind the vector names and the bytes its message ends with.
   for (const [name, entry] of Object.entries(vectors.invalid)) {
+    const kind = tp[`POLICY_ERROR_${entry.error.replace(/(?<!^)(?=[A-Z])/g, "_").toUpperCase()}`];
+    assert.ok(kind !== undefined, entry.error);
     assert.throws(
       () => tp.Policy.parse(entry.string),
       (error) =>
         error instanceof TextPolicyError &&
         error.status === STATUS_POLICY_ERROR &&
-        error.message.includes("(bytes "),
+        error.kind === kind &&
+        error.message.endsWith(`(bytes ${error.span[0]}..${error.span[1]})`),
       name,
     );
   }
@@ -298,6 +332,7 @@ test("policy strings parse, build and refuse like the vectors", async () => {
       (error) =>
         error instanceof TextPolicyError &&
         error.status === STATUS_POLICY_ERROR &&
+        error.kind > 0 &&
         error.message.includes("(bytes "),
       name,
     );
@@ -312,391 +347,204 @@ test("policy strings parse, build and refuse like the vectors", async () => {
   const start = prose.length - 16;
   assert.throws(
     () => tp.Policy.parse(`${prose.slice(0, -1)}${prose.endsWith("0") ? "1" : "0"}`),
-    (error) => error.message === `checksum does not match the policy (bytes ${start}..${start + 16})`,
+    (error) =>
+      error.message === `checksum does not match the policy (bytes ${start}..${start + 16})` &&
+      error.kind === POLICY_ERROR_CHECKSUM_MISMATCH &&
+      error.span[0] === start &&
+      error.span[1] === start + 16,
   );
   assert.throws(() => tp.Policy.parse(new Uint8Array(4)), TextPolicyError);
 });
 
 test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer detachment", () => {
-  const policy = tp.Policy.build(PROSE_STRIP);
-  try {
+  withPolicy(PROSE_STRIP, (policy) => {
     const initialBytes = tp.wasm.memory.buffer.byteLength;
-    // Exceed initial WASM memory (~1.8 MB) to force WebAssembly.Memory.grow during evaluation.
+    // Exceed initial WASM memory (~1.8 MB) to force WebAssembly.Memory.grow during admission.
     const size = 2_500_000;
-    const largeText = "a".repeat(size);
-    const options = tp.Options.forMaxInput(size * 2);
-    const opts = tp.ReportOptions.default();
-    opts.editMap = true;
-
-    const ev = policy.evaluate(largeText, options, opts);
-    try {
-      assert.ok(
-        tp.wasm.memory.buffer.byteLength > initialBytes,
-        `expected memory.grow (${tp.wasm.memory.buffer.byteLength} > ${initialBytes})`,
-      );
-      assert.equal(ev.outcome, OUTCOME_PASS);
-      assert.equal(ev.accepted.length, size);
-      assert.equal(ev.report.counts.input.scalars, size);
-    } finally {
-      ev.dispose();
-      ev.dispose();
-    }
-    assert.throws(() => ev.outcome, TextPolicyError);
-  } finally {
-    policy.dispose();
-  }
+    const result = policy.admit("a".repeat(size), tp.Options.forMaxInput(size * 2));
+    assert.ok(
+      tp.wasm.memory.buffer.byteLength > initialBytes,
+      `expected memory.grow (${tp.wasm.memory.buffer.byteLength} > ${initialBytes})`,
+    );
+    assert.equal(result.outcome, OUTCOME_PASS);
+    assert.equal(result.text.length, size);
+    assert.equal(result.counts.scalars, size);
+  });
 });
 
-test("JS string lone surrogates are preserved verbatim with exact utf16-units spans", () => {
-  const policy = tp.Policy.build(PROSE_STRIP);
+test("JS string lone surrogates are preserved verbatim with exact UTF-16 unit spans", () => {
   const options = tp.Options.forMaxInput(1024);
-  try {
-    for (const [sample, expectedKind, expectedSpan] of [
-      ["\uD800", "unpaired_high_surrogate", [0, 1]],
-      ["a\uDC00b", "unpaired_low_surrogate", [1, 2]],
+  withPolicy(PROSE_STRIP, (policy) => {
+    for (const [sample, error, span] of [
+      ["\u{D800}", "unpaired_high_surrogate", [0, 1]],
+      ["a\u{DC00}b", "unpaired_low_surrogate", [1, 2]],
     ]) {
-      const ev = policy.evaluate(sample, options);
-      try {
-        assert.equal(ev.outcome, OUTCOME_REFUSE);
-        assert.equal(ev.refusalClass, REFUSAL_INVALID_ENCODING);
-        const refusal = ev.refusal;
-        assert.ok(refusal !== null);
-        assert.equal(refusal.class, "invalid_encoding");
-        assert.equal(refusal.encoding.kind, expectedKind);
-        assert.deepEqual(refusal.encoding.span, expectedSpan);
-        assert.deepEqual(refusal.spans, [expectedSpan]);
-        assert.equal(ev.report.sources[0].encoding, "utf-16-native");
-        assert.equal(ev.report.sources[0].offset_unit, "utf16-units");
-        assert.throws(
-          () => ev.accepted,
-          (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
-        );
-      } finally {
-        ev.dispose();
-      }
+      const result = policy.admit(sample, options);
+      assert.equal(result.outcome, OUTCOME_REFUSE);
+      assert.deepEqual(result.at, { stage: "ingress" });
+      assert.deepEqual(result.counts, [{ count: 1, subject: { kind: "encoding" } }]);
+      assert.deepEqual(result.violations.items, [
+        {
+          at: { stage: "ingress" },
+          location: { kind: "exact", span },
+          reason: { error, kind: "invalid_encoding" },
+        },
+      ]);
     }
-  } finally {
-    policy.dispose();
-  }
+  });
 });
 
 test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
-  const prose = tp.Policy.build(PROSE_STRIP);
-  const allowNul = tp.Policy.build(NO_RULES);
   const options = tp.Options.forMaxInput(1024);
-  const opts = tp.ReportOptions.default();
-  opts.editMap = true;
-
-  try {
-    // UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name"
-    const utf8Bom = new Uint8Array([
-      0xef, 0xbb, 0xbf, 0x65, 0xcc, 0x81, 0x20, 0x40, 0x6e, 0x61, 0x6d, 0x65,
-    ]);
-    const ev8 = prose.evaluate(utf8Bom, { options, report: opts, encoding: "utf-8" });
-    try {
-      assert.equal(ev8.outcome, OUTCOME_PASS);
-      assert.equal(ev8.accepted, "\u00e9 @name");
-      assert.deepEqual(ev8.report.consumed_signature, [0, 3]);
-    } finally {
-      ev8.dispose();
+  const decomposed = [0x65, 0x301, 0x20, 0x40, 0x6e, 0x61, 0x6d, 0x65];
+  const utf16 = (littleEndian) => {
+    const bytes = new Uint8Array(2 + decomposed.length * 2);
+    const dv = new DataView(bytes.buffer);
+    [0xfeff, ...decomposed].forEach((unit, i) => dv.setUint16(i * 2, unit, littleEndian));
+    return bytes;
+  };
+  withPolicy(PROSE_STRIP, (prose) => {
+    for (const [bytes, encoding, signature] of [
+      [new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(String.fromCodePoint(...decomposed))]), "utf-8", [0, 3]],
+      [utf16(true), "utf-16-le", [0, 2]],
+      [utf16(false), "utf-16-be", [0, 2]],
+    ]) {
+      const result = prose.admit(bytes, options, { encoding });
+      assert.equal(result.text, "\u{E9} @name", encoding);
+      assert.deepEqual(result.ingress.consumed_signature, signature, encoding);
+      assert.deepEqual(
+        result.repairs.map((r) => r.rule),
+        ["non-nfc@1"],
+        encoding,
+      );
     }
 
-    // UTF-16LE BOM + "e\u0301 @name"
-    const utf16Le = new Uint8Array([
-      0xff, 0xfe, 0x65, 0x00, 0x01, 0x03, 0x20, 0x00, 0x40, 0x00, 0x6e, 0x00, 0x61, 0x00, 0x6d, 0x00, 0x65, 0x00,
-    ]);
-    const evLe = prose.evaluate(utf16Le, { options, report: opts, encoding: "utf-16-le" });
-    try {
-      assert.equal(evLe.outcome, OUTCOME_PASS);
-      assert.equal(evLe.accepted, "\u00e9 @name");
-      assert.deepEqual(evLe.report.consumed_signature, [0, 2]);
-    } finally {
-      evLe.dispose();
-    }
-
-    // UTF-16BE BOM + "e\u0301 @name"
-    const utf16Be = new Uint8Array([
-      0xfe, 0xff, 0x00, 0x65, 0x03, 0x01, 0x00, 0x20, 0x00, 0x40, 0x00, 0x6e, 0x00, 0x61, 0x00, 0x6d, 0x00, 0x65,
-    ]);
-    const evBe = prose.evaluate(utf16Be, { options, report: opts, encoding: "utf-16-be" });
-    try {
-      assert.equal(evBe.outcome, OUTCOME_PASS);
-      assert.equal(evBe.accepted, "\u00e9 @name");
-      assert.deepEqual(evBe.report.consumed_signature, [0, 2]);
-    } finally {
-      evBe.dispose();
-    }
-
-    // Embedded NUL bytes preserved when allowed, refused on prose@1.
+    // Embedded NUL bytes are kept when allowed, and refused by prose@1.
     const nulBytes = new Uint8Array([0x61, 0x00, 0x62]);
-    const evNulOk = allowNul.evaluate(nulBytes, { options, encoding: "utf-8" });
-    try {
-      assert.equal(evNulOk.outcome, OUTCOME_PASS);
-      assert.equal(evNulOk.accepted, "a\x00b");
-    } finally {
-      evNulOk.dispose();
-    }
-
-    const evNulRef = prose.evaluate(nulBytes, { options, encoding: "utf-8" });
-    try {
-      assert.equal(evNulRef.outcome, OUTCOME_REFUSE);
-      assert.equal(evNulRef.refusalClass, REFUSAL_RULE);
-      assert.deepEqual(evNulRef.refusal.spans, [[1, 2]]);
-    } finally {
-      evNulRef.dispose();
-    }
-
-    // Zero-initialized Options pass empty input when the policy permits empty, and refuse any
-    // non-empty input unevaluated.
-    const evEmpty = prose.evaluate("", new Options());
-    try {
-      assert.equal(evEmpty.outcome, OUTCOME_PASS);
-    } finally {
-      evEmpty.dispose();
-    }
-    assert.throws(
-      () => prose.evaluate("hello", new Options()),
-      (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE,
+    assert.equal(withPolicy(NO_RULES, (allowNul) => allowNul.admit(nulBytes, options).text), "a\x00b");
+    assert.deepEqual(
+      prose.admit(nulBytes, options).violations.items[0],
+      ruleViolation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
     );
 
-    // Repeated calls refused after their options are written must not leak WASM linear memory.
-    const memBefore = tp.wasm.memory.buffer.byteLength;
-    for (let i = 0; i < 10_000; i += 1) {
-      const badReport = new ReportOptions();
-      badReport.findings = -1;
-      assert.throws(() => prose.evaluate("a", options, badReport), (err) => err instanceof TextPolicyError);
-    }
-    assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
-  } finally {
-    prose.dispose();
-    allowNul.dispose();
-  }
+    // Zeroed Options admit the empty input and nothing longer.
+    assert.equal(prose.admit("", new Options()).outcome, OUTCOME_PASS);
+    assert.throws(() => prose.admit("hello", new Options()), tooLarge);
+  });
 });
 
 test("label@1 unrestricted multilingual display names and prose@1", () => {
-  const label = tp.Policy.build(LABEL_ANY);
-  const prose = tp.Policy.build(PROSE_STRIP);
   const options = tp.Options.forMaxInput(4096);
-
-  try {
-    for (const sample of ["𠮷田", "محمد", "Kalāʻau", "สวัสดี\u{200B}ครับ"]) {
-      const ev = label.evaluate(sample, options);
-      try {
-        assert.equal(ev.outcome, OUTCOME_PASS);
-        assert.equal(ev.accepted, sample);
-      } finally {
-        ev.dispose();
-      }
+  const firstRule = (result) => {
+    assert.equal(result.outcome, OUTCOME_REFUSE);
+    return result.violations.items[0].reason.rule;
+  };
+  withPolicy(LABEL_ANY, (label) => {
+    for (const sample of [
+      "\u{20BB7}\u{7530}",
+      "\u{645}\u{62D}\u{645}\u{62F}",
+      "Kal\u{101}\u{2BB}au",
+      "\u{E2A}\u{E27}\u{E31}\u{E2A}\u{E14}\u{E35}\u{200B}\u{E04}\u{E23}\u{E31}\u{E1A}",
+    ]) {
+      const result = label.admit(sample, options);
+      assert.equal(result.outcome, OUTCOME_PASS);
+      assert.equal(result.text, sample);
     }
-
-    const evTrim = label.evaluate("  Café de Paris  ", options);
-    try {
-      assert.equal(evTrim.outcome, OUTCOME_PASS);
-      assert.equal(evTrim.accepted, "Café de Paris");
-    } finally {
-      evTrim.dispose();
-    }
-
-    const evProse = prose.evaluate("Hyvää päivää!\r\nKuinka voit?", options);
-    try {
-      assert.equal(evProse.outcome, OUTCOME_PASS);
-      assert.equal(evProse.accepted, "Hyvää päivää!\nKuinka voit?");
-      assert.equal(evProse.ledger[0].rule, "cr@1");
-    } finally {
-      evProse.dispose();
-    }
-  } finally {
-    label.dispose();
-    prose.dispose();
-  }
+    const trimmed = label.admit("  Caf\u{E9} de Paris  ", options);
+    assert.equal(trimmed.text, "Caf\u{E9} de Paris");
+    assert.equal(firstRule(label.admit("Caf\u{E9}   de Paris", options)), "repeated-spaces@1");
+    const crlf = label.admit("a\r\nb", options);
+    assert.equal(firstRule(crlf), "line-breaks@1");
+    assert.equal(crlf.violations.items[0].reason.match.kind, "hard_break");
+  });
+  withPolicy(PROSE_STRIP, (prose) => {
+    const result = prose.admit("Hyv\u{E4}\u{E4} p\u{E4}iv\u{E4}\u{E4}!\r\nKuinka voit?", options);
+    assert.equal(result.text, "Hyv\u{E4}\u{E4} p\u{E4}iv\u{E4}\u{E4}!\nKuinka voit?");
+    assert.equal(result.repairs[0].rule, "cr@1");
+    assert.equal(firstRule(prose.admit("a \u{301} \n", options)), "detached-marks@1");
+  });
 });
+
+/** `record` without what counts the input: its locations and its ingress. */
+function locatedElsewhere(record) {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !["location", "source", "ingress"].includes(key)));
+}
 
 test("full semantic parity across all vectors in semantic-core-1.json", async () => {
   const doc = JSON.parse(await readFile(VECTORS_URL, "utf8"));
-  assert.equal(doc.schema, 1);
+  assert.equal(doc.schema, 2);
   assert.equal(doc.semantics, "core@1");
   assert.ok(doc.vectors.length >= 44);
-
   const options = tp.Options.forMaxInput(65_536);
-  const opts = new ReportOptions({
-    counts: true,
-    findings: 64,
-    observations: 64,
-    refusedCandidate: true,
-    editMap: true,
-  });
+  const encodings = { utf8_bytes: "utf-8", utf16le_bytes: "utf-16-le", utf16be_bytes: "utf-16-be" };
 
-  const encoder = new TextEncoder();
+  const admit = (policy, inp) => {
+    if (inp.kind === "str") {
+      return policy.admit(new TextEncoder().encode(inp.text), options, { encoding: "utf-8", diagnostic: true });
+    }
+    if (inp.kind === "utf16_units") {
+      return policy.admit(u16ArrayToNativeBytes(inp.units), options, { encoding: "utf-16-native", diagnostic: true });
+    }
+    assert.ok(inp.kind in encodings, inp.kind);
+    return policy.admit(new Uint8Array(inp.bytes), options, { encoding: encodings[inp.kind], diagnostic: true });
+  };
+  const verify = (result, exp, ctx) => {
+    if (exp.outcome === "pass") {
+      assert.equal(result.outcome, OUTCOME_PASS, ctx);
+      assert.equal(result.text, exp.output, ctx);
+      assert.deepEqual(acceptedRecord(result), exp.accepted, ctx);
+    } else {
+      assert.equal(result.outcome, OUTCOME_REFUSE, ctx);
+      assert.deepEqual(refusalRecord(result), exp.refusal, ctx);
+    }
+  };
 
   for (const vec of doc.vectors) {
-    const vid = vec.id;
-    const inp = vec.input;
-    const exp = vec.expected;
+    const { id, input, expected } = vec;
     const policy = tp.Policy.parse(vec.policy);
-
     try {
-      let inputBytes;
-      let encoding;
-      if (inp.kind === "str") {
-        inputBytes = encoder.encode(inp.text);
-        encoding = "utf-8";
-      } else if (inp.kind === "utf8_bytes") {
-        inputBytes = new Uint8Array(inp.bytes);
-        encoding = "utf-8";
-      } else if (inp.kind === "utf16le_bytes") {
-        inputBytes = new Uint8Array(inp.bytes);
-        encoding = "utf-16-le";
-      } else if (inp.kind === "utf16be_bytes") {
-        inputBytes = new Uint8Array(inp.bytes);
-        encoding = "utf-16-be";
-      } else if (inp.kind === "utf16_units") {
-        inputBytes = u16ArrayToLeBytes(inp.units);
-        encoding = "utf-16-native";
+      verify(admit(policy, input), expected, id);
+      if (input.kind !== "str") {
+        continue;
+      }
+      // A JS string passes as native UTF-16: the same decision, text, repairs and reasons,
+      // located in code units.
+      const native = policy.admit(input.text, options, { diagnostic: true });
+      if (expected.outcome === "pass") {
+        assert.equal(native.text, expected.output, id);
+        assert.equal(native.ingress.encoding, "utf-16", id);
+        assert.deepEqual(native.counts, expected.accepted.counts, id);
+        assert.deepEqual(native.repairs.map(locatedElsewhere), expected.accepted.repairs.map(locatedElsewhere), id);
       } else {
-        assert.fail(`${vid}: unsupported input kind ${inp.kind}`);
+        const want = expected.refusal;
+        assert.deepEqual(
+          [native.at, native.counts, native.diagnostic],
+          [want.at, want.counts, want.diagnostic ?? null],
+          id,
+        );
+        assert.deepEqual(native.violations.items.map(locatedElsewhere), want.violations.items.map(locatedElsewhere), id);
       }
+    } finally {
+      policy.dispose();
+    }
+  }
 
-      const ev = policy.evaluate(inputBytes, { options, report: opts, encoding });
-      try {
-        const report = ev.report;
-        if (exp.source !== undefined) {
-          assert.equal(report.sources[0].encoding, exp.source.encoding, `${vid}.encoding`);
-          assert.equal(report.sources[0].offset_unit, exp.source.offset_unit, `${vid}.offset_unit`);
-        }
-        if ("consumed_signature" in exp) {
-          assert.deepEqual(
-            report.consumed_signature,
-            exp.consumed_signature,
-            `${vid}.consumed_signature`,
-          );
-        }
+  for (const pair of doc.equivalence_pairs) {
+    const policy = tp.Policy.parse(pair.policy);
+    try {
+      const [first, second] = [admit(policy, pair.first), admit(policy, pair.second)];
+      assert.equal(first.text === second.text, pair.relation === "same", pair.id);
+    } finally {
+      policy.dispose();
+    }
+  }
 
-        if (exp.outcome === "pass") {
-          assert.equal(ev.outcome, OUTCOME_PASS, `${vid}.outcome`);
-          assert.equal(ev.accepted, exp.output, `${vid}.output`);
-          assert.equal(ev.refusal, null, `${vid}.refusal`);
-
-          const actualLedger = ev.ledger;
-          assert.equal(actualLedger.length, exp.ledger.length, `${vid}.ledger.length`);
-          for (let i = 0; i < exp.ledger.length; i += 1) {
-            const act = actualLedger[i];
-            const e = exp.ledger[i];
-            const rctx = `${vid}.ledger[${i}]`;
-            assert.equal(act.rule, e.rule, `${rctx}.rule`);
-            assert.equal(act.impact, e.impact, `${rctx}.impact`);
-            assert.deepEqual(act.pass_range, e.pass_input_range, `${rctx}.pass_range`);
-            assert.equal(act.replacement, e.replacement, `${rctx}.replacement`);
-            assert.deepEqual(act.output_span, e.final_span, `${rctx}.output_span`);
-            checkAttribution(act.original_attribution, e.attribution, `${rctx}.attribution`);
-          }
-        } else if (exp.outcome === "refuse") {
-          assert.equal(ev.outcome, OUTCOME_REFUSE, `${vid}.outcome`);
-          assert.throws(
-            () => ev.accepted,
-            (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
-          );
-          const ref = ev.refusal;
-          assert.ok(ref !== null, `${vid}.refusal`);
-          const dr = exp.deciding_refusal;
-          assert.equal(ref.class, dr.class, `${vid}.class`);
-          assert.equal(ref.source, 1, `${vid}.source`);
-          checkAttribution(ref.attribution, exp.attribution, `${vid}.attribution`);
-
-          if ("consumed_signature" in exp) {
-            assert.deepEqual(
-              ref.consumed_signature,
-              exp.consumed_signature,
-              `${vid}.refusal.consumed_signature`,
-            );
-          }
-          if ("diagnostic_candidate" in exp) {
-            assert.equal(
-              ref.diagnostic_candidate,
-              exp.diagnostic_candidate,
-              `${vid}.diagnostic_candidate`,
-            );
-          }
-
-          if (dr.class === "rule") {
-            assert.equal(ref.matcher, dr.matcher, `${vid}.matcher`);
-            if ("match_kind" in exp) {
-              assert.equal(ref.match_kind, exp.match_kind, `${vid}.match_kind`);
-            }
-          } else if (dr.class === "repair_conflict") {
-            assert.equal(ref.conflict.cause, dr.cause, `${vid}.conflict.cause`);
-            assert.equal(ref.conflict.rule, dr.rule, `${vid}.conflict.rule`);
-          } else if (dr.class === "max_limit_exceeded") {
-            assert.equal(ref.limit.unit, dr.limit.unit, `${vid}.limit.unit`);
-            assert.equal(ref.limit.bound, dr.limit.bound, `${vid}.limit.bound`);
-            if ("over_by" in exp) {
-              assert.equal(ref.limit.over_by, exp.over_by, `${vid}.over_by`);
-            }
-            if ("fit_boundary" in exp) {
-              assert.deepEqual(ref.limit.fit_boundary, exp.fit_boundary, `${vid}.fit_boundary`);
-            }
-          } else if (dr.class === "min_limit_not_met") {
-            assert.equal(ref.limit.unit, dr.limit.unit, `${vid}.limit.unit`);
-            assert.equal(ref.limit.bound, dr.limit.bound, `${vid}.limit.bound`);
-            if ("actual" in exp) {
-              assert.equal(ref.limit.actual, exp.actual, `${vid}.actual`);
-            }
-          } else if (dr.class === "invalid_encoding") {
-            if ("encoding_error_kind" in exp) {
-              assert.equal(ref.encoding.kind, exp.encoding_error_kind, `${vid}.encoding_error_kind`);
-            }
-          } else {
-            assert.fail(`${vid}: unexpected refusal class ${dr.class}`);
-          }
-        } else {
-          assert.fail(`${vid}: unexpected outcome ${exp.outcome}`);
-        }
-      } finally {
-        ev.dispose();
-      }
-
-      // Also evaluate native JS `string` directly via tp_evaluate_utf16 for `str` vectors.
-      if (inp.kind === "str") {
-        const evStr = policy.evaluate(inp.text, options, opts);
-        try {
-          assert.deepEqual(evStr.report.sources[0], {
-            encoding: "utf-16-native",
-            id: 1,
-            offset_unit: "utf16-units",
-            stage: "original",
-          });
-          if (exp.outcome === "pass") {
-            assert.equal(evStr.outcome, OUTCOME_PASS, `${vid}(str).outcome`);
-            assert.equal(evStr.accepted, exp.output, `${vid}(str).output`);
-            assert.equal(evStr.ledger.length, exp.ledger.length, `${vid}(str).ledger.length`);
-            for (let i = 0; i < exp.ledger.length; i += 1) {
-              assert.equal(evStr.ledger[i].rule, exp.ledger[i].rule);
-              assert.equal(evStr.ledger[i].impact, exp.ledger[i].impact);
-              assert.equal(evStr.ledger[i].replacement, exp.ledger[i].replacement);
-              assert.deepEqual(evStr.ledger[i].output_span, exp.ledger[i].final_span);
-            }
-          } else {
-            assert.equal(evStr.outcome, OUTCOME_REFUSE, `${vid}(str).outcome`);
-            const refStr = evStr.refusal;
-            assert.ok(refStr !== null);
-            const dr = exp.deciding_refusal;
-            assert.equal(refStr.class, dr.class);
-            if (dr.class === "rule") {
-              assert.equal(refStr.matcher, dr.matcher);
-            } else if (dr.class === "repair_conflict") {
-              assert.equal(refStr.conflict.cause, dr.cause);
-              assert.equal(refStr.conflict.rule, dr.rule);
-            } else if (dr.class === "max_limit_exceeded" || dr.class === "min_limit_not_met") {
-              assert.equal(refStr.limit.unit, dr.limit.unit);
-              assert.equal(refStr.limit.bound, dr.limit.bound);
-            }
-            if ("diagnostic_candidate" in exp) {
-              assert.equal(refStr.diagnostic_candidate, exp.diagnostic_candidate);
-            }
-          }
-        } finally {
-          evStr.dispose();
-        }
-      }
+  for (const reentry of doc.reentry_cases) {
+    const policy = tp.Policy.parse(reentry.policy);
+    try {
+      const first = admit(policy, reentry.input);
+      verify(first, reentry.first_pass, `${reentry.id}.first_pass`);
+      verify(admit(policy, { kind: "str", text: first.text }), reentry.reentry, `${reentry.id}.reentry`);
     } finally {
       policy.dispose();
     }
@@ -735,9 +583,7 @@ function unreadable(bytes) {
 }
 
 test("an input over its cap is refused before it is copied, however it starts", () => {
-  const policy = tp.Policy.build(PROSE_STRIP);
-  const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
-  try {
+  withPolicy(PROSE_STRIP, (policy) => {
     const malformed = {
       "utf-8": new Uint8Array(64).fill(0xff),
       "utf-16-le": new Uint8Array(64).map((_, i) => (i % 2 === 0 ? 0x00 : 0xdc)),
@@ -748,11 +594,14 @@ test("an input over its cap is refused before it is copied, however it starts", 
     const at = tp.Options.forMaxInput(64);
     for (const [encoding, bytes] of Object.entries(malformed)) {
       for (const input of [bytes, new Uint8Array(64).fill(0x61)]) {
-        assert.throws(() => policy.evaluate(unreadable(input), { options: over, encoding }), tooLarge, encoding);
-        assert.throws(() => tp.scripts(EDITION_ID, unreadable(input), over, encoding), tooLarge, encoding);
-        const ev = policy.evaluate(input, { options: at, encoding });
-        ev.dispose();
-        assert.ok(["complete", "invalid-encoding"].includes(tp.scripts(EDITION_ID, input, at, encoding).outcome));
+        assert.throws(() => policy.admit(unreadable(input), over, { encoding }), tooLarge, encoding);
+        assert.throws(() => tp.inspect(EDITION_ID, unreadable(input), over, { encoding }), tooLarge, encoding);
+        assert.ok([OUTCOME_PASS, OUTCOME_REFUSE].includes(policy.admit(input, at, { encoding }).outcome));
+        assert.ok(
+          [INSPECTION_COMPLETE, INSPECTION_INVALID_ENCODING].includes(
+            tp.inspect(EDITION_ID, input, at, { encoding }).outcome,
+          ),
+        );
       }
     }
 
@@ -760,45 +609,34 @@ test("an input over its cap is refused before it is copied, however it starts", 
     // cap: copying it would have to grow the memory.
     const memory = tp.wasm.memory.buffer.byteLength;
     const units = memory + 1;
-    const text = `\uDC00${"a".repeat(units - 1)}`;
+    const text = `\u{DC00}${"a".repeat(units - 1)}`;
     const cap = new Options({ ...tp.Options.forMaxInput(64), inputBytes: units * 2 - 1 });
-    assert.throws(() => policy.evaluate(text, cap), tooLarge);
-    assert.throws(() => tp.scripts(EDITION_ID, text, cap), tooLarge);
+    assert.throws(() => policy.admit(text, cap), tooLarge);
+    assert.throws(() => tp.inspect(EDITION_ID, text, cap), tooLarge);
     assert.equal(tp.wasm.memory.buffer.byteLength, memory);
-    const short = `\uDC00${"a".repeat(31)}`;
-    assert.throws(() => policy.evaluate(short, new Options({ ...at, inputBytes: 63 })), tooLarge);
-    const evShort = policy.evaluate(short, at);
-    try {
-      assert.equal(evShort.refusalClass, REFUSAL_INVALID_ENCODING);
-    } finally {
-      evShort.dispose();
-    }
-  } finally {
-    policy.dispose();
-  }
+    const short = `\u{DC00}${"a".repeat(31)}`;
+    assert.throws(() => policy.admit(short, new Options({ ...at, inputBytes: 63 })), tooLarge);
+    assert.deepEqual(policy.admit(short, at).at, { stage: "ingress" });
+  });
 });
 
-test("output and storage caps stop a call with their status and no evaluation", () => {
-  const policy = tp.Policy.build({ ...NO_RULES, actions: { "space-variants@1": "repair" } });
-  try {
+test("output and storage caps stop a call with their status and no result", () => {
+  withPolicy({ ...NO_RULES, actions: { "space-variants@1": "repair" } }, (policy) => {
     const caps = tp.Options.forMaxInput(64);
-    const bytes = new TextEncoder().encode("a\u00A0b");
-    const ev = policy.evaluate(bytes, { options: new Options({ ...caps, outputBytes: 3 }), encoding: "utf-8" });
-    try {
-      assert.equal(ev.accepted, "a b");
-    } finally {
-      ev.dispose();
-    }
+    const bytes = new TextEncoder().encode("a\u{A0}b");
+    assert.equal(policy.admit(bytes, new Options({ ...caps, outputBytes: 3 })).text, "a b");
     for (const [limits, status] of [
       [{ outputBytes: 2 }, STATUS_OUTPUT_CAPACITY],
       [{ storageBytes: 0 }, STATUS_STORAGE_CAPACITY],
     ]) {
       assert.throws(
-        () => policy.evaluate(bytes, { options: new Options({ ...caps, ...limits }), encoding: "utf-8" }),
+        () => policy.admit(bytes, new Options({ ...caps, ...limits })),
         (err) => err instanceof TextPolicyError && err.status === status,
       );
     }
-  } finally {
-    policy.dispose();
-  }
+    assert.throws(
+      () => tp.inspect(EDITION_ID, "\u{E20}\u{E32}", new Options({ ...caps, storageBytes: 0 })),
+      (err) => err instanceof TextPolicyError && err.status === STATUS_STORAGE_CAPACITY,
+    );
+  });
 });
