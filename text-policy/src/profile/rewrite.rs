@@ -11,7 +11,7 @@ use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
 use crate::location::{EditBlock, EditPass};
 use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
 use crate::matchers::{self, Event, Matcher, Replacement};
-use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks};
+use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId};
 
 const INLINE_REPEAT_CAP: usize = 64;
 const NEWLINES_64: &str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
@@ -330,61 +330,23 @@ fn run_rewrite(
     acct: &mut Accounting<'_>,
 ) -> Result<(), Failure> {
     let input = rewrite.input;
-    match rule {
-        RuleId::PASTE_DEBRIS_V1 => {
-            let mut prev = None;
-            let mut non_joiners = checks::NonJoinerScan::new();
-            let mut chars = input.char_indices();
-            while let Some((at, scalar)) = chars.next() {
-                let previous = prev;
-                if !checks::is_unconditional_paste_debris(scalar) {
-                    prev = Some(scalar);
-                }
-                let non_joiner = if scalar == '\u{200C}' {
-                    Some(non_joiners.classify(edition, input, at + scalar.len_utf8())?)
-                } else {
-                    None
-                };
-                non_joiners.advance(edition, scalar);
-                let replacement = match scalar {
-                    '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => "",
-                    '\u{200B}' => {
-                        if checks::se_asian_zwsp_context(edition, previous, chars.as_str()) {
-                            continue;
-                        }
-                        ""
-                    }
-                    '\u{200C}' => {
-                        if non_joiner != Some(checks::NonJoinerContext::Debris) {
-                            continue;
-                        }
-                        ""
-                    }
-                    _ => continue,
-                };
-                rewrite.replace(at..at + scalar.len_utf8(), replacement, acct)?;
-            }
-        }
-        _ => {
-            if rule == RuleId::LINE_END_WHITESPACE_V1 {
-                check_line_end_marks(edition, input, acct)?;
-            }
-            matchers::run(edition, input, Matcher::Rule(rule), acct, |event, acct| {
-                if let Event::Complete {
-                    span, replacement, ..
-                } = event
-                {
-                    match replacement.ok_or(Exhaustion::Internal)? {
-                        Replacement::Text(text) => rewrite.replace(span, text, acct)?,
-                        Replacement::Normalized { scalars, utf8_len } => {
-                            rewrite.normalize(span, scalars, utf8_len, acct)?;
-                        }
-                    }
-                }
-                Ok(MatchControl::Continue)
-            })?;
-        }
+    if rule == RuleId::LINE_END_WHITESPACE_V1 {
+        check_line_end_marks(edition, input, acct)?;
     }
+    matchers::run(edition, input, Matcher::Rule(rule), acct, |event, acct| {
+        if let Event::Complete {
+            span, replacement, ..
+        } = event
+        {
+            match replacement.ok_or(Exhaustion::Internal)? {
+                Replacement::Text(text) => rewrite.replace(span, text, acct)?,
+                Replacement::Normalized { scalars, utf8_len } => {
+                    rewrite.normalize(span, scalars, utf8_len, acct)?;
+                }
+            }
+        }
+        Ok(MatchControl::Continue)
+    })?;
     rewrite.finish(acct)?;
     // CR and CRLF are already whole line-break clusters. NFC preserves
     // grapheme boundaries under canonical equivalence.

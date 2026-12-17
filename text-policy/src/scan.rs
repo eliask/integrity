@@ -29,24 +29,6 @@ pub(super) fn run_rule(
                 Err(MatchBreak::Exhausted(ex)) => Err(ex),
             }
         }
-        RuleId::INVISIBLES_V1 => {
-            if !edition.has_emoji_data() {
-                return Err(Exhaustion::Internal);
-            }
-            checks::invisible(
-                edition,
-                text,
-                |span, kind| emit(Some(span), kind),
-                |_, _| Ok(()),
-            )
-        }
-        RuleId::PASTE_DEBRIS_V1 => paste_scalars(edition, rule, text, |span, scalar, _| {
-            let kind = FindingKind::Scalar {
-                scalar,
-                classes: edition.classes(scalar),
-            };
-            emit(Some(span), kind)
-        }),
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             checks::nonstandard_separators(edition, text, |span, kind| emit(Some(span), kind))
         }
@@ -56,64 +38,8 @@ pub(super) fn run_rule(
         RuleId::EXCESSIVE_MARKS_V1 => checks::excessive_marks(edition, text, |span| {
             emit(span, FindingKind::ExcessiveMarks)
         }),
-        RuleId::MIXED_SCRIPT_WORDS_V1 => checks::mixed_script_words(edition, text, |span| {
-            emit(span, FindingKind::MixedScriptWord)
-        }),
         _ => Err(Exhaustion::Internal),
     }
-}
-
-pub(super) fn paste_scalars(
-    edition: Edition,
-    rule: RuleId,
-    text: &str,
-    mut emit: impl FnMut(Range<usize>, char, &'static str) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut prev = None;
-    let mut non_joiners = checks::NonJoinerScan::new();
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = chars.next() {
-        let previous = prev;
-        if !checks::is_unconditional_paste_debris(scalar) {
-            prev = Some(scalar);
-        }
-        let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
-            Some(non_joiners.classify(edition, text, at + scalar.len_utf8())?)
-        } else {
-            None
-        };
-        if rule == RuleId::PASTE_DEBRIS_V1 {
-            non_joiners.advance(edition, scalar);
-        }
-        let replacement = match (rule, scalar) {
-            (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
-            (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
-                if checks::se_asian_zwsp_context(edition, previous, chars.as_str()) {
-                    continue;
-                }
-                ""
-            }
-            (RuleId::PASTE_DEBRIS_V1, '\u{200C}') => {
-                if non_joiner != Some(checks::NonJoinerContext::Debris) {
-                    continue;
-                }
-                ""
-            }
-            (
-                RuleId::SPACE_VARIANTS_V1,
-                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',
-            ) => " ",
-            (RuleId::HYPHEN_VARIANTS_V1, '\u{2010}' | '\u{2011}') => "-",
-            _ => continue,
-        };
-        if matches!(
-            emit(at..at + scalar.len_utf8(), scalar, replacement)?,
-            MatchControl::Decided(())
-        ) {
-            return Ok(MatchControl::Decided(()));
-        }
-    }
-    Ok(MatchControl::Continue)
 }
 
 fn payload(c: char) -> Option<u8> {

@@ -1,6 +1,8 @@
 //! Contextual predicates that several matchers, and the repairs' structural checks, share.
 
-use crate::{Class, Edition};
+use bounded_unicode::{MajorCategory, ScriptSet};
+
+use crate::{Class, Edition, Exhaustion};
 
 pub(crate) const fn is_line_break(scalar: char) -> bool {
     matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
@@ -8,4 +10,152 @@ pub(crate) const fn is_line_break(scalar: char) -> bool {
 
 pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
+}
+
+/// Where a U+200C ZERO WIDTH NON-JOINER stands, judged past combining marks on each side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NonJoinerContext {
+    /// Beside a space, punctuation or an end of the text, where it cannot affect shaping:
+    /// paste debris, which both `paste-debris@1` and `invisibles@1` match.
+    Debris,
+    /// Between two letters that share a cursive-joining script, as in Persian spelling.
+    Orthographic,
+    /// Anywhere else.
+    Other,
+}
+
+/// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners and the
+/// other characters `paste-debris@1` deletes. Every one of them beside a non-joiner is deleted
+/// with it, so a single repair pass leaves no debris behind.
+fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
+    matches!(scalar, '\u{200B}' | '\u{200C}')
+        || is_unconditional_paste_debris(scalar)
+        || edition.is_mark(scalar)
+}
+
+fn opens_text(edition: Edition, scalar: char) -> bool {
+    edition.classes(scalar).contains(Class::WhiteSpace)
+        || edition.major_category(scalar) == MajorCategory::Punctuation
+}
+
+/// Classifies each U+200C of a text read from its start, one scalar at a time.
+pub(crate) struct NonJoinerScan {
+    /// The latest scalar that is not a combining mark.
+    letter_side: Option<char>,
+    /// The latest scalar the debris test does not look past.
+    debris_side: Option<char>,
+    /// Where the latest look ahead for the debris test stopped, and whether it found an opening.
+    ahead: Option<(usize, bool)>,
+}
+
+impl NonJoinerScan {
+    pub(crate) const fn new() -> Self {
+        Self {
+            letter_side: None,
+            debris_side: None,
+            ahead: None,
+        }
+    }
+
+    /// Records `scalar` as read, after any classification at its position.
+    pub(crate) fn advance(&mut self, edition: Edition, scalar: char) {
+        if edition.is_mark(scalar) {
+            return;
+        }
+        self.letter_side = Some(scalar);
+        if !passed_by_debris_test(edition, scalar) {
+            self.debris_side = Some(scalar);
+        }
+    }
+
+    /// The context of the U+200C that ends at byte `end` of `text`.
+    pub(crate) fn classify(
+        &mut self,
+        edition: Edition,
+        text: &str,
+        end: usize,
+    ) -> Result<NonJoinerContext, Exhaustion> {
+        if self
+            .debris_side
+            .is_none_or(|before| opens_text(edition, before))
+        {
+            return Ok(NonJoinerContext::Debris);
+        }
+        let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
+        // A run of marks and deletable characters is read once, however many non-joiners it has.
+        let opens = match self.ahead {
+            Some((stop, opens)) if end <= stop => opens,
+            _ => {
+                let found = rest
+                    .char_indices()
+                    .find(|&(_, scalar)| !passed_by_debris_test(edition, scalar))
+                    .map_or((text.len(), true), |(offset, scalar)| {
+                        (end + offset, opens_text(edition, scalar))
+                    });
+                self.ahead = Some(found);
+                found.1
+            }
+        };
+        if opens {
+            return Ok(NonJoinerContext::Debris);
+        }
+        for scalar in rest.chars() {
+            if edition.is_mark(scalar) {
+                continue;
+            }
+            let shared = self
+                .letter_side
+                .and_then(|before| edition.letter_scripts(before))
+                .zip(edition.letter_scripts(scalar))
+                .is_some_and(|(before, after)| {
+                    before
+                        .intersection(after)
+                        .intersects(edition.tables().joining_scripts)
+                });
+            return Ok(if shared {
+                NonJoinerContext::Orthographic
+            } else {
+                NonJoinerContext::Other
+            });
+        }
+        // The debris test stopped at a scalar that is not a mark, so the loop returned there.
+        Err(Exhaustion::Internal)
+    }
+}
+
+pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {
+    let mut set = ScriptSet::EMPTY;
+    for &name in names {
+        if let Some(script) = edition.script_from_name(name) {
+            set = set.insert(script);
+        }
+    }
+    set
+}
+
+pub(crate) const fn is_unconditional_paste_debris(scalar: char) -> bool {
+    matches!(scalar, '\u{00AD}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// Whether a U+200B after `prev` and before `rest` stands between Southeast Asian letters,
+/// past the characters `paste-debris@1` always deletes.
+pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) -> bool {
+    let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
+    let prev_ok = prev.is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+            || edition
+                .mark_scripts(ch)
+                .is_some_and(|s| s.intersects(se_asian))
+    });
+    prev_ok
+        && rest
+            .chars()
+            .find(|&next| !is_unconditional_paste_debris(next))
+            .is_some_and(|next| {
+                edition
+                    .letter_scripts(next)
+                    .is_some_and(|s| s.intersects(se_asian))
+            })
 }

@@ -3,16 +3,19 @@
 //! policy decision: admission refuses an occurrence, a repair replaces it and inspection counts
 //! it, each from the same events.
 
-use std::cell::RefCell;
 use std::ops::Range;
 
 use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
-use crate::checks::InvisibleExemption;
-use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId, checks, scan};
+use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId, scan};
 
 pub(crate) mod context;
+mod debris;
+mod invisibles;
 mod scalars;
 mod whitespace;
+mod words;
+
+pub use invisibles::InvisibleExemption;
 
 /// What a matcher reports.
 pub(crate) enum Event<'a> {
@@ -131,7 +134,9 @@ fn rule_matches(
         RuleId::OUTER_WHITESPACE_V1 => whitespace::outer_whitespace(edition, text, emit),
         RuleId::REPEATED_SPACES_V1 => whitespace::repeated_spaces(edition, text, emit),
         RuleId::BLANK_V1 => whitespace::blank(edition, text, emit),
-        RuleId::INVISIBLES_V1 => legacy_invisibles(edition, text, emit),
+        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, emit),
+        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
+        RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
         _ => legacy(edition, text, rule, emit),
     }
 }
@@ -190,28 +195,6 @@ fn legacy(
         |span, kind| match span {
             Some(span) => forward(emit, Event::complete(span, kind)),
             None => Ok(MatchControl::Continue),
-        },
-    )?)
-}
-
-fn legacy_invisibles(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
-    if !edition.has_emoji_data() {
-        return Err(MatchBreak::Exhausted(Exhaustion::Internal));
-    }
-    let shared = RefCell::new(emit);
-    stop(checks::invisible(
-        edition,
-        text,
-        |span, kind| {
-            let mut emit = shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-            forward(*emit, Event::complete(span, kind))
-        },
-        |span, exemption| {
-            let mut emit = shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-            match forward(*emit, Event::Exempt { span, exemption })? {
-                MatchControl::Continue => Ok(()),
-                MatchControl::Decided(()) => Err(Exhaustion::Internal),
-            }
         },
     )?)
 }

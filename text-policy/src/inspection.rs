@@ -32,7 +32,7 @@ use crate::{
 
 mod inventory;
 
-pub use crate::checks::InvisibleExemption;
+pub use crate::matchers::InvisibleExemption;
 pub use inventory::{
     Population, Probes, ScalarInventory, SingletonPopulation, for_each_probe, scalar_inventory,
 };
@@ -128,26 +128,6 @@ const fn class_feature_id(class: Class) -> Option<&'static str> {
 }
 
 impl InvisibleExemption {
-    /// Every exemption, in identifier order of the inspection vocabulary.
-    pub const ALL: [Self; 5] = [
-        Self::ViramaJoiner,
-        Self::JoiningZwnj,
-        Self::WordBreakZwsp,
-        Self::RegisteredVariation,
-        Self::EmojiSequence,
-    ];
-
-    /// Short identifier, as in `exempt/invisibles@1/word-break-zwsp`.
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::ViramaJoiner => "virama-joiner",
-            Self::JoiningZwnj => "joining-zwnj",
-            Self::WordBreakZwsp => "word-break-zwsp",
-            Self::RegisteredVariation => "registered-variation",
-            Self::EmojiSequence => "emoji-sequence",
-        }
-    }
-
     const fn index(self) -> usize {
         match self {
             Self::ViramaJoiner => 0,
