@@ -986,7 +986,7 @@ def output_interpretation(host, observed, ctx):
 # requirement; a limitation case documents a protocol limit under a stated operating assumption.
 KINDS = ("safety", "liveness", "fidelity", "outcome", "policy", "limitation")
 # The verdict dimensions a judge can report, and their verdicts. "refused" is for delivery only.
-DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "display")
+DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "reclamation", "display")
 VERDICTS = ("conformant", "violated", "refused", "inconclusive", "n/a")
 # Where a case's requirement comes from, and how binding it is.
 SOURCES = ("protocol", "product-promise", "user-requirement", "consequence", "proposed", "hypothesis")

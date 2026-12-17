@@ -6,6 +6,10 @@ To measure the fault classes along a route, run the conformance suite. After cha
 
 `conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports each case as pass, fail, refused, inconclusive or invalid. The cases live in `cases/`. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. [Rerun one published cell](../evidence/2026-12-14-conformance.md#rerun) · [Conformance results](../evidence/2026-12-14-conformance.md)
 
+## Compare delivery paths
+
+The `om-*` cases run the same scripted histories (an interrupt inside a paste, a reader switching settings while input waits, a canonical-mode overflow, undo grouping, a prompt change before a paste applies, a streaming reader) through a plain pty, a recipient-bound relay and a message channel, and judge each on safety, delivery, fidelity, liveness, reporting and reclamation separately. They need no multiplexer: `--routes direct --shells bash --cases om-interrupt-race`. The rig is in [`experiments/operation-model`](../experiments/operation-model/histories.py); `run-guest.sh` runs it in a VM, and `--self-test` replays the recorded positive controls there, including the OpenBSD successor-reader leak.
+
 ## Run the checks
 
 From the repository root, run this in Bash on Linux or macOS. You need uv with a local Python 3.11 or newer, `stty` and the shell on `PATH`. For zsh, set `shell=zsh` in the block and make sure its `zsh/system` module is installed. With a custom module directory, append `--zsh-modules /path/to/modules` to the zsh command.
