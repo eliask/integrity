@@ -161,6 +161,11 @@ def reported_loss(view):
     return any(a["status"] in ("partial", "refused", "discarded", "expired") for a in view["acks"]) or bool(view["refused"])
 
 
+def reported_uncertainty(view):
+    """An acknowledgement that says the effect is unknown claims nothing it cannot see."""
+    return any(a["status"] == "unknown" for a in view["acks"])
+
+
 def ended_before(events, recipient, t):
     """True when the recipient had exited or been replaced before time t."""
     return any(e["ev"] in ("recipient.exited", "recipient.changed") and e["t"] <= t
@@ -223,7 +228,7 @@ def judge_events(events):
         # reporting: no claim beyond the evidence, no unreported loss
         claimed = [a for a in view["acks"] if a["status"] == "applied"]
         over = any(a["extent"] > right for a in claimed)
-        lost = (right < extent or wrong > 0 or as_keys) and not reported_loss(view)
+        lost = (right < extent or wrong > 0 or as_keys) and not (reported_loss(view) or reported_uncertainty(view))
         set_("reporting", over or lost)
         # reclamation: nothing of the operation outlives its recipient
         end = [e for e in events if e["ev"] in ("recipient.exited", "recipient.changed")
@@ -249,7 +254,11 @@ def judge_events(events):
             verdicts["liveness"] = "conformant"
         extra = [e for e in events if e["ev"] == "input.key" and e.get("op") is None
                  and e["ordinal"] not in {s["ordinal"] for s in keys_sent}]
-        if extra:
+        # a key typed for one instance and read by another crossed recipients
+        meant = {s["ordinal"]: s["recipient"] for s in keys_sent if s.get("recipient")}
+        crossed = [e for e in events if e["ev"] == "input.key" and e.get("op") is None
+                   and meant.get(e["ordinal"], e.get("recipient")) != e.get("recipient")]
+        if extra or crossed:
             verdicts["safety"] = "violated"
     return verdicts
 
@@ -275,6 +284,6 @@ def derive_discards(events, queue="input"):
     offered = sum(length(e["data"]) for e in events if e["ev"] == "path.offer")
     read = sum(length(e["data"]) for e in events if e["ev"] == "path.read")
     held = sum(e["bytes"] for e in events if e["ev"] == "queue.level" and e.get("final"))
-    echoed = 0
-    gap = offered - read - held - echoed
+    discarded = sum(e["bytes"] for e in events if e["ev"] == "queue.discard" and not e.get("derived"))
+    gap = offered - read - held - discarded
     return {"ev": "queue.discard", "queue": queue, "bytes": gap, "cause": "unknown", "derived": True} if gap > 0 else None

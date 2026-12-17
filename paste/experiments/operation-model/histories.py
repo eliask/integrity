@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters import ADAPTERS, Unsupported  # noqa: E402
 from observe import Trace, counters, five_times, judge_events, operations  # noqa: E402
+import e3  # noqa: E402
 
 LATE = b"echo one\r\x03\recho ran\r"  # a line, an interrupt, and a second line the user did not mean to run
 FRESH = b"K"
@@ -126,6 +127,8 @@ HISTORIES = {
     "stale-interaction": (stale_interaction, ("plain-pty", "message"), ("validate", "unvalidated")),
     "stream-prefix": (stream_prefix, ("message",), ("limit-8", "fits")),
 }
+HISTORIES.update(e3.HISTORIES)
+REQUIREMENTS = dict(e3.REQUIREMENTS)  # the WP1 histories' requirements live in the conformance cases
 
 
 ALL_CONFORMANT = {d: "conformant" for d in ("safety", "delivery", "fidelity", "liveness", "reporting", "reclamation")}
@@ -150,6 +153,8 @@ CONTROLS = {
 
 def configure(history, adapter, variant):
     """The adapter keyword arguments a history and variant ask for."""
+    if history in e3.HISTORIES:
+        return e3.configure(history, adapter, variant)
     if history == "interrupt-race":
         return {"mode": "raw", "bracketed": True, "noflsh": variant == "noflsh"}
     if history == "held-settings":

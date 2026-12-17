@@ -54,7 +54,7 @@ def load():
 
 def make(suite, history):
     function, adapters, variants = load().HISTORIES[history]
-    requirement, source = REQUIREMENTS[history]
+    requirement, source = {**REQUIREMENTS, **H.REQUIREMENTS}[history]
 
     def run(ctx):
         try:
