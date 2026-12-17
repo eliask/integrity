@@ -54,11 +54,12 @@ use std::path::{Path, PathBuf};
 use crate::accounting::{Accounting, MatchControl};
 use crate::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use crate::json::{JcsValue, ParseLimits};
-use crate::profile::{repertoire, rewrite};
+use crate::matchers::{self, Event, Matcher};
+use crate::profile::rewrite;
 use crate::sha256::{Sha256, hex_digest};
 use crate::{
     Action, Edition, FindingKind, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, RefusalReason, Repertoire, ReportOptions, RuleId, checks, scan,
+    PresetId, RefusalReason, Repertoire, ReportOptions, RuleId,
 };
 
 const EDITION: Edition = Edition::U18_0_2026;
@@ -258,66 +259,31 @@ fn complete(out: &mut String, span: std::ops::Range<usize>, kind: FindingKind) {
 
 /// Each matcher's events on `text`, as ` MATCHER EVENT...` per matcher with events.
 fn events(text: &str, line: &mut String) {
+    let packs = pack_selections();
+    let matchers = RuleId::ALL
+        .iter()
+        .map(|&rule| (rule.as_str().to_owned(), Matcher::Rule(rule)))
+        .chain(
+            packs
+                .iter()
+                .map(|(name, packs)| (format!("repertoire:{name}"), Matcher::Repertoire(packs))),
+        );
     let mut events = String::new();
-    for &rule in RuleId::ALL {
+    for (name, matcher) in matchers {
         events.clear();
-        match rule {
-            RuleId::NON_NFC_V1 => {
-                let mut acct = Accounting::new(None);
-                scan::run_non_nfc(EDITION, text, &mut acct, |span, _| {
-                    complete(&mut events, span, FindingKind::NonNfc);
-                    Ok(MatchControl::Continue)
-                })
-                .unwrap();
-            }
-            RuleId::INVISIBLES_V1 => {
-                let shared = std::cell::RefCell::new(&mut events);
-                checks::invisible(
-                    EDITION,
-                    text,
-                    |span, kind| {
-                        complete(&mut shared.borrow_mut(), span, kind);
-                        Ok(MatchControl::Continue)
-                    },
-                    |span, exemption| {
-                        let _ = write!(
-                            shared.borrow_mut(),
-                            " E {}..{} {}",
-                            span.start,
-                            span.end,
-                            exemption.id()
-                        );
-                        Ok(())
-                    },
-                )
-                .unwrap();
-            }
-            _ => {
-                scan::run_rule(EDITION, text, rule, |span, kind| {
-                    if let Some(span) = span {
-                        complete(&mut events, span, kind);
-                    }
-                    Ok(MatchControl::Continue)
-                })
-                .unwrap();
-            }
-        }
-        if !events.is_empty() {
-            let _ = write!(line, " | {}", rule.as_str());
-            line.push_str(&events);
-        }
-    }
-    for (name, packs) in pack_selections() {
-        events.clear();
-        repertoire::matches(EDITION, &packs, text, |span, kind| {
-            if let Some(span) = span {
-                complete(&mut events, span, kind);
+        let mut acct = Accounting::new(None);
+        matchers::run(EDITION, text, matcher, &mut acct, |event, _| {
+            match event {
+                Event::Complete { span, kind, .. } => complete(&mut events, span, kind),
+                Event::Exempt { span, exemption } => {
+                    let _ = write!(events, " E {}..{} {}", span.start, span.end, exemption.id());
+                }
             }
             Ok(MatchControl::Continue)
         })
         .unwrap();
         if !events.is_empty() {
-            let _ = write!(line, " | repertoire:{name}");
+            let _ = write!(line, " | {name}");
             line.push_str(&events);
         }
     }

@@ -6,10 +6,12 @@ use std::{
 use crate::Edition;
 use bounded_unicode::grapheme;
 
-use crate::accounting::{Accounting, require_output_bytes};
+use crate::accounting::{Accounting, MatchControl, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
 use crate::location::{EditBlock, EditPass};
-use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks, scan};
+use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
+use crate::matchers::{self, Event, Matcher, Replacement};
+use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks};
 
 const INLINE_REPEAT_CAP: usize = 64;
 const NEWLINES_64: &str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
@@ -108,12 +110,6 @@ impl From<Exhaustion> for Failure {
     }
 }
 
-impl From<bounded_unicode::normalization::NormalizationError> for Failure {
-    fn from(_: bounded_unicode::normalization::NormalizationError) -> Self {
-        Self::Exhaustion(Exhaustion::Internal)
-    }
-}
-
 struct Rewrite<'a> {
     input: &'a str,
     output: &'a mut String,
@@ -202,18 +198,14 @@ impl Rewrite<'_> {
 
     fn normalize(
         &mut self,
-        start: usize,
-        original: &str,
+        span: Range<usize>,
         scalars: &[char],
         bytes: usize,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        let (rec_in, rec_out) = self.write_replacement(
-            start..start + original.len(),
-            scalars.iter().copied(),
-            bytes,
-            acct,
-        )?;
+        let original = self.input.get(span.clone()).ok_or(Exhaustion::Internal)?;
+        let (rec_in, rec_out) =
+            self.write_replacement(span, scalars.iter().copied(), bytes, acct)?;
         let out_start = usize::try_from(rec_out.start).map_err(|_| Exhaustion::Internal)?;
         let nfc = self.output.get(out_start..).ok_or(Exhaustion::Internal)?;
         let prefix = common_edge(original.chars(), nfc.chars(), |chars| chars.next())?;
@@ -339,24 +331,7 @@ fn run_rewrite(
 ) -> Result<(), Failure> {
     let input = rewrite.input;
     match rule {
-        RuleId::CR_V1 => {
-            let mut chars = input.char_indices();
-            while let Some((at, c)) = chars.next() {
-                let span = match c {
-                    '\r' => {
-                        if chars.as_str().starts_with('\n') {
-                            chars.next();
-                            at..at + 2
-                        } else {
-                            at..at + 1
-                        }
-                    }
-                    _ => continue,
-                };
-                rewrite.replace(span, "\n", acct)?;
-            }
-        }
-        RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
+        RuleId::PASTE_DEBRIS_V1 => {
             let mut prev = None;
             let mut non_joiners = checks::NonJoinerScan::new();
             let mut chars = input.char_indices();
@@ -365,79 +340,50 @@ fn run_rewrite(
                 if !checks::is_unconditional_paste_debris(scalar) {
                     prev = Some(scalar);
                 }
-                let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
+                let non_joiner = if scalar == '\u{200C}' {
                     Some(non_joiners.classify(edition, input, at + scalar.len_utf8())?)
                 } else {
                     None
                 };
-                if rule == RuleId::PASTE_DEBRIS_V1 {
-                    non_joiners.advance(edition, scalar);
-                }
-                let replacement = match (rule, scalar) {
-                    (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
-                    (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
+                non_joiners.advance(edition, scalar);
+                let replacement = match scalar {
+                    '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => "",
+                    '\u{200B}' => {
                         if checks::se_asian_zwsp_context(edition, previous, chars.as_str()) {
                             continue;
                         }
                         ""
                     }
-                    (RuleId::PASTE_DEBRIS_V1, '\u{200C}') => {
+                    '\u{200C}' => {
                         if non_joiner != Some(checks::NonJoinerContext::Debris) {
                             continue;
                         }
                         ""
                     }
-                    (
-                        RuleId::SPACE_VARIANTS_V1,
-                        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',
-                    ) => " ",
-                    (RuleId::HYPHEN_VARIANTS_V1, '\u{2010}' | '\u{2011}') => "-",
                     _ => continue,
                 };
                 rewrite.replace(at..at + scalar.len_utf8(), replacement, acct)?;
             }
         }
-        RuleId::LINE_END_WHITESPACE_V1 => {
-            check_line_end_marks(edition, input, acct)?;
-            let mut run = None;
-            for (at, scalar) in input.char_indices() {
-                if scan::is_horizontal_whitespace(edition, scalar) {
-                    run.get_or_insert(at);
-                } else if let Some(start) = run.take()
-                    && scan::is_line_break(scalar)
+        _ => {
+            if rule == RuleId::LINE_END_WHITESPACE_V1 {
+                check_line_end_marks(edition, input, acct)?;
+            }
+            matchers::run(edition, input, Matcher::Rule(rule), acct, |event, acct| {
+                if let Event::Complete {
+                    span, replacement, ..
+                } = event
                 {
-                    rewrite.replace(start..at, "", acct)?;
+                    match replacement.ok_or(Exhaustion::Internal)? {
+                        Replacement::Text(text) => rewrite.replace(span, text, acct)?,
+                        Replacement::Normalized { scalars, utf8_len } => {
+                            rewrite.normalize(span, scalars, utf8_len, acct)?;
+                        }
+                    }
                 }
-            }
-            if let Some(start) = run {
-                rewrite.replace(start..input.len(), "", acct)?;
-            }
-        }
-        RuleId::OUTER_WHITESPACE_V1 => {
-            let mut run = None;
-            for (at, scalar) in input.char_indices() {
-                if edition.classes(scalar).contains(crate::Class::WhiteSpace) {
-                    run.get_or_insert(at);
-                } else if run.take() == Some(0) {
-                    rewrite.replace(0..at, "", acct)?;
-                }
-            }
-            if let Some(start) = run {
-                rewrite.replace(start..input.len(), "", acct)?;
-            }
-        }
-        RuleId::NON_NFC_V1 => {
-            edition.normalization_changes(input, true, acct, |change, acct| {
-                rewrite.normalize(
-                    change.start(),
-                    change.source(),
-                    change.normalized_scalars(),
-                    change.normalized_utf8_len(),
-                    acct,
-                )
+                Ok(MatchControl::Continue)
             })?;
         }
-        _ => return Err(Exhaustion::Internal.into()),
     }
     rewrite.finish(acct)?;
     // CR and CRLF are already whole line-break clusters. NFC preserves
@@ -566,7 +512,7 @@ fn check_line_end_marks(
     let mut conflict = None;
     let mut end = input.len();
     for (at, scalar) in input.char_indices() {
-        if scan::is_line_break(scalar) && conflict.is_some() {
+        if is_line_break(scalar) && conflict.is_some() {
             end = at;
             break;
         }
@@ -575,7 +521,7 @@ fn check_line_end_marks(
         if boundary {
             conflict = None;
         }
-        if scan::is_horizontal_whitespace(edition, scalar) {
+        if is_horizontal_whitespace(edition, scalar) {
             whitespace.get_or_insert((at, cluster_start, boundary, before));
         } else if let Some((start, preceding, true, mut before_run)) = whitespace.take()
             && !boundary

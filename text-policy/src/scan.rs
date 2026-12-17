@@ -2,29 +2,8 @@ use std::ops::Range;
 
 use crate::Edition;
 
-use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
-use crate::{Class, Exhaustion, FindingKind, RuleId, checks, emoji};
-
-pub(crate) fn run_non_nfc(
-    edition: Edition,
-    text: &str,
-    acct: &mut Accounting<'_>,
-    mut emit: impl FnMut(Range<usize>, &mut Accounting<'_>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut match_acct = AccountingMatchMeter(acct);
-    let res = edition.normalization_changes(text, true, &mut match_acct, |change, match_acct| {
-        let span = change.start()..change.start() + change.source().len();
-        match emit(span, match_acct.0)? {
-            MatchControl::Continue => Ok(()),
-            MatchControl::Decided(()) => Err(MatchBreak::Decided),
-        }
-    });
-    match res {
-        Ok(()) => Ok(MatchControl::Continue),
-        Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
-        Err(MatchBreak::Exhausted(ex)) => Err(ex),
-    }
-}
+use crate::accounting::{MatchBreak, MatchControl};
+use crate::{Exhaustion, FindingKind, RuleId, checks, emoji};
 
 pub(super) fn run_rule(
     edition: Edition,
@@ -50,15 +29,6 @@ pub(super) fn run_rule(
                 Err(MatchBreak::Exhausted(ex)) => Err(ex),
             }
         }
-        RuleId::BIDI_CONTROLS_V1
-        | RuleId::CONTROLS_V1
-        | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-        | RuleId::CONTROLS_EXCEPT_LF_V1
-        | RuleId::STYLED_ALPHANUMERICS_V1
-        | RuleId::PRIVATE_USE_V1
-        | RuleId::UNASSIGNED_V1 => {
-            checks::scalar_rule(edition, text, rule, |span, kind| emit(Some(span), kind))
-        }
         RuleId::INVISIBLES_V1 => {
             if !edition.has_emoji_data() {
                 return Err(Exhaustion::Internal);
@@ -70,49 +40,26 @@ pub(super) fn run_rule(
                 |_, _| Ok(()),
             )
         }
-        // NFC normalization allocates scratch and must run through `run_non_nfc` with `Accounting`.
-        RuleId::NON_NFC_V1 => Err(Exhaustion::Internal),
-        RuleId::CR_V1 => line_breaks(text, |span, kind| {
-            if matches!(kind, FindingKind::HardBreak { .. }) {
-                Ok(MatchControl::Continue)
-            } else {
-                emit(Some(span), kind)
-            }
+        RuleId::PASTE_DEBRIS_V1 => paste_scalars(edition, rule, text, |span, scalar, _| {
+            let kind = FindingKind::Scalar {
+                scalar,
+                classes: edition.classes(scalar),
+            };
+            emit(Some(span), kind)
         }),
-        RuleId::LINE_BREAKS_V1 => line_breaks(text, |span, kind| emit(Some(span), kind)),
-        RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
-            paste_scalars(edition, rule, text, |span, scalar, _| {
-                let kind = FindingKind::Scalar {
-                    scalar,
-                    classes: edition.classes(scalar),
-                };
-                emit(Some(span), kind)
-            })
-        }
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             checks::nonstandard_separators(edition, text, |span, kind| emit(Some(span), kind))
         }
-        RuleId::LINE_END_WHITESPACE_V1 => line_end_whitespace(edition, text, |span| {
-            emit(Some(span), FindingKind::LineEndWhitespace)
-        }),
-        RuleId::OUTER_WHITESPACE_V1 => outer_whitespace(edition, text, |span| {
-            emit(span, FindingKind::OuterWhitespace)
-        }),
-        RuleId::REPEATED_SPACES_V1 => repeated_spaces(edition, text, |span| {
-            emit(span, FindingKind::RepeatedSpaces)
-        }),
         RuleId::DETACHED_MARKS_V1 => checks::detached_marks(edition, text, |span| {
             emit(span, FindingKind::InvalidMarkSequence)
         }),
         RuleId::EXCESSIVE_MARKS_V1 => checks::excessive_marks(edition, text, |span| {
             emit(span, FindingKind::ExcessiveMarks)
         }),
-        RuleId::BLANK_V1 => checks::blank(edition, text, |span| {
-            emit(Some(span), FindingKind::BlankField)
-        }),
         RuleId::MIXED_SCRIPT_WORDS_V1 => checks::mixed_script_words(edition, text, |span| {
             emit(span, FindingKind::MixedScriptWord)
         }),
+        _ => Err(Exhaustion::Internal),
     }
 }
 
@@ -165,94 +112,6 @@ pub(super) fn paste_scalars(
         ) {
             return Ok(MatchControl::Decided(()));
         }
-    }
-    Ok(MatchControl::Continue)
-}
-
-pub(super) const fn is_line_break(scalar: char) -> bool {
-    matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
-}
-
-pub(super) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
-    edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
-}
-
-pub(super) fn line_end_whitespace(
-    edition: Edition,
-    text: &str,
-    mut emit: impl FnMut(Range<usize>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut run = None;
-    for (at, scalar) in text.char_indices() {
-        if is_horizontal_whitespace(edition, scalar) {
-            run.get_or_insert(at);
-        } else if let Some(start) = run.take()
-            && is_line_break(scalar)
-            && matches!(emit(start..at)?, MatchControl::Decided(()))
-        {
-            return Ok(MatchControl::Decided(()));
-        }
-    }
-    if let Some(start) = run
-        && matches!(emit(start..text.len())?, MatchControl::Decided(()))
-    {
-        return Ok(MatchControl::Decided(()));
-    }
-    Ok(MatchControl::Continue)
-}
-
-pub(super) fn outer_whitespace(
-    edition: Edition,
-    text: &str,
-    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut run = None;
-    for (at, scalar) in text.char_indices() {
-        if edition.classes(scalar).contains(Class::WhiteSpace) {
-            if at == 0 && matches!(emit(None)?, MatchControl::Decided(())) {
-                return Ok(MatchControl::Decided(()));
-            }
-            run.get_or_insert(at);
-        } else if run.take() == Some(0) && matches!(emit(Some(0..at))?, MatchControl::Decided(())) {
-            return Ok(MatchControl::Decided(()));
-        }
-    }
-    if let Some(start) = run
-        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
-    {
-        return Ok(MatchControl::Decided(()));
-    }
-    Ok(MatchControl::Continue)
-}
-
-fn repeated_spaces(
-    edition: Edition,
-    text: &str,
-    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut run: Option<(usize, bool)> = None;
-    for (at, scalar) in text.char_indices() {
-        if is_horizontal_whitespace(edition, scalar) {
-            if let Some((_, multiple)) = &mut run {
-                if !*multiple {
-                    if matches!(emit(None)?, MatchControl::Decided(())) {
-                        return Ok(MatchControl::Decided(()));
-                    }
-                    *multiple = true;
-                }
-            } else {
-                run = Some((at, false));
-            }
-        } else if let Some((start, true)) = run.take()
-            && matches!(emit(Some(start..at))?, MatchControl::Decided(()))
-        {
-            return Ok(MatchControl::Decided(()));
-        }
-    }
-    if let Some((start, true)) = run
-        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
-    {
-        return Ok(MatchControl::Decided(()));
     }
     Ok(MatchControl::Continue)
 }
@@ -332,31 +191,6 @@ fn tags(
             return Ok(MatchControl::Decided(()));
         }
         previous = Some((at, c));
-    }
-    Ok(MatchControl::Continue)
-}
-
-pub(super) fn line_breaks(
-    text: &str,
-    mut visit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
-        let (end, kind) = match c {
-            '\r' => {
-                if chars.as_str().starts_with('\n') {
-                    chars.next();
-                    (at + 2, FindingKind::CrLf)
-                } else {
-                    (at + 1, FindingKind::Cr)
-                }
-            }
-            _ if is_line_break(c) => (at + c.len_utf8(), FindingKind::HardBreak { scalar: c }),
-            _ => continue,
-        };
-        if matches!(visit(at..end, kind)?, MatchControl::Decided(())) {
-            return Ok(MatchControl::Decided(()));
-        }
     }
     Ok(MatchControl::Continue)
 }

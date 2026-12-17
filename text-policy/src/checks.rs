@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::accounting::{MatchBreak, MatchControl, Unmetered};
-use crate::{Class, Edition, Exhaustion, FindingKind, RuleId, emoji, range_value};
+use crate::{Class, Edition, Exhaustion, FindingKind, emoji};
 use bounded_unicode::{JoiningType, MajorCategory, Script, ScriptSet, VariationSequenceKind};
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
@@ -156,58 +156,6 @@ pub(super) fn mixed_script_words(
         && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
-    }
-    Ok(MatchControl::Continue)
-}
-
-pub(super) fn scalar_rule(
-    edition: Edition,
-    text: &str,
-    rule: RuleId,
-    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = chars.next() {
-        let end = at + scalar.len_utf8();
-        let classes = edition.classes(scalar);
-        let control = match rule {
-            RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            RuleId::CONTROLS_V1 if classes.contains(Class::Control) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-                if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n') =>
-            {
-                if scalar == '\r' && chars.as_str().starts_with('\n') {
-                    continue;
-                }
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            RuleId::STYLED_ALPHANUMERICS_V1 => {
-                if let Some(tag) = range_value(edition.tables().styled_compatibility, scalar) {
-                    emit(at..end, FindingKind::StyledCompatibility { scalar, tag })?
-                } else {
-                    MatchControl::Continue
-                }
-            }
-            RuleId::PRIVATE_USE_V1 if classes.contains(Class::PrivateUse) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            RuleId::UNASSIGNED_V1
-                if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) =>
-            {
-                emit(at..end, FindingKind::Scalar { scalar, classes })?
-            }
-            _ => MatchControl::Continue,
-        };
-        if matches!(control, MatchControl::Decided(())) {
-            return Ok(MatchControl::Decided(()));
-        }
     }
     Ok(MatchControl::Continue)
 }
@@ -805,34 +753,4 @@ pub(super) fn detached_marks(
         return Ok(MatchControl::Decided(()));
     }
     Ok(MatchControl::Continue)
-}
-
-fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
-    edition.classes(scalar).contains(Class::WhiteSpace)
-        || matches!(
-            scalar,
-            '\u{2800}'
-                | '\u{3164}'
-                | '\u{115F}'
-                | '\u{1160}'
-                | '\u{FFA0}'
-                | '\u{180E}'
-                | '\u{034F}'
-                | '\u{200B}'
-                | '\u{200C}'
-                | '\u{200D}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-        )
-}
-
-pub(super) fn blank(
-    edition: Edition,
-    text: &str,
-    mut emit: impl FnMut(Range<usize>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    if text.is_empty() || !text.chars().all(|scalar| is_blank_scalar(edition, scalar)) {
-        return Ok(MatchControl::Continue);
-    }
-    emit(0..text.len())
 }

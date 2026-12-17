@@ -13,11 +13,12 @@ use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
 use crate::location::{EditMap, EditPass, SourceList};
+use crate::matchers::{self, Event, Matcher};
 use crate::profile::{RepairConflictCause, rewrite};
 use crate::{
     Attribution, BomMode, Classes, Counts, EncodingFailure, FindingKind, IngressConfig, Input,
     Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RepairRecord,
-    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
+    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -1824,31 +1825,20 @@ fn check_matchers_with_triggers(
                     },
                 )
             }
-            PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
-                scan::run_non_nfc(edition, candidate, acct, |span, _| {
+            PolicyMatcher::Rule(rule) => {
+                matchers::run(edition, candidate, Matcher::Rule(rule), acct, |event, _| {
+                    let Event::Complete { span, kind, .. } = event else {
+                        return Ok(MatchControl::Continue);
+                    };
                     decided = Some(DecidingMatch {
                         matcher: entry.matcher,
-                        kind: pending_kind.unwrap_or(FindingKind::NonNfc),
+                        kind,
                         is_repair_postcondition: entry.is_repair_postcondition,
                         span,
                     });
                     Ok(MatchControl::Decided(()))
                 })
             }
-            PolicyMatcher::Rule(rule) => scan::run_rule(edition, candidate, rule, |span, kind| {
-                if let Some(span) = span {
-                    decided = Some(DecidingMatch {
-                        matcher: entry.matcher,
-                        kind: pending_kind.unwrap_or(kind),
-                        is_repair_postcondition: entry.is_repair_postcondition,
-                        span,
-                    });
-                    Ok(MatchControl::Decided(()))
-                } else {
-                    pending_kind.get_or_insert(kind);
-                    Ok(MatchControl::Continue)
-                }
-            }),
         };
         match res {
             Ok(control) => {
@@ -2721,7 +2711,7 @@ fn compute_refuse_counts(
 #[allow(clippy::too_many_arguments)]
 fn record_collected_finding(
     matcher: PolicyMatcher,
-    span: Option<Range<usize>>,
+    span: Range<usize>,
     kind: FindingKind,
     pass_idx: usize,
     edit_map: &EditMap,
@@ -2730,9 +2720,6 @@ fn record_collected_finding(
     findings_cap: &mut usize,
     omitted: &mut usize,
 ) -> Result<MatchControl, Exhaustion> {
-    let Some(span) = span else {
-        return Ok(MatchControl::Continue);
-    };
     if findings.len() >= cap {
         *omitted += 1;
         return Ok(MatchControl::Continue);
@@ -2772,7 +2759,11 @@ fn collect_policy_findings(
     let mut omitted = 0usize;
 
     for entry in matchers {
-        let mut record = |span: Option<Range<usize>>, kind: FindingKind| {
+        let matcher = Matcher::of(entry.matcher, packs)?;
+        matchers::run(edition, stage_text, matcher, acct, |event, _| {
+            let Event::Complete { span, kind, .. } = event else {
+                return Ok(MatchControl::Continue);
+            };
             record_collected_finding(
                 entry.matcher,
                 span,
@@ -2784,19 +2775,7 @@ fn collect_policy_findings(
                 &mut findings_cap,
                 &mut omitted,
             )
-        };
-        match entry.matcher {
-            PolicyMatcher::Repertoire => {
-                let packs = packs.ok_or(Exhaustion::Internal)?;
-                crate::profile::repertoire::matches(edition, packs, stage_text, record)?
-            }
-            PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
-                scan::run_non_nfc(edition, stage_text, acct, |span, _| {
-                    record(Some(span), FindingKind::NonNfc)
-                })?
-            }
-            PolicyMatcher::Rule(rule) => scan::run_rule(edition, stage_text, rule, record)?,
-        };
+        })?;
     }
 
     Ok((findings, SectionState::finished(omitted), omitted))

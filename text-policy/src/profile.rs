@@ -408,21 +408,19 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, FindingKind)> {
         let mut matches = Vec::new();
-        if rule == RuleId::NON_NFC_V1 {
-            let mut acct = crate::accounting::Accounting::new(None);
-            crate::scan::run_non_nfc(Edition::U18_0_2026, text, &mut acct, |span, _| {
-                matches.push((span, FindingKind::NonNfc));
+        let mut acct = crate::accounting::Accounting::new(None);
+        crate::matchers::run(
+            Edition::U18_0_2026,
+            text,
+            crate::matchers::Matcher::Rule(rule),
+            &mut acct,
+            |event, _| {
+                if let crate::matchers::Event::Complete { span, kind, .. } = event {
+                    matches.push((span, kind));
+                }
                 Ok(MatchControl::Continue)
-            })
-            .unwrap();
-            return matches;
-        }
-        crate::scan::run_rule(Edition::U18_0_2026, text, rule, |span, kind| {
-            if let Some(span) = span {
-                matches.push((span, kind));
-            }
-            Ok(MatchControl::Continue)
-        })
+            },
+        )
         .unwrap();
         matches
     }
