@@ -119,7 +119,7 @@ printf '%b' 'ab\n' | target/debug/text-inspect --json --detail \
   --repair cr@1 --limit scalars=2 --limit utf16=0 -
 ```
 
-The `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` test exercises `StillMatches` directly. `check_matchers` runs repair postconditions in the same output check as rejected rules. [`a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` and `CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
+The `a_repaired_rule_matching_the_output_refuses_with_still_matches` test exercises `StillMatches`: with `paste-debris@1` and `non-nfc@1` repaired, U+200B in `"a\u{0303}\u{200B}\u{0E01}"` survives the paste repair but matches it again after NFC. Repair postconditions run in the same output check as rejected rules. [`a_repaired_rule_matching_the_output_refuses_with_still_matches` and `CompiledPlan` in profile.rs](../src/profile.rs) · [`check` in admission.rs](../src/admission.rs)
 
 ## Repair replay
 

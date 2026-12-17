@@ -378,7 +378,7 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     use crate::accounting::MatchControl;
     #[cfg(feature = "edition-u18")]
-    use crate::{Options, Outcome, PolicyBuilder, ReportOptions};
+    use crate::{Admission, CheckPoint, Options, PolicyBuilder, Reason, Subject};
     #[cfg(all(
         feature = "edition-u18",
         any(
@@ -582,25 +582,17 @@ mod tests {
                 .unwrap();
             let mut edited = false;
             for input in &inputs {
-                let eval = profile
-                    .evaluate_with_options(input.as_str(), FULL, &ReportOptions::default())
-                    .unwrap();
-                match eval.outcome() {
-                    Outcome::Refuse(refused)
-                        if matches!(
-                            refused.reason(),
-                            crate::RefusalReason::RepairConflict { .. }
-                        ) =>
-                    {
+                match profile.admit(input.as_str(), &FULL).unwrap() {
+                    Admission::Refuse(refused) if matches!(refused.at(), CheckPoint::Repair(_)) => {
                         continue;
                     }
-                    Outcome::Pass(accepted) => {
+                    Admission::Pass(accepted) => {
                         let expected: Vec<_> = matches(rule, input)
                             .into_iter()
                             .map(|(span, _)| span)
                             .collect();
                         let actual: Vec<Range<usize>> = accepted
-                            .ledger()
+                            .repairs()
                             .records()
                             .iter()
                             .filter_map(|rec| match rec.attribution() {
@@ -620,8 +612,8 @@ mod tests {
                         }
                         edited |= !actual.is_empty();
                     }
-                    other @ Outcome::Refuse(_) => {
-                        panic!("{rule}, {input:?}: unexpected outcome {other:?}")
+                    Admission::Refuse(refused) => {
+                        panic!("{rule}, {input:?}: unexpected refusal {refused:?}")
                     }
                 }
             }
@@ -662,14 +654,12 @@ mod tests {
             random ^= random << 5;
             random as usize % bound
         };
-        let eval_verdict_tag =
-            |eval: &Result<crate::Evaluation<'_>, crate::OperationError>| match eval {
-                Ok(eval) => match eval.outcome() {
-                    Outcome::Pass(_) => 0,
-                    Outcome::Refuse(_) => 1,
-                },
-                Err(_) => 2,
-            };
+        let verdict_tag = |admission: &Result<Admission<'_>, crate::OperationError>| match admission
+        {
+            Ok(Admission::Pass(_)) => 0,
+            Ok(Admission::Refuse(_)) => 1,
+            Err(_) => 2,
+        };
         for _ in 0..2048 {
             let input: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
             let mut builder = PolicyBuilder::new(Edition::U18_0_2026);
@@ -703,22 +693,18 @@ mod tests {
                 );
             }
             let without = builder.clone().build().unwrap();
-            let full_opts = ReportOptions::new().refused_candidate(true);
-            let pre_nfc_eval = without
-                .evaluate_with_options(input.as_str(), FULL, &full_opts)
-                .unwrap();
-            let pre_nfc = match pre_nfc_eval.outcome() {
-                Outcome::Pass(acc) => Some(acc.as_str().to_owned()),
-                Outcome::Refuse(refused)
-                    if matches!(
-                        refused.reason(),
-                        crate::RefusalReason::MaxLimitExceeded(_)
-                            | crate::RefusalReason::MinLimitNotMet(_)
-                    ) =>
+            let diagnostic = FULL.with_diagnostic(true);
+            // The text NFC would see: the accepted text, or the output a limit alone refused.
+            let pre_nfc = match without.admit(input.as_str(), &diagnostic).unwrap() {
+                Admission::Pass(accepted) => Some(accepted.as_str().to_owned()),
+                Admission::Refuse(refused)
+                    if refused
+                        .counts()
+                        .all(|(subject, _)| matches!(subject, Subject::Limit { .. })) =>
                 {
-                    refused.diagnostic_candidate().map(str::to_owned)
+                    refused.diagnostic().map(|kept| kept.text().to_owned())
                 }
-                Outcome::Refuse(_) => None,
+                Admission::Refuse(_) => None,
             };
             if pre_nfc
                 .as_deref()
@@ -742,19 +728,20 @@ mod tests {
                 } else {
                     next(input.len() + 1) as u64
                 });
-            let plain_eval = without.evaluate_with_options(input.as_str(), options, &full_opts);
-            let norm_eval = with.evaluate_with_options(input.as_str(), options, &full_opts);
+            let plain = without.admit(input.as_str(), &options);
+            let normalized = with.admit(input.as_str(), &options);
             assert_eq!(
-                eval_verdict_tag(&norm_eval),
-                eval_verdict_tag(&plain_eval),
+                verdict_tag(&normalized),
+                verdict_tag(&plain),
                 "{input:?}, {}, {options:?}",
                 without.as_str()
             );
-            for output in [&plain_eval, &norm_eval]
-                .into_iter()
-                .filter_map(|eval| eval.as_ref().ok()?.accepted())
-            {
-                assert!(u64::try_from(output.as_str().len()).unwrap() <= options.output_bytes());
+            for admission in [&plain, &normalized] {
+                if let Ok(Admission::Pass(accepted)) = admission {
+                    assert!(
+                        u64::try_from(accepted.as_str().len()).unwrap() <= options.output_bytes()
+                    );
+                }
             }
         }
     }
@@ -772,29 +759,37 @@ mod tests {
 
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
-    fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    fn a_repaired_rule_matching_the_output_refuses_with_still_matches() {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
             .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap();
-        // Paste debris deletes U+200B so it passes; use check_matchers directly with
-        // postcondition matcher to verify StillMatches refusal without retained findings.
-        let matchers = profile.plan().postcondition_matchers().collect::<Vec<_>>();
-        let matched = crate::evaluation::check_matchers_for_test(
-            Edition::U18_0_2026,
-            matchers.into_iter(),
-            None,
-            "a\u{200B}",
-        )
-        .unwrap()
-        .unwrap();
+        // Before NFC, U+0303 has Thai in its Script_Extensions, so paste-debris@1 keeps the
+        // U+200B before U+0E01. NFC makes U+00E3, which does not, so the output still matches.
+        let Admission::Refuse(refused) = policy
+            .admit("a\u{0303}\u{200B}\u{0E01}", &Options::for_max_input(64))
+            .unwrap()
+        else {
+            panic!("the output still matching paste-debris@1 passed");
+        };
+        assert_eq!(refused.at(), CheckPoint::Output);
+        assert_eq!(refused.total(), 1);
+        let [violation] = refused.violations() else {
+            panic!("{refused:?}");
+        };
         assert_eq!(
-            matched.matcher,
-            PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1)
+            *violation.reason(),
+            Reason::RepairConflict {
+                id: RuleId::PASTE_DEBRIS_V1,
+                cause: ConflictCause::StillMatches,
+            }
         );
-        assert!(matched.is_repair_postcondition);
-        assert_eq!(matched.span, 1..4);
+        assert_eq!(
+            violation.location(),
+            &crate::Location::Exact(crate::Span::new(crate::SourceId::new(1), 3, 6).unwrap())
+        );
     }
 
     #[cfg(all(

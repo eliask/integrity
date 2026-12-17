@@ -1711,17 +1711,6 @@ fn run_core_with_modes(
     }
 }
 
-#[cfg(all(test, feature = "edition-u18", feature = "emoji-data"))]
-pub(crate) fn check_matchers_for_test(
-    edition: Edition,
-    matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
-    packs: Option<&crate::PackSet>,
-    candidate: &str,
-) -> Result<Option<DecidingMatch>, Exhaustion> {
-    let mut acct = Accounting::new(None);
-    check_matchers(edition, matchers, packs, candidate, &mut acct)
-}
-
 /// The first complete occurrence of the first of `matchers` that matches `candidate`.
 fn check_matchers(
     edition: Edition,
