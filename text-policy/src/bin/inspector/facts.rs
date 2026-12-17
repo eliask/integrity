@@ -8,9 +8,12 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 use text_policy::inspection::{
-    INSPECTION_FORMAT, Inspection, InspectionOutcome, InspectionPlan, Population, scalar_inventory,
+    DetailRequest, Feature, FeatureCount, FeatureSelection, INSPECTION_FORMAT, Inspection,
+    InspectionOutcome, InspectionRequest, Vocabulary, inspect,
 };
-use text_policy::{Class, Edition, Input, OperationError, Options};
+use text_policy::{BuildError, Class, Edition, Input, OperationError, Options};
+
+use crate::inventory::{Population, scalar_inventory};
 
 use crate::json::{JcsValue, ParseLimits};
 use crate::render::{error_id, json_error, json_string, stop_outcome};
@@ -23,6 +26,72 @@ const DEFAULT_SPANS: usize = 4;
 const DEFAULT_WITNESSES: usize = 5;
 const HISTOGRAM_BOUNDS: [u64; 5] = [16, 64, 256, 1024, 4096];
 const DEFAULT_INPUT_BYTES: u64 = 131_072;
+
+/// The vocabulary of one edition and how many occurrences `facts` keeps per feature.
+pub(crate) struct Plan {
+    vocabulary: Vocabulary,
+    spans: usize,
+}
+
+impl Plan {
+    pub(crate) fn new(edition: Edition, spans: usize) -> Result<Self, BuildError> {
+        Ok(Self {
+            vocabulary: Vocabulary::new(edition)?,
+            spans,
+        })
+    }
+
+    pub(crate) const fn edition(&self) -> Edition {
+        self.vocabulary.edition()
+    }
+
+    pub(crate) fn features(&self) -> &[Feature] {
+        self.vocabulary.features()
+    }
+
+    pub(crate) fn feature_index(&self, id: &str) -> Option<usize> {
+        self.vocabulary.feature_index(id)
+    }
+
+    fn manifest_json(&self) -> &str {
+        self.vocabulary.manifest_json()
+    }
+
+    pub(crate) fn feature_digest(&self) -> &str {
+        self.vocabulary.feature_digest()
+    }
+
+    const fn spans_per_feature(&self) -> usize {
+        self.spans
+    }
+
+    /// Count every feature of `input`, keeping up to `spans` occurrences of each.
+    pub(crate) fn inspect<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        caps: Options,
+    ) -> Result<InspectionOutcome, OperationError> {
+        let request = InspectionRequest {
+            edition: self.edition(),
+            features: FeatureSelection::ALL,
+            detail: DetailRequest {
+                occurrences: usize::MAX,
+                occurrences_per_feature: self.spans,
+                ..DetailRequest::NONE
+            },
+        };
+        inspect(input, &request, &caps)
+    }
+}
+
+/// Each feature's count, in vocabulary order.
+pub(crate) fn counts(inspection: &Inspection) -> impl Iterator<Item = u64> + '_ {
+    inspection.features().iter().map(FeatureCount::count)
+}
+
+fn to_u64(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
+}
 
 /// Aggregate bounds on what a run over samples retains, far above the corpus in
 /// `text-policy/tools/corpus` (7,976 records in 13 strata).
@@ -256,9 +325,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             .map_err(output_error)?;
         return Ok(0);
     };
-    let plan = InspectionPlan::new(options.edition)
-        .map_err(|error| (2, error.to_string()))?
-        .with_spans_per_feature(options.spans);
+    let plan = Plan::new(options.edition, options.spans).map_err(|error| (2, error.to_string()))?;
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     let code = match &options.mode {
@@ -379,7 +446,7 @@ fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
 /// Inspect each record of a JSON Lines file. Returns whether any text was not inspected or
 /// stopped at a cap.
 fn run_samples(
-    plan: &InspectionPlan,
+    plan: &Plan,
     path: &OsString,
     by: Option<&str>,
     options: &Args,
@@ -486,7 +553,7 @@ fn run_samples(
 
 fn write_result(
     out: &mut impl Write,
-    plan: &InspectionPlan,
+    plan: &Plan,
     id: Option<&str>,
     stratum: Option<&str>,
     outcome: &Result<InspectionOutcome, OperationError>,
@@ -508,12 +575,12 @@ fn write_result(
             write!(
                 out,
                 ",\"outcome\":\"complete\",\"length\":{{\"utf8_bytes\":{},\"scalars\":{},\"utf16_units\":{}}},\"counts\":{{",
-                inspection.utf8_bytes(),
-                inspection.scalars(),
-                inspection.utf16_units()
+                inspection.counts().bytes,
+                inspection.counts().scalars,
+                inspection.counts().utf16_units
             )?;
             let mut first = true;
-            for (feature, &count) in plan.features().iter().zip(inspection.counts()) {
+            for (feature, count) in plan.features().iter().zip(counts(inspection)) {
                 if count == 0 {
                     continue;
                 }
@@ -525,22 +592,19 @@ fn write_result(
                 write!(out, ":{count}")?;
             }
             write!(out, "}},\"spans\":[")?;
-            for (i, span) in inspection.spans().iter().enumerate() {
+            for (i, occurrence) in inspection.occurrences().items().iter().enumerate() {
                 if i > 0 {
                     write!(out, ",")?;
                 }
-                let id = plan
-                    .features()
-                    .get(span.feature())
-                    .map_or("", |feature| feature.id());
                 write!(out, "[")?;
-                json_string(out, id)?;
-                write!(out, ",{},{}]", span.span().start, span.span().end)?;
+                json_string(out, &occurrence.feature().to_string())?;
+                let location = occurrence.location();
+                write!(out, ",{},{}]", location.start(), location.end())?;
             }
             write!(
                 out,
                 "],\"span_unit\":\"utf8-bytes\",\"counts_complete\":true,\"detail_complete\":{}}}",
-                inspection.detail_complete()
+                !inspection.occurrences().is_truncated()
             )?;
         }
         Ok(InspectionOutcome::InvalidEncoding(failure)) => {
@@ -668,7 +732,7 @@ struct Summary {
 const LENGTH_UNITS: [&str; 3] = ["utf8_bytes", "scalars", "utf16_units"];
 
 impl Summary {
-    fn new(plan: &InspectionPlan, by: Option<String>, witnesses: usize) -> Self {
+    fn new(plan: &Plan, by: Option<String>, witnesses: usize) -> Self {
         Self {
             digest: plan.feature_digest().to_owned(),
             by,
@@ -681,7 +745,7 @@ impl Summary {
 
     fn observe(
         &mut self,
-        plan: &InspectionPlan,
+        plan: &Plan,
         id: &str,
         stratum: &str,
         outcome: &Result<InspectionOutcome, OperationError>,
@@ -707,23 +771,19 @@ impl Summary {
             }
         };
         entry.completed += 1;
-        let lengths = [
-            inspection.utf8_bytes(),
-            inspection.scalars(),
-            inspection.utf16_units(),
-        ];
+        let length = inspection.counts();
+        let lengths = [length.bytes, length.scalars, length.utf16_units].map(to_u64);
         for (stat, value) in entry.lengths.iter_mut().zip(lengths) {
             stat.add(value);
         }
         let bucket = HISTOGRAM_BOUNDS
             .iter()
-            .position(|&bound| inspection.scalars() < bound)
+            .position(|&bound| to_u64(length.scalars) < bound)
             .unwrap_or(HISTOGRAM_BOUNDS.len());
         if let Some(slot) = entry.histogram.get_mut(bucket) {
             *slot += 1;
         }
-        for (index, (feature, &count)) in
-            plan.features().iter().zip(inspection.counts()).enumerate()
+        for (index, (feature, count)) in plan.features().iter().zip(counts(inspection)).enumerate()
         {
             if count == 0 {
                 continue;
@@ -733,17 +793,13 @@ impl Summary {
             stat.samples += 1;
             stat.take_max(count, id);
             let witnesses = inspection
-                .spans()
+                .occurrences()
+                .items()
                 .iter()
-                .filter(|span| span.feature() == index)
-                .map(|span| {
-                    let range = span.span();
-                    Witness::new(
-                        id,
-                        feature.id(),
-                        u64::try_from(range.start).unwrap_or(u64::MAX),
-                        u64::try_from(range.end).unwrap_or(u64::MAX),
-                    )
+                .filter(|occurrence| occurrence.feature() == feature.kind())
+                .map(|occurrence| {
+                    let location = occurrence.location();
+                    Witness::new(id, feature.id(), location.start(), location.end())
                 });
             stat.add_witnesses(witnesses, keep);
         }
@@ -790,7 +846,7 @@ impl Summary {
         Ok(())
     }
 
-    fn write(&self, out: &mut impl Write, plan: &InspectionPlan) -> io::Result<()> {
+    fn write(&self, out: &mut impl Write, plan: &Plan) -> io::Result<()> {
         write!(out, "{{\"format\":")?;
         json_string(out, SUMMARY_FORMAT)?;
         write!(out, ",\n\"edition\":")?;
@@ -887,7 +943,7 @@ impl Summary {
         writeln!(out, "\n]}}")
     }
 
-    fn parse(bytes: &[u8], plan: &InspectionPlan) -> Result<Self, String> {
+    fn parse(bytes: &[u8], plan: &Plan) -> Result<Self, String> {
         let limits = ParseLimits::new(bytes.len(), 8, usize::MAX, usize::MAX);
         let value = JcsValue::parse_with_limits(bytes, limits)
             .map_err(|error| format!("invalid summary JSON ({error})"))?;
@@ -1064,15 +1120,15 @@ fn write_population(out: &mut impl Write, population: &Population) -> io::Result
     )
 }
 
-fn write_inventory(out: &mut impl Write, plan: &InspectionPlan) -> CliResult<()> {
+fn write_inventory(out: &mut impl Write, plan: &Plan) -> CliResult<()> {
     let inventory = scalar_inventory(plan).map_err(|error| (2, format!("inventory: {error}")))?;
     inventory_json(out, plan, &inventory).map_err(output_error)
 }
 
 fn inventory_json(
     out: &mut impl Write,
-    plan: &InspectionPlan,
-    inventory: &text_policy::inspection::ScalarInventory,
+    plan: &Plan,
+    inventory: &crate::inventory::ScalarInventory,
 ) -> io::Result<()> {
     let edition = plan.edition();
     {

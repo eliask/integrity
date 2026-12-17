@@ -309,6 +309,21 @@ impl Anchor {
     }
 }
 
+/// Where in the original input a violation comes from, in the input's units: bytes, or UTF-16
+/// code units for native UTF-16 input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Location {
+    /// One contiguous span established by exact correspondence.
+    Exact(Span),
+    /// Two or more exact, ordered, strictly disjoint and non-adjacent spans.
+    Disjoint(SpanSet),
+    /// A conservative span covering everything that may have contributed.
+    Covering(Span),
+    /// The whole field, as for a length limit.
+    WholeField,
+}
+
 /// Backward provenance attribution from an internal or output range to an original source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -576,7 +591,11 @@ impl IngressMap {
         }
     }
 
-    fn map_decoded_range_backward(&self, start: Offset, end: Offset) -> Option<(Span, bool)> {
+    pub(crate) fn map_decoded_range_backward(
+        &self,
+        start: Offset,
+        end: Offset,
+    ) -> Option<(Span, bool)> {
         if start > end || end > self.decoded_len {
             return None;
         }

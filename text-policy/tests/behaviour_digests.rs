@@ -62,15 +62,17 @@ use json::{JcsValue, ParseLimits};
 mod sha256;
 use sha256::{Sha256, hex_digest};
 
+use bounded_unicode::GeneralCategory;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write as _};
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use text_policy::Edition;
-use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, Vocabulary, inspect,
+};
 use text_policy::{
     Attribution, DecidingTarget, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
     PresetId, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
@@ -205,15 +207,31 @@ struct Subject {
 
 /// Rule and pack subjects, read from one inspection of each probe.
 struct Matchers {
-    plan: InspectionPlan,
+    request: InspectionRequest,
+    /// The vocabulary index of each feature with occurrences.
+    indices: Vec<(FeatureKind, usize)>,
+    features: usize,
     subjects: Vec<Subject>,
 }
 
 impl Matchers {
     fn new() -> Self {
-        let plan = InspectionPlan::new(Edition::U18_0_2026)
-            .unwrap()
-            .with_spans_per_feature(1 << 16);
+        let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
+        let request = InspectionRequest {
+            detail: DetailRequest {
+                occurrences: usize::MAX,
+                occurrences_per_feature: 1 << 16,
+                ..DetailRequest::NONE
+            },
+            ..InspectionRequest::new(Edition::U18_0_2026)
+        };
+        let indices = plan
+            .features()
+            .iter()
+            .enumerate()
+            .filter(|(_, feature)| feature.kind().has_occurrences())
+            .map(|(index, feature)| (feature.kind(), index))
+            .collect();
         let mut subjects = Vec::new();
         for (index, feature) in plan.features().iter().enumerate() {
             let id = feature.id();
@@ -235,7 +253,12 @@ impl Matchers {
                 });
             }
         }
-        Self { plan, subjects }
+        Self {
+            request,
+            indices,
+            features: plan.features().len(),
+            subjects,
+        }
     }
 
     fn digest(&self, group: Group, probes: &mut ProbeSource<'_>) -> Vec<Digest> {
@@ -244,24 +267,34 @@ impl Matchers {
             .iter()
             .map(|subject| Listing::new(&subject.id, group))
             .collect();
-        let mut spans: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.plan.features().len()];
+        let mut spans: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.features];
         let mut touched: Vec<usize> = Vec::new();
         let mut line = String::new();
         let mut escaped = String::new();
         probes(&mut |text| {
-            let InspectionOutcome::Complete(inspection) = self.plan.inspect(text, OPTIONS).unwrap()
+            let InspectionOutcome::Complete(inspection) =
+                inspect(text, &self.request, &OPTIONS).unwrap()
             else {
                 panic!("inspection of {text:?} did not complete");
             };
-            assert!(inspection.detail_complete(), "spans of {text:?} were cut");
+            assert!(
+                !inspection.occurrences().is_truncated(),
+                "spans of {text:?} were cut"
+            );
             for &feature in &touched {
                 spans[feature].clear();
             }
             touched.clear();
-            for span in inspection.spans() {
-                let range = span.span();
-                spans[span.feature()].push((range.start, range.end));
-                touched.push(span.feature());
+            for occurrence in inspection.occurrences().items() {
+                let location = occurrence.location();
+                let feature = self
+                    .indices
+                    .iter()
+                    .find(|(kind, _)| *kind == occurrence.feature())
+                    .map(|&(_, index)| index)
+                    .unwrap();
+                spans[feature].push((location.start() as usize, location.end() as usize));
+                touched.push(feature);
             }
             for &feature in &touched {
                 spans[feature].sort_unstable();
@@ -483,19 +516,28 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
     let fields = fields();
     let texts = texts();
     let probe = |group: Group| {
-        let plan = &matchers.plan;
         let texts = &texts;
         move |visit: &mut dyn FnMut(&str)| match group {
-            Group::Scalars | Group::Contexts => {
-                let probes = if group == Group::Scalars {
-                    Probes::Scalars
-                } else {
-                    Probes::Contexts(&CONTEXTS)
-                };
-                let _: ControlFlow<()> = for_each_probe(plan, probes, |text| {
-                    visit(text);
-                    ControlFlow::Continue(())
-                });
+            Group::Scalars => {
+                let mut buffer = [0; 4];
+                for scalar in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
+                    visit(scalar.encode_utf8(&mut buffer));
+                }
+            }
+            Group::Contexts => {
+                let edition = Edition::U18_0_2026;
+                let assigned: Vec<char> = (0..=0x10_FFFFu32)
+                    .filter_map(char::from_u32)
+                    .filter(|&scalar| edition.general_category(scalar) != Some(GeneralCategory::Cn))
+                    .collect();
+                let mut text = String::new();
+                for &context in &CONTEXTS {
+                    for &scalar in &assigned {
+                        text.clear();
+                        text.extend([context, scalar, context]);
+                        visit(&text);
+                    }
+                }
             }
             Group::Texts => {
                 for text in texts {

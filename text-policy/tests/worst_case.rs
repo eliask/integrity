@@ -37,7 +37,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use text_policy::Edition;
-use text_policy::inspection::{InspectionOutcome, InspectionPlan};
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, inspect,
+};
 use text_policy::{
     Action, DecidingTarget, Input, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
     PresetId, Repertoire, ReportOptions, RuleId, SectionState,
@@ -349,7 +351,7 @@ struct Engine {
     admission: Policy,
     prose: Policy,
     label: Policy,
-    facts: InspectionPlan,
+    facts: InspectionRequest,
 }
 
 impl Engine {
@@ -373,9 +375,14 @@ impl Engine {
                 PresetId::LABEL_V1,
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
-            facts: InspectionPlan::new(edition)
-                .unwrap()
-                .with_spans_per_feature(4),
+            facts: InspectionRequest {
+                detail: DetailRequest {
+                    occurrences: usize::MAX,
+                    occurrences_per_feature: 4,
+                    ..DetailRequest::NONE
+                },
+                ..InspectionRequest::new(edition)
+            },
         }
     }
 
@@ -388,15 +395,13 @@ impl Engine {
             Entry::Prose => &self.prose,
             Entry::Label => &self.label,
             Entry::Facts => {
-                return match self.facts.inspect(input, caps) {
+                return match inspect(input, &self.facts, &caps) {
                     Ok(InspectionOutcome::Complete(inspection)) => {
-                        let matches = self
-                            .facts
+                        let matches = inspection
                             .features()
                             .iter()
-                            .zip(inspection.counts())
-                            .filter(|(feature, _)| feature.id().starts_with("rule/"))
-                            .map(|(_, &count)| count)
+                            .filter(|feature| matches!(feature.kind(), FeatureKind::Rule(_)))
+                            .map(|feature| feature.count())
                             .sum();
                         ("complete".to_owned(), matches)
                     }

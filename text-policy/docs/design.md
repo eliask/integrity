@@ -72,7 +72,7 @@ Size caps with `Options::for_max_input(max_input_bytes)` from the largest input 
 | `output_bytes` | The UTF-8 length of each text the call produces: the accepted text, the decoded text of a UTF-16 input and each repaired text | `OperationError::Capacity` naming output |
 | `storage_bytes` | Mandatory working storage held at once, checked before each allocation | `OperationError::Capacity` naming storage |
 
-A failed allocation gives `OperationError::AllocationFailed`. Retained detail (findings, observations and inspection spans) is bounded by the counts in `ReportOptions` and `InspectionPlan`, not by these caps; a refused candidate longer than the output cap is left out.
+A failed allocation gives `OperationError::AllocationFailed`. Retained detail is bounded by counts, not by these caps: a refusal keeps its first 64 violations, `ReportOptions` bounds findings and observations, and an `InspectionRequest` bounds the occurrences and characters an inspection keeps. A refused text longer than the output cap is left out.
 
 ## Why the crate builds its own Unicode tables
 

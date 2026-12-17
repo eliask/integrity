@@ -476,8 +476,8 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
-    use text_policy::inspection::InspectionPlan;
-    let plan = InspectionPlan::new(Edition::U18_0_2026);
+    use text_policy::inspection::Vocabulary;
+    let plan = Vocabulary::new(Edition::U18_0_2026);
     if !cfg!(feature = "anatomy") {
         assert_eq!(
             plan.unwrap_err().disabled_feature(),

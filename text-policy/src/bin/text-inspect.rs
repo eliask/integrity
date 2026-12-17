@@ -21,6 +21,8 @@ mod anatomy;
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+#[path = "inspector/inventory.rs"]
+mod inventory;
 // Shared with the library, which keeps them out of its public API.
 #[allow(dead_code)]
 #[path = "../json.rs"]

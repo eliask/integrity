@@ -30,6 +30,7 @@ pub struct Options {
     input_bytes: u64,
     output_bytes: u64,
     storage_bytes: u64,
+    diagnostic: bool,
 }
 
 impl Options {
@@ -45,6 +46,7 @@ impl Options {
             storage_bytes: max_input_bytes
                 .saturating_mul(STORAGE_PER_INPUT_BYTE)
                 .saturating_add(BASE_STORAGE_BYTES),
+            diagnostic: false,
         }
     }
 
@@ -66,6 +68,18 @@ impl Options {
     pub const fn with_storage_bytes(mut self, bytes: u64) -> Self {
         self.storage_bytes = bytes;
         self
+    }
+
+    /// Keep the refused text at the stage that failed, the candidate or the output, as a
+    /// refusal's [`Diagnostic`](crate::Diagnostic). One longer than the output cap is left out.
+    pub const fn with_diagnostic(mut self, keep: bool) -> Self {
+        self.diagnostic = keep;
+        self
+    }
+
+    /// Whether a refusal keeps the refused text at the stage that failed.
+    pub const fn diagnostic(&self) -> bool {
+        self.diagnostic
     }
 
     /// The input cap in supplied bytes.

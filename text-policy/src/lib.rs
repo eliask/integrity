@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
+pub mod admission;
 mod editions;
 mod evaluation;
 mod execution;
@@ -34,6 +35,17 @@ mod profile;
     feature = "pack-cyrillic",
     feature = "pack-cjk"
 ))]
+mod s3_compare;
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "anatomy",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
 mod s3_record;
 #[cfg(feature = "anatomy")]
 mod scripts;
@@ -41,16 +53,22 @@ mod scripts;
 #[allow(dead_code)]
 mod sha256;
 
+pub use admission::{
+    Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo, MAX_LOCATION_SPANS, Reason,
+    Subject, Violation, WITNESSES,
+};
 pub use evaluation::*;
 pub use execution::Options;
 pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
 };
+#[cfg(feature = "anatomy")]
+pub use inspection::ScriptCount;
 pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
-    Affinity, Anchor, Attribution, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
-    SourceStage, Span, SpanSet,
+    Affinity, Anchor, Attribution, Location, Offset, OffsetUnit, SourceEncoding, SourceId,
+    SourceInfo, SourceStage, Span, SpanSet,
 };
 pub use policy::{
     Action, BomMode, IngressConfig, IngressMode, LimitBounds, MAX_POLICY_INT, Policy,
@@ -59,7 +77,7 @@ pub use policy::{
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
 pub use profile::{BuildError, PackId, PackSet, RepairConflictCause, Repertoire, Unit};
 #[cfg(feature = "anatomy")]
-pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
+pub use scripts::{ScriptsOutcome, ScriptsReport, scripts_present};
 
 #[cfg(feature = "anatomy")]
 pub use bounded_unicode::RawScript;
@@ -191,7 +209,8 @@ pub enum Class {
 }
 
 impl Class {
-    pub(crate) const ALL: [Self; 13] = [
+    /// Every class, in report order.
+    pub const ALL: [Self; 13] = [
         Self::Control,
         Self::Format,
         Self::WhiteSpace,

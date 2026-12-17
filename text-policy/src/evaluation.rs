@@ -9,16 +9,20 @@ use crate::Edition;
 use bounded_unicode::grapheme;
 
 use crate::accounting::{Accounting, MatchControl, require_output_bytes};
-use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
+use crate::admission::{
+    Provenance, attribute_ranges as attribute_pass_ranges, consumed_signature_on_invalid_encoding,
+    is_contextual_trigger,
+};
+use crate::execution::{StorageAccount, TrackedString};
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
 use crate::location::{EditMap, EditPass, SourceList};
 use crate::matchers::{self, Event, Matcher};
 use crate::profile::{RepairConflictCause, rewrite};
 use crate::{
-    Attribution, BomMode, Classes, Counts, EncodingFailure, FindingKind, IngressConfig, Input,
-    Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RepairRecord,
-    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit,
+    Attribution, Classes, Counts, EncodingFailure, FindingKind, IngressConfig, Input, Offset,
+    OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RuleId,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -966,109 +970,6 @@ pub(crate) struct DecidingMatch {
     pub(crate) span: Range<usize>,
 }
 
-struct Provenance {
-    edit_map: EditMap,
-    replacements: Vec<rewrite::PassReplacements>,
-    replacements_cap: usize,
-}
-
-impl Provenance {
-    fn new(edit_map: EditMap) -> Self {
-        Self {
-            edit_map,
-            replacements: Vec::new(),
-            replacements_cap: 0,
-        }
-    }
-
-    fn push_pass(
-        &mut self,
-        pass: EditPass,
-        mut replacements: rewrite::PassReplacements,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        if !self
-            .edit_map
-            .try_push_pass_tracked(pass, acct.storage.as_deref_mut())
-            .map_err(Accounting::map_storage_fail)?
-        {
-            replacements.release(acct.storage.as_deref_mut());
-            return Err(Exhaustion::Internal);
-        }
-        if let Err(ex) =
-            acct.reserve_tracked_vec(&mut self.replacements, &mut self.replacements_cap, 1, true)
-        {
-            replacements.release(acct.storage.as_deref_mut());
-            return Err(ex);
-        }
-        self.replacements.push(replacements);
-        Ok(())
-    }
-
-    fn build_ledger(&mut self, acct: &mut Accounting<'_>) -> Result<RepairLedger, Exhaustion> {
-        if self.edit_map.passes().is_empty() {
-            return Ok(RepairLedger::default());
-        }
-        let total_records = self.edit_map.count_coalesced_records();
-        let mut records = Vec::new();
-        let mut records_cap = 0usize;
-        acct.reserve_tracked_vec(&mut records, &mut records_cap, total_records, false)?;
-
-        let mut cur_pass_idx = usize::MAX;
-        let mut arena_cursor = 0usize;
-        let replacements = &self.replacements;
-        let res = self.edit_map.visit_coalesced_spans_tracked(
-            acct.storage.as_deref_mut(),
-            |pass_idx, rule, pass_input, pass_output, attribution, surviving, storage| {
-                if pass_idx != cur_pass_idx {
-                    cur_pass_idx = pass_idx;
-                    arena_cursor = 0;
-                }
-                let pass_repl = replacements.get(pass_idx).ok_or(Exhaustion::Internal)?;
-                let repl_len = pass_output
-                    .end
-                    .checked_sub(pass_output.start)
-                    .and_then(|len| usize::try_from(len).ok())
-                    .ok_or(Exhaustion::Internal)?;
-                let repl_str = pass_repl
-                    .slice_for_len(&mut arena_cursor, repl_len)
-                    .ok_or(Exhaustion::Internal)?;
-                let (Ok(start), Ok(end)) = (
-                    usize::try_from(pass_input.start),
-                    usize::try_from(pass_input.end),
-                ) else {
-                    return Err(Exhaustion::Internal);
-                };
-                let record = RepairRecord::try_new_tracked(
-                    rule,
-                    start..end,
-                    repl_str,
-                    attribution,
-                    surviving,
-                    storage,
-                )?;
-                records.push(record);
-                Ok(())
-            },
-        );
-
-        if let Err(ex) = res {
-            acct.release_tracked_vec(&mut records, &mut records_cap);
-            return Err(ex);
-        }
-        if records.len() != total_records {
-            acct.release_tracked_vec(&mut records, &mut records_cap);
-            return Err(Exhaustion::Internal);
-        }
-        for repl in &mut self.replacements {
-            repl.release(acct.storage.as_deref_mut());
-        }
-        acct.release_tracked_vec(&mut self.replacements, &mut self.replacements_cap);
-
-        Ok(RepairLedger::from_records(records))
-    }
-}
-
 #[derive(Clone, Copy)]
 struct DecidingMax {
     unit: Unit,
@@ -1533,7 +1434,8 @@ fn run_core_with_modes(
     if plan.has_prelim_repairs() {
         for rule in plan.prelim_repairs() {
             let pass_idx = provenance.edit_map.passes().len();
-            match rewrite::apply_repair(
+            let mut first: Option<rewrite::ConflictSources> = None;
+            let outcome = rewrite::apply_repair(
                 edition,
                 rule,
                 candidate,
@@ -1541,7 +1443,12 @@ fn run_core_with_modes(
                 &mut output_buf.requested_cap,
                 output_limit,
                 acct,
-            ) {
+                &mut |sources, _| {
+                    first = Some(sources);
+                    Ok(false)
+                },
+            );
+            match outcome {
                 Ok(rewrite::PassOutcome::Unchanged) => {}
                 Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
                     if let Err(ex) = provenance.push_pass(pass, replacements, acct) {
@@ -1551,7 +1458,11 @@ fn run_core_with_modes(
                     candidate = temporary_buf.inner.as_str();
                     changed = true;
                 }
-                Ok(rewrite::PassOutcome::Conflict { cause, mut sources }) => {
+                Ok(rewrite::PassOutcome::Conflict) => {
+                    let cause = RepairConflictCause::ChangesGraphemeSegmentation;
+                    let Some(mut sources) = first.take() else {
+                        return CoreOutcome::Failed(Exhaustion::Internal);
+                    };
                     let attr = match attribute_pass_ranges(
                         &provenance.edit_map,
                         pass_idx,
@@ -1628,6 +1539,10 @@ fn run_core_with_modes(
             &mut output_buf.requested_cap,
             output_limit,
             acct,
+            &mut |mut sources, acct| {
+                sources.release(acct);
+                Ok(false)
+            },
         ) {
             Ok(rewrite::PassOutcome::Unchanged) => {}
             Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
@@ -1639,8 +1554,7 @@ fn run_core_with_modes(
                 changed = true;
                 nfc_changed = true;
             }
-            Ok(rewrite::PassOutcome::Conflict { mut sources, .. }) => {
-                sources.release(acct);
+            Ok(rewrite::PassOutcome::Conflict) => {
                 return CoreOutcome::Failed(Exhaustion::Internal);
             }
             Err(ex) => {
@@ -1837,22 +1751,6 @@ fn check_matchers(
         }
     }
     Ok(None)
-}
-
-/// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, the
-/// characters `paste-debris@1` always deletes, U+3000 and U+1680.
-const fn is_contextual_trigger(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{200B}'
-            | '\u{200C}'
-            | '\u{200D}'
-            | '\u{00AD}'
-            | '\u{2060}'
-            | '\u{FEFF}'
-            | '\u{3000}'
-            | '\u{1680}'
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2327,30 +2225,6 @@ fn invalid_encoding_evaluation<'a>(
     }
 }
 
-fn consumed_signature_on_invalid_encoding(
-    input: Input<'_>,
-    config: IngressConfig,
-    failure: EncodingFailure,
-    orig_id: SourceId,
-) -> Option<Span> {
-    if config.bom != BomMode::StripEncodedSignature {
-        return None;
-    }
-    let start = failure.span().start();
-    match input {
-        Input::Utf8Bytes(bytes) if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && start >= 3 => {
-            Span::new(orig_id, 0, 3)
-        }
-        Input::Utf16LeBytes(bytes) if bytes.starts_with(&[0xFF, 0xFE]) && start >= 2 => {
-            Span::new(orig_id, 0, 2)
-        }
-        Input::Utf16BeBytes(bytes) if bytes.starts_with(&[0xFE, 0xFF]) && start >= 2 => {
-            Span::new(orig_id, 0, 2)
-        }
-        _ => None,
-    }
-}
-
 fn attribute_pass_span(
     edit_map: &EditMap,
     pass_idx: usize,
@@ -2361,68 +2235,6 @@ fn attribute_pass_span(
         return Err(Exhaustion::Internal);
     };
     edit_map.try_attribute_pass_range_tracked(pass_idx, start, end, acct.storage.as_deref_mut())
-}
-
-fn attribute_pass_ranges(
-    edit_map: &EditMap,
-    pass_idx: usize,
-    ranges: &[Range<Offset>],
-    acct: &mut Accounting<'_>,
-) -> Result<Attribution, Exhaustion> {
-    if ranges.is_empty() {
-        return Ok(Attribution::Unavailable);
-    }
-    let mut exact_spans = TrackedVec::<Span>::new();
-    let mut approximate = false;
-    for r in ranges {
-        let mapped = match edit_map.try_attribute_pass_range_raw_tracked(
-            pass_idx,
-            r.start,
-            r.end,
-            acct.storage.as_deref_mut(),
-        ) {
-            Ok(out) => out,
-            Err(err) => {
-                exact_spans.release(acct.storage.as_deref_mut());
-                return Err(err);
-            }
-        };
-        match mapped {
-            crate::location::AttributedOutcome::Exact(span) => {
-                if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                    exact_spans.release(acct.storage.as_deref_mut());
-                    return Err(Accounting::map_storage_fail(sf));
-                }
-            }
-            crate::location::AttributedOutcome::Covering(span) => {
-                approximate = true;
-                if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                    exact_spans.release(acct.storage.as_deref_mut());
-                    return Err(Accounting::map_storage_fail(sf));
-                }
-            }
-            crate::location::AttributedOutcome::Disjoint(mut inner) => {
-                for &span in inner.as_slice() {
-                    if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                        inner.release(acct.storage.as_deref_mut());
-                        exact_spans.release(acct.storage.as_deref_mut());
-                        return Err(Accounting::map_storage_fail(sf));
-                    }
-                }
-                inner.release(acct.storage.as_deref_mut());
-            }
-            crate::location::AttributedOutcome::Inserted(_)
-            | crate::location::AttributedOutcome::Unavailable => {
-                exact_spans.release(acct.storage.as_deref_mut());
-                return Ok(Attribution::Unavailable);
-            }
-        }
-    }
-    if exact_spans.as_slice().is_empty() {
-        exact_spans.release(acct.storage.as_deref_mut());
-        return Ok(Attribution::Unavailable);
-    }
-    merge_spans_to_attribution(&mut exact_spans, approximate, acct.storage.as_deref_mut())
 }
 
 fn whole_output_attribution_tracked(

@@ -85,7 +85,7 @@ const SHORT_ALPHABET: [char; 20] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Group {
+pub(crate) enum Group {
     Scalars,
     Alphabet,
     Texts,
@@ -93,9 +93,9 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 4] = [Self::Scalars, Self::Alphabet, Self::Texts, Self::Explicit];
+    pub(crate) const ALL: [Self; 4] = [Self::Scalars, Self::Alphabet, Self::Texts, Self::Explicit];
 
-    const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Scalars => "scalars",
             Self::Alphabet => "alphabet",
@@ -119,7 +119,7 @@ pub(crate) fn escape(out: &mut String, text: &str) {
 
 /// `Debug` output with every scalar outside printable ASCII written `\u{X}`, and tabs, spaces and
 /// `@` replaced so the token stays one field.
-fn debug(out: &mut String, value: &impl std::fmt::Debug) {
+pub(crate) fn debug(out: &mut String, value: &impl std::fmt::Debug) {
     for c in format!("{value:?}").chars() {
         match c {
             ' ' => {}
@@ -140,7 +140,7 @@ fn hex(out: &mut String, bytes: &[u8]) {
 
 /// A probe: valid text, or input in another form for the explicit group.
 #[derive(Clone)]
-enum Probe {
+pub(crate) enum Probe {
     Text(String),
     Utf8(Vec<u8>),
     Utf16Le(Vec<u8>),
@@ -149,7 +149,7 @@ enum Probe {
 }
 
 impl Probe {
-    fn input(&self) -> Input<'_> {
+    pub(crate) fn input(&self) -> Input<'_> {
         match self {
             Self::Text(text) => Input::Str(text),
             Self::Utf8(bytes) => Input::Utf8Bytes(bytes),
@@ -159,7 +159,7 @@ impl Probe {
         }
     }
 
-    fn write(&self, out: &mut String) {
+    pub(crate) fn write(&self, out: &mut String) {
         match self {
             Self::Text(text) => escape(out, text),
             Self::Utf8(bytes) => {
@@ -247,7 +247,7 @@ fn all_repairs() -> Vec<(RuleId, Action)> {
 }
 
 /// The 65 policies of the step 5 matcher record.
-fn policies() -> Vec<(String, Policy)> {
+pub(crate) fn policies() -> Vec<(String, Policy)> {
     let all_repairs = all_repairs();
     let mut policies = Vec::new();
     for &rule in RuleId::ALL {
@@ -334,7 +334,7 @@ fn limit(builder: PolicyBuilder, unit: Unit, min: Option<u64>, max: Option<u64>)
 }
 
 /// Policies of the explicit group: limits, alone and with output checks, and BOM stripping.
-fn explicit_policies() -> Vec<(String, Policy)> {
+pub(crate) fn explicit_policies() -> Vec<(String, Policy)> {
     let all_repairs = all_repairs();
     let mut reject_all = with(any(), &all_repairs);
     for &rule in RuleId::ALL {
@@ -734,7 +734,7 @@ const SAMPLES: &[&str] = &[
     "a \u{200D} \na\u{0020}\u{200D}\u{0020}",
 ];
 
-fn texts() -> Vec<String> {
+pub(crate) fn texts() -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let catalogue = std::fs::read_to_string(root.join("catalogue.toml")).unwrap();
     let mut texts = Vec::new();
@@ -770,7 +770,7 @@ fn texts() -> Vec<String> {
     texts
 }
 
-fn for_each_probe(group: Group, texts: &[String], visit: &mut dyn FnMut(&Probe)) {
+pub(crate) fn for_each_probe(group: Group, texts: &[String], visit: &mut dyn FnMut(&Probe)) {
     match group {
         Group::Scalars => {
             for scalar in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
@@ -990,26 +990,26 @@ fn record(
     }
 }
 
-struct Writer {
-    out: BufWriter<File>,
-    lines: u64,
+pub(crate) struct Writer {
+    pub(crate) out: BufWriter<File>,
+    pub(crate) lines: u64,
 }
 
 impl Writer {
-    fn new(dir: &Path, name: &str) -> Self {
+    pub(crate) fn new(dir: &Path, name: &str) -> Self {
         Self {
             out: BufWriter::new(File::create(dir.join(name)).unwrap()),
             lines: 0,
         }
     }
 
-    fn line(&mut self, line: &str) {
+    pub(crate) fn line(&mut self, line: &str) {
         writeln!(self.out, "{line}").unwrap();
         self.lines += 1;
     }
 }
 
-fn record_dir() -> PathBuf {
+pub(crate) fn record_dir() -> PathBuf {
     std::env::var_os("TEXT_POLICY_S3_RECORD_DIR").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/step6/baseline"),
         PathBuf::from,

@@ -5,7 +5,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
 
-use text_policy::inspection::{InspectionOutcome, InspectionPlan};
+use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
     Action, Attribution, BuildError, DecidingTarget, Edition, Evaluation, IngressConfig, Input,
     LimitBounds, MeasureOutcome, OperationError, Options, Outcome, PackId, PackSet, Policy,
@@ -417,13 +417,22 @@ fn probe_1d_scripts_inspection_and_measurement_survive_each_allocation_failing()
             || scripts_present(Edition::U18_0_2026, input, caps),
             |outcome| matches!(outcome, ScriptsOutcome::Complete(r) if r.counts().len() == 5),
         );
-        let plan = InspectionPlan::new(Edition::U18_0_2026)
-            .unwrap()
-            .with_spans_per_feature(16);
+        let request = InspectionRequest {
+            detail: DetailRequest {
+                occurrences: usize::MAX,
+                occurrences_per_feature: 16,
+                characters: 64,
+                skip_plain_whitespace: false,
+            },
+            ..InspectionRequest::new(Edition::U18_0_2026)
+        };
         sweep(
             "inspect",
-            || plan.inspect(input, caps),
-            |outcome| matches!(outcome, InspectionOutcome::Complete(i) if i.detail_complete()),
+            || inspect(input, &request, &caps),
+            |outcome| {
+                matches!(outcome, InspectionOutcome::Complete(i)
+                    if !i.occurrences().is_truncated() && !i.characters().items().is_empty())
+            },
         );
         let observe = ReportOptions::new().counts(true).observations(64);
         sweep(

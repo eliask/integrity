@@ -11,7 +11,7 @@ use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
 use crate::location::{EditBlock, EditPass};
 use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
 use crate::matchers::{self, Event, Matcher, Replacement};
-use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId};
+use crate::{Exhaustion, Offset, RepairRecord, RuleId};
 
 const INLINE_REPEAT_CAP: usize = 64;
 const NEWLINES_64: &str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
@@ -92,21 +92,25 @@ impl ConflictSources {
     }
 }
 
+/// Where a repair pass reports each structural conflict it finds: the source ranges of one
+/// conflict, in the pass input. The sink owns and releases them, and returns whether to look for
+/// more.
+pub(crate) type ConflictSink<'s> =
+    dyn FnMut(ConflictSources, &mut Accounting<'_>) -> Result<bool, Exhaustion> + 's;
+
 pub(crate) enum PassOutcome {
     Unchanged,
     Changed {
         pass: EditPass,
         replacements: PassReplacements,
     },
-    Conflict {
-        cause: RepairConflictCause,
-        sources: ConflictSources,
-    },
+    /// The pass would change grapheme segmentation. Its conflicts went to the sink.
+    Conflict,
 }
 
 enum Failure {
     Exhaustion(Exhaustion),
-    Conflict(ConflictSources),
+    Conflict,
 }
 
 impl From<Exhaustion> for Failure {
@@ -273,6 +277,7 @@ pub(crate) fn apply_repair(
     output_cap: &mut usize,
     limit: u64,
     acct: &mut Accounting<'_>,
+    conflicts: &mut ConflictSink<'_>,
 ) -> Result<PassOutcome, Exhaustion> {
     let mut rewrite = Rewrite {
         input,
@@ -285,7 +290,7 @@ pub(crate) fn apply_repair(
         repeated: None,
     };
 
-    let res = run_rewrite(edition, rule, &mut rewrite, acct);
+    let res = run_rewrite(edition, rule, &mut rewrite, acct, conflicts);
     match res {
         Ok(()) => {
             if rewrite.blocks.is_empty() {
@@ -329,12 +334,9 @@ pub(crate) fn apply_repair(
                 };
             Ok(PassOutcome::Changed { pass, replacements })
         }
-        Err(Failure::Conflict(sources)) => {
+        Err(Failure::Conflict) => {
             rewrite.release_blocks(acct);
-            Ok(PassOutcome::Conflict {
-                cause: RepairConflictCause::ChangesGraphemeSegmentation,
-                sources,
-            })
+            Ok(PassOutcome::Conflict)
         }
         Err(Failure::Exhaustion(ex)) => {
             rewrite.release_blocks(acct);
@@ -348,10 +350,11 @@ fn run_rewrite(
     rule: RuleId,
     rewrite: &mut Rewrite<'_>,
     acct: &mut Accounting<'_>,
+    conflicts: &mut ConflictSink<'_>,
 ) -> Result<(), Failure> {
     let input = rewrite.input;
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
-        check_line_end_marks(edition, input, acct)?;
+        check_line_end_marks(edition, input, acct, conflicts)?;
     }
     matchers::run(edition, input, Matcher::Rule(rule), acct, |event, acct| {
         if let Event::Complete {
@@ -371,7 +374,14 @@ fn run_rewrite(
     // CR and CRLF are already whole line-break clusters. NFC preserves
     // grapheme boundaries under canonical equivalence.
     if !rewrite.blocks.is_empty() && !matches!(rule, RuleId::CR_V1 | RuleId::NON_NFC_V1) {
-        check_segmentation(edition, input, rewrite.output, &rewrite.blocks, acct)?;
+        check_segmentation(
+            edition,
+            input,
+            rewrite.output,
+            &rewrite.blocks,
+            acct,
+            conflicts,
+        )?;
     }
     Ok(())
 }
@@ -479,6 +489,7 @@ fn check_line_end_marks(
     edition: Edition,
     input: &str,
     acct: &mut Accounting<'_>,
+    conflicts: &mut ConflictSink<'_>,
 ) -> Result<(), Failure> {
     // A final cluster can contain whitespace followed by attached marks.
     // Check whether trimming its whitespace would move a boundary.
@@ -486,11 +497,15 @@ fn check_line_end_marks(
     let mut cluster_start = 0;
     let mut whitespace = None;
     let mut conflict = None;
-    let mut end = input.len();
+    let mut found = false;
     for (at, scalar) in input.char_indices() {
-        if is_line_break(scalar) && conflict.is_some() {
-            end = at;
-            break;
+        if is_line_break(scalar)
+            && let Some((preceding, start)) = conflict.take()
+        {
+            found = true;
+            if !report_line_end_conflict(preceding, start, at, acct, conflicts)? {
+                return Err(Failure::Conflict);
+            }
         }
         let before = boundaries;
         let boundary = boundaries.starts_cluster(scalar);
@@ -516,26 +531,43 @@ fn check_line_end_marks(
         }
     }
     if let Some((preceding, start)) = conflict {
-        let mut sources = ConflictSources::new();
-        if let Some(preceding) = preceding {
-            let p_start = Offset::try_from(preceding.start).map_err(|_| Exhaustion::Internal)?;
-            let p_end = Offset::try_from(preceding.end).map_err(|_| Exhaustion::Internal)?;
-            if let Err(ex) = sources.push(p_start..p_end, acct) {
-                sources.release(acct);
-                return Err(ex.into());
-            }
-        }
-        let c_start = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
-        let c_end = Offset::try_from(end).map_err(|_| Exhaustion::Internal)?;
-        if let Err(ex) = sources.push(c_start..c_end, acct) {
-            sources.release(acct);
-            return Err(ex.into());
-        }
-        return Err(Failure::Conflict(sources));
+        found = true;
+        report_line_end_conflict(preceding, start, input.len(), acct, conflicts)?;
+    }
+    if found {
+        return Err(Failure::Conflict);
     }
     Ok(())
 }
 
+/// Report the line-end conflict of the final cluster `start..end`, with the cluster before its
+/// whitespace when the marks join that one.
+fn report_line_end_conflict(
+    preceding: Option<Range<usize>>,
+    start: usize,
+    end: usize,
+    acct: &mut Accounting<'_>,
+    conflicts: &mut ConflictSink<'_>,
+) -> Result<bool, Failure> {
+    let mut sources = ConflictSources::new();
+    if let Some(preceding) = preceding {
+        let p_start = Offset::try_from(preceding.start).map_err(|_| Exhaustion::Internal)?;
+        let p_end = Offset::try_from(preceding.end).map_err(|_| Exhaustion::Internal)?;
+        if let Err(ex) = sources.push(p_start..p_end, acct) {
+            sources.release(acct);
+            return Err(ex.into());
+        }
+    }
+    let c_start = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
+    let c_end = Offset::try_from(end).map_err(|_| Exhaustion::Internal)?;
+    if let Err(ex) = sources.push(c_start..c_end, acct) {
+        sources.release(acct);
+        return Err(ex.into());
+    }
+    Ok(conflicts(sources, acct)?)
+}
+
+#[derive(Clone)]
 struct BoundaryCursor<'a> {
     chars: CharIndices<'a>,
     boundaries: grapheme::Boundaries,
@@ -563,32 +595,40 @@ impl<'a> BoundaryCursor<'a> {
         self.cluster_start == offset
     }
 
-    fn cluster(&mut self) -> Result<Range<Offset>, Exhaustion> {
-        let start = self.cluster_start;
-        for (at, scalar) in self.chars.by_ref() {
-            if self.boundaries.starts_cluster(scalar) {
+    /// The cluster the cursor is in, leaving the cursor where it is.
+    fn cluster(&self) -> Result<Range<Offset>, Exhaustion> {
+        let mut cursor = self.clone();
+        let start = cursor.cluster_start;
+        for (at, scalar) in cursor.chars.by_ref() {
+            if cursor.boundaries.starts_cluster(scalar) {
                 let s = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
                 let e = Offset::try_from(at).map_err(|_| Exhaustion::Internal)?;
                 return Ok(s..e);
             }
         }
         let s = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
-        let e = Offset::try_from(self.chars.offset()).map_err(|_| Exhaustion::Internal)?;
+        let e = Offset::try_from(cursor.chars.offset()).map_err(|_| Exhaustion::Internal)?;
         Ok(s..e)
     }
 }
 
+/// Compare grapheme boundaries in every unchanged run and report each conflict: the cluster
+/// whose boundaries the pass changes, once per cluster.
 fn check_segmentation(
     edition: Edition,
     input: &str,
     output: &str,
     blocks: &[EditBlock],
     acct: &mut Accounting<'_>,
+    conflicts: &mut ConflictSink<'_>,
 ) -> Result<(), Failure> {
     let mut before = BoundaryCursor::new(edition, input);
     let mut after = BoundaryCursor::new(edition, output);
     let mut edits = blocks.iter();
     let (mut start, mut mapped_start) = (0usize, 0usize);
+    // Input offsets before this belong to a conflict already reported.
+    let mut reported_until = 0usize;
+    let mut found = false;
     loop {
         let block = edits.next();
         let end = match block {
@@ -611,7 +651,10 @@ fn check_segmentation(
             loop {
                 let old = before.has_boundary(offset);
                 let new = after.has_boundary(mapped_start + (offset - start));
-                if old != new && !(offset == end && new && shortens_cluster) {
+                if old != new
+                    && !(offset == end && new && shortens_cluster)
+                    && offset >= reported_until
+                {
                     let mut sources = ConflictSources::new();
                     let res = if old {
                         match after.cluster() {
@@ -628,7 +671,15 @@ fn check_segmentation(
                         sources.release(acct);
                         return Err(ex.into());
                     }
-                    return Err(Failure::Conflict(sources));
+                    let covered = sources.vec.iter().map(|range| range.end).max();
+                    reported_until = covered
+                        .and_then(|end| usize::try_from(end).ok())
+                        .unwrap_or(offset)
+                        .max(offset + 1);
+                    found = true;
+                    if !conflicts(sources, acct)? {
+                        return Err(Failure::Conflict);
+                    }
                 }
                 if offset == end {
                     break;
@@ -639,6 +690,9 @@ fn check_segmentation(
         let Some(block) = block else { break };
         start = usize::try_from(block.before().end).map_err(|_| Exhaustion::Internal)?;
         mapped_start = usize::try_from(block.after().end).map_err(|_| Exhaustion::Internal)?;
+    }
+    if found {
+        return Err(Failure::Conflict);
     }
     Ok(())
 }

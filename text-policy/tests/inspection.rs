@@ -6,36 +6,41 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::Edition;
 use text_policy::inspection::{
-    CountUnit, FeatureKind, Inspection, InspectionOutcome, InspectionPlan,
+    CountUnit, DetailRequest, FeatureKind, Inspection, InspectionOutcome, InspectionRequest,
+    Vocabulary, inspect,
 };
 use text_policy::{
-    Action, Attribution, OperationError, Options, Outcome, PackId, PackSet, PolicyBuilder,
-    Repertoire, ReportOptions, RuleId,
+    Action, Admission, Location, OperationError, Options, PackId, PackSet, PolicyBuilder, Reason,
+    Repertoire, RuleId,
 };
 
-fn plan(spans: usize) -> InspectionPlan {
-    InspectionPlan::new(Edition::U18_0_2026)
-        .unwrap()
-        .with_spans_per_feature(spans)
+/// Every feature, keeping up to `spans` occurrences of each.
+fn plan(spans: usize) -> InspectionRequest {
+    let mut request = InspectionRequest::new(Edition::U18_0_2026);
+    request.detail = DetailRequest {
+        occurrences: usize::MAX,
+        occurrences_per_feature: spans,
+        ..DetailRequest::NONE
+    };
+    request
 }
 
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 
-fn inspect(plan: &InspectionPlan, text: &str) -> Inspection {
-    match plan.inspect(text, OPTIONS).unwrap() {
+fn inspect_text(request: &InspectionRequest, text: &str) -> Inspection {
+    match inspect(text, request, &OPTIONS).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
         other @ InspectionOutcome::InvalidEncoding(_) => panic!("{text:?}: {other:?}"),
     }
 }
 
 /// Nonzero counts by feature ID.
-fn counts(plan: &InspectionPlan, text: &str) -> BTreeMap<String, u64> {
-    let inspection = inspect(plan, text);
-    plan.features()
+fn counts(request: &InspectionRequest, text: &str) -> BTreeMap<String, u64> {
+    inspect_text(request, text)
+        .features()
         .iter()
-        .zip(inspection.counts())
-        .filter(|&(_, &count)| count > 0)
-        .map(|(feature, &count)| (feature.id().to_owned(), count))
+        .filter(|feature| feature.count() > 0)
+        .map(|feature| (feature.kind().to_string(), feature.count()))
         .collect()
 }
 
@@ -43,19 +48,19 @@ fn count(counts: &BTreeMap<String, u64>, id: &str) -> u64 {
     counts.get(id).copied().unwrap_or(0)
 }
 
-fn spans(plan: &InspectionPlan, inspection: &Inspection, id: &str) -> Vec<(usize, usize)> {
-    let index = plan.feature_index(id).unwrap();
+fn spans(inspection: &Inspection, id: &str) -> Vec<(u64, u64)> {
     inspection
-        .spans()
+        .occurrences()
+        .items()
         .iter()
-        .filter(|span| span.feature() == index)
-        .map(|span| (span.span().start, span.span().end))
+        .filter(|occurrence| occurrence.feature().to_string() == id)
+        .map(|occurrence| (occurrence.location().start(), occurrence.location().end()))
         .collect()
 }
 
 /// Nonzero rule, repertoire and exemption counts only.
-fn occurrences(plan: &InspectionPlan, text: &str) -> BTreeMap<String, u64> {
-    counts(plan, text)
+fn occurrences(request: &InspectionRequest, text: &str) -> BTreeMap<String, u64> {
+    counts(request, text)
         .into_iter()
         .filter(|(id, _)| {
             id.starts_with("rule/") || id.starts_with("repertoire/") || id.starts_with("exempt/")
@@ -80,13 +85,10 @@ fn zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match() {
     assert_eq!(count(&thai, "rule/paste-debris@1"), 0);
 
     // Between Latin letters the same scalar matches both rules that cover it, once each.
-    let latin = inspect(&plan, "a\u{200B}b");
-    assert_eq!(spans(&plan, &latin, "rule/invisibles@1"), [(1, 4)]);
-    assert_eq!(spans(&plan, &latin, "rule/paste-debris@1"), [(1, 4)]);
-    assert_eq!(
-        spans(&plan, &latin, "exempt/invisibles@1/word-break-zwsp"),
-        []
-    );
+    let latin = inspect_text(&plan, "a\u{200B}b");
+    assert_eq!(spans(&latin, "rule/invisibles@1"), [(1, 4)]);
+    assert_eq!(spans(&latin, "rule/paste-debris@1"), [(1, 4)]);
+    assert_eq!(spans(&latin, "exempt/invisibles@1/word-break-zwsp"), []);
 }
 
 #[test]
@@ -151,11 +153,8 @@ fn an_excessive_mark_run_is_one_occurrence() {
     // Eight acute accents exceed the six-mark limit by two marks but form one run, reported
     // over the marks.
     let text = format!("a{}b", "\u{0301}".repeat(8));
-    let inspection = inspect(&plan, &text);
-    assert_eq!(
-        spans(&plan, &inspection, "rule/excessive-marks@1"),
-        [(1, 17)]
-    );
+    let inspection = inspect_text(&plan, &text);
+    assert_eq!(spans(&inspection, "rule/excessive-marks@1"), [(1, 17)]);
     let all = occurrences(&plan, &text);
     assert_eq!(count(&all, "rule/excessive-marks@1"), 1);
     assert_eq!(count(&all, "rule/non-nfc@1"), 1);
@@ -168,13 +167,13 @@ fn a_trailing_whitespace_run_counts_once_per_rule() {
     // The run matches three rules. Each reports one completed span, although two of their
     // matchers announce the match early before the run ends.
     let text = "word \u{00A0}\t";
-    let inspection = inspect(&plan, text);
+    let inspection = inspect_text(&plan, text);
     for rule in [
         "rule/line-end-whitespace@1",
         "rule/outer-whitespace@1",
         "rule/repeated-spaces@1",
     ] {
-        assert_eq!(spans(&plan, &inspection, rule), [(4, 8)], "{rule}");
+        assert_eq!(spans(&inspection, rule), [(4, 8)], "{rule}");
     }
     let all = occurrences(&plan, text);
     assert_eq!(count(&all, "rule/space-variants@1"), 1);
@@ -209,11 +208,8 @@ fn a_noncharacter_is_unassigned_and_counted_separately() {
 fn a_mixed_script_word_is_one_occurrence_over_the_word() {
     let plan = plan(8);
     let text = "pay p\u{0430}ypal";
-    let inspection = inspect(&plan, text);
-    assert_eq!(
-        spans(&plan, &inspection, "rule/mixed-script-words@1"),
-        [(4, 11)]
-    );
+    let inspection = inspect_text(&plan, text);
+    assert_eq!(spans(&inspection, "rule/mixed-script-words@1"), [(4, 11)]);
     let all = counts(&plan, text);
     assert_eq!(count(&all, "script/sc/Latn@1"), 8);
     assert_eq!(count(&all, "script/sc/Cyrl@1"), 1);
@@ -270,24 +266,28 @@ fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTr
             .repertoire(Repertoire::unrestricted()),
         Err(pack) => builder.repertoire(Repertoire::packs(PackSet::single(pack))),
     };
-    let profile = builder.build().unwrap();
-    let options = ReportOptions::new().findings(4096);
-    let evaluation = profile
-        .evaluate_with_options(text, OPTIONS, &options)
-        .unwrap();
-    match evaluation.outcome() {
-        Outcome::Pass(_) => None,
-        Outcome::Refuse(_) => Some(
-            evaluation
-                .report()
-                .findings()
-                .iter()
-                .map(|finding| match finding.attribution() {
-                    Attribution::Exact(span) => (span.start(), span.end()),
-                    other => panic!("{text:?}: {other:?}"),
-                })
-                .collect(),
-        ),
+    let policy = builder.build().unwrap();
+    match policy.admit(text, &OPTIONS).unwrap() {
+        Admission::Pass(_) => None,
+        Admission::Refuse(refused) => {
+            assert!(!refused.is_truncated(), "{text:?}");
+            Some(
+                refused
+                    .violations()
+                    .iter()
+                    .filter(|violation| {
+                        matches!(
+                            violation.reason(),
+                            Reason::Rule { .. } | Reason::OutsideRepertoire { .. }
+                        )
+                    })
+                    .map(|violation| match violation.location() {
+                        Location::Exact(span) => (span.start(), span.end()),
+                        other => panic!("{text:?}: {other:?}"),
+                    })
+                    .collect(),
+            )
+        }
     }
 }
 
@@ -295,29 +295,19 @@ fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTr
 fn incidence_agrees_with_rejection_only_policies() {
     let plan = plan(4096);
     for text in SAMPLES {
-        let inspection = inspect(&plan, text);
-        for (feature, &n) in plan.features().iter().zip(inspection.counts()) {
+        let inspection = inspect_text(&plan, text);
+        for feature in inspection.features() {
+            let (id, n) = (feature.kind().to_string(), feature.count());
             let selected = match feature.kind() {
                 FeatureKind::Rule(rule) => Ok(rule),
                 FeatureKind::Repertoire(pack) => Err(pack),
                 _ => continue,
             };
-            let spans: BTreeSet<(u64, u64)> = spans(&plan, &inspection, feature.id())
-                .into_iter()
-                .map(|(start, end)| (start as u64, end as u64))
-                .collect();
-            assert_eq!(
-                spans.len() as u64,
-                n,
-                "{text:?} {}: distinct spans",
-                feature.id()
-            );
-            let expected = finding_spans(selected, text);
-            match expected {
-                None => assert_eq!(n, 0, "{text:?} {} passes the policy", feature.id()),
-                Some(findings) => {
-                    assert_eq!(spans, findings, "{text:?} {}", feature.id());
-                }
+            let spans: BTreeSet<(u64, u64)> = spans(&inspection, &id).into_iter().collect();
+            assert_eq!(spans.len() as u64, n, "{text:?} {id}: distinct spans");
+            match finding_spans(selected, text) {
+                None => assert_eq!(n, 0, "{text:?} {id} passes the policy"),
+                Some(matches) => assert_eq!(spans, matches, "{text:?} {id}"),
             }
         }
     }
@@ -328,48 +318,46 @@ fn counts_do_not_depend_on_retained_spans() {
     let none = plan(0);
     let all = plan(4096);
     for text in SAMPLES {
-        let without = inspect(&none, text);
-        let with = inspect(&all, text);
-        assert_eq!(without.counts(), with.counts(), "{text:?}");
-        assert!(without.spans().is_empty());
-        assert!(with.detail_complete(), "{text:?}");
-        let occurs = none
+        let without = inspect_text(&none, text);
+        let with = inspect_text(&all, text);
+        assert_eq!(without.features(), with.features(), "{text:?}");
+        assert!(without.occurrences().items().is_empty());
+        assert!(!with.occurrences().is_truncated(), "{text:?}");
+        let occurs = without
             .features()
             .iter()
-            .zip(without.counts())
-            .any(|(feature, &n)| feature.kind().has_spans() && n > 0);
-        assert_eq!(without.detail_complete(), !occurs, "{text:?}");
+            .any(|feature| feature.kind().has_occurrences() && feature.count() > 0);
+        assert_eq!(without.occurrences().is_truncated(), occurs, "{text:?}");
     }
     // One retained span per feature keeps the first and marks the rest as omitted.
     let one = plan(1);
-    let inspection = inspect(&one, "a\u{200B}b\u{200B}c");
-    assert_eq!(spans(&one, &inspection, "rule/invisibles@1"), [(1, 4)]);
-    assert_eq!(
-        inspection.counts()[one.feature_index("rule/invisibles@1").unwrap()],
-        2
-    );
-    assert!(!inspection.detail_complete());
+    let text = "a\u{200B}b\u{200B}c";
+    let inspection = inspect_text(&one, text);
+    assert_eq!(spans(&inspection, "rule/invisibles@1"), [(1, 4)]);
+    assert_eq!(count(&counts(&one, text), "rule/invisibles@1"), 2);
+    assert!(inspection.occurrences().is_truncated());
 }
 
 #[test]
 fn scalar_features_partition_the_text() {
     let plan = plan(0);
     for text in SAMPLES {
-        let inspection = inspect(&plan, text);
+        let inspection = inspect_text(&plan, text);
         let mut categories = 0;
         let mut scripts = 0;
-        for (feature, &n) in plan.features().iter().zip(inspection.counts()) {
+        for feature in inspection.features() {
             match feature.kind() {
-                FeatureKind::GeneralCategory(_) => categories += n,
-                FeatureKind::Script(_) => scripts += n,
+                FeatureKind::GeneralCategory(_) => categories += feature.count(),
+                FeatureKind::Script(_) => scripts += feature.count(),
                 _ => {}
             }
         }
-        assert_eq!(categories, inspection.scalars(), "{text:?}");
-        assert_eq!(scripts, inspection.scalars(), "{text:?}");
-        assert_eq!(inspection.utf8_bytes(), text.len() as u64);
-        assert_eq!(inspection.scalars(), text.chars().count() as u64);
-        assert_eq!(inspection.utf16_units(), text.encode_utf16().count() as u64);
+        let lengths = inspection.counts();
+        assert_eq!(categories, lengths.scalars as u64, "{text:?}");
+        assert_eq!(scripts, lengths.scalars as u64, "{text:?}");
+        assert_eq!(lengths.bytes, text.len());
+        assert_eq!(lengths.scalars, text.chars().count());
+        assert_eq!(lengths.utf16_units, text.encode_utf16().count());
     }
 }
 
@@ -377,11 +365,11 @@ fn scalar_features_partition_the_text() {
 fn budgets_and_encoding_give_explicit_outcomes() {
     let plan = plan(4);
     assert_eq!(
-        plan.inspect("five!", Options::for_max_input(4)),
+        inspect("five!", &plan, &Options::for_max_input(4)),
         Err(OperationError::InputTooLarge { limit: 4 })
     );
     assert!(matches!(
-        plan.inspect(&b"a\xFFb"[..], OPTIONS),
+        inspect(&b"a\xFFb"[..], &plan, &OPTIONS),
         Ok(InspectionOutcome::InvalidEncoding(_))
     ));
     // A byte-order mark is part of the original text.
@@ -391,7 +379,7 @@ fn budgets_and_encoding_give_explicit_outcomes() {
 
 #[test]
 fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
-    let plan = plan(0);
+    let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
     let rules: Vec<&str> = plan
         .features()
         .iter()
@@ -438,7 +426,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         at += manifest[at..].find(&needle).unwrap();
     }
     assert_eq!(
-        InspectionPlan::new(Edition::U18_0_2026)
+        Vocabulary::new(Edition::U18_0_2026)
             .unwrap()
             .feature_digest(),
         plan.feature_digest()

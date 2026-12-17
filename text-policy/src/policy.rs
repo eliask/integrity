@@ -632,6 +632,25 @@ impl Policy {
         &self.plan
     }
 
+    /// Decide whether this policy accepts `input`, within the operational caps of `options`.
+    ///
+    /// A pass gives the accepted text, its counts and every repair. A refusal gives every
+    /// violation at the first stage that fails: exact counts per subject and the first
+    /// [`WITNESSES`](crate::WITNESSES) in order. Neither the caps nor the detail kept change a
+    /// decision or the accepted text.
+    ///
+    /// # Errors
+    ///
+    /// [`OperationError`](crate::OperationError) when `input` is over the input cap, admission
+    /// needs more output or storage than `options` allows, or an allocation fails.
+    pub fn admit<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        options: &crate::Options,
+    ) -> Result<crate::admission::Admission<'a>, crate::OperationError> {
+        crate::admission::admit(self, input.into(), options)
+    }
+
     /// Evaluate `input` under this policy within the operational caps of `options`, keeping the
     /// detail `report` asks for.
     ///
