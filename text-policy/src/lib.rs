@@ -24,6 +24,17 @@ mod matchers;
 mod policy;
 mod policy_string;
 mod profile;
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "anatomy",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
+mod s3_record;
 #[cfg(feature = "anatomy")]
 mod scripts;
 // The command, the tests and the debugger include this file too.

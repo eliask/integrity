@@ -923,6 +923,41 @@ enum StageKind {
     Output,
 }
 
+/// The stage whose check decided the last refusal on this thread, for the S3 baseline record.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RecordedStage {
+    Ingress,
+    Repair(RuleId),
+    Candidate,
+    Output,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DECIDING_STAGE: std::cell::Cell<Option<RecordedStage>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn record_stage(stage: Option<RecordedStage>) {
+    DECIDING_STAGE.with(|cell| cell.set(stage));
+}
+
+#[cfg(test)]
+const fn recorded_stage(detail: &RefusalDetail) -> RecordedStage {
+    match detail {
+        RefusalDetail::Rule {
+            stage: StageKind::Candidate,
+            ..
+        } => RecordedStage::Candidate,
+        RefusalDetail::RepairConflict {
+            rule, stage: None, ..
+        } => RecordedStage::Repair(*rule),
+        _ => RecordedStage::Output,
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DecidingMatch {
     pub(crate) matcher: PolicyMatcher,
@@ -1337,6 +1372,8 @@ fn evaluate_one_shot_with_modes<'a>(
     allow_nfc_closure_skip: bool,
 ) -> Result<Evaluation<'a>, OperationError> {
     options.admit_input(input)?;
+    #[cfg(test)]
+    record_stage(None);
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let policy_edition = profile.edition();
 
@@ -1353,6 +1390,8 @@ fn evaluate_one_shot_with_modes<'a>(
     ) {
         TrackedIngressDecode::Decoded(d) => d,
         TrackedIngressDecode::InvalidEncoding(failure) => {
+            #[cfg(test)]
+            record_stage(Some(RecordedStage::Ingress));
             let consumed_signature = consumed_signature_on_invalid_encoding(
                 input,
                 profile.plan().ingress,
@@ -1425,6 +1464,8 @@ fn evaluate_one_shot_with_modes<'a>(
             )
         }
         CoreOutcome::Refuse { changed, detail } => {
+            #[cfg(test)]
+            record_stage(Some(recorded_stage(&detail)));
             let (decoded_backup, owned_cand): (Option<Cow<'a, str>>, Option<Cow<'a, str>>) =
                 if changed {
                     (Some(decoded), Some(Cow::Owned(output_buf.inner)))
