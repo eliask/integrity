@@ -10,11 +10,11 @@ Below that line, the popup shows the start of what you selected and lists each f
 
 The check uses the [text-policy](../text-policy/README.md) engine, compiled to WebAssembly with only the Unicode edition that `EDITION` in the inspector names, in three steps.
 
-1. Evaluate the text once with every rule refusing and any character allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice, and take the name of the most serious of them, so a stack of eight accents warns as excessive marks rather than passing as a decomposed letter.
-2. Count the scripts the text uses from Unicode's Script_Extensions data. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
+1. Inspect the text once for the matches of every rule. Findings at overlapping positions count as one, so a zero-width space is not reported twice, and take the name of the most serious of them, so a stack of eight accents warns as excessive marks rather than passing as a decomposed letter.
+2. Count the scripts the text uses from Unicode's Script_Extensions data, in the same inspection. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
 3. Confirm that the policy made of the rules that found nothing accepts the text unchanged.
 
-Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), a findings list the engine reports as truncated (more than 65,536 findings) or a check that needs more memory than its caps gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
+Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), more than 65,536 findings or a check that needs more memory than its caps gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
 
 A text at the cap takes at most about 0.7 seconds of CPU time and 60 MiB of WebAssembly memory to inspect in Node.js, measured on thirteen adversarial texts such as a zero-width space after every character. `scripts/gate.sh --full` keeps them under 2.8 seconds and 96 MiB and checks that both grow no faster than n log n as the text doubles. [Worst-case check](tests/worst-case.mjs)
 

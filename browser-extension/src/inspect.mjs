@@ -1,18 +1,18 @@
 /**
  * Describe what a piece of text contains, using text-policy.
  *
- * 1. Evaluate the original text once under a custom policy that rejects with every
- *    catalogue rule and allows any character. Every finding is collected; findings whose
- *    ranges overlap become one spot, and each spot counts toward one item.
- * 2. Count the scripts the text uses from the engine's Script_Extensions data. For a
+ * 1. Inspect the original text once. Each match of a catalogue rule the text is checked with
+ *    is a finding; findings whose ranges overlap become one spot, and each spot counts toward
+ *    one item.
+ * 2. Count the scripts the text uses from the same inspection's Script_Extensions data. For a
  *    mixed-script word, look up each letter's scripts to find the letters that do not belong.
  * 3. Verify that the policy made of the rules that found nothing accepts the original
  *    unchanged.
  *
  * Repairs are never enabled, so the text is classified as it is, not as a repair left it.
  * Every engine call gets the caps for the longest text inspected. A call that needs more than
- * its caps, any findings list the engine does not report complete, or a failed verification
- * gives status "incomplete" rather than an ordinary description.
+ * its caps, findings the inspection did not keep in full, or a failed verification gives status
+ * "incomplete" rather than an ordinary description.
  *
  * Pure ES module: pass in the loaded text-policy binding and the generated catalogue.
  */
@@ -24,7 +24,7 @@
 export const EDITION = "u18.0.0-e18.0-cldr49-r1";
 /** Longest text inspected, in UTF-16 code units: 1 MiB of UTF-16 storage. */
 export const MAX_UNITS = 524_288;
-/** Findings kept per evaluation; more than this makes the inspection incomplete. */
+/** Findings kept per inspection; more than this makes the inspection incomplete. */
 export const FINDINGS_CAP = 65_536;
 /** Mixed-script words longer than this get no per-letter detail. */
 const WORD_PROBE_UNITS = 256;
@@ -105,22 +105,25 @@ class Incomplete extends Error {
   }
 }
 
-/** The result for a text longer than `maxUnits`, which is never evaluated. */
+/** The result for a text longer than `maxUnits`, which is never inspected. */
 export function tooLongResult(units, maxUnits = MAX_UNITS) {
   return { units, maxUnits, status: "incomplete", reason: "too-long", items: [], scripts: null, names: new Map(), policy: null };
 }
 
+/** The rule ID of a finding, an occurrence of the feature `rule/<id>`. */
+function ruleOf(finding) {
+  return finding.feature.slice("rule/".length);
+}
+
+/** The UTF-16 range a finding covers, or null for one that locates the whole text. */
 function findingSpan(finding) {
-  const attribution = finding.attribution;
-  if (!attribution || attribution.source !== 1) {
-    return null;
+  const location = finding.location;
+  if (location.kind === "exact" || location.kind === "covering") {
+    return location.span;
   }
-  if (attribution.kind === "exact" || attribution.kind === "covering") {
-    return attribution.span;
-  }
-  if (attribution.kind === "disjoint" && attribution.spans.length > 0) {
-    const starts = attribution.spans.map((span) => span[0]);
-    const ends = attribution.spans.map((span) => span[1]);
+  if (location.kind === "disjoint" && location.spans.length > 0) {
+    const starts = location.spans.map((span) => span[0]);
+    const ends = location.spans.map((span) => span[1]);
     return [Math.min(...starts), Math.max(...ends)];
   }
   return null;
@@ -169,12 +172,13 @@ function letterBeside(text, start, end) {
  * letter beside another letter, such as a bold a in "paypal", is not.
  */
 function ordinaryTypography(finding, text, span) {
-  if (finding.matcher !== STYLED || finding.scalar === null) {
+  const { scalar, tag } = finding.match;
+  if (ruleOf(finding) !== STYLED || scalar === undefined) {
     return false;
   }
-  const char = String.fromCodePoint(finding.scalar);
+  const char = String.fromCodePoint(scalar);
   if (/^\p{N}$/u.test(char)) {
-    return ORDINARY_STYLES.has(finding.decomposition_tag);
+    return ORDINARY_STYLES.has(tag);
   }
   return LETTER.test(char) && span !== null && !letterBeside(text, span[0], span[1]);
 }
@@ -233,7 +237,7 @@ function mergeIntoSpots(text, findings, scriptsOf) {
   const debris = new Set();
   for (const finding of findings) {
     const span = findingSpan(finding);
-    if (finding.matcher === PASTE_DEBRIS && finding.scalar === NON_JOINER && span !== null) {
+    if (ruleOf(finding) === PASTE_DEBRIS && finding.match.scalar === NON_JOINER && span !== null) {
       debris.add(span[0]);
     }
   }
@@ -244,9 +248,9 @@ function mergeIntoSpots(text, findings, scriptsOf) {
     const ordinary =
       ordinaryTypography(finding, text, span) || quietNonJoiner(text, span, debris, scriptsOf);
     if (span) {
-      located.push({ start: span[0], end: span[1], rule: finding.matcher, ordinary });
+      located.push({ start: span[0], end: span[1], rule: ruleOf(finding), ordinary });
     } else {
-      unlocated.push({ start: null, end: null, rules: new Set([finding.matcher]), ordinary });
+      unlocated.push({ start: null, end: null, rules: new Set([ruleOf(finding)]), ordinary });
     }
   }
   located.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -352,88 +356,46 @@ export function createInspector(tp, catalogue, options = {}) {
     }
   }
 
-  function session() {
-    let evaluations = 0;
-    // Scripts of single characters already looked up in this inspection.
-    const letterScripts = new Map();
-
-    function evaluate(handle, text, findings) {
-      evaluations += 1;
-      const ev = withinCaps(() =>
-        handle.evaluate(text, caps, new tp.ReportOptions({ counts: false, findings })),
-      );
-      try {
-        const outcome = ev.outcome;
-        const report = ev.report;
-        if (outcome === tp.OUTCOME_REFUSE && ev.refusalClass === tp.REFUSAL_INVALID_ENCODING) {
-          throw new Incomplete("invalid-encoding", { span: ev.refusal.spans[0] });
-        }
-        if (outcome !== tp.OUTCOME_PASS && outcome !== tp.OUTCOME_REFUSE) {
-          throw new Incomplete("engine", { outcome });
-        }
-        return {
-          pass: outcome === tp.OUTCOME_PASS,
-          refusal: outcome === tp.OUTCOME_REFUSE ? ev.refusal : null,
-          accepted: outcome === tp.OUTCOME_PASS ? ev.accepted : null,
-          findings: report.findings,
-          findingsState: report.findings_state.kind,
-          omitted: report.omitted_findings,
-        };
-      } finally {
-        ev.dispose();
-      }
+  /** Inspect `text` under EDITION; a text malformed in UTF-16 stops the inspection. */
+  function inspectText(text, request) {
+    const inspection = withinCaps(() => tp.inspect(EDITION, text, caps, request));
+    if (inspection.outcome === tp.INSPECTION_INVALID_ENCODING) {
+      throw new Incomplete("invalid-encoding", { span: inspection.location.span });
     }
+    return inspection;
+  }
 
-    /** Script_Extensions counts for `text`. */
-    function scripts(text) {
-      evaluations += 1;
-      const result = withinCaps(() => tp.scripts(EDITION, text, caps));
-      if (result.outcome === "invalid-encoding") {
-        throw new Incomplete("invalid-encoding", { span: result.encoding.span });
-      }
-      if (result.outcome !== "complete") {
-        throw new Incomplete("engine", { outcome: result.outcome });
-      }
-      return scriptCounts(result.counts);
-    }
-
-    /** The scripts of one character: none for Common, Inherited and unassigned characters. */
-    function scriptsOf(cp) {
-      let found = letterScripts.get(cp);
-      if (!found) {
-        const [entry] = scripts(String.fromCodePoint(cp));
-        found = entry ? entry.scripts : [];
-        letterScripts.set(cp, found);
-      }
-      return found;
-    }
-
+  /**
+   * The rule matches `inspection` kept, and how many it counted. The exemptions of invisibles@1
+   * are kept beside them but are not findings, so the findings are complete only when the kept
+   * ones reach the count.
+   */
+  function findingsOf(inspection) {
+    const isRule = (feature) => feature.startsWith("rule/");
     return {
-      evaluate,
-      scripts,
-      scriptsOf,
-      get evaluations() {
-        return evaluations;
-      },
+      findings: inspection.occurrences.items.filter((occurrence) => isRule(occurrence.feature)),
+      total: inspection.features
+        .filter((entry) => isRule(entry.feature))
+        .reduce((sum, entry) => sum + entry.count, 0),
     };
   }
 
-  /** A findings list the engine does not report complete stops the inspection. */
-  function requireComplete(evaluation) {
-    if (evaluation.findingsState === "truncated") {
-      throw new Incomplete("too-many-findings", { shown: evaluation.findings.length, omitted: evaluation.omitted });
+  /** Findings the inspection did not keep in full stop the inspection. */
+  function requireComplete(selected) {
+    if (selected.findings.length < selected.total) {
+      throw new Incomplete("too-many-findings", {
+        shown: selected.findings.length,
+        omitted: selected.total - selected.findings.length,
+      });
     }
-    if (evaluation.findingsState !== "complete") {
-      throw new Incomplete("engine", { findings: evaluation.findingsState });
-    }
-    return evaluation;
   }
 
   /** Unicode names of the characters findings name, kept for display. */
   function recordNames(names, findings) {
     for (const finding of findings) {
-      if (finding.name !== null && finding.scalar !== null && names.size < NAMES_KEPT) {
-        names.set(finding.scalar, finding.name);
+      const { name, scalar } = finding.match;
+      if (scalar !== undefined && names.size < NAMES_KEPT) {
+        names.set(scalar, name);
       }
     }
   }
@@ -442,7 +404,7 @@ export function createInspector(tp, catalogue, options = {}) {
    * For a mixed-script word, the script most of its letters can belong to, and the letters
    * that cannot. Characters with no script of their own, such as many accents, belong anywhere.
    */
-  function describeWord(run, text, spot) {
+  function describeWord(scriptsOf, text, spot) {
     const word = text.slice(spot.start, spot.end);
     if (word.length > WORD_PROBE_UNITS) {
       return { start: spot.start, end: spot.end, majority: null, odd: [] };
@@ -450,7 +412,7 @@ export function createInspector(tp, catalogue, options = {}) {
     const letters = [];
     for (let offset = 0; offset < word.length; ) {
       const cp = word.codePointAt(offset);
-      letters.push({ offset, cp, scripts: run.scriptsOf(cp) });
+      letters.push({ offset, cp, scripts: scriptsOf(cp) });
       offset += cp > 0xffff ? 2 : 1;
     }
     const tally = new Map();
@@ -531,32 +493,50 @@ export function createInspector(tp, catalogue, options = {}) {
     if (text.length === 0) {
       return { ...base, status: "complete", lines: "single", items: [], scripts: [], names, policy: null };
     }
-    const run = session();
+    // Scripts of single characters already looked up in this inspection.
+    const letterScripts = new Map();
+    /** The scripts of one character: none for Common, Inherited and unassigned characters. */
+    function scriptsOf(cp) {
+      let found = letterScripts.get(cp);
+      if (!found) {
+        const [entry] = scriptCounts(inspectText(String.fromCodePoint(cp), { rules: [], packs: false }).scripts);
+        found = entry ? entry.scripts : [];
+        letterScripts.set(cp, found);
+      }
+      return found;
+    }
     let items = [];
     try {
-      const multiline = !run.evaluate(policy([LINE_BREAKS]), text, 0).pass;
+      const breaks = inspectText(text, { rules: [LINE_BREAKS], packs: false });
+      const multiline = breaks.features.some((entry) => entry.feature === `rule/${LINE_BREAKS}`);
       const rules = multiline ? multilineRules : singleLineRules;
-      const inspection = run.evaluate(policy(rules), text, findingsCap);
-      const spots = mergeIntoSpots(text, inspection.findings, run.scriptsOf);
+      const inspection = inspectText(text, {
+        rules,
+        packs: false,
+        occurrences: findingsCap,
+        occurrencesPerFeature: findingsCap,
+      });
+      const selected = findingsOf(inspection);
+      const spots = mergeIntoSpots(text, selected.findings, scriptsOf);
       items = buildItems(text, spots);
-      recordNames(names, inspection.findings);
-      requireComplete(inspection);
+      recordNames(names, selected.findings);
+      requireComplete(selected);
 
       const wordItem = items.find((item) => item.rule === MIXED_SCRIPT_WORDS);
       if (wordItem) {
         wordItem.words = wordItem.spots
           .filter((spot) => spot.start !== null)
           .slice(0, WORD_DETAIL_LIMIT)
-          .map((spot) => describeWord(run, text, spot));
+          .map((spot) => describeWord(scriptsOf, text, spot));
       }
 
-      const scripts = run.scripts(text);
+      const scripts = scriptCounts(inspection.scripts);
 
-      const matched = new Set(inspection.findings.map((finding) => finding.matcher));
+      const matched = new Set(selected.findings.map(ruleOf));
       const rulesOn = rules.filter((id) => !matched.has(id));
-      const verified = run.evaluate(policy(rulesOn), text, 0);
-      if (!verified.pass || verified.accepted !== text) {
-        throw new Incomplete("unverified", { refusal: verified.refusal });
+      const verified = withinCaps(() => policy(rulesOn).admit(text, caps));
+      if (verified.outcome !== tp.OUTCOME_PASS || verified.text !== text) {
+        throw new Incomplete("unverified", { refusal: verified.outcome === tp.OUTCOME_REFUSE ? verified : null });
       }
       return {
         ...base,
@@ -566,7 +546,6 @@ export function createInspector(tp, catalogue, options = {}) {
         scripts,
         names,
         policy: { rules: rulesOn },
-        evaluations: run.evaluations,
       };
     } catch (error) {
       if (!(error instanceof Incomplete)) {
@@ -581,7 +560,6 @@ export function createInspector(tp, catalogue, options = {}) {
         scripts: null,
         names,
         policy: null,
-        evaluations: run.evaluations,
       };
     }
   }

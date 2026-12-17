@@ -33,14 +33,10 @@ function assertVerified(result, text) {
   assert.equal(result.status, "complete");
   const handle = tp.Policy.build(inspector.policyOptions(result.policy.rules));
   try {
-    const ev = handle.evaluate(text, tp.Options.forMaxInput(MAX_UNITS * 2));
-    try {
-      assert.equal(ev.outcome, tp.OUTCOME_PASS);
-      assert.equal(ev.accepted, text);
-      assert.deepEqual(ev.ledger, []);
-    } finally {
-      ev.dispose();
-    }
+    const admission = handle.admit(text, tp.Options.forMaxInput(MAX_UNITS * 2));
+    assert.equal(admission.outcome, tp.OUTCOME_PASS);
+    assert.equal(admission.text, text);
+    assert.deepEqual(admission.repairs, []);
   } finally {
     handle.dispose();
   }
