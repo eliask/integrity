@@ -52,7 +52,7 @@ impl<'a> Evaluation<'a> {
     }
 
     /// Borrow the accepted value if admission succeeded.
-    pub const fn accepted(&self) -> Option<&Accepted<'a>> {
+    pub const fn accepted(&self) -> Option<&EvaluationPass<'a>> {
         match &self.outcome {
             Outcome::Pass(accepted) => Some(accepted),
             Outcome::Refuse(_) => None,
@@ -97,20 +97,20 @@ impl<'a> Evaluation<'a> {
 /// Admission outcome: the policy accepts the text, possibly repaired, or refuses it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome<'a> {
-    Pass(Accepted<'a>),
-    Refuse(Refused<'a>),
+    Pass(EvaluationPass<'a>),
+    Refuse(EvaluationRefusal<'a>),
 }
 
 /// Text accepted by a policy evaluation, bound to the edition of its policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Accepted<'a> {
+pub struct EvaluationPass<'a> {
     text: Cow<'a, str>,
     edition: Edition,
     ledger: RepairLedger,
     consumed_signature: Option<Span>,
 }
 
-impl<'a> Accepted<'a> {
+impl<'a> EvaluationPass<'a> {
     /// Borrow the accepted UTF-8 text.
     pub fn as_str(&self) -> &str {
         &self.text
@@ -136,8 +136,8 @@ impl<'a> Accepted<'a> {
         self.consumed_signature
     }
 
-    fn try_into_owned(self) -> Result<Accepted<'static>, OperationError> {
-        Ok(Accepted {
+    fn try_into_owned(self) -> Result<EvaluationPass<'static>, OperationError> {
+        Ok(EvaluationPass {
             text: try_cow_into_owned(self.text)?,
             edition: self.edition,
             ledger: self.ledger,
@@ -148,7 +148,7 @@ impl<'a> Accepted<'a> {
 
 /// Admission refusal with its deciding refusal tuple, attribution, and optional candidate text.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused<'a> {
+pub struct EvaluationRefusal<'a> {
     reason: RefusalReason,
     deciding_refusal: DecidingRefusal,
     attribution: Attribution,
@@ -156,7 +156,7 @@ pub struct Refused<'a> {
     consumed_signature: Option<Span>,
 }
 
-impl<'a> Refused<'a> {
+impl<'a> EvaluationRefusal<'a> {
     /// Structured refusal reason and evidence.
     pub const fn reason(&self) -> &RefusalReason {
         &self.reason
@@ -182,12 +182,12 @@ impl<'a> Refused<'a> {
         self.consumed_signature
     }
 
-    fn try_into_owned(self) -> Result<Refused<'static>, OperationError> {
+    fn try_into_owned(self) -> Result<EvaluationRefusal<'static>, OperationError> {
         let diagnostic_candidate = match self.diagnostic_candidate {
             Some(candidate) => Some(try_cow_into_owned(candidate)?),
             None => None,
         };
-        Ok(Refused {
+        Ok(EvaluationRefusal {
             reason: self.reason,
             deciding_refusal: self.deciding_refusal,
             attribution: self.attribution,
@@ -618,7 +618,7 @@ impl ReportOptions {
         self
     }
 
-    /// Retain examined candidate text on [`Refused::diagnostic_candidate`] when available.
+    /// Retain examined candidate text on [`EvaluationRefusal::diagnostic_candidate`] when available.
     pub const fn refused_candidate(mut self, enabled: bool) -> Self {
         self.refused_candidate = enabled;
         self
@@ -1818,7 +1818,7 @@ fn finish_pass_evaluation<'a>(
         SectionState::Complete
     };
 
-    let accepted = Accepted {
+    let accepted = EvaluationPass {
         text: output_text,
         edition: policy_edition,
         ledger,
@@ -2131,7 +2131,7 @@ fn finish_refusal_evaluation<'a>(
         ));
     }
 
-    let refused = Refused {
+    let refused = EvaluationRefusal {
         reason,
         deciding_refusal,
         attribution,
@@ -2186,7 +2186,7 @@ fn invalid_encoding_evaluation<'a>(
     policy_edition: Edition,
 ) -> Evaluation<'a> {
     let orig_id = orig_info.id();
-    let refused = Refused {
+    let refused = EvaluationRefusal {
         reason: RefusalReason::InvalidEncoding(failure),
         deciding_refusal: DecidingRefusal::new(
             RefusalClass::InvalidEncoding,

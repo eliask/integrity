@@ -2,9 +2,9 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{
     Affinity, Anchor, Attribution, ConflictCause, Counts, Edition, EncodingErrorKind,
-    EncodingFailure, Evaluation, FitBoundary, LimitReport, MatchKind, Outcome, PolicyMatcher,
-    RefusalClass, RefusalReason, Refused, RepairImpact, RepairLedger, RepairRecord, ScriptsOutcome,
-    SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
+    EncodingFailure, Evaluation, EvaluationRefusal, FitBoundary, LimitReport, MatchKind, Outcome,
+    PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, RepairLedger, RepairRecord,
+    ScriptsOutcome, SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
 };
 
 use crate::jcs::write_jcs_string;
@@ -392,7 +392,7 @@ pub(crate) fn serialize_editions_json(out: &mut Sink<'_>) -> fmt::Result {
 pub(crate) fn serialize_refusal_json(
     out: &mut Sink<'_>,
     eval: &Evaluation<'static>,
-    refused: &Refused<'static>,
+    refused: &EvaluationRefusal<'static>,
     message: &str,
 ) -> fmt::Result {
     let deciding = refused.deciding_refusal();

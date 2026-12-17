@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
-pub mod admission;
+mod admission;
 mod editions;
 mod evaluation;
 mod execution;
@@ -54,8 +54,8 @@ mod scripts;
 mod sha256;
 
 pub use admission::{
-    Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo, MAX_LOCATION_SPANS, Reason,
-    Subject, Violation, WITNESSES,
+    Accepted, Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo,
+    MAX_LOCATION_SPANS, Reason, Refused, Subject, Violation, WITNESSES,
 };
 pub use evaluation::*;
 pub use execution::Options;
