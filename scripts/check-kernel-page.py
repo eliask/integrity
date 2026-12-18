@@ -336,6 +336,9 @@ risk = lambda rows, key: sum(1 for r in rows for i in range(PASTE_COUNT) if r["b
 risk_all = sum(1 for r in mixed for i in range(PASTE_COUNT) if r["best_existing"][i] != r["kernel_insertion"][i])
 claim("room guard in the mixed queue", "the room guard saw {} of {} risk cells", risk(mixed, "guard_room"), risk_all)
 require(risk(mixed, "guard_unread") == risk_all, "the unread-count guard sees every risk cell")
+withheld = sum(1 for r in five for i in range(PASTE_COUNT) if r["guard_room"][i] == "R" and r["best_existing"][i] == "L")
+claim("EXTPROC probe guard", "the guard then sees {} of {} but withholds {} of the {} pastes the best sender delivers literally ({}%)",
+      risk(five, "guard_room"), risk_all, withheld, held_literal(five), round(100 * withheld / held_literal(five)))
 refused_pastes = sum(1 for p in PASTES if p not in PASSES_REFUSAL)
 
 # The contracts table
