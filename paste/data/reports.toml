@@ -93,3 +93,9 @@ page = "zsh.md"
 component = "zsh"
 status = "The local prompt guard has a [gap at command handoff][zsh-handoff]."
 next = "[Install the zsh guard](../mitigations/zsh/README.md)"
+
+[[reports]]
+page = "linux-man-pages.md"
+component = "Linux man pages"
+status = "termios(3type) and TIOCPKT(2const) describe literal next, noncanonical input and packet-mode notifications differently from Linux."
+next = "[Compare the three passages with the kernel source](linux-man-pages.md)"

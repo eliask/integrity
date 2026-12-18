@@ -22,6 +22,7 @@ Check your component’s status and follow its next step to use a fix, review a 
 | [tmux](tmux.md) | Master escapes controls in outer-terminal pastes. [PR #6029][tmux-6029] keeps pastes out of key handling and prompts; recipients and remapped signals [still fail][tmux-results]. | [Follow PR #6029][tmux-6029] |
 | [Readline and Bash](readline-bash.md) | A [signal can clear queued input][prompt-results] while Readline is editing. | [Install the Bash guard](../mitigations/bash/README.md) |
 | [zsh](zsh.md) | The local prompt guard has a [gap at command handoff][zsh-handoff]. | [Install the zsh guard](../mitigations/zsh/README.md) |
+| [Linux man pages](linux-man-pages.md) | termios(3type) and TIOCPKT(2const) describe literal next, noncanonical input and packet-mode notifications differently from Linux. | [Compare the three passages with the kernel source](linux-man-pages.md) |
 
 <!-- END TABLE: report-index -->
 
