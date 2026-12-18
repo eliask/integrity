@@ -1541,12 +1541,24 @@ body.itd-page {
   text-decoration: underline;
 }
 
+/* "Also refused:" and its violations share lines, so a refusal does not push the result off a laptop screen. */
+.itd-decision .itd-result-others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.itd-decision .itd-result-others > .itd-result-note {
+  margin: 0;
+}
+
 .itd-decision .itd-violation-list {
-  margin: 0.25rem 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 0.25rem;
 }
 
