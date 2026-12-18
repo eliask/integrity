@@ -268,7 +268,8 @@ cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done
-node --test web/tests/*.test.mjs
+# Render with CI's fonts (DejaVu Sans) so local layout checks match GitHub's.
+FONTCONFIG_FILE="$PWD/web/tests/fonts.conf" node --test web/tests/*.test.mjs
 
 if $full; then
     echo "== ICU4X property comparison =="
