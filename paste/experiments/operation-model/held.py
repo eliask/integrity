@@ -600,7 +600,10 @@ def levels(paths, detail=False):
                 state, how = paste_state(row) if row and who else (None, "")
                 if state:
                     seen = (row.get("unread_at_send", FILL if row.get("queue_full") else 0), row.get("wire_len") or 1)
-                    states.setdefault((state, how), []).append((reader, transition, payload, b, k, *seen))
+                    probe = first.get((reader, history, payload, "extproc"))
+                    probed = ((probe.get("detail") or {}).get("unread_after_extproc") if probe else None)
+                    states.setdefault((state, how), []).append((reader, transition, payload, b, k, *seen,
+                                                                seen[0] if probed is None else probed))
                 bad = b in ("unsafe", "interrupted", "stalled") and k not in ("unsafe", "interrupted", "stalled")
                 gain = k == "literal" and b != "literal"
                 if gain:
@@ -613,7 +616,10 @@ def levels(paths, detail=False):
                 if gain or bad:
                     u = row.get("unread_at_send", FILL if row.get("queue_full") else 0) if row else None
                     wire = (row or {}).get("wire_len")
-                    risk.append((transition, reader, payload, u, wire, queued_bytes(row) if row else 0))
+                    probe = first.get((reader, history, payload, "extproc"))
+                    probed = (probe.get("detail") or {}).get("unread_after_extproc") if probe else None
+                    risk.append((transition, reader, payload, u, wire, queued_bytes(row) if row else 0,
+                                 u if probed is None else probed))
         n = len(pairs) * len(payloads)
         print(f"== {queue}  ({variant or 'full queue'}): {len(pairs)} reader x transition pairs, {n} cells ==")
         for name, c in total.items():
@@ -629,7 +635,7 @@ def levels(paths, detail=False):
         for (s, h), v in sorted(states.items()):
             if s == "split":
                 kinds = {}
-                for reader, transition, payload, b, k, u, wire in v:
+                for reader, transition, payload, b, k, u, wire, probed in v:
                     kinds[(b == k, b)] = kinds.get((b == k, b), 0) + 1
                 print("   split cells: best equals kernel", sum(c for (eq, _), c in kinds.items() if eq),
                       "differs", sum(c for (eq, _), c in kinds.items() if not eq),
@@ -640,7 +646,8 @@ def levels(paths, detail=False):
                   f"unread+paste>4095 in {sum(1 for x in splits if x[5] + x[6] > FILL)}")
         every = [x for v in states.values() for x in v]
         for name, fires in (("unread>0", [x for x in every if x[5] > 0]),
-                            ("unread+paste>4095", [x for x in every if x[5] + x[6] > FILL])):
+                            ("unread+paste>4095", [x for x in every if x[5] + x[6] > FILL]),
+                            ("unread (read after setting EXTPROC)+paste>4095", [x for x in every if x[7] + x[6] > FILL])):
             print(f"   guard {name}: refuses {len(fires)} of {len(every)} cells, "
                   f"{sum(1 for x in fires if x[3] == 'literal')} of them literal under the best existing sender")
         bp = total["broker"]
@@ -648,7 +655,9 @@ def levels(paths, detail=False):
         occupied = queued > 0
         hit0 = [x for x in risk if x[3]]
         hitroom = [x for x in risk if x[3] is not None and (x[3] + (x[4] or 1) > FILL)]
-        print(f"   guard: risk cells {len(risk)}; unread>0 sees {len(hit0)}; unread+paste>4095 sees {len(hitroom)}"
+        hitprobe = [x for x in risk if x[3] is not None and (x[6] + (x[4] or 1) > FILL)]
+        print(f"   guard: risk cells {len(risk)}; unread>0 sees {len(hit0)}; unread+paste>4095 sees {len(hitroom)}; "
+              f"unread after setting EXTPROC +paste>4095 sees {len(hitprobe)}"
               f"; queue occupied at send {'yes' if occupied else 'no'} ({queued} bytes), "
               f"unread count shows >0 in {sum(1 for r in mine if r['comparator'] == 'vlnext-nl' and r.get('unread_at_send', 1))}/"
               f"{sum(1 for r in mine if r['comparator'] == 'vlnext-nl')} vlnext-nl trials")
