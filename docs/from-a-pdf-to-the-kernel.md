@@ -403,6 +403,8 @@ Each row is a report, reply or change on a public tracker or in a release, with 
 | 2026-12-16 | tmux PR #6029 opened; after the maintainer's review the description is revised, the paste timer and generated sequences are removed, and the remaining failures are left for separate PRs. · [tmux #6029](https://github.com/tmux/tmux/pull/6029) | F-029 |
 | 2026-12-16 | The TUIOS maintainer fixes the input path on main in 889e7cf, 399ab16 and 3c1a805. · [tuios #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145) | F-038 |
 | 2026-12-17 | Private correspondence with the zsh maintainers continues. · private correspondence, no public record | F-011 |
+| 2026-12-18 | The pasted ^C case and a NOFLSH prototype move to zsh-workers, asking how the maintainers would address it. · [zsh-workers 2026/1222](https://www.zsh.org/mla/workers/2026/msg01222.html) | F-011 |
+| 2026-12-18 | A fix for the zle -I settings leak is posted to zsh-workers. · [zsh-workers 2026/1221](https://www.zsh.org/mla/workers/2026/msg01221.html) | F-046 |
 | 2026-12-18 | A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC. · [Linux patch](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | F-062 |
 
 <!-- END TABLE: timeline -->

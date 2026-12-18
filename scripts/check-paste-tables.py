@@ -838,6 +838,7 @@ def record_label(url):
         (r"issues\.chromium\.org/issues/(\d+)", lambda m: f"Chromium issue {m[1]}"),
         (r"latex-project\.org/news/", lambda m: "LaTeX News 43"),
         (r"lore\.kernel\.org/[^/]+/[^/]+/$", lambda m: "Linux patch"),
+        (r"zsh\.org/mla/workers/(\d{4})/msg(\d+)\.html$", lambda m: f"zsh-workers {m[1]}/{int(m[2])}"),
     )
     for pattern, label in patterns:
         if match := re.search(pattern, url):

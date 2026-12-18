@@ -1315,3 +1315,15 @@ date = 2026-12-18
 finding = "F-062"
 text = "A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC."
 url = "https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/"
+
+[[events]]
+date = 2026-12-18
+finding = "F-046"
+text = "A fix for the zle -I settings leak is posted to zsh-workers."
+url = "https://www.zsh.org/mla/workers/2026/msg01221.html"
+
+[[events]]
+date = 2026-12-18
+finding = "F-011"
+text = "The pasted ^C case and a NOFLSH prototype move to zsh-workers, asking how the maintainers would address it."
+url = "https://www.zsh.org/mla/workers/2026/msg01222.html"
