@@ -1162,7 +1162,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     } else if (graphemeSummary) {
       policyEffectSentence = graphemeSummary;
     } else if (vm?.verdictKind === "refuse") {
-      policyEffectSentence = "On a refused text, repairs to other characters aren't reported here.";
+      policyEffectSentence = "Repairs to other characters aren't shown on a refused text.";
     } else if (!vm || vm.verdictKind !== "pass") {
       policyEffectSentence =
         "Inspection did not finish, so whether rules affect this character is not known.";

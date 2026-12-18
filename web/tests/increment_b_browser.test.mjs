@@ -427,7 +427,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     })`);
     assert.match(viewportCheck1280.revealText, /ZWSP.*SHY|SHY/);
     assert.match(viewportCheck1280.detailText, /U\+00AD/);
-    assert.match(viewportCheck1280.detailText, /On a refused text, repairs to other characters aren't reported here\./);
+    assert.match(viewportCheck1280.detailText, /Repairs to other characters aren't shown on a refused text\./);
     assert.doesNotMatch(viewportCheck1280.detailText, /not reached or unchanged/i);
     assert.ok(
       viewportCheck1280.resultBottom <= viewportCheck1280.winHeight,
