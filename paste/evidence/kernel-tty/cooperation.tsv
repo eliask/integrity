@@ -1,0 +1,221 @@
+id	part	route	carrier	cell	trials	result	detail	must_change	basis
+C001	carrier	pty	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C002	carrier	pty	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C003	carrier	pty	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C004	carrier	pty	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C005	carrier	pty	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C006	carrier	pty	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C007	carrier	tmux	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C008	carrier	tmux	apc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C009	carrier	tmux	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C010	carrier	tmux	osc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C011	carrier	tmux	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C012	carrier	tmux	dcs	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C013	carrier	tmux-pt	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C014	carrier	tmux-pt	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C015	carrier	tmux-pt	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C016	carrier	tmux-pt	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C017	carrier	tmux-pt	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C018	carrier	tmux-pt	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C019	carrier	screen	apc	downstream frame, sizes 64 4096 65536	3	altered at 65536	frames between the session's terminal side and the application	Screen source (large frames altered)	measured
+C020	carrier	screen	apc	upstream frame, sizes 64 4096 65536	3	altered at 64; altered at 4096; altered at 65536	frames between the session's terminal side and the application	Screen source (no passthrough for application frames)	measured
+C021	carrier	screen	osc	downstream frame, sizes 64 4096 65536	3	altered at 65536	frames between the session's terminal side and the application	Screen source (large frames altered)	measured
+C022	carrier	screen	osc	upstream frame, sizes 64 4096 65536	3	absent at 64; altered at 4096; altered at 65536	frames between the session's terminal side and the application	Screen source (no passthrough for application frames)	measured
+C023	carrier	screen	dcs	downstream frame, sizes 64 4096 65536	3	altered at 65536	frames between the session's terminal side and the application	Screen source (large frames altered)	measured
+C024	carrier	screen	dcs	upstream frame, sizes 64 4096 65536	3	altered at 64; altered at 4096; altered at 65536	frames between the session's terminal side and the application	Screen source (no passthrough for application frames)	measured
+C025	carrier	ssh	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C026	carrier	ssh	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C027	carrier	ssh	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C028	carrier	ssh	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C029	carrier	ssh	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C030	carrier	ssh	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C031	carrier	ssh-e	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C032	carrier	ssh-e	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C033	carrier	ssh-e	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C034	carrier	ssh-e	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C035	carrier	ssh-e	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C036	carrier	ssh-e	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C037	carrier	ssh+tmux	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C038	carrier	ssh+tmux	apc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C039	carrier	ssh+tmux	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C040	carrier	ssh+tmux	osc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C041	carrier	ssh+tmux	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C042	carrier	ssh+tmux	dcs	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C043	carrier	tmux+ssh	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C044	carrier	tmux+ssh	apc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C045	carrier	tmux+ssh	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C046	carrier	tmux+ssh	osc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C047	carrier	tmux+ssh	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C048	carrier	tmux+ssh	dcs	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	tmux option allow-passthrough on (existing, default off) and the application wrapping frames in DCS tmux;	measured
+C049	carrier	zellij	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C050	carrier	zellij	apc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	Zellij source (pane output frames are dropped; no passthrough option)	measured
+C051	carrier	zellij	osc	downstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	Zellij client (only APC passes; OSC dropped, DCS altered)	measured
+C052	carrier	zellij	osc	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	Zellij source (pane output frames are dropped; no passthrough option)	measured
+C053	carrier	zellij	dcs	downstream frame, sizes 64 4096 65536	3	altered at 64; altered at 4096; altered at 65536	frames between the session's terminal side and the application	Zellij client (only APC passes; OSC dropped, DCS altered)	measured
+C054	carrier	zellij	dcs	upstream frame, sizes 64 4096 65536	3	absent at 64; absent at 4096; absent at 65536	frames between the session's terminal side and the application	Zellij source (pane output frames are dropped; no passthrough option)	measured
+C055	carrier	ssh+tmux-pt	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C056	carrier	ssh+tmux-pt	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C057	carrier	ssh+tmux-pt	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C058	carrier	ssh+tmux-pt	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C059	carrier	ssh+tmux-pt	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C060	carrier	ssh+tmux-pt	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C061	carrier	tmux-pt+ssh	apc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C062	carrier	tmux-pt+ssh	apc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C063	carrier	tmux-pt+ssh	osc	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C064	carrier	tmux-pt+ssh	osc	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C065	carrier	tmux-pt+ssh	dcs	downstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C066	carrier	tmux-pt+ssh	dcs	upstream frame, sizes 64 4096 65536	3	intact	frames between the session's terminal side and the application	none: the route carries it unchanged	measured
+C067	announce	pty	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	yes	2004h reached the terminal: True	none	measured
+C068	announce	tmux	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C069	announce	tmux-pt	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C070	announce	screen	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C071	announce	zellij	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C072	announce	ssh	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	yes	2004h reached the terminal: True	none	measured
+C073	announce	ssh-e	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	yes	2004h reached the terminal: True	none	measured
+C074	announce	ssh+tmux	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C075	announce	tmux+ssh	mode	application announces itself with an unknown private mode (ESC [ ? 7771 h)	1	no	2004h reached the terminal: True	the multiplexer would have to forward an unknown private mode	measured
+C076	fallback	pty	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C077	fallback	pty	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C078	fallback	pty	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C079	fallback	pty	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C080	fallback	pty	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C081	fallback	pty	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C082	fallback	pty	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C083	fallback	tmux	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C084	fallback	tmux	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C085	fallback	tmux	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C086	fallback	tmux	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C087	fallback	tmux	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C088	fallback	tmux	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C089	fallback	tmux	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C090	fallback	tmux-pt	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C091	fallback	tmux-pt	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C092	fallback	tmux-pt	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C093	fallback	tmux-pt	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C094	fallback	tmux-pt	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C095	fallback	tmux-pt	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C096	fallback	tmux-pt	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C097	fallback	screen	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C098	fallback	screen	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C099	fallback	screen	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C100	fallback	screen	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C101	fallback	screen	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C102	fallback	screen	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C103	fallback	screen	bracketed paste	big-100k	1	altered	len 100001 of 100012; first difference at 12288: got  fox\x0aline 000384 the qui want n fox\x0aline 000384 the qu	see detail	measured
+C104	fallback	ssh	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C105	fallback	ssh	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C106	fallback	ssh	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C107	fallback	ssh	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C108	fallback	ssh	bracketed paste	ssh-escape	1	link-closed	0 bytes at the application	ssh client escape character (-e none) or no in-band content	measured
+C109	fallback	ssh	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C110	fallback	ssh	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C111	fallback	ssh-e	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C112	fallback	ssh-e	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C113	fallback	ssh-e	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C114	fallback	ssh-e	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C115	fallback	ssh-e	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C116	fallback	ssh-e	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C117	fallback	ssh-e	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C118	fallback	ssh+tmux	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C119	fallback	ssh+tmux	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C120	fallback	ssh+tmux	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C121	fallback	ssh+tmux	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C122	fallback	ssh+tmux	bracketed paste	ssh-escape	1	link-closed	0 bytes at the application	ssh client escape character (-e none) or no in-band content	measured
+C123	fallback	ssh+tmux	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C124	fallback	ssh+tmux	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C125	fallback	tmux+ssh	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C126	fallback	tmux+ssh	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C127	fallback	tmux+ssh	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C128	fallback	tmux+ssh	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C129	fallback	tmux+ssh	bracketed paste	ssh-escape	1	link-closed	0 bytes at the application	ssh client escape character (-e none) or no in-band content	measured
+C130	fallback	tmux+ssh	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C131	fallback	tmux+ssh	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C132	fallback	zellij	bracketed paste	plain	1	intact	14 bytes at the application	none	measured
+C133	fallback	zellij	bracketed paste	multiline	1	intact	29 bytes at the application	none	measured
+C134	fallback	zellij	bracketed paste	end-marker	1	intact	20 bytes at the application; the content holds the end marker, so an in-band reader ends the paste early	none	measured
+C135	fallback	zellij	bracketed paste	ctrl-c	1	intact	15 bytes at the application	none	measured
+C136	fallback	zellij	bracketed paste	ssh-escape	1	intact	17 bytes at the application	none	measured
+C137	fallback	zellij	bracketed paste	utf8	1	intact	22 bytes at the application	none	measured
+C138	fallback	zellij	bracketed paste	big-100k	1	intact	100012 bytes at the application	none	measured
+C139	history	pty	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C140	history	pty	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C141	history	tmux	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	0 of 26 pass	 | TimeoutError: ['e1']	the first message the application sends back (publish) never reaches the session, so no history starts	measured
+C142	history	tmux	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C143	history	tmux-pt	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C144	history	tmux-pt	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C145	history	screen	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	0 of 26 pass	 | TimeoutError: ['e1']	the first message the application sends back (publish) never reaches the session, so no history starts	measured
+C146	history	screen	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C147	history	zellij	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	0 of 26 pass	 | TimeoutError: ['e1']	the first message the application sends back (publish) never reaches the session, so no history starts	measured
+C148	history	zellij	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C149	history	ssh	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C150	history	ssh	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C151	history	ssh-e	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C152	history	ssh-e	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C153	history	ssh+tmux	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	0 of 26 pass	 | TimeoutError: ['e1']	the first message the application sends back (publish) never reaches the session, so no history starts	measured
+C154	history	ssh+tmux	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C155	history	tmux+ssh	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	0 of 26 pass	 | TimeoutError: ['e1']	the first message the application sends back (publish) never reaches the session, so no history starts	measured
+C156	history	tmux+ssh	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C157	history	ssh+tmux-pt	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C158	history	ssh+tmux-pt	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C159	history	tmux-pt+ssh	apc	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C160	history	tmux-pt+ssh	side	26 reference histories (paste, cancel, expiry, stream extent, retry, resume)	26	26 of 26 pass		none	measured
+C161	history	pty	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C162	history	pty	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C163	history	tmux-pt	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C164	history	tmux-pt	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C165	history	ssh	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C166	history	ssh	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C167	history	ssh-e	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C168	history	ssh-e	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C169	history	ssh+tmux	apc	operation whose content is CR ~ . CR ~ ?	1	FAIL	 | TimeoutError: ['e1']	the application's replies do not reach the session	measured
+C170	history	ssh+tmux	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C171	history	tmux+ssh	apc	operation whose content is CR ~ . CR ~ ?	1	FAIL	 | TimeoutError: ['e1']	the application's replies do not reach the session	measured
+C172	history	tmux+ssh	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C173	history	ssh+tmux-pt	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C174	history	ssh+tmux-pt	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C175	history	tmux-pt+ssh	apc	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C176	history	tmux-pt+ssh	side	operation whose content is CR ~ . CR ~ ?	1	pass		none	measured
+C177	downonly	pty	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 19 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	none	measured
+C178	downonly	tmux	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 0 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	an upstream path	measured
+C179	downonly	tmux-pt	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 19 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	none	measured
+C180	downonly	screen	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 0 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	an upstream path	measured
+C181	downonly	zellij	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 0 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	an upstream path	measured
+C182	downonly	ssh	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 19 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	none	measured
+C183	downonly	ssh+tmux	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 0 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	an upstream path	measured
+C184	downonly	tmux+ssh	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 0 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	an upstream path	measured
+C185	downonly	ssh+tmux-pt	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 19 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	none	measured
+C186	downonly	tmux-pt+ssh	apc	three operations sent, no reply path assumed	3	application results ['applied', 'applied', 'expired']; session received 19 of 19 messages	the session guessed interaction e1:1 from the first frame; it could not have learned it	none	measured
+C187	old-receiver	pty	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-ran-as-command osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C188	old-receiver	pty	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C189	old-receiver	tmux	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-ran-as-command osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C190	old-receiver	tmux	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C191	old-receiver	tmux-pt	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C192	old-receiver	tmux-pt	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C193	old-receiver	screen	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C194	old-receiver	screen	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C195	old-receiver	ssh	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C196	old-receiver	ssh	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C197	old-receiver	ssh-e	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C198	old-receiver	ssh-e	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C199	old-receiver	ssh+tmux	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C200	old-receiver	ssh+tmux	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C201	old-receiver	tmux+ssh	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-ran-as-command dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C202	old-receiver	tmux+ssh	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=junk-visible dcs=junk-visible	frame text reached the reader's input in apc,osc,dcs	n/a: the reader cannot be upgraded	measured
+C203	old-receiver	zellij	apc osc dcs	unchanged bash receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=nothing-visible dcs=junk-ran-as-command	frame text reached the reader's input in apc,dcs	n/a: the reader cannot be upgraded	measured
+C204	old-receiver	zellij	apc osc dcs	unchanged cat receives a hello frame, an operation frame, then Enter	3	apc=junk-visible osc=nothing-visible dcs=junk-visible	frame text reached the reader's input in apc,dcs	n/a: the reader cannot be upgraded	measured
+C205	focus	tmux	-	query-after-focus-key-control-mode	100	38 of 100 queries issued right after the key returned the old pane	median query 0.52 ms, max 3.41 ms	a multiplexer-side barrier or notification	measured
+C206	focus	tmux	-	query-after-focus-key-cli	100	0 of 100 queries issued right after the key returned the old pane	median query 2.51 ms, max 17.91 ms	a multiplexer-side barrier or notification	measured
+C207	minimum-set	pty ssh	in-band	guarantee: content as data, one operation one edit, order, effect-time refusal of a wrong interaction		session + application	frames cross ssh unchanged; the ~ escape reads in-band paste but not frames	none beyond session and application	measured (history, tilde, downonly)
+C208	minimum-set	tmux	in-band	same, receiving side only (no reply path)		session + application	downonly: application applied 2 and refused the stale one, the session learned nothing; frames reach the pane tmux treats as active, as keys	none in tmux	measured (downonly) and source-established (tty-keys.c: unknown sequences become keys for the active pane)
+C209	minimum-set	tmux	in-band	all 26 histories: reporting, cancel, retry, expiry, interaction identity (the session must hear publish)		session + application + tmux allow-passthrough on + application wraps replies in DCS tmux	no tmux code; one tmux option and about 2 lines in the application library	tmux option (default off) and a $TMUX test in the application	measured (tmux-pt 26/26, tmux 0/26)
+C210	minimum-set	tmux screen zellij	sideband	all 26 histories		session + application + a socket reachable from the pane	nothing in the multiplexer is read or changed; binding of socket to view is by construction in this rig	reachability of the session's socket from the pane	measured (26/26 on each); binding by construction is a rig property, see focus rows
+C211	minimum-set	zellij screen	in-band	all 26 histories		session + application + the multiplexer's code	Zellij: frames from pane output dropped; Screen: downstream intact to 4 KB and altered at 64 KB, upstream altered at every size	multiplexer source	measured (0/26 each)
+C212	minimum-set	ssh+tmux tmux+ssh	in-band	all 26 histories		session + application + allow-passthrough on in the tmux hop	ssh adds nothing; with passthrough 26/26 in both orders. With tmux outside, ssh does not carry $TMUX to the remote application, so the application cannot know to wrap (this rig told it by argument)	tmux option; a way to tell the remote application	measured (new routes) and deduction (TMUX not forwarded)
+C213	first-benefit	ssh	in-band	pasted CR ~ . ends the OpenSSH connection in band; as an operation it does not		session + one application	fallback ssh-escape: link-closed on ssh, ssh+tmux, tmux+ssh; operation content CR~. applied on all routes that carry frames	none in ssh	measured
+C214	first-benefit	local direct or multiplexed	either	which component must change before any user sees an improvement		two components of different projects: the terminal or session that sends the operation and one application that receives it	neither alone helps: a sender alone puts junk into every unchanged reader (old-receiver rows), a receiver alone is never sent an operation	no multiplexer or ssh code	deduction from the cells above
+C215	last-upgrade	any	in-band	what must have changed before the bracketed-paste fallback can go		every reader that can receive a paste, including cat, shells without the library, scripts and remote hosts	the fallback marker parser stays while any one such reader remains; the cooperating-application fallback parser is 38 lines in the rig (Legacy)	unchanged readers cannot be upgraded by the intermediaries or the session	deduction from the cells above
+C216	last-upgrade	closed stack	sideband	own terminal, own multiplexer, own editor and shell		the last application that reads pastes	multiplexers and ssh need no change under sideband; in band the last upgrade is the multiplexer's reply path (Zellij, Screen code; tmux config)	an application, not an intermediary, under sideband	deduction from the cells above
+C217	intermediary-change	tmux	in-band	what an operation-aware tmux would need beyond the passthrough option		routing of a frame to the pane named in it instead of the active pane, and a reply path without the option	reference model's session routing is 57+95+42 lines of Python (reference-size.tsv); existing tmux passthrough is about 13 lines in input_dcs_dispatch; estimate 150-300 lines of C	tmux	deduction under assumptions (sizes by analogy, not built)
+C218	intermediary-change	zellij	in-band	forward pane output frames to the client terminal		a client-bound frame type next to the existing kitty APC interception (terminal_pane.rs, grid.rs handle_kitty_apc) and a client stdout write	estimate 50-150 lines of Rust	Zellij	deduction under assumptions (not built)
+C219	intermediary-change	ssh	in-band or sideband	nothing in code		none for frames; for sideband the user's ssh configuration needs RemoteForward to a unix socket (OpenSSH forwards stream sockets only, so the record framing is the 4-byte length prefix)	configuration, not code	ssh user config	measured (ssh -R in 6 routes, all 26 histories each) and source-established (OpenSSH 10.6 channels.c connects forwarded unix sockets as SOCK_STREAM)
+C220	intermediary-change	screen	in-band	not sized		Screen alters 64 KB frames downstream and every upstream frame	source not read for this package	Screen	open

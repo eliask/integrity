@@ -330,6 +330,8 @@ The run then tested each way records could fail. Accepted records merging into o
 
 Filtering, restoring settings and draining queues each prevent some failures and none makes a paste reach only the program it was meant for. A terminal that removes every control character still sends the UTF-8 bytes for a letter that the tty, under `stty istrip`, turns into Ctrl+C. A shell and a multiplexer also count the width of an emoji sequence differently, so the screen can show a different command from the one the shell runs. [Limits of local integrity](limits-of-local-integrity.md) · [Edit-line results](../paste/evidence/2026-12-15-edit-line.md)
 
+Whether Linux should add a facility to its terminal layer for any of this: [What the kernel could do](what-the-kernel-could-do.md).
+
 ## What was adopted, and what is not
 
 The states below come from the status column of the ledger. A reason is shown where the sources give one.

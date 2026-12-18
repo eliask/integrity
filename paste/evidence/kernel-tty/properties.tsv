@@ -1,0 +1,248 @@
+part	subject	design	history	program	checkpoint	outcome	detail	basis
+real state at prompt	real	application restoration	suspend_resume	vim	shell prompt after suspend	ok		measured
+real first frame	real	application restoration	suspend_resume	vim	first painted byte after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	vim	settled after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	less	shell prompt after suspend	ok		measured
+real first frame	real	application restoration	suspend_resume	less	first painted byte after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	less	settled after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	careful	shell prompt after suspend	ok		measured
+real first frame	real	application restoration	suspend_resume	careful	first painted byte after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	careful	settled after fg	ok		measured
+real state at prompt	real	application restoration	suspend_resume	naive	shell prompt after suspend	wrong	focus,kbd,mouse	measured
+real first frame	real	application restoration	suspend_resume	naive	first painted byte after fg	wrong	paste	measured
+real state at prompt	real	application restoration	suspend_resume	naive	settled after fg	wrong	paste	measured
+real state at prompt	real	application restoration	kill9	vim	shell prompt after the program was killed	wrong	focus,mouse	measured
+real state at prompt	real	application restoration	kill9	less	shell prompt after the program was killed	ok		measured
+real state at prompt	real	application restoration	kill9	careful	shell prompt after the program was killed	wrong	focus,kbd,mouse	measured
+real state at prompt	real	application restoration	kill9	naive	shell prompt after the program was killed	wrong	focus,kbd,mouse	measured
+real state at prompt	real	application restoration	sigstop	vim	shell prompt after SIGSTOP (program could not run a handler)	wrong	focus,mouse	measured
+real state at prompt	real	application restoration	sigstop	less	shell prompt after SIGSTOP (program could not run a handler)	ok		measured
+real state at prompt	real	application restoration	sigstop	careful	shell prompt after SIGSTOP (program could not run a handler)	wrong	focus,kbd,mouse	measured
+real state at prompt	real	application restoration	sigstop	naive	shell prompt after SIGSTOP (program could not run a handler)	wrong	focus,kbd,mouse	measured
+real state at prompt	real	application restoration	exit	vim	shell prompt after SIGTERM	wrong	mouse	measured
+real state at prompt	real	application restoration	exit	less	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	application restoration	exit	careful	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	application restoration	exit	naive	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	application restoration	exec	vim	the exec'd program (cat) sets nothing; its own preference is the default	wrong	focus,mouse	measured
+real state at prompt	real	application restoration	exec	vim	shell prompt after the exec'd program ended	wrong	focus,mouse	measured
+real first frame	real	application restoration	two_jobs	vim	second vim running (mouse off) while the first is stopped	ok		measured
+real state at prompt	real	application restoration	two_jobs	vim	prompt with two stopped jobs	ok		measured
+real first frame	real	application restoration	two_jobs	vim	first painted byte after fg %1 (first vim, mouse on)	ok		measured
+real first frame	real	application restoration	two_jobs	vim	first painted byte after fg %2 (second vim, mouse off)	ok		measured
+real state at prompt	real	application restoration	quit	vim	shell prompt after a normal quit	ok		measured
+real state at prompt	real	application restoration	quit	less	shell prompt after a normal quit	ok		measured
+real state at prompt	real	application restoration	quit	careful	shell prompt after a normal quit	ok		measured
+real state at prompt	real	application restoration	quit	naive	shell prompt after a normal quit	ok		measured
+real state at prompt	real	application restoration	bg_write	vim	prompt after a background job wrote a mouse request (it was not the foreground job)	wrong	mouse	measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	vim	shell prompt after suspend	ok		measured
+real first frame	real	observing service (unchanged programs)	suspend_resume	vim	first painted byte after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	vim	settled after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	less	shell prompt after suspend	ok		measured
+real first frame	real	observing service (unchanged programs)	suspend_resume	less	first painted byte after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	less	settled after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	careful	shell prompt after suspend	ok		measured
+real first frame	real	observing service (unchanged programs)	suspend_resume	careful	first painted byte after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	careful	settled after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	naive	shell prompt after suspend	ok		measured
+real first frame	real	observing service (unchanged programs)	suspend_resume	naive	first painted byte after fg	wrong	paste	measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	naive	settled after fg	wrong	paste	measured
+real state at prompt	real	observing service (unchanged programs)	kill9	vim	shell prompt after the program was killed	ok		measured
+real state at prompt	real	observing service (unchanged programs)	kill9	less	shell prompt after the program was killed	ok		measured
+real state at prompt	real	observing service (unchanged programs)	kill9	careful	shell prompt after the program was killed	ok		measured
+real state at prompt	real	observing service (unchanged programs)	kill9	naive	shell prompt after the program was killed	ok		measured
+real state at prompt	real	observing service (unchanged programs)	sigstop	vim	shell prompt after SIGSTOP (program could not run a handler)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	sigstop	less	shell prompt after SIGSTOP (program could not run a handler)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	sigstop	careful	shell prompt after SIGSTOP (program could not run a handler)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	sigstop	naive	shell prompt after SIGSTOP (program could not run a handler)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	exit	vim	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	observing service (unchanged programs)	exit	less	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	observing service (unchanged programs)	exit	careful	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	observing service (unchanged programs)	exit	naive	shell prompt after SIGTERM	ok		measured
+real state at prompt	real	observing service (unchanged programs)	exec	vim	the exec'd program (cat) sets nothing; its own preference is the default	wrong	focus,mouse	measured
+real state at prompt	real	observing service (unchanged programs)	exec	vim	shell prompt after the exec'd program ended	ok		measured
+real first frame	real	observing service (unchanged programs)	two_jobs	vim	second vim running (mouse off) while the first is stopped	ok		measured
+real state at prompt	real	observing service (unchanged programs)	two_jobs	vim	prompt with two stopped jobs	ok		measured
+real first frame	real	observing service (unchanged programs)	two_jobs	vim	first painted byte after fg %1 (first vim, mouse on)	ok		measured
+real first frame	real	observing service (unchanged programs)	two_jobs	vim	first painted byte after fg %2 (second vim, mouse off)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	quit	vim	shell prompt after a normal quit	ok		measured
+real state at prompt	real	observing service (unchanged programs)	quit	less	shell prompt after a normal quit	ok		measured
+real state at prompt	real	observing service (unchanged programs)	quit	careful	shell prompt after a normal quit	ok		measured
+real state at prompt	real	observing service (unchanged programs)	quit	naive	shell prompt after a normal quit	ok		measured
+real state at prompt	real	observing service (unchanged programs)	bg_write	vim	prompt after a background job wrote a mouse request (it was not the foreground job)	wrong	mouse	measured
+real state at prompt	real	application restoration	tmux_kill9	vim	tmux with vim inside: what the outer terminal holds while running	ok	 (n=9)	measured
+real state at prompt	real	application restoration	tmux_kill9	vim	prompt after the tmux client was killed	ok	 (n=9)	measured
+real state at prompt	real	application restoration	tmux_detach	vim	tmux with vim inside: what the outer terminal holds while running	ok		measured
+real state at prompt	real	application restoration	tmux_detach	vim	prompt after detaching tmux	ok		measured
+real state at prompt	real	application restoration	ssh_kill9	vim	prompt after the local ssh client was killed	wrong	focus,mouse	measured
+real state at prompt	real	application restoration	ssh_drop	vim	prompt after the remote session was killed (connection dropped)	wrong	focus,mouse	measured
+real state at prompt	real	application restoration	ssh_quit	vim	prompt after a normal quit of the remote vim	ok		measured
+real state at prompt	real	observing service (unchanged programs)	tmux_kill9	vim	tmux with vim inside: what the outer terminal holds while running	ok	 (n=9)	measured
+real state at prompt	real	observing service (unchanged programs)	tmux_kill9	vim	prompt after the tmux client was killed	ok	 (n=9)	measured
+real state at prompt	real	observing service (unchanged programs)	tmux_detach	vim	tmux with vim inside: what the outer terminal holds while running	ok		measured
+real state at prompt	real	observing service (unchanged programs)	tmux_detach	vim	prompt after detaching tmux	ok		measured
+real state at prompt	real	observing service (unchanged programs)	ssh_kill9	vim	prompt after the local ssh client was killed	ok		measured
+real state at prompt	real	observing service (unchanged programs)	ssh_drop	vim	prompt after the remote session was killed (connection dropped)	ok		measured
+real state at prompt	real	observing service (unchanged programs)	ssh_quit	vim	prompt after a normal quit of the remote vim	ok		measured
+real rapid	real	application restoration	rapid	vim	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	application restoration	rapid	less	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	application restoration	rapid	careful	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	application restoration	rapid	naive	12 suspend/resume cycles, 0.15 s apart	wrong	12/12 wrong at prompt, 12/12 wrong first paint	measured
+real rapid	real	observing service (unchanged programs)	rapid	vim	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	observing service (unchanged programs)	rapid	less	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	observing service (unchanged programs)	rapid	careful	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real rapid	real	observing service (unchanged programs)	rapid	naive	12 suspend/resume cycles, 0.15 s apart	wrong	0/12 wrong at prompt, 12/12 wrong first paint	measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	naive-id	shell prompt after suspend	ok		measured
+real first frame	real	observing service (unchanged programs)	suspend_resume	naive-id	first painted byte after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	suspend_resume	naive-id	settled after fg	ok		measured
+real state at prompt	real	observing service (unchanged programs)	kill9	naive-id	shell prompt after the program was killed	ok		measured
+real rapid	real	observing service (unchanged programs)	rapid	naive-id	12 suspend/resume cycles, 0.15 s apart	ok	0/12 wrong at prompt, 0/12 wrong first paint	measured
+real attribution	real	application restoration	attribution	flip lag=0	30 resumes of a program that writes a request and stops	wrong	30/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip lag=0	30 resumes of a program that writes a request and stops	wrong	30/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip lag=0.001	30 resumes of a program that writes a request and stops	wrong	30/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip lag=0.005	30 resumes of a program that writes a request and stops	wrong	30/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip lag=0.02	30 resumes of a program that writes a request and stops	wrong	30/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip-id lag=0	30 resumes of a program that writes a request and stops	ok	0/30 wrong at prompt	measured
+real attribution	real	observing service (unchanged programs)	attribution	flip-id lag=0.02	30 resumes of a program that writes a request and stops	ok	0/30 wrong at prompt	measured
+model history	model	application restores (careful program, general representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	application restores (careful program, general representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	application restores (careful program, general representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	application restores (careful program, general representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (careful program, general representation)	exec	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (careful program, general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (careful program, general representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	application restores (careful program, general representation)	fuzz	modelled programs		wrong	4000 steps: 692 wrong first frames, 1183 wrong prompts, 0 leaked owners, 8228 state changes	measured
+model history	model	application restores (naive program, general representation)	suspend_resume	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (naive program, general representation)	two_jobs	modelled programs		wrong	4 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	application restores (naive program, general representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	application restores (naive program, general representation)	sigstop	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (naive program, general representation)	exec	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (naive program, general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (naive program, general representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	application restores (naive program, general representation)	fuzz	modelled programs		wrong	4000 steps: 1425 wrong first frames, 1616 wrong prompts, 0 leaked owners, 5761 state changes	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	suspend_resume	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	two_jobs	modelled programs		wrong	2 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, explicit lifetime (general representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	service: stack activation, explicit lifetime (general representation)	fuzz	modelled programs		wrong	4000 steps: 1324 wrong first frames, 1992 wrong prompts, 314 leaked owners, 92 state changes	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	suspend_resume	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	two_jobs	modelled programs		wrong	2 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, automatic lifetime (general representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: stack activation, automatic lifetime (general representation)	fuzz	modelled programs		wrong	4000 steps: 1324 wrong first frames, 1542 wrong prompts, 0 leaked owners, 1855 state changes	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	sigstop	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime (general representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, explicit lifetime (general representation)	fuzz	modelled programs		ok	4000 steps: 0 wrong first frames, 0 wrong prompts, 314 leaked owners, 9028 state changes	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	sigstop	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	exec	modelled programs		ok	0 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime (general representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, automatic lifetime (general representation)	fuzz	modelled programs		ok	4000 steps: 0 wrong first frames, 0 wrong prompts, 0 leaked owners, 9302 state changes	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	suspend_resume	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	two_jobs	modelled programs		wrong	5 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	kill	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	sigstop	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	exec_inherit	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (general representation)	relay	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, automatic lifetime, one frame late (general representation)	fuzz	modelled programs		wrong	4000 steps: 1998 wrong first frames, 0 wrong prompts, 0 leaked owners, 8678 state changes	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	suspend_resume	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	two_jobs	modelled programs		wrong	5 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	kill	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	sigstop	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	exec	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	exec_inherit	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (general representation)	relay	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, explicit lifetime, one frame late (general representation)	fuzz	modelled programs		wrong	4000 steps: 1998 wrong first frames, 0 wrong prompts, 314 leaked owners, 8404 state changes	measured
+model history	model	application restores (careful program, dedicated representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	application restores (careful program, dedicated representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	application restores (careful program, dedicated representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	application restores (careful program, dedicated representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (careful program, dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (careful program, dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (careful program, dedicated representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	application restores (careful program, dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 692 wrong first frames, 1183 wrong prompts, 0 leaked owners, 8228 state changes	measured
+model history	model	application restores (naive program, dedicated representation)	suspend_resume	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (naive program, dedicated representation)	two_jobs	modelled programs		wrong	4 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	application restores (naive program, dedicated representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	application restores (naive program, dedicated representation)	sigstop	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	application restores (naive program, dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (naive program, dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 1 wrong prompts of 3 checks	measured
+model history	model	application restores (naive program, dedicated representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	application restores (naive program, dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 1425 wrong first frames, 1616 wrong prompts, 0 leaked owners, 5761 state changes	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	suspend_resume	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	two_jobs	modelled programs		wrong	2 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	kill	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 2 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, explicit lifetime (dedicated representation)	relay	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 5 checks	measured
+model fuzz	model	service: stack activation, explicit lifetime (dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 1324 wrong first frames, 1992 wrong prompts, 314 leaked owners, 92 state changes	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	suspend_resume	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	two_jobs	modelled programs		wrong	2 wrong frames, 4 wrong prompts of 10 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	sigstop	modelled programs		wrong	0 wrong frames, 1 wrong prompts of 4 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: stack activation, automatic lifetime (dedicated representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: stack activation, automatic lifetime (dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 1324 wrong first frames, 1542 wrong prompts, 0 leaked owners, 1855 state changes	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	sigstop	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime (dedicated representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, explicit lifetime (dedicated representation)	fuzz	modelled programs		ok	4000 steps: 0 wrong first frames, 0 wrong prompts, 314 leaked owners, 9028 state changes	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	suspend_resume	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	two_jobs	modelled programs		ok	0 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	kill	modelled programs		ok	0 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	sigstop	modelled programs		ok	0 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	exec	modelled programs		ok	0 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	exec_inherit	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime (dedicated representation)	relay	modelled programs		ok	0 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, automatic lifetime (dedicated representation)	fuzz	modelled programs		ok	4000 steps: 0 wrong first frames, 0 wrong prompts, 0 leaked owners, 9302 state changes	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	suspend_resume	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	two_jobs	modelled programs		wrong	5 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	kill	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	sigstop	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	exec	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	exec_inherit	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	relay	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, automatic lifetime, one frame late (dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 1998 wrong first frames, 0 wrong prompts, 0 leaked owners, 8678 state changes	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	suspend_resume	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	two_jobs	modelled programs		wrong	5 wrong frames, 0 wrong prompts of 10 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	kill	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 2 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	sigstop	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 4 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	exec	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	exec_inherit	modelled programs		wrong	2 wrong frames, 0 wrong prompts of 3 checks	measured
+model history	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	relay	modelled programs		wrong	1 wrong frames, 0 wrong prompts of 5 checks	measured
+model fuzz	model	service: foreground activation, explicit lifetime, one frame late (dedicated representation)	fuzz	modelled programs		wrong	4000 steps: 1998 wrong first frames, 0 wrong prompts, 314 leaked owners, 8404 state changes	measured
+cost of one more property	source	application restoration	mode tracking in the inventory	bracketed paste		25 rows, 338 lines, 16 components	Alacritty, GNU Screen, WezTerm, Zellij, fish, foot, ghostty, kitty, konsole, openssh, reedline, st, tmux, vte, xterm, xterm.js	source-established
+cost of one more property	source	application restoration	mode tracking in the inventory	focus reports		5 rows, 90 lines, 5 components	Alacritty, GNU Screen, Zellij, fish, konsole	source-established
+cost of one more property	source	application restoration	mode tracking in the inventory	keyboard protocol		18 rows, 734 lines, 11 components	Alacritty, WezTerm, Zellij, fish, foot, ghostty, kitty, konsole, reedline, tmux, xterm.js	source-established
+cost of one more property	model	general representation (service)	add focus reports as a fourth property			+1 -0 lines	general.py, commit 05919dd against 5df976f	measured
+cost of one more property	model	dedicated representation (service)	add focus reports as a fourth property			+7 -1 lines	dedicated.py, commit 05919dd against 5df976f	measured
+cost of one more property	model	histories and test programs	add focus reports as a fourth property			+1 -1 lines	model.py, commit 05919dd against 5df976f	measured
+finding the service	real	userspace service named by an environment variable	launcher: direct child	bash -c		name kept	env=kept tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: env -i	bash -c		name lost	env= tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: sudo (env_reset, default)	bash -c		name lost	env= tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: sudo -u root env_keep absent	bash -c		name lost	env= tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: ssh localhost, with pty	bash -c		name lost	env= tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: ssh localhost, no pty	bash -c		name lost	env= tty=no	measured
+finding the service	real	userspace service named by an environment variable	launcher: setsid	bash -c		name kept	env=kept tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: systemd-run --user --pty	bash -c		name lost	env= tty=yes	measured
+finding the service	real	userspace service named by an environment variable	launcher: private mount namespace, new /run	bash -c		name lost	path=gone env= tty=yes	measured
