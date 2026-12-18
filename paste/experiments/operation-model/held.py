@@ -11,8 +11,12 @@ How a trial holds delivery (nothing in the reader is instrumented; reader and ju
      fifo, so nothing reads the tty. CHANGE is the reader side's own `stty`, run after the gate and
      before the reader reads. For the shell editors and readline readers the change is their own
      (the shell returns to its editor after the line).
-  2. The controller writes one 4,095-byte filler line. The line discipline's input queue is then full
-     (read_head - read_tail = 4,095), so whatever is written next waits unprocessed in the pty.
+  2. The controller fills the reader's input queue (--queues). fill:4095, the default, writes one filler
+     line that makes the line discipline's queue full (read_head - read_tail = 4,095), so whatever is
+     written next waits unprocessed in the pty. fill:N for N below 4,095 leaves room: the paste is
+     processed at once, wholly, or, when it does not fit, up to the free room (the tail waits).
+     typed:N writes N bytes of a line the user has begun and not ended; in canonical mode the
+     sender cannot see them (FIONREAD counts completed lines only). fill:0 is no queue at all.
   3. The sender inspects the settings and sends the paste, as in the WP3 matrix (comparators from
      literal.py). It does not know that delivery is held.
   4. The controller opens the fifo. The reader changes its settings, then reads the filler (which
@@ -24,9 +28,12 @@ How a trial holds delivery (nothing in the reader is instrumented; reader and ju
 
     python3 -I held.py run --out ROWS.jsonl [--readers a,b] [--transitions a,b] [--payloads a,b]
                            [--comparators a,b] [--release early|late] [--frame observed|expected] [--reps N]
+                           [--queues fill:4095,fill:1024,typed:24,fill:4000+typed:90]
+                           [--plain all|broker]   (broker: plain only for pastes the broker lets through)
     python3 -I held.py report ROWS.jsonl... [--primary] [--matrix MATRIX.jsonl NEWLINE.jsonl]   (counts for the notes)
     python3 -I held.py tsv EVIDENCE ROWS.jsonl...     (literal-comparison.tsv rows, one per cell group)
     python3 -I held.py derive EVIDENCE ROWS.jsonl... [--primary]  (best existing sender and the kernel-literal deduction)
+    python3 -I held.py levels ROWS.jsonl...    (per queue level: outcomes, lost cells, split cells, the guard)
 
 Transitions: the reader's settings before and after the hold.
     noop           no change (the control; for a raw reader, raw before and after)
@@ -41,7 +48,12 @@ Transitions: the reader's settings before and after the hold.
 
 Release: early opens the gate while the extproc sender still waits for the kernel to process the paste
 (the sender then clears EXTPROC itself); late opens it after the sender has stopped waiting and cleared
-EXTPROC, since a sender cannot know how long the hold lasts.
+EXTPROC, since a sender cannot know how long the hold lasts. Under EXTPROC the unread count is exact, so
+an extproc sender that sees the whole paste queued has nothing to wait for and clears its bit at once
+(processed_at_send); only a paste the queue could not take whole waits.
+
+Queue levels below 4,095 bytes: the signal bytes of a paste are then processed at once, and a ^C kills
+the shell's pending line before the reader's turn (the gate then never opens: gate_opened false).
 
 Framing: a sender frames a paste with bracketed-paste markers only for a reader that has enabled the
 mode, and during the hold none has (the shell turned it off to run the line). observed sends the paste
@@ -61,11 +73,38 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import literal  # noqa: E402
-from literal import (EXTPROC, OUTCOMES, PAYLOADS, READERS, Session, describe, esc, frame, judge,  # noqa: E402
+from literal import (EXTPROC, OUTCOMES, PAYLOADS, READERS, START, END, Session, describe, esc, frame, judge,  # noqa: E402
                      lines_of, mode, settings, CANON_MAX)
 
 FILL = 4095
-FILLER = b": " + b"f" * (FILL - 3) + b"\n"
+
+
+def filler_line(n):
+    """One completed line of n bytes (a shell no-op, so an editor can accept it)."""
+    return b": " + b"f" * (n - 3) + b"\n"
+
+
+def typed_part(n):
+    """The first n bytes of a line the user has begun and not ended."""
+    return b": " + b"f" * (n - 3) + b" "
+
+
+def queue_bytes(queue):
+    """(filler, prefix): the completed line and the begun line written before the sender runs, in that
+    order. The default is fill:4095; fill:A+typed:B writes both (the begun line is invisible to FIONREAD
+    in canonical mode, so it takes room the sender cannot count)."""
+    filler = prefix = b""
+    for part in queue.split("+"):
+        kind, n = part.split(":")
+        n = int(n)
+        if n:
+            if kind == "fill":
+                filler = filler_line(n)
+            else:
+                prefix = typed_part(n)
+    return filler, prefix
+
+
 RAW = "stty -icanon -echo min 1 time 0"
 CANONICAL = ("cat", "bash-read", "bash-read-s", "zsh-read", "python-input")
 RAWREADERS = ("bash-read-e", "python-readline", "bash-editor", "zsh-editor")
@@ -100,12 +139,13 @@ def cells(readers, transitions):
                 yield reader, name
 
 
-def typed_line(reader, transition, workdir):
+def typed_line(reader, transition, workdir, skip=True):
+    """skip: the reader first reads the filler line and discards it (only when a filler line is queued)."""
     pres, change = TRANSITIONS[transition]
     family = "canon" if reader in CANONICAL else "raw"
     shell, command, commit, kind = READERS[reader]
     gate = f"IFS= read -r _g < {workdir}/gate"
-    body = SKIP.get(reader, command)
+    body = SKIP.get(reader, command) if skip else command
     parts = [pres[family], gate, change, body]
     line = "; ".join(p.replace("{D}", workdir) for p in parts if p)
     return line.encode()
@@ -139,9 +179,15 @@ def quiet(session, polls=10):
 
 
 def open_gate(workdir):
-    fd = os.open(f"{workdir}/gate", os.O_WRONLY)
+    """False when nothing waits at the gate any more: a signal the paste carried, processed at once
+    because the queue had room, ended the reader's command line before the reader's turn."""
+    try:
+        fd = os.open(f"{workdir}/gate", os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
     os.write(fd, b"\n")
     os.close(fd)
+    return True
 
 
 # ---- senders, split so the controller can open the gate between the write and the sender's wait
@@ -163,12 +209,11 @@ def send_extproc(session, content):
     attrs = list(before)
     attrs[3] |= EXTPROC
     termios.tcsetattr(session.master, termios.TCSANOW, attrs)
-    session.write(frame(session, content))
-    detail = {}
+    wire = frame(session, content)
+    detail = {"unread_after_extproc": session.inq()}  # under EXTPROC FIONREAD counts every queued byte
+    session.write(wire)
 
-    def finish(watchdog):
-        """A sender waits until the kernel has processed the paste, then clears only its own bit."""
-        detail["sender_saw_processed"] = session.settle(watchdog)
+    def clear():
         now = termios.tcgetattr(session.master)
         detail["reader_changed_settings"] = now != attrs
         if now[3] & EXTPROC:
@@ -176,18 +221,33 @@ def send_extproc(session, content):
             termios.tcsetattr(session.master, termios.TCSANOW, now)
         else:
             detail["extproc_cleared_by_reader"] = True
+
+    def finish(watchdog):
+        """A sender waits until the kernel has processed the paste, then clears only its own bit."""
+        detail["sender_saw_processed"] = session.settle(watchdog)
+        clear()
+
+    quiet(session)
+    detail["unread_grew"] = session.inq() - detail["unread_after_extproc"]
+    if detail["unread_grew"] >= len(wire):
+        # The unread count shows the whole paste queued: processed under EXTPROC, nothing to wait for.
+        detail["processed_at_send"] = True
+        clear()
+        return "delivered", detail, lambda w=0: None
     return "delivered", detail, finish
 
 
 SENDERS = {"plain": send_plain, "vlnext-nl": send_vlnext_nl, "extproc": send_extproc}
 
 
-def run_trial(row, reader, transition, content, sender, workroot, release, frame_as="observed"):
+def run_trial(row, reader, transition, content, sender, workroot, release, frame_as="observed", queue="fill:4095"):
     shell, command, commit, kind = READERS[reader]
     workdir = tempfile.mkdtemp(dir=workroot)
     os.mkfifo(f"{workdir}/gate")
     session = Session(shell, workdir)
-    line = typed_line(reader, transition, workdir)
+    filler, prefix = queue_bytes(queue)  # a completed line the reader reads first; the start of the line the paste continues
+    queued = filler + prefix
+    line = typed_line(reader, transition, workdir, skip=bool(filler))
     try:
         if not session.settle(10):
             row.update(outcome="invalid", note="shell never settled")
@@ -203,22 +263,26 @@ def run_trial(row, reader, transition, content, sender, workroot, release, frame
         if frame_as == "expected" and reader in BRACKETED:
             session.bracketed = True  # the sender frames for the mode the reader will have, not the one it sees
         row["framed"] = session.bracketed
-        session.write(FILLER)
-        quiet(session)
-        row["queue_full"] = session.inq() >= FILL
+        if queued:
+            session.write(queued)
+            quiet(session)
+        row["queue"] = queue
+        row["unread_at_send"] = session.inq()  # what a sender can read before it sends
+        row["canonical_at_send"] = bool(termios.tcgetattr(session.master)[3] & termios.ICANON)
         status, detail, finish = SENDERS[sender](session, content)
         row["delivery"], row["detail"] = status, detail
         quiet(session)
         row["queue_after_send"] = session.inq()
+        row["wire_len"] = len(content) + (len(START) + len(END) if row["framed"] else 0) + detail.get("quotes", 0)
         if release == "late":
             finish(0.5)
-        open_gate(workdir)
+        row["gate_opened"] = open_gate(workdir)
         if release == "early":
             finish(5)
         if not session.settle(5):
             row["note"] = "reader never settled after release"
         row["settings_before_commit"] = settings(termios.tcgetattr(session.master))
-        setup = (line, FILLER[:-1])
+        setup = (line, filler[:-1]) if filler else (line,)
         lines_b = lines_of(session, shell)
         n_before = len(session.statuses())
         for key in commit if status == "delivered" else [b"\x03"]:
@@ -238,11 +302,11 @@ def run_trial(row, reader, transition, content, sender, workroot, release, frame
             after = [x for x in lines[len(lines_b):] if x not in setup]
             value = b"\n".join(after) if after else None
         else:
-            unsubmitted = [x for x in lines if x != line]
+            unsubmitted = [x for x in lines if x != line and x not in setup]
             out = Path(workdir, "out")
             value = out.read_bytes() if out.exists() else None
-            if reader == "cat" and value is not None and value.startswith(FILLER):
-                value = value[len(FILLER):]
+            if reader == "cat" and filler and value is not None and value.startswith(filler):
+                value = value[len(filler):]
         if status != "delivered":
             unsubmitted, st_before, st_after = [], [], []
         row.update(statuses_before_commit=st_before, statuses_after_commit=st_after,
@@ -250,7 +314,7 @@ def run_trial(row, reader, transition, content, sender, workroot, release, frame
                    value_text=None if value is None else esc(value),
                    unsubmitted_lines=[esc(x) for x in unsubmitted], finished=finished,
                    output_tail=esc(bytes(session.output[-240:])), output_bytes=session.output_bytes,
-                   outcome=judge(kind, content, value, unsubmitted, st_before, st_after, finished, status))
+                   outcome=judge(kind, prefix + content, value, unsubmitted, st_before, st_after, finished, status))
         return row
     finally:
         session.close()
@@ -264,12 +328,18 @@ def hist(variant, transition):
     return "held" + (f"-{variant}" if variant else "") + f"-{transition}"
 
 
-def trial(reader, transition, payload, sender, workroot, release, frame_as):
-    variant = "-".join(v for v in (("framed" if frame_as == "expected" else ""), ("late" if release == "late" else "")) if v)
+def queue_token(queue):
+    """The full queue is the original run and carries no token."""
+    return "" if queue == "fill:4095" else queue.replace(":", "").replace("+", "_")
+
+
+def trial(reader, transition, payload, sender, workroot, release, frame_as, queue="fill:4095"):
+    variant = "-".join(v for v in (("framed" if frame_as == "expected" else ""), ("late" if release == "late" else ""),
+                                   queue_token(queue)) if v)
     row = {"history": hist(variant, transition), "variant": variant, "transition": transition, "reader": reader, "payload": payload, "comparator": sender,
            "release": release, "content": describe(PAYLOADS[payload]), "kernel": os.uname().release,
            "system": os.uname().sysname}
-    return run_trial(row, reader, transition, PAYLOADS[payload], sender, workroot, release, frame_as)
+    return run_trial(row, reader, transition, PAYLOADS[payload], sender, workroot, release, frame_as, queue)
 
 
 # ---- derived rows
@@ -291,15 +361,27 @@ def derive(paths, evidence, primary=False):
     and the payloads where the deduction is literal and best-existing is not."""
     rows = load(paths, primary)
     cell = majority(rows, lambda r: (r["reader"], r["history"], r["payload"], r["comparator"]))
-    inspected = {}
+    inspected, first = {}, {}
     for r in rows:
         inspected.setdefault((r["reader"], r["history"]), r)
+        first.setdefault((r["reader"], r["history"], r["payload"], r["comparator"]), r)
     payloads = [p for p in PAYLOADS if len(PAYLOADS[p]) <= CANON_MAX]
 
     def best(reader, history, payload):
         v = cell.get((reader, history, payload, "vlnext-nl"))
         e = cell.get((reader, history, payload, "extproc"))
         return v if v not in (None, "refused") else (e if e not in (None, "refused") else "refused")
+
+    def guarded(reader, history, payload, room):
+        """A sender that reads the unread count before it sends and refuses when it is above zero
+        (room False) or when the unread bytes plus the paste leave no room (room True)."""
+        r = first.get((reader, history, payload, "vlnext-nl"))
+        if r is None or "unread_at_send" not in r:
+            return best(reader, history, payload)
+        wire = r.get("wire_len") or len(PAYLOADS[payload])
+        if (r["unread_at_send"] + wire > FILL) if room else r["unread_at_send"] > 0:
+            return "refused"
+        return best(reader, history, payload)
     print("\t".join(["system", "history", "reader", "reader_settings", "comparator", "trials", *OUTCOMES,
                      "not_literal_payloads", "evidence_class", "evidence"]))
     for reader in READERS:
@@ -310,6 +392,9 @@ def derive(paths, evidence, primary=False):
                 continue
             outs = {"best-existing": {p: best(reader, history, p) for p in payloads},
                     "kernel-literal": {p: best(reader, control, p) for p in payloads}}
+            if any("unread_at_send" in r for r in rows if r["history"] == history):
+                outs["guard-unread"] = {p: guarded(reader, history, p, False) for p in payloads}
+                outs["guard-room"] = {p: guarded(reader, history, p, True) for p in payloads}
             for name, outcome in outs.items():
                 counts = {o: sum(x == o for x in outcome.values()) for o in OUTCOMES}
                 notes = " ".join(f"{p}={o}" for p, o in outcome.items() if o != "literal") or "-"
@@ -319,7 +404,9 @@ def derive(paths, evidence, primary=False):
                     notes += " | literal only here: " + (" ".join(gain) if gain else "none")
                 print("\t".join([rep.get("system", "Linux"), history.replace("held", "held-derived", 1), reader,
                                  mode(rep), name, str(len(outcome)), *(str(counts[o]) for o in OUTCOMES), notes,
-                                 "measured cells combined" if name == "best-existing" else "deduction",
+                                 "deduction" if name == "kernel-literal" else
+                                 "measured cells combined" if name == "best-existing" else
+                                 "measured cells combined with the unread count read before the send",
                                  evidence]))
 
 
@@ -335,14 +422,17 @@ def load(paths, primary=False):
         return rows
     out = []
     for r in rows:
-        if r["reader"] in BRACKETED:
-            if r.get("variant") != "framed":
-                continue
-            r = {**r, "variant": "", "history": hist("", r["transition"])}
-        elif r.get("variant"):
+        tokens = [t for t in r["variant"].split("-") if t]
+        if "late" in tokens or (r["reader"] in BRACKETED and "framed" not in tokens):
             continue
-        out.append(r)
+        variant = "-".join(t for t in tokens if t != "framed")
+        out.append({**r, "variant": variant, "history": hist(variant, r["transition"])})
     return out
+
+
+def broker_passes(payload):
+    """The broker refuses any control byte other than TAB and LF, and DEL."""
+    return not any((b < 0x20 and b not in (9, 10)) or b == 0x7f for b in PAYLOADS[payload])
 
 
 def report(paths, matrix_paths, primary=False):
@@ -367,13 +457,14 @@ def report(paths, matrix_paths, primary=False):
         return v if v not in (None, "refused") else (e if e not in (None, "refused") else "refused")
 
     def broker(reader, history, payload):
-        if any((b < 0x20 and b not in (9, 10)) or b == 0x7f for b in PAYLOADS[payload]):
+        if not broker_passes(payload):
             return "refused"
         return sender(reader, history, payload, "plain")
     print(f"rows {len(rows)}; cells {len(reps)}; trials per cell {sorted({len(v) for v in reps.values()})}; "
           f"cells whose repetitions disagree {len(unstable)}; invalid {sum(r['outcome'] == 'invalid' for r in rows)}")
-    print(f"hold verified (queue full before and after the send): "
-          f"{sum(r.get('queue_full') and r.get('queue_after_send', 0) >= FILL for r in rows)}/{len(rows)}")
+    full = [r for r in rows if r.get("queue", "fill:4095") == "fill:4095"]
+    print(f"hold verified (queue full before and after the send), full-queue rows: "
+          f"{sum((r.get('unread_at_send') or (FILL if r.get('queue_full') else 0)) >= FILL and r.get('queue_after_send', 0) >= FILL for r in full)}/{len(full)}")
     print()
     print("sender outcomes over (reader, payload) cells, per transition")
     senders = ["plain", "vlnext-nl", "extproc", "broker", "best-existing", "kernel-literal"]
@@ -438,6 +529,136 @@ def report(paths, matrix_paths, primary=False):
         print("  ", *k, reps[k])
 
 
+def queued_bytes(r):
+    """Bytes in the reader's queue before the sender runs (the first rows hold a full queue)."""
+    if "queue" not in r:
+        return FILL if r.get("queue_full") else 0
+    return sum(int(part.split(":")[1]) for part in r["queue"].split("+"))
+
+
+def paste_state(r):
+    """How much of the paste the kernel had processed when the sender stopped: processed, split or held.
+    Measured where the unread count is exact (noncanonical, or EXTPROC set); deduced from the free room
+    in canonical mode, where it counts completed lines only. Returns (state, how)."""
+    if "queue" not in r:
+        return "held", "measured"
+    wire, detail = r.get("wire_len"), r.get("detail") or {}
+    if r["delivery"] != "delivered" or not wire:
+        return None, ""
+    if "unread_grew" in detail:
+        grew, how = detail["unread_grew"], "measured"
+    elif not r.get("canonical_at_send"):
+        grew, how = r["queue_after_send"] - r["unread_at_send"], "measured"
+    else:
+        room = max(FILL - queued_bytes(r), 0)
+        grew, how = min(wire - detail.get("quotes", 0), room), "deduced"
+        if wire - detail.get("quotes", 0) <= room:
+            grew = wire
+    return ("processed" if grew >= wire else "held" if grew <= 0 else "split"), how
+
+
+def levels(paths, detail=False):
+    """Per queue level: sender outcomes over (reader, transition, payload) cells, the cells the settings
+    change costs the best existing sender, the cells where the paste is split by the free room, the broker,
+    and what a sender reading the unread count before it sends can see."""
+    rows = load(paths, True)
+    first = {}
+    outs = {}
+    for r in rows:
+        key = (r["reader"], r["history"], r["payload"], r["comparator"])
+        outs.setdefault(key, []).append(r["outcome"])
+        first.setdefault(key, r)
+    cell = {k: max(set(v), key=v.count) for k, v in outs.items()}
+    payloads = [p for p in PAYLOADS if len(PAYLOADS[p]) <= CANON_MAX]
+    variants = sorted({r["variant"] for r in rows}, key=lambda v: (v.startswith("typed"), len(v), v))
+    for variant in variants:
+        mine = [r for r in rows if r["variant"] == variant]
+        pairs = sorted({(r["reader"], r["transition"]) for r in mine}, key=lambda x: (list(READERS).index(x[0]), x[1]))
+        queue = next((r.get("queue", "fill:4095") for r in mine), "")
+        queued = queued_bytes(mine[0])
+        total = {w: {o: 0 for o in OUTCOMES[:-1]} for w in ("plain", "vlnext-nl", "extproc", "broker", "best-existing", "kernel-literal")}
+        lost, neither, safety, risk, states = [], [], [], [], {}
+        for reader, transition in pairs:
+            history, control = hist(variant, transition), hist(variant, "noop")
+            for payload in payloads:
+                def get(h, name):
+                    return cell.get((reader, h, payload, name))
+
+                def best(h):
+                    v, e = get(h, "vlnext-nl"), get(h, "extproc")
+                    if v not in (None, "refused"):
+                        return v, "vlnext-nl"
+                    return (e, "extproc") if e not in (None, "refused") else ("refused", None)
+                b, who = best(history)
+                k, _ = best(control)
+                for name, o in (("plain", get(history, "plain")), ("vlnext-nl", get(history, "vlnext-nl")),
+                                ("extproc", get(history, "extproc")), ("best-existing", b), ("kernel-literal", k),
+                                ("broker", "refused" if not broker_passes(payload) else get(history, "plain"))):
+                    if o:
+                        total[name][o] += 1
+                row = first.get((reader, history, payload, who or "vlnext-nl"))
+                state, how = paste_state(row) if row and who else (None, "")
+                if state:
+                    seen = (row.get("unread_at_send", FILL if row.get("queue_full") else 0), row.get("wire_len") or 1)
+                    states.setdefault((state, how), []).append((reader, transition, payload, b, k, *seen))
+                bad = b in ("unsafe", "interrupted", "stalled") and k not in ("unsafe", "interrupted", "stalled")
+                gain = k == "literal" and b != "literal"
+                if gain:
+                    lost.append((transition, reader, payload, b, k, state))
+                    v, e = get(history, "vlnext-nl"), get(history, "extproc")
+                    if v != "literal" and e != "literal":
+                        neither.append((transition, reader, payload, b, state))
+                if bad:
+                    safety.append((transition, reader, payload, b, k))
+                if gain or bad:
+                    u = row.get("unread_at_send", FILL if row.get("queue_full") else 0) if row else None
+                    wire = (row or {}).get("wire_len")
+                    risk.append((transition, reader, payload, u, wire, queued_bytes(row) if row else 0))
+        n = len(pairs) * len(payloads)
+        print(f"== {queue}  ({variant or 'full queue'}): {len(pairs)} reader x transition pairs, {n} cells ==")
+        for name, c in total.items():
+            print(f"   {name:<15}", " ".join(f"{o}={c[o]}" for o in OUTCOMES[:-1]), f"(cells {sum(c.values())})")
+        print(f"   lost (kernel literal, best existing not): {len(lost)}; neither existing sender literal: {len(neither)}; "
+              f"safety (best interrupted/unsafe/stalled, kernel not): {len(safety)}")
+        by = {}
+        for t, *_ in lost:
+            by[t] = by.get(t, 0) + 1
+        print("   lost by transition:", " ".join(f"{t}={c}" for t, c in sorted(by.items())) or "-")
+        print("   paste when the sender stopped (best sender's row):",
+              " ".join(f"{s}/{h}={len(v)}" for (s, h), v in sorted(states.items())))
+        for (s, h), v in sorted(states.items()):
+            if s == "split":
+                kinds = {}
+                for reader, transition, payload, b, k, u, wire in v:
+                    kinds[(b == k, b)] = kinds.get((b == k, b), 0) + 1
+                print("   split cells: best equals kernel", sum(c for (eq, _), c in kinds.items() if eq),
+                      "differs", sum(c for (eq, _), c in kinds.items() if not eq),
+                      " outcomes of best:", dict(sorted((b, c) for (_, b), c in kinds.items())))
+        splits = [x for (s_, h_), v in states.items() if s_ == "split" for x in v]
+        if splits:
+            print(f"   split cells {len(splits)}: unread>0 before the send in {sum(1 for x in splits if x[5] > 0)}; "
+                  f"unread+paste>4095 in {sum(1 for x in splits if x[5] + x[6] > FILL)}")
+        every = [x for v in states.values() for x in v]
+        for name, fires in (("unread>0", [x for x in every if x[5] > 0]),
+                            ("unread+paste>4095", [x for x in every if x[5] + x[6] > FILL])):
+            print(f"   guard {name}: refuses {len(fires)} of {len(every)} cells, "
+                  f"{sum(1 for x in fires if x[3] == 'literal')} of them literal under the best existing sender")
+        bp = total["broker"]
+        print(f"   broker: literal {bp['literal']} refused {bp['refused']} altered {bp['altered']} interrupted {bp['interrupted']} unsafe {bp['unsafe']} stalled {bp['stalled']}")
+        occupied = queued > 0
+        hit0 = [x for x in risk if x[3]]
+        hitroom = [x for x in risk if x[3] is not None and (x[3] + (x[4] or 1) > FILL)]
+        print(f"   guard: risk cells {len(risk)}; unread>0 sees {len(hit0)}; unread+paste>4095 sees {len(hitroom)}"
+              f"; queue occupied at send {'yes' if occupied else 'no'} ({queued} bytes), "
+              f"unread count shows >0 in {sum(1 for r in mine if r['comparator'] == 'vlnext-nl' and r.get('unread_at_send', 1))}/"
+              f"{sum(1 for r in mine if r['comparator'] == 'vlnext-nl')} vlnext-nl trials")
+        if detail:
+            for name, items in (("lost", lost), ("neither", neither), ("safety", safety)):
+                for x in items:
+                    print("     ", name, *x)
+        print()
+
+
 def main(argv):
     def opt(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
@@ -449,6 +670,9 @@ def main(argv):
     if argv[:1] == ["report"]:
         split = argv.index("--matrix") if "--matrix" in argv else len(argv)
         report(argv[1:split], argv[split + 1:], primary)
+        return 0
+    if argv[:1] == ["levels"]:
+        levels([a for a in argv[1:] if a != "--detail"], "--detail" in argv)
         return 0
     if argv[:1] == ["derive"]:
         derive(argv[2:], argv[1], primary)
@@ -464,16 +688,21 @@ def main(argv):
     transitions = opt("--transitions", ",".join(TRANSITIONS)).split(",")
     payloads = opt("--payloads", ",".join(p for p in PAYLOADS if len(PAYLOADS[p]) <= CANON_MAX)).split(",")
     senders = opt("--comparators", ",".join(SENDERS)).split(",")
+    queues = opt("--queues", "fill:4095").split(",")
+    plain_scope = opt("--plain", "all")
     workroot = tempfile.mkdtemp(prefix="held-")
     with out.open("a") as sink:
         for _ in range(reps):
-            for reader, transition in cells(readers, transitions):
-                for payload in payloads:
-                    for sender in senders:
-                        row = trial(reader, transition, payload, sender, workroot, release, frame_as)
-                        sink.write(json.dumps(row) + "\n")
-                        sink.flush()
-                        print(reader, transition, payload, sender, row["outcome"], flush=True)
+            for queue in queues:
+                for reader, transition in cells(readers, transitions):
+                    for payload in payloads:
+                        for sender in senders:
+                            if sender == "plain" and plain_scope == "broker" and not broker_passes(payload):
+                                continue
+                            row = trial(reader, transition, payload, sender, workroot, release, frame_as, queue)
+                            sink.write(json.dumps(row) + "\n")
+                            sink.flush()
+                            print(queue, reader, transition, payload, sender, row["outcome"], flush=True)
     shutil.rmtree(workroot, ignore_errors=True)
     return 0
 
