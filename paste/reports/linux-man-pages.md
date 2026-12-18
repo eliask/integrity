@@ -27,6 +27,10 @@ The page says that in noncanonical mode "no input processing is performed". Only
 
 In packet mode, the program holding the pty master reads a status byte with each read. Linux sets TIOCPKT_IOCTL in it whenever the slave's settings are written while EXTPROC is set or being cleared. EXTPROC means external processing; it is used by telnet's line mode. The notification says only that a change happened. The reader has to fetch the settings itself. TIOCPKT(2const) lists the other TIOCPKT_* bits but neither this one nor EXTPROC. [`pty_set_termios()`, v7.4-rc7][pty] · [TIOCPKT(2const)][tiocpkt]
 
+## Check it on your own kernel
+
+[`check.py`](../evidence/linux-man-pages/check.py) tests all three on the running kernel with a pseudoterminal and `cat -v`. Given a man-pages checkout, it also searches the pages for TIOCPKT_IOCTL and EXTPROC. All checks passed on Linux 7.4-rc7 in a VM. They passed again on 6.18.58 under WSL2, where the search ran against man-pages at `5196d0a2`. [Result on 7.4-rc7](../evidence/linux-man-pages/result-7.4-rc7.txt)
+
 ## How this was found
 
 These came up while comparing how Linux, OpenBSD and NetBSD terminals handle pasted text. The investigation used AI tools. Each statement above links the kernel source lines it rests on, so it can be checked without relying on that work. [Findings F-048 to F-050](../../docs/from-a-pdf-to-the-kernel.md)

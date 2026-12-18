@@ -1,0 +1,5 @@
+PASS  VLNEXT outside canonical mode: ^V ^C with ICANON off, IEXTEN and ISIG on: reader killed by SIGINT
+PASS  VLNEXT in canonical mode (control): ^V ^C newline with ICANON on: reader alive, output b'^C\r\n'
+PASS  ICRNL in noncanonical mode: 'a' CR with ICANON off, ICRNL on: cat -v printed b'a\r\n'
+PASS  TIOCPKT_IOCTL is sent: first packet status byte b'@'
+kernel 7.4.0-rc7: 4/4 PASS
