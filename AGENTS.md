@@ -15,7 +15,7 @@ Before changing a page or program output, identify what its reader needs to know
 - Keep workspace members free of runtime and build dependencies to limit what users ship. Require a per-package rule and review for any exception. List every crates.io package in `Cargo.lock`, at its version, in [ALLOWED_DEPS.toml](ALLOWED_DEPS.toml); add a direct test dependency only when it provides an independent check worth reviewing, and review the source of any package or version you add. Keep heavy test tools in a separate workspace.
 - Run Python as `uv run --offline --no-project python -I` so scripts use an isolated interpreter without fetching dependencies.
 - Keep scratch files and build copies under `target/` and remove them when done so temporary copies stay out of version control and free their disk space.
-- Keep internal notes, outside reviews and drafts in `notes_internal/`, which Git ignores, so they persist without being published; `/tmp` is a ramdisk that loses them.
+- Publish analyses and results that readers outside the project can use, rewritten for them with their data and code, because results kept internal help no one else. Keep process notes, outside reviews, drafts and held material in `notes_internal/`, which Git ignores, so they persist without being published; `/tmp` is a ramdisk that loses them.
 
 ## Writing
 
