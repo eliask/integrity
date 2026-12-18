@@ -6,7 +6,7 @@ A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+
 
 <!-- BEGIN TABLE: findings-summary -->
 
-This page lists 61 findings in 40 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 7, Linux tty 5, BSD kernel 9.
+This page lists 62 findings in 40 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 7, Linux tty 6, BSD kernel 9.
 
 <!-- END TABLE: findings-summary -->
 
@@ -97,6 +97,7 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-059 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A successor reader receives the unread rest of its predecessor's record, in every trial, so records give no recipient isolation. | limitation | recipient continuity | confirmed | [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) |
 | F-060 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (packet mode) | TIOCPKT_IOCTL reports settings only under external processing and only as a snapshot: three changes before one read give one packet, a read buffer under 45 bytes truncates the copy, and stop then start after a change leaves only START. | limitation | observability | confirmed | [OpenBSD ptcread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463) · [NetBSD ptcread, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683) |
 | F-061 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (external processing) | The slave can switch on external processing with TIOCEXT although pty(4) says the master only, and setting EXTPROC through tcsetattr is silently ignored. | defect | implementation | confirmed | [OpenBSD TIOCEXT, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817) · [NetBSD TIOCEXT, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093) |
+| F-062 | 2026-12-17 | Linux tty | Linux v6.18 and v7.4-rc7 (n_tty, external processing) | With ICANON and EXTPROC set, n_tty keeps only 4,096 bytes of a longer write without a newline and overwrites input it has already handed to the reader; after a full buffer is drained, clearing EXTPROC or toggling ICANON makes later reads return stale buffer contents repeatedly. | defect | fidelity | confirmed | [Patch and test summary](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) |
 
 <!-- END TABLE: ledger -->
 
@@ -165,6 +166,7 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-059 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
 | F-060 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-049 |
 | F-061 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-060 |
+| F-062 | Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run. | Observed on a release | [Patch to the TTY maintainers](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | Yes, in a patched v7.4-rc7 build. | F-051 |
 
 <!-- END TABLE: provenance -->
 
@@ -177,13 +179,13 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Measure | Count | Findings |
 | --- | --- | --- |
 | Components investigated | 40 |  |
-| Independent findings | 61 |  |
-| Confirmed implementation defects (measured) | 41 |  |
+| Independent findings | 62 |  |
+| Confirmed implementation defects (measured) | 42 |  |
 | Defects read from source only | 4 | F-017, F-048, F-050, F-052 |
 | Architectural limitations | 8 | F-014, F-015, F-021, F-047, F-051, F-057, F-059, F-060 |
 | Specification gaps | 7 | F-040, F-041, F-042, F-043, F-049, F-055, F-058 |
 | Trade-offs | 1 | F-045 |
-| Public upstream reports we filed | 16 |  |
+| Public upstream reports we filed | 17 |  |
 | Private threads with maintainers | 3 |  |
 | Accepted corrections | 0 |  |
 | Merged corrections, not yet released | 4 | F-001, F-012, F-013, F-038 |
@@ -203,7 +205,7 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Terminal | 17 | 8 | 7 | 1 | 0 | 0 |
 | Multiplexer | 6 | 24 | 20 | 0 | 0 | 4 |
 | Shell and line editor | 2 | 7 | 3 | 3 | 1 | 0 |
-| Linux tty | 1 | 5 | 3 | 1 | 0 | 1 |
+| Linux tty | 1 | 6 | 4 | 1 | 0 | 1 |
 | BSD kernel | 4 | 9 | 4 | 3 | 0 | 2 |
 
 <!-- END TABLE: layer-counts -->
@@ -361,7 +363,7 @@ The states below come from the status column of the ledger. A reason is shown wh
 | No upstream report linked | F-042 | every route measured | Binding a paste to a program needs the reader to identify itself, for example by acknowledging the paste start. |
 | No upstream report linked | F-043 | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either. |
 | No upstream report linked | F-047 | zsh 5.9 with NOFLSH set in ZLE's settings | The tty acts on the byte before any user-space program sees it. |
-| Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044 |  |  |
+| Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062 |  |  |
 | Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061 |  |  |
 | No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052 |  |  |
 
@@ -401,5 +403,6 @@ Each row is a report, reply or change on a public tracker or in a release, with 
 | 2026-12-16 | tmux PR #6029 opened; after the maintainer's review the description is revised, the paste timer and generated sequences are removed, and the remaining failures are left for separate PRs. · [tmux #6029](https://github.com/tmux/tmux/pull/6029) | F-029 |
 | 2026-12-16 | The TUIOS maintainer fixes the input path on main in 889e7cf, 399ab16 and 3c1a805. · [tuios #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145) | F-038 |
 | 2026-12-17 | Private correspondence with the zsh maintainers continues. · private correspondence, no public record | F-011 |
+| 2026-12-18 | A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC. · [Linux patch](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | F-062 |
 
 <!-- END TABLE: timeline -->

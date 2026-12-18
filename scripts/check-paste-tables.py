@@ -837,6 +837,7 @@ def record_label(url):
         (r"bugs\.ghostscript\.com/show_bug\.cgi\?id=(\d+)", lambda m: f"Ghostscript bug {m[1]}"),
         (r"issues\.chromium\.org/issues/(\d+)", lambda m: f"Chromium issue {m[1]}"),
         (r"latex-project\.org/news/", lambda m: "LaTeX News 43"),
+        (r"lore\.kernel\.org/[^/]+/[^/]+/$", lambda m: "Linux patch"),
     )
     for pattern, label in patterns:
         if match := re.search(pattern, url):

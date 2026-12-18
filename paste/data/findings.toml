@@ -1132,6 +1132,23 @@ remeasured = "No."
 through = "F-060"
 unreported = true
 
+[[findings]]
+id = "F-062"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux v6.18 and v7.4-rc7 (n_tty, external processing)"
+finding = "With ICANON and EXTPROC set, n_tty keeps only 4,096 bytes of a longer write without a newline and overwrites input it has already handed to the reader; after a full buffer is drained, clearing EXTPROC or toggling ICANON makes later reads return stale buffer contents repeatedly."
+classification = "defect"
+property = "fidelity"
+basis = "measured"
+status = "confirmed"
+ev = ["Patch and test summary|https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/"]
+since_basis = "release"
+since_text = "Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run."
+refs = ["Patch to the TTY maintainers|https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/|filed"]
+remeasured = "Yes, in a patched v7.4-rc7 build."
+through = "F-051"
+
 # ---------------------------------------------------------------- upstream events
 
 [[events]]
@@ -1289,3 +1306,9 @@ date = 2026-12-17
 finding = "F-011"
 text = "Private correspondence with the zsh maintainers continues."
 private = true
+
+[[events]]
+date = 2026-12-18
+finding = "F-062"
+text = "A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC."
+url = "https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/"
