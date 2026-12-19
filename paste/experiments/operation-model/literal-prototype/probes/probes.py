@@ -447,7 +447,7 @@ def _():
     area = mmap.mmap(-1, 2 * page)
     area[page - 10:page] = b"0123456789"
     base = ctypes.addressof(ctypes.c_char.from_buffer(area))
-    eq(libc.mprotect(base + page, page, mmap.PROT_NONE), 0, "mprotect")
+    eq(libc.mprotect(base + page, page, 0), 0, "mprotect PROT_NONE")  # Python's mmap lacks the name
     eq_err(lit(p.m, addr=base + page - 10, length=20), errno.EFAULT, "return")
     nothing_more(p.s)
 
