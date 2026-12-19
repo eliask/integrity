@@ -333,6 +333,11 @@ assert five_nine == [5, 5, 9] and two_full == [0, 2], (five_nine, two_full)
 claim("held table: fits", row("The whole paste fits ({} bytes or more)", "{}", "{}", "{}"), fits, held_literal(level("empty")), held_literal(level("empty"), "kernel_insertion"), literal_only_under_insertion(level("empty")))
 claim("held table: 5 or 9 bytes", row("{} or {} bytes", "{}", "{}", "{}"), five_nine[0], five_nine[2], held_literal(five), held_literal(five, "kernel_insertion"), literal_only_under_insertion(five))
 claim("held table: 2 bytes or full", row("{} bytes, or full", "{}", "{}", "{}"), two_full[1], held_literal(full), held_literal(full, "kernel_insertion"), literal_only_under_insertion(full))
+for queue in sorted({r["queue"] for r in held}):
+    rows_at = level(queue)
+    control = {r["reader"]: r["best_existing"] for r in rows_at if r["change"] == "none"}
+    require(all(r["kernel_insertion"] == control[r["reader"]] for r in rows_at),
+            f"insertion's column is the no-change control's best-sender outcome, cell for cell ({queue})")
 OUTCOME = {"L": "Literal", "A": "Altered", "U": "Unsafe", "S": "Stalled", "I": "Interrupted", "R": "Refused"}
 transitions = Counter((r["best_existing"][i], r["kernel_insertion"][i]) for r in full for i in range(PASTE_COUNT))
 claim("full-queue cells whose outcome changes under insertion", "insertion changes the outcome in {} of {} cells",
