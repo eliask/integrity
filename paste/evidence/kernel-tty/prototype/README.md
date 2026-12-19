@@ -2,6 +2,8 @@
 
 We built a kernel facility that inserts a paste into a terminal's input as data ([the prototype](../../../experiments/operation-model/literal-prototype/README.md), a research instrument in a VM) and ran the campaign that [the preregistration](../prereg/README.md) froze before the prototype existed. The model of literal insertion ("M", [the published column](../literal-cells.tsv)) was wrong about availability and nearly right about readers: the prototype refused 1,403 of the 5,130 held-delivery pastes that M said would be delivered, and when it accepted a paste M named the wrong reader outcome in 83 of 3,902 cells (2.1%), 77 of them pasted `^S` and 6 of them one newline case. The contract-adjusted prediction (D1) was right in every one of the 4,931 cells where it makes a prediction.
 
+What was public before the prototype existed is M: it was on GitHub before any prototype code was written. D1, the trial list, the conformance probes and the analysis script were frozen by hash in commits made before the runs they govern, but they were published together with these results, so their priority rests on this repository's commit history, not on an independent timestamp.
+
 All 31,329 primary trials ran, each cell three times on fresh terminals. Every trial was valid, every cell's three repetitions agreed, and there was no kernel warning, trace loss or stop condition.
 
 ## The two central quantities
