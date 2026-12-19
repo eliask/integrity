@@ -825,6 +825,8 @@ def findings_data():
         prose(event["text"], f"event {event['finding']} {event['date']}")
         if bool(event.get("private")) == bool(event.get("url")):
             raise ValueError(f"event {event['finding']} {event['date']} needs a public url, or private = true")
+        if event.get("url"):
+            page_link(event["url"])
     return data
 
 
@@ -839,6 +841,7 @@ def record_label(url):
         (r"latex-project\.org/news/", lambda m: "LaTeX News 43"),
         (r"lore\.kernel\.org/[^/]+/[^/]+/$", lambda m: "Linux patch"),
         (r"zsh\.org/mla/workers/(\d{4})/msg(\d+)\.html$", lambda m: f"zsh-workers {m[1]}/{int(m[2])}"),
+        (r"^paste/evidence/kernel-tty/prototype/README\.md$", lambda m: "Prototype results"),
     )
     for pattern, label in patterns:
         if match := re.search(pattern, url):
@@ -967,7 +970,7 @@ def findings_tables():
         ["Date", "Event", "Finding"],
         [[e["date"].isoformat(),
           e["text"] + (" · private correspondence, no public record" if e.get("private")
-                       else f" · [{record_label(e['url'])}]({e['url']})"), e["finding"]] for e in events])
+                       else f" · [{record_label(e['url'])}]({page_link(e['url'])})"), e["finding"]] for e in events])
     return {
         "findings-summary": summary, "ledger": ledger, "provenance": provenance, "aggregates": aggregates,
         "layer-counts": layer_counts, "adoption": adoption, "timeline": timeline,

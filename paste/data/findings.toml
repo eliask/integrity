@@ -1327,3 +1327,9 @@ date = 2026-12-18
 finding = "F-011"
 text = "The pasted ^C case and a NOFLSH prototype move to zsh-workers, asking how the maintainers would address it."
 url = "https://www.zsh.org/mla/workers/2026/msg01222.html"
+
+[[events]]
+date = 2026-12-19
+finding = "F-051"
+text = "The literal-insertion prototype, built to test the model of it, refused 1,403 of 5,130 held pastes the model said would be delivered, and when it accepted a paste the model named the program's outcome wrongly in 83 of 3,902 cells."
+url = "paste/evidence/kernel-tty/prototype/README.md"

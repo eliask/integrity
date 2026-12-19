@@ -37,6 +37,7 @@ cells = table("literal-cells")
 held = [row for row in table("literal-held") if row["system"] == "Linux 6.18"]
 prototype_ordinary = table("prototype/cells-ordinary")
 prototype_held = table("prototype/cells-held")
+d1_held = table("prereg/d1-held")
 retirement = table("retirement")
 cooperation = table("cooperation")
 capabilities = table("capabilities")
@@ -152,6 +153,35 @@ def cells_stalled_under_best_existing_and_literal_under_prototype(rows, paste):
     return sum(1 for r in rows if r["paste"] == paste and best_existing_letter(r) == "S" and r["prototype"] == "L")
 
 
+def cells_unsafe_under_best_existing_and_literal_under_prototype(rows):
+    return sum(1 for r in rows if best_existing_letter(r) == "U" and r["prototype"] == "L")
+
+
+def cells_literal_under_best_existing_and_unsafe_under_prototype(rows):
+    return sum(1 for r in rows if best_existing_letter(r) == "L" and r["prototype"] == "U")
+
+
+def cells_under_best_existing(rows, best_letter):
+    return sum(1 for r in rows if best_existing_letter(r) == best_letter)
+
+
+def cells_under_best_existing_and_prototype(rows, best_letter, prototype_letter):
+    return sum(1 for r in rows if best_existing_letter(r) == best_letter and r["prototype"] == prototype_letter)
+
+
+def held_cells_with_d1_rule(rule):
+    """Held cells whose D1 prediction came from this source (the `rule` column of the frozen D1 table)."""
+    return [r for r in d1_held if r["rule"] == rule]
+
+
+def held_cells_with_d1_rule_and_prediction(rule):
+    return [r for r in held_cells_with_d1_rule(rule) if r["D1"] != "X"]
+
+
+def held_cells_with_d1_rule_predicted_right(rule):
+    return [r for r in held_cells_with_d1_rule_and_prediction(rule) if r["D1"] == prototype_held_letter[(r["queue"], r["reader"], r["transition"], r["paste"])]]
+
+
 def cells_accepted_by_prototype(rows):
     return [r for r in rows if r["prototype"] != "R"]
 
@@ -178,6 +208,9 @@ def coop(row_part, route, carrier):
 
 
 # ---- derived values used by several claims
+
+prototype_held_letter = {(r["queue"], r["reader"], r["transition"], r["paste"]): r["prototype"] for r in prototype_held}
+assert len(d1_held) == len(prototype_held) == len(prototype_held_letter) and all((r["queue"], r["reader"], r["transition"], r["paste"]) in prototype_held_letter for r in d1_held)
 
 full = level("full")
 free = {q: {int(r["free_bytes"]) for r in level(q)} for q in PROTOTYPE_LEVELS.values()}
@@ -286,11 +319,9 @@ claim("service that reads the foreground", "one that reads the foreground group 
 claim("proposals: endpoint runs", "no wrong effect in {} runs", runs(private))
 prototype_ordinary_counts = Counter(r["prototype"] for r in prototype_ordinary)
 claim("proposals: literal cells", "all {} reader and paste cells, {} of them literal", len(prototype_ordinary), prototype_ordinary_counts["L"])
-claim("proposals: literal row at the full queue", "Behind a full queue, {} of {} cells literal that the best existing sender missed ({} a pasted",
-      cells_literal_under_prototype_not_under_best_existing(prototype_level("fill:4095")), len(full) * PASTE_COUNT,
-      cells_stalled_under_best_existing_and_literal_under_prototype(prototype_level("fill:4095"), "ctrl-s"))
-claim("proposals: refused cells at the full queue", ", for {} refused that it delivered literally",
-      cells_literal_under_best_existing_and_refused_by_prototype(prototype_level("fill:4095")))
+claim("proposals: literal row over five levels", "Over five queue levels, {} of {} held cells literal that the best existing sender missed, for {} refused that it delivered literally",
+      cells_literal_under_prototype_not_under_best_existing(prototype_held), len(prototype_held),
+      cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
 
 # Foreground generation
 per_cell = {int(r["runs"]) for r in endpoint}
@@ -386,15 +417,22 @@ at_full = prototype_level("fill:4095")
 refused_cells = [r for r in prototype_held if r["prototype"] == "R"]
 claim("prototype refusals", "It refused {} of {} cells, and M had predicted", len(refused_cells), len(prototype_held))
 require(all(r["M"] != "R" for r in refused_cells), "M predicted a reader outcome for every held cell the prototype refused")
-claim("full queue: prototype and others", "the prototype was literal in {} of {} cells and refused {}; the best existing sender was literal in {} and M predicted {}",
-      cells_with_prototype(at_full, "L"), len(at_full), cells_with_prototype(at_full, "R"), cells_with_best_existing(at_full, "L"), cells_with_model(at_full, "L"))
-claim("full queue: against the best existing sender", "it was literal in {} cells that sender missed ({} of them a pasted",
-      cells_literal_under_prototype_not_under_best_existing(at_full), cells_stalled_under_best_existing_and_literal_under_prototype(at_full, "ctrl-s"))
-claim("full queue: literal cells refused", "and refused {} that sender delivered literally", cells_literal_under_best_existing_and_refused_by_prototype(at_full))
-claim("full queue: unsafe cells", "It had {} unsafe cells, against {} for the best existing sender and {} for M, and avoided {} of that sender's unsafe cells only by refusing them",
-      cells_with_prototype(at_full, "U"), cells_with_best_existing(at_full, "U"), cells_with_model(at_full, "U"), cells_unsafe_under_best_existing_and_refused_by_prototype(at_full))
-require(not any(best_existing_letter(r) == "U" and r["prototype"] not in "UR" for r in at_full), "at the full queue every cell the best sender left unsafe is unsafe or refused under the prototype")
-require(all(best_existing_letter(r) != "L" or r["prototype"] in "LR" for r in at_full), "at the full queue a cell literal under the best sender is literal or refused under the prototype")
+
+# Paired by cell: the best existing sender's outcome against the prototype's, over all five levels
+require(not any(r["prototype"] == "I" for r in prototype_held), "the prototype interrupted no held cell")
+for label, letter in (("Literal", "L"), ("Altered", "A"), ("Interrupted", "I"), ("Stalled", "S"), ("Unsafe", "U")):
+    claim(f"paired table: best existing sender {label.lower()}", row(label, "{}", *["{}"] * 5),
+          cells_under_best_existing(prototype_held, letter), *[cells_under_best_existing_and_prototype(prototype_held, letter, p) for p in "LRASU"])
+claim("paired table: all cells", row("All cells", "{}", *["{}"] * 5),
+      len(prototype_held), *[cells_with_prototype(prototype_held, p) for p in "LRASU"])
+claim("paired accounting: literal gained and refused", "It is literal in {} cells where the best existing sender was not, and refuses {} where that sender was literal",
+      cells_literal_under_prototype_not_under_best_existing(prototype_held), cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
+claim("paired accounting: unsafe",
+      "Every measured reduction in unsafe outcomes comes from refusing the operation: {} cells unsafe under the best existing sender are refused, {} became literal, and {} cells that were literal became unsafe",
+      cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held), cells_unsafe_under_best_existing_and_literal_under_prototype(prototype_held),
+      cells_literal_under_best_existing_and_unsafe_under_prototype(prototype_held))
+require(cells_under_best_existing_and_prototype(prototype_held, "U", "U") + cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held) == cells_under_best_existing(prototype_held, "U"),
+        "every cell the best existing sender left unsafe is unsafe or refused under the prototype")
 
 # Interpretation
 accepted_cells = cells_accepted_by_prototype(prototype_held + prototype_ordinary)
@@ -415,16 +453,26 @@ require(stand_in_wrong == [r for r in prototype_held if r["class_standin"] == "s
 require(all(r["class_standin"] == "" for r in prototype_ordinary), "no ordinary cell differs for the stand-in")
 
 claim("split newline cells", "In {} cells a pasted newline is split", len(split_newline))
-claim("decision: gains and costs at the full queue", "at the full queue insertion adds {} literal cells and costs {} refusals",
-      cells_literal_under_prototype_not_under_best_existing(at_full), cells_literal_under_best_existing_and_refused_by_prototype(at_full))
 
 # Python readline
 readline_cells = [r for r in prototype_held if r["reader"] == "python-readline" and r["transition"] == "icanon-off" and r["paste"] in ("lf", "cr", "ctrl-o")]
-require(len(readline_cells) == 15 and all(r["prototype"] == "R" for r in readline_cells if r["queue"] in ("fill:4095", "fill:4093")) and
-        all(r["prototype"] in "RU" and r["M"] == "U" for r in readline_cells) and
-        all(best_existing_letter(r) == "L" for r in readline_cells if r["queue"] == "fill:4095") and
-        sum(1 for r in readline_cells if r["prototype"] == "U") == 7,
-        "Python readline's LF, CR and ^O after leaving canonical mode are refused at the full queue and unsafe where accepted, as M said, and the best sender was literal")
+require(len(readline_cells) == 15 and all(r["M"] == "U" for r in readline_cells),
+        "M said unsafe for Python readline's LF, CR and ^O after leaving canonical mode at every queue level")
+# (best existing sender, prototype) for LF, CR and ^O at each queue level
+READLINE_BY_LEVEL = {
+    "fill:4095": {"lf": "LR", "cr": "LR", "ctrl-o": "LR"},
+    "fill:4093": {"lf": "LR", "cr": "LR", "ctrl-o": "LR"},
+    "fill:4090": {"lf": "UR", "cr": "UU", "ctrl-o": "UU"},
+    "fill:4086": {"lf": "UU", "cr": "UU", "ctrl-o": "UU"},
+    "fill:4000+typed:90": {"lf": "UR", "cr": "UU", "ctrl-o": "UU"},
+}
+require({q: {r["paste"]: best_existing_letter(r) + r["prototype"] for r in readline_cells if r["queue"] == q} for q in PROTOTYPE_LEVELS} == READLINE_BY_LEVEL,
+        "Python readline's LF, CR and ^O after leaving canonical mode, by queue level: literal under the best existing sender and refused by the prototype at the full queue and 2 bytes free; "
+        "at 5 free (with or without a begun line) unsafe under the best existing sender and refused (LF) or unsafe (CR, ^O) under the prototype; unsafe under both at 9 free")
+claim("readline levels", "At the full queue and at {} bytes free the best existing sender delivers all three literally and the prototype refuses all three. "
+      "At {} free (with or without a begun line) the prototype refuses LF and is unsafe on the other two, and the best existing sender is unsafe on all three. "
+      "At {} free both are unsafe on all three",
+      free["fill:4093"], free["fill:4090"], free["fill:4086"])
 require({r["reader"] for r in at_full if r["prototype"] == "U"} == {"python-readline", "zsh-read"},
         "the prototype's unsafe cells at the full queue are Python readline and zsh read")
 
@@ -432,6 +480,13 @@ require({r["reader"] for r in at_full if r["prototype"] == "U"} == {"python-read
 require({(r["reader"], r["queue"], r["prototype"], r["M"], r["standin"]) for r in split_newline} ==
         {(reader, queue, "U", "A", "A") for reader in ("bash-read", "bash-read-s", "python-input") for queue in ("fill:4090", "fill:4000+typed:90")},
         "the six split-newline cells are bash read, read -s and Python input() at 5 free: unsafe under the prototype, altered under M and the stand-in")
+
+# D1 by the source of each prediction (the page links the results README for the detail)
+claim("D1 by source", "D1 was right in {} of {} held cells copied from M, {} of {} refusals from the admission rule and {} of {} flow-control bypasses",
+      *[n for rule in ("copy M", "refusal", "s-bypass") for n in (len(held_cells_with_d1_rule_predicted_right(rule)), len(held_cells_with_d1_rule_and_prediction(rule)))])
+require(all(r["D1"] == "X" for r in held_cells_with_d1_rule("undetermined")) and all(r["D1"] != "X" for rule in ("copy M", "refusal", "s-bypass") for r in held_cells_with_d1_rule(rule)),
+        "D1 makes no prediction in exactly the undetermined cells")
+require({r["rule"] for r in d1_held} == {"copy M", "refusal", "s-bypass", "undetermined"}, "D1's sources are copied M, the admission rule, the flow-control bypass and abstention")
 
 # Admission rule
 claim("admission rule", "D1's admission rule predicted all {} refusals and no other cell", sum(1 for r in prototype_held + prototype_ordinary if r["D1"] == "R"))
@@ -443,16 +498,15 @@ require(all(r["prototype"] == "L" for r in ctrl_s_accepted), "every accepted hel
 
 # The contracts table
 claim("contract: safe, unsafe cells", "{} unsafe cells at the full queue (best existing sender {})", cells_with_prototype(at_full, "U"), cells_with_best_existing(at_full, "U"))
-claim("contract: safe, refusals", "the other {} were avoided only by refusing", cells_unsafe_under_best_existing_and_refused_by_prototype(at_full))
+claim("contract: safe, refusals", "over five levels the {} unsafe cells it removed it refused", cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held))
 claim("contract: safe", "left {} unsafe cells", broker_counts["unsafe"])
-claim("contract: faithful", "the prototype is literal in {} of the {} cells it accepts, and in {} where the best existing sender is not; the best sender was literal in {} cells the prototype refused",
-      cells_with_prototype(at_full, "L"), len(at_full) - cells_with_prototype(at_full, "R"), cells_literal_under_prototype_not_under_best_existing(at_full),
-      cells_literal_under_best_existing_and_refused_by_prototype(at_full))
+claim("contract: faithful", "the prototype is literal in {} of the {} cells it accepts; the rest are the reader's own interpretation",
+      cells_with_prototype(at_full, "L"), len(at_full) - cells_with_prototype(at_full, "R"))
+require({r["prototype"] for r in at_full if r["prototype"] not in "LR"} <= set("AUS"), "at the full queue the prototype's accepted cells that are not literal are altered, unsafe or stalled")
 refused_pastes = sum(1 for p in PASTES if p not in PASSES_REFUSAL)
 claim("contract: available, prototype", "the prototype refused {} of {} cells ({} of {} over five levels)", cells_with_prototype(at_full, "R"), len(at_full), len(refused_cells), len(prototype_held))
 claim("contract: available", "refuses {} of {} matrix cells and {} of {} held", broker_counts["refused"], readers * matrix_pastes, refused_pastes * len(full), len(full) * PASTE_COUNT)
-claim("contract: literal", "arrived literally in all {} accepted cells (M said stall), and {} cells at the full queue are literal that the best existing sender missed",
-      len(ctrl_s_accepted), cells_literal_under_prototype_not_under_best_existing(at_full))
+claim("contract: literal", "arrived literally in all {} accepted cells (M said stall)", len(ctrl_s_accepted))
 
 # Architectures
 claim("histories", "across {} histories", int(next(iter(unchanged_denominators))))

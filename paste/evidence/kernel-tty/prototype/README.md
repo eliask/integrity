@@ -8,6 +8,8 @@ All 31,329 primary trials ran, each cell three times on fresh terminals. Every t
 
 ## The two central quantities
 
+The cells are a constructed matrix of readers, settings changes, queue levels and pastes, not a random sample of real pastes. Every proportion below is exact for that matrix and carries no interval; how often real pastes fall into each cell is not measured.
+
 Letters: L literal, R refused, A altered, I interrupted, U unsafe (a line ran that the user did not submit), S stalled. A cell is one reader, one settings change, one queue level and one paste; its letter is the majority of its valid trials.
 
 **1. How often the model predicted an operation the prototype refused.** The prototype refuses a paste in canonical mode when it does not fit in the 4,095 bytes the kernel keeps for one line. M has no such limit.
@@ -15,8 +17,8 @@ Letters: L literal, R refused, A altered, I interrupted, U unsafe (a line ran th
 | Matrix | Cells | Prototype refused | M predicted a reader outcome for those | M predicted R |
 |---|---:|---:|---:|---:|
 | Ordinary (180 reader x paste) | 180 | 5 | 0 (0.0%) | 5 |
-| Held delivery (5 queue levels, 1,026 cells each) | 5,130 | 1,403 | 1,403 (27.3%, 95% CI 26.1-28.6%) | 0 |
-| Both | 5,310 | 1,408 | 1,403 (26.4%, 95% CI 25.3-27.6%) | 5 |
+| Held delivery (5 queue levels, 1,026 cells each) | 5,130 | 1,403 | 1,403 (27.3%) | 0 |
+| Both | 5,310 | 1,408 | 1,403 (26.4%) | 5 |
 
 D1, which applies the capacity rule, predicted all 1,408 refusals and no other (0 missed, 0 spurious). The refusal rate depends on how full the queue is: 551 of 1,026 cells at 0 and 2 bytes free, 109 at 5 free, 83 at 9 free.
 
@@ -24,9 +26,9 @@ D1, which applies the capacity rule, predicted all 1,408 refusals and no other (
 
 | Prediction | Accepted cells compared | Wrong | Rate |
 |---|---:|---:|---|
-| M, the published model | 3,902 | 83 | 2.1% (95% CI 1.7-2.6%) |
-| D1, M adjusted by the contract | 3,523 (D1 makes no prediction in 379 cells) | 0 | 0.0% (95% CI 0.0-0.1%) |
-| E, the cheap stand-in (EXTPROC after the change) | 3,727 | 6 | 0.2% (95% CI 0.1-0.4%) |
+| M, the published model | 3,902 | 83 | 2.1% |
+| D1, M adjusted by the contract | 3,523 (D1 makes no prediction in 379 cells) | 0 | 0.0% |
+| E, the cheap stand-in (EXTPROC after the change) | 3,727 | 6 | 0.2% |
 
 No disagreement was traced to a defect of the prototype, so no cell is left out of these estimates (exclusion count 0). M's 83 wrong cells are 77 pasted `^S` in a shell editor, `read -e`, or zsh `read` where M predicted a stall and the paste arrived literally, and 6 cells where a newline paste is split by the terminal's mode change (below). E's 6 are the same 6 split newline cells.
 
@@ -50,6 +52,36 @@ Cells: 5,310 (180 ordinary, 5,130 held). Accepted: 3,902. Genuinely deferred (ac
 M agrees with the prototype in 373 of the 379 cells D1 leaves undetermined. The ordinary matrix agrees in all 180 cells for M and D1 (142 L, 28 A, 5 R, 4 U, 1 S). Of the 3,727 accepted held cells, the paste had been processed before the reader's gate in 1,872, split by the free room in 1,380 and still wholly waiting in 475; D1 predicted which of the three in every cell (and the other 1,403 were refused).
 
 **Who is right when M and E differ** (3,727 accepted held cells): both right 3,644; M alone right 0; E alone right 77; neither right 6. E alone is right in the 77 `^S` cells because EXTPROC, like the prototype, does not stop output on a pasted `^S`. The two share their origin: M was deduced from the same existing senders E uses, so their agreement elsewhere is not independent evidence. By reader, E alone is right in 25 cells each for `read -e`, the bash editor and the zsh editor and in 2 for zsh `read`; the six cells where neither is right are bash `read`, bash `read -s` and Python `input()`, at two queue levels (5 bytes free, with and without a begun line). The full breakdown by reader, settings change, queue level and split state is in the internal results note.
+
+## Paired against the best existing sender
+
+Each of the 5,130 held cells has an outcome under the best existing sender (the published Linux 6.18 column, [`literal-held.tsv`](../literal-held.tsv)) and one under the prototype. Rows are the best existing sender's outcome, columns the prototype's; the prototype interrupted no cell.
+
+| Best existing sender was | Cells | Prototype literal | Refused | Altered | Stalled | Unsafe |
+|---|---:|---:|---:|---:|---:|---:|
+| Literal | 3,689 | 2,807 | 882 | 0 | 0 | 0 |
+| Altered | 1,103 | 30 | 404 | 669 | 0 | 0 |
+| Interrupted | 26 | 10 | 12 | 4 | 0 | 0 |
+| Stalled | 162 | 87 | 53 | 2 | 20 | 0 |
+| Unsafe | 150 | 0 | 52 | 0 | 0 | 98 |
+| All cells | 5,130 | 2,934 | 1,403 | 675 | 20 | 98 |
+
+127 cells that were not literal are literal under the prototype (30 altered, 10 interrupted, 87 stalled), and 882 that were literal are refused. 52 cells that were unsafe are refused, none became literal, and none that were literal became unsafe. Every measured reduction in unsafe outcomes comes from refusing the operation.
+
+## D1 by the source of its prediction
+
+D1 is right or wrong per cell, but its predictions come from three sources and one abstention, which differ in how much they claim. Held-delivery cells, correct over predicted:
+
+| Source of the prediction | Cells | Right over predicted |
+|---|---:|---|
+| Copy M, carried forward from earlier measurements | 3,271 | 3,271 of 3,271 |
+| Refusal, derived from the contract's admission rule | 1,403 | 1,403 of 1,403 |
+| `s-bypass`, the contract plus a reader prediction (a pasted `^S` does not stop output, so the reader gets it literally) | 77 | 77 of 77 |
+| Undetermined, deliberate abstention (ICANON off to on with part of the paste already processed) | 379 | none made |
+
+In the 379 abstained cells the prototype measured 351 literal, 14 altered, 10 unsafe and 4 stalled. M was right in 373 and the stand-in in 373; the same six split-newline cells are wrong for both (they predict altered, the prototype was unsafe). So the abstentions hid no disagreement larger than the six cells the contract leaves open. The 180 ordinary cells, which D1 predicts correctly, are not in this table.
+
+These cells share a small number of causal mechanisms (the admission rule, the flow-control bypass and a few reader behaviours repeated across pastes and queue levels) and are not independent. The counts show that D1 held on this matrix; they are not a general accuracy rate for predicting kernel changes.
 
 ## Confusion matrices
 
@@ -102,7 +134,17 @@ The cells classified one by one are those six; the other 1,480 were classified b
 ## The named cases
 
 **Python's readline (`LF`, `CR`, `^O`, ICANON on to off).** D1 predicted R for all three at 0 and 2 bytes free; the prototype refused all three (3 cells x 2 levels). At 5 free, LF is refused and CR and `^O` fit; at 9 free all three fit; the accepted cells came out U as M said (shell ran the leftover bytes: exit status 127 for CR and `^O`, 0 for LF's `: b`), as did the stand-in. These primary trials test admission, not readline's reading.
-The supplementary arm (defer, then insert once the reader is ready, 3 cells x 3 trials) gave U in all 9, as predicted. The reader's value was `: a` and the shell ran `: b` (LF) or `b` (CR, `^O`). The existing VLNEXT sender gives L in these cells, with the reader's value `: a`, newline, `: b` or `: a` CR `b`, because its quote byte `^V` survives to readline, which treats it as its own quote and inserts the next byte literally. So a surviving `^V` accounts for the difference: without it, literal insertion hands readline the same bytes as EXTPROC does and readline acts on them.
+
+The best existing sender delivers all three literally only at the full queue and at 2 bytes free. At 5 free (with or without a begun line) and at 9 free it is unsafe on all three.
+
+| Free room | Best existing sender (LF, CR, `^O`) | Prototype (LF, CR, `^O`) |
+|---|---|---|
+| 0 (full) | literal, literal, literal | refused, refused, refused |
+| 2 | literal, literal, literal | refused, refused, refused |
+| 5, with or without a begun line | unsafe, unsafe, unsafe | refused, unsafe, unsafe |
+| 9 | unsafe, unsafe, unsafe | unsafe, unsafe, unsafe |
+
+The supplementary arm (defer, then insert once the reader is ready, 3 cells x 3 trials) gave U in all 9, as predicted. The reader's value was `: a` and the shell ran `: b` (LF) or `b` (CR, `^O`). Where the existing VLNEXT sender is literal (full queue and 2 free) the reader's value is `: a`, newline, `: b` or `: a` CR `b`, because its quote byte `^V` survives to readline, which treats it as its own quote and inserts the next byte literally. So a surviving `^V` accounts for the difference there: without it, literal insertion hands readline the same bytes as EXTPROC does and readline acts on them.
 
 **`^S`.** The model predicted 102 stalls on a pasted `^S` across the five queue levels. D1 predicted 25 of those cells refused for lack of room and the other 77 accepted and literal, because the contract does not apply flow control to inserted bytes. The prototype refused the 25 and gave L in all 77.
 

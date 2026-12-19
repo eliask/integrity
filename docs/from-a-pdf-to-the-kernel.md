@@ -373,7 +373,7 @@ The states below come from the status column of the ledger. A reason is shown wh
 
 ## Timeline of upstream events
 
-Each row is a report, reply or change on a public tracker or in a release, with a link to it, or a private message with its date and no link. Findings without a row here have no dated upstream event we can link. The longer history of paste safety, from xterm in 2002 onward, is in [A history of terminal paste safety](../paste/docs/prior-art.md).
+Each row is a report, reply or change on a public tracker or in a release, with a link to it, a result published in this repository, or a private message with its date and no link. Findings without a row here have no dated upstream event we can link. The longer history of paste safety, from xterm in 2002 onward, is in [A history of terminal paste safety](../paste/docs/prior-art.md).
 
 <!-- BEGIN TABLE: timeline -->
 
@@ -408,5 +408,6 @@ Each row is a report, reply or change on a public tracker or in a release, with 
 | 2026-12-18 | The pasted ^C case and a NOFLSH prototype move to zsh-workers, asking how the maintainers would address it. · [zsh-workers 2026/1222](https://www.zsh.org/mla/workers/2026/msg01222.html) | F-011 |
 | 2026-12-18 | A fix for the zle -I settings leak is posted to zsh-workers. · [zsh-workers 2026/1221](https://www.zsh.org/mla/workers/2026/msg01221.html) | F-046 |
 | 2026-12-18 | A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC. · [Linux patch](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | F-062 |
+| 2026-12-19 | The literal-insertion prototype, built to test the model of it, refused 1,403 of 5,130 held pastes the model said would be delivered, and when it accepted a paste the model named the program's outcome wrongly in 83 of 3,902 cells. · [Prototype results](../paste/evidence/kernel-tty/prototype/README.md) | F-051 |
 
 <!-- END TABLE: timeline -->
