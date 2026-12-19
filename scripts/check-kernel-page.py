@@ -333,6 +333,17 @@ assert five_nine == [5, 5, 9] and two_full == [0, 2], (five_nine, two_full)
 claim("held table: fits", row("The whole paste fits ({} bytes or more)", "{}", "{}", "{}"), fits, held_literal(level("empty")), held_literal(level("empty"), "kernel_insertion"), literal_only_under_insertion(level("empty")))
 claim("held table: 5 or 9 bytes", row("{} or {} bytes", "{}", "{}", "{}"), five_nine[0], five_nine[2], held_literal(five), held_literal(five, "kernel_insertion"), literal_only_under_insertion(five))
 claim("held table: 2 bytes or full", row("{} bytes, or full", "{}", "{}", "{}"), two_full[1], held_literal(full), held_literal(full, "kernel_insertion"), literal_only_under_insertion(full))
+OUTCOME = {"L": "Literal", "A": "Altered", "U": "Unsafe", "S": "Stalled", "I": "Interrupted", "R": "Refused"}
+transitions = Counter((r["best_existing"][i], r["kernel_insertion"][i]) for r in full for i in range(PASTE_COUNT))
+claim("full-queue cells whose outcome changes under insertion", "insertion changes the outcome in {} of {} cells",
+      sum(n for (b, k), n in transitions.items() if b != k), len(full) * PASTE_COUNT)
+shown = [("A", "L"), ("U", "L"), ("S", "L"), ("I", "L"), ("U", "A"), ("I", "A"), ("S", "A"), ("L", "A"), ("L", "U")]
+require({bk for bk, n in transitions.items() if bk[0] != bk[1]} == set(shown), "the transition table lists every outcome change in the full queue")
+for b, k in shown:
+    claim(f"transition {b} to {k} (cells, full queue)", row(OUTCOME[b], OUTCOME[k], "{}"), transitions[(b, k)])
+regressions = sorted((r["reader"], r["change"], PASTES[i]) for r in full for i in range(PASTE_COUNT) if r["best_existing"][i] == "L" and r["kernel_insertion"][i] == "U")
+require(regressions == [("python-readline", "icanon-on-to-off", p) for p in ("cr", "lf", "o")],
+        "the literal-to-unsafe cells are LF, CR and ^O into Python readline after ICANON on to off")
 claim("unread guard", "refuses all {} cells at 5 free", sum(r["guard_unread"].count("R") for r in five))
 claim("room guard", "and refuses {} of {}. The count is", sum(r["guard_room"].count("R") for r in five), len(five) * PASTE_COUNT)
 claim("mixed queue", "(4,000 queued bytes plus 90 begun)")

@@ -75,6 +75,22 @@ The best existing sender matches insertion in all 180 cells, and only 142 are li
 
 How often a real paste lands within its own length of a full queue is not measured.
 
+**Fidelity and safety move separately.** Cell by cell in the full queue, insertion changes the outcome in 137 of 1,026 cells:
+
+| Best existing sender | Insertion (deduced) | Cells |
+| --- | --- | ---: |
+| Altered | Literal | 94 |
+| Unsafe | Literal | 13 |
+| Stalled | Literal | 6 |
+| Interrupted | Literal | 4 |
+| Unsafe | Altered | 5 |
+| Interrupted | Altered | 4 |
+| Stalled | Altered | 1 |
+| Literal | Altered | 7 |
+| Literal | Unsafe | 3 |
+
+The last row is a predicted regression from literal delivery to a line the user did not submit: a pasted LF, CR or `^O` into Python's readline after the reader leaves canonical mode. The best sender's VLNEXT quoting doubles as readline's own quote key there, so it protected the reader by accident; insertion hands readline the bare byte, and readline acts on it. A cleaner lower-level primitive can produce a worse effect in the application. These are deductions, not runs of a built facility.
+
 **Sender guards, and the trigger that fired.** A sender can read the unread count (`FIONREAD` on the slave) before sending. We derived guards from recorded counts; none was run. Refusing whenever the count is above zero refuses all 1,026 cells at 5 free. A room guard (count plus paste over 4,095) sees every risk cell (one where the best sender's outcome differs from insertion's) where the queue is visible and refuses 778 of 1,026. The count is 0 for a begun, unsubmitted line when the reader is canonical, so in a constructed mixed queue (4,000 queued bytes plus 90 begun) the room guard saw 13 of 48 risk cells. Reading the count after setting EXTPROC shows the begun line: the guard then sees 48 of 48 but withholds 590 of the 765 pastes the best sender delivers literally (77%), and it changes the reader's settings to observe the queue. We had said a held case where the guard fails would reopen literal insertion; that trigger fired. We deferred again: what insertion adds is confined to a paste split within its own length of a full queue. This is a priority judgment under the contracts below, not a finding that a literal control byte is worthless.
 
 [Cells](../paste/evidence/kernel-tty/literal-cells.tsv) (matrix rows count trials, three per cell; `derived` rows count cells) · [held cells](../paste/evidence/kernel-tty/literal-held.tsv) (one letter per paste: L literal, R refused, A altered, I interrupted, U unsafe, S stalled; pastes in the order text, lf, nul, ctrl-c, d, o, q, r, s, u, v, w, z, ctrl-backslash, del, cr, tab, esc-end-marker, high-0x83) · [`literal.py`](../paste/experiments/operation-model/literal.py) (`c_vlnext`, `c_extproc`, `c_broker`, `judge`, `derive`) · [`held.py`](../paste/experiments/operation-model/held.py) (`run_trial`, `send_extproc`, `derive`) · [`bsdliteral.c`](../paste/experiments/operation-model/bsdliteral.c)
