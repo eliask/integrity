@@ -7,6 +7,7 @@ supplementary defer-and-resubmit arm (35), the ^S evidence and positive controls
 
     python3 -I campaign.py list [--trials TRIALS.tsv]
     python3 -I campaign.py run --trials TRIALS.tsv --arm ARM [--queue Q] --start S --count N [--shard j/J] --out FILE
+    python3 -I campaign.py replay --cells 'QUEUE,READER,TRANSITION,PASTE;...' [--reps N] --out FILE
 
 Runs inside the guest (Linux with bash, zsh, python3); `list` also runs on the host. One row per trial attempt is
 appended to FILE as JSON (fields: see analyse.py). Exit status 3 means an anomaly that a stop condition of decision 44
@@ -431,9 +432,9 @@ def send_standin(session, content):
             return
         session.bracketed = ctx.reader in held.BRACKETED   # the published primary framing, as for the prototype
         status, d2, fin = held.send_extproc(session, content)
-        detail.update(d2)
         detail["sender_status"] = status
         fin(5)
+        detail.update(d2)   # after the wait: the reader's changes and clears are written into d2 by fin()
     return "delivered", detail, finish
 
 
@@ -472,7 +473,30 @@ def send_defer(session, content):
     return "delivered", ctx.detail, finish
 
 
-held.SENDERS.update({"prototype": send_prototype, "standin": send_standin, "defer": send_defer})
+def send_postchange(session, content):
+    """Matched replay (decision 34): the prototype's insertion, made after the gate is released, the settings change has
+    happened and the filler is consumed, which is when the stand-in writes. Nothing is attempted before the gate."""
+    ctx = CUR
+    ctx.attach(session)
+
+    def finish(watchdog=0):
+        info = wait_ready(session, ctx)
+        ctx.detail["reader_state"] = info
+        if not info.get("ready"):
+            ctx.setup_invalid = "reader not ready after the gate was released"
+            return
+        session.bracketed = ctx.reader in held.BRACKETED
+        wire = literal.frame(session, content)
+        ctx.detail["state_before_insert"] = info["lit"]
+        ctx.admit(wire, SENDER_DEADLINE)
+        ctx.wait_sender(SENDER_DEADLINE)
+        ctx.detail["state_after_insert"] = lit_state(session.master)
+        session.settle(1)
+    return "delivered", ctx.detail, finish
+
+
+held.SENDERS.update({"prototype": send_prototype, "standin": send_standin, "defer": send_defer,
+                     "postchange": send_postchange})
 
 
 def deliver_prototype(session, content):
@@ -533,6 +557,7 @@ def judged(row, ctx):
 def run_matrix_spec(spec, workroot):
     global CUR
     arm, queue, reader, transition, paste, sender = (spec[k] for k in ("arm", "queue", "reader", "transition", "paste", "sender"))
+    arm = spec.get("via", arm)   # a relabelled re-run dispatches as the arm it repeats
     CUR = ctx = None
     if arm.startswith("calibration"):
         if queue == "-":
@@ -545,7 +570,8 @@ def run_matrix_spec(spec, workroot):
                "content": literal.describe(literal.PAYLOADS[paste]), "kernel": os.uname().release}
         row = literal.run_trial(row, reader, literal.PAYLOADS[paste], deliver_prototype, workroot)
     else:
-        name = {"prototype-held": "prototype", "extproc-post-change": "standin", "supplementary-readline": "defer"}[arm]
+        name = {"prototype-held": "prototype", "extproc-post-change": "standin", "supplementary-readline": "defer",
+                "replay-postchange": "postchange"}[arm]
         CUR = ctx = Ctx(reader, queue)
         row = held.trial(reader, transition, paste, name, workroot, "early", "expected", queue)
         ctx.final()
@@ -620,7 +646,7 @@ def read_trials(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
-def schedule(trials_path):
+def schedule(trials_path, only_rep=None, label=None):
     """Blocks in order: {(arm, queue): [spec, ...]}, each block's (cell, repetition) pairs shuffled by a generator seeded
     with SEED (decision 43: one arm at one queue level per block)."""
     cells = OrderedDict()
@@ -631,17 +657,20 @@ def schedule(trials_path):
     out = OrderedDict()
     for key in BLOCK_ORDER:
         rs = cells.get(key)
-        if not rs:
+        if not rs or (label and key[0] != "extproc-post-change"):   # a relabelled re-run repeats the stand-in arm only
             continue
         items = [(r, rep) for r in rs for rep in range(1, int(r["reps"]) + 1)]
         random.Random(SEED).shuffle(items)
+        if only_rep:
+            items = [(r, rep) for r, rep in items if rep == only_rep]
         specs = []
         for r, rep in items:
             tr = r["transition"]
-            specs.append({"id": "|".join([r["arm"], r["queue"], r["reader"], tr, r["paste"], r["sender"], f"r{rep}"]),
-                          "arm": r["arm"], "queue": r["queue"], "reader": r["reader"], "transition": tr,
+            arm = label or r["arm"]
+            specs.append({"id": "|".join([arm, r["queue"], r["reader"], tr, r["paste"], r["sender"], f"r{rep}"]),
+                          "arm": arm, "via": r["arm"], "queue": r["queue"], "reader": r["reader"], "transition": tr,
                           "paste": r["paste"], "sender": r["sender"], "rep": rep})
-        out[key] = specs
+        out[(label or key[0], key[1])] = specs
     return out
 
 
@@ -703,11 +732,23 @@ def main(argv):
         for key, specs in schedule(trials).items():
             print(key[0], key[1], len(specs))
         return 0
+    if argv[:1] == ["replay"]:
+        # Matched replays of named cells: --cells 'queue,reader,transition,paste;...' --arm replay-postchange --reps N
+        cells = [c.split(",") for c in opt("--cells").split(";")]
+        specs = [{"id": "|".join(["replay-postchange", q, r, t, p, "postchange", f"r{rep}"]), "arm": opt("--arm", "replay-postchange"),
+                  "queue": q, "reader": r, "transition": t, "paste": p, "sender": "postchange", "rep": rep}
+                 for rep in range(1, int(opt("--reps", "3")) + 1) for q, r, t, p in cells]
+        workroot = tempfile.mkdtemp(prefix="replay-")
+        try:
+            run_chunk(specs, opt("--out"), workroot)
+        finally:
+            shutil.rmtree(workroot, ignore_errors=True)
+        return 0
     if argv[:1] != ["run"]:
         print(__doc__)
         return 2
-    blocks = schedule(trials)
-    specs = blocks[(opt("--arm"), opt("--queue", "-"))]
+    blocks = schedule(trials, int(opt("--only-rep", "0")) or None, opt("--label"))
+    specs = blocks[(opt("--label") or opt("--arm"), opt("--queue", "-"))]
     start, count = int(opt("--start", "0")), int(opt("--count", str(len(specs))))
     j, jobs = (int(x) for x in opt("--shard", "0/1").split("/"))
     mine = specs[start:start + count][j::jobs]

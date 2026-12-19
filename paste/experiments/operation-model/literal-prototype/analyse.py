@@ -35,8 +35,19 @@ Row fields used (anything else is ignored):
   trace_n, trace_lost       trace records kept and lost
   value_text, unsubmitted_lines  reader evidence (supplementary comparison)
 
+Amendments after the freeze (the frozen file had SHA-256 155699bb02c0b9cffcff0c388bf13254390d313b7c60c561de3f7d62f3dabbff,
+commit ca92713). Both were made after the full campaign had run, because the data showed the original wording to be wrong:
+  1. ^S evidence. The first version counted any sample in which the slave was not writable as "output stopped". In zsh's
+     editor the slave is briefly not writable (under 20 ms) in about one trial in ten for every paste, ^S or not, so
+     those samples are zsh's own redraw writes. A flow stop from a pasted ^S lasts until a ^Q, so a stop now counts only
+     when it lasts 100 ms or is still on at the end (stop_kind); shorter blips are reported as transient.
+  2. A fifth class, "predicted-by-D1", for disagreements against M that D1's frozen rules (capacity refusal, ^S bypass)
+     already predicted and the prototype confirmed. Without it the 1,480 such disagreements had no class among the four
+     of decision 34, none of which describes a conforming prototype and a correct D1. The class column was added to the
+     table; no count of any comparison changed.
+
 Classes file (tab separated, header): comparison (M|D1|E|composite), queue, reader, transition, paste,
-class (implementation|underspecified|stand-in|measurement), basis (individual|group:NAME), note.
+class (implementation|underspecified|stand-in|measurement|predicted-by-D1), basis (individual|group:NAME), note.
 """
 
 import csv
@@ -50,7 +61,10 @@ HERE = Path(__file__).resolve().parent
 PREREG = HERE.parents[2] / "evidence" / "kernel-tty" / "prereg"
 
 LETTER = {"literal": "L", "refused": "R", "altered": "A", "interrupted": "I", "unsafe": "U", "stalled": "S"}
-CLASSES = ("implementation", "underspecified", "stand-in", "measurement")
+CLASSES = ("implementation", "underspecified", "stand-in", "measurement", "predicted-by-D1")
+# Amendment 2: "predicted-by-D1" holds the disagreements against M that D1's frozen rules (canonical capacity refusal,
+# the ^S flow-control bypass) already predicted and the prototype confirmed; none of the four evidence classes of
+# decision 34 describes them, because the prototype conforms and D1 is right.
 BINARY = (("refusal", "R"), ("literal fidelity", "L"), ("unsafe", "U"), ("interrupted", "I"), ("stalled", "S"))
 LETTERS = "LRAIUS"
 CANONICAL_READERS = ("cat", "bash-read", "bash-read-s", "zsh-read", "python-input")
@@ -455,6 +469,31 @@ def calibration_report(rows, cells):
 
 # ---- ^S evidence
 
+SUSTAINED_STOP_MS = 100
+
+
+def stop_kind(row):
+    """none | transient | sustained. A flow stop from a pasted ^S lasts until a ^Q or IXANY, so only a stop that lasts
+    SUSTAINED_STOP_MS or is still on at the end counts as the paste stopping output. Shorter periods in which the slave
+    was not writable (zsh's own redraw writes) are reported as transient. Amendment 1: the first version of this report
+    counted any non-writable sample."""
+    samples = row.get("stopped_samples") or []
+    if not any(samples):
+        return "none"
+    events = [(x[0], x[2]) for x in (row.get("trace") or {}).get("tty", []) if len(x) >= 3 and x[1] == "stopped"]
+    if row.get("trace_lost") or not events:
+        return "sustained"
+    start = None
+    for ms, value in events:
+        if value and start is None:
+            start = ms
+        elif not value and start is not None:
+            if ms - start >= SUSTAINED_STOP_MS:
+                return "sustained"
+            start = None
+    return "sustained" if start is not None else "transient"
+
+
 def flow_report(rows, cells):
     out = []
     pc = group([r for r in rows if r["arm"] == "positive-control" and r.get("validity", "valid") == "valid"],
@@ -464,6 +503,9 @@ def flow_report(rows, cells):
         seen = sum(1 for r in rs if r.get("stop_seen") and r.get("restart_seen"))
         ok_cells[(queue, reader)] = seen >= 2
         table.append((queue, reader, len(rs), seen))
+    blips = Counter(r["arm"] for r in rows if r["arm"] in ("prototype-ordinary", "prototype-held", "extproc-post-change")
+                    and r.get("validity", "valid") == "valid" and stop_kind(r) == "transient")
+    out.append(f"Trials of any paste with only transient non-writable blips (under {SUSTAINED_STOP_MS} ms): {dict(blips) or 'none'}.\n")
     out.append(f"Positive controls: an ordinary ^S then ^Q must show output stopping and restarting. "
                f"{sum(ok_cells.values())} of {len(ok_cells)} cells detect both in at least two of their valid trials.\n")
     bad = [t for t in table if not ok_cells[(t[0], t[1])]]
@@ -475,11 +517,14 @@ def flow_report(rows, cells):
         kinds = Counter()
         for r in trials:
             samples = r.get("stopped_samples") or []
-            detector = ok_cells.get((r["queue"] if r["queue"] != "-" else "-", r["reader"]), False)
+            detector = ok_cells.get((r["queue"], r["reader"]), False)
+            stop = stop_kind(r)
             if not samples:
                 kinds["no samples"] += 1
-            elif any(samples):
-                kinds["output stopped"] += 1
+            elif stop == "sustained":
+                kinds["output stopped (sustained)"] += 1
+            elif stop == "transient":
+                kinds["not stopped; transient non-writable blips only"] += 1
             elif detector:
                 kinds["not stopped (detector validated)"] += 1
             else:
@@ -488,8 +533,8 @@ def flow_report(rows, cells):
         out.append(f"{arm}: accepted ^S trials {len(trials)}: {dict(kinds)}; outcomes {dict(sorted(letters.items()))}.")
         stalled = [r for r in trials if r.get("outcome") == "stalled"]
         if stalled:
-            causes = Counter((r.get("stall_cause") or "unattributed", bool(any(r.get("stopped_samples") or []))) for r in stalled)
-            out.append(f"  stalled ^S trials by (cause, output stopped): {dict(causes)}")
+            causes = Counter((r.get("stall_cause") or "unattributed", stop_kind(r)) for r in stalled)
+            out.append(f"  stalled ^S trials by (cause, stop): {dict(causes)}")
     return "\n".join(out)
 
 

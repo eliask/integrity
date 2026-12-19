@@ -93,7 +93,8 @@ def main(argv):
             i += 1
     jobs, chunk, limit = int(opts.get("--jobs", 3)), int(opts.get("--chunk", 300)), int(opts.get("--limit", 10**9))
     outdir.mkdir(parents=True, exist_ok=True)
-    schedule = campaign.schedule(str(TRIALS))
+    only_rep, label = int(opts.get("--only-rep", 0)) or None, opts.get("--label")
+    schedule = campaign.schedule(str(TRIALS), only_rep, label)
     boot(kernel)
     push()
     env = guest("uname -srv; python3 --version; zsh --version; bash --version | head -1; echo vCPUs $(nproc); cat /proc/loadavg; "
@@ -122,6 +123,7 @@ def main(argv):
                 cmd = (f"cd ~/campaign && rm -f out/rows.*.jsonl out/rc.* out/log.*; "
                        + " ".join(f"(timeout 3000 python3 -I campaign.py run --trials trials.tsv --arm {key[0]} --queue '{key[1]}' "
                                   f"--start {start} --count {len(part)} --shard {j}/{jobs} --out out/rows.{j}.jsonl "
+                                  + (f"--only-rep {only_rep} --label {label} " if label else "") +
                                   f"> out/log.{j} 2>&1; echo $? > out/rc.{j}) &" for j in range(jobs))
                        + " wait; cat out/rc.* | tr '\\n' ' ' >&2; echo >&2; cat out/rows.*.jsonl")
                 r = guest(cmd)
