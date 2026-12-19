@@ -12,7 +12,7 @@ We will build a kernel facility that inserts a paste into a terminal's input as 
 | [`derive.py`](derive.py) | produces the three tables from the published model columns and the harness; rerunning reproduces them byte for byte |
 | [`SHA256SUMS`](SHA256SUMS) | hashes of the above, of the published model columns ([`literal-cells.tsv`](../literal-cells.tsv), [`literal-held.tsv`](../literal-held.tsv)) and of the harness ([`literal.py`](../../../experiments/operation-model/literal.py), [`held.py`](../../../experiments/operation-model/held.py)) |
 
-Frozen later and before the prototype runs: the conformance probes and the analysis scripts. They do not exist yet and will be added to `SHA256SUMS` when they do. The model's columns M are never edited; D1 is a second column beside them.
+The full protocol, with its deadlines, stop rules and analysis procedure, is a separate document committed here by its SHA-256, `efe532a95350e7a38b6b0b8ef6abcf54533f91aca792650f5adaf931c10a2e24`, so it cannot change unnoticed. Frozen later and before the prototype runs: the conformance probes and the analysis scripts. They do not exist yet and will be added to `SHA256SUMS` when they do. The model's columns M are never edited; D1 is a second column beside them.
 
 Letters in every table: L literal, R refused, A altered, I interrupted, U unsafe (a line ran that the user did not submit), S stalled, X undetermined.
 
@@ -60,7 +60,7 @@ At the full queue nothing has been processed when the setting changes, so no cel
 
 Refuse once, never retry a capacity refusal. Retry a would-block result and continue a short write from its exact offset, never resending accepted bytes. A refusal after a positive prefix is recorded as incomplete delivery, not as R. The framing is the published one: markers for bash `read -e`, the bash editor and ZLE, none for Python readline or the five line readers. Judging is [`literal.py`](../../../experiments/operation-model/literal.py)'s `judge`, unchanged. The gate, the filler and the begun line come from [`held.py`](../../../experiments/operation-model/held.py).
 
-Each cell runs three times on fresh terminals, in randomised blocks. The cell's letter is the majority of three valid trials; three different letters make the cell unresolved. An invalid setup gets one replacement and both records are kept. Valid disagreements are not repeated until they go away.
+Each cell runs three times on fresh terminals, in randomised blocks: a block is one arm at one queue level, and within it the order of (cell, repetition) pairs is shuffled by Python's `random.Random` seeded with 20261219. The cell's letter is the majority of three valid trials; three different letters make the cell unresolved. An invalid setup gets one replacement and both records are kept. Valid disagreements are not repeated until they go away.
 
 ## The cheap stand-in
 
