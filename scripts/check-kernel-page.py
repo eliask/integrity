@@ -1,22 +1,26 @@
-"""Check that docs/what-the-kernel-could-do.md states what its evidence tables compute.
+"""Check that the kernel page and the prototype case study state what their evidence tables compute.
 
 Usage: uv run --offline --no-project python -I scripts/check-kernel-page.py
 
-Each claim below is a phrase from the page with `{}` where a number goes, and the values the
+Each claim below is a phrase from a page with `{}` where a number goes, and the values the
 tables in paste/evidence/kernel-tty/ give for those places. The check fails when the phrase is
-missing or when the page's numbers differ, and names both. Every other number on the page must
-be inside a claim or a declared exception (EXCEPTIONS), so a new unchecked number has to be
-added here on purpose. Code spans and link targets are not read.
+missing or when the page's numbers differ, and names both. On the two docs pages every other
+number must be inside a claim or a declared exception, so a new unchecked number has to be added
+here on purpose; the README's kernel paragraph has only its claims checked, since the rest of the
+README is not about these tables. Code spans, link targets and list markers are not read.
 """
 
 import csv
 import re
 import sys
+import tomllib
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = ROOT / "docs/what-the-kernel-could-do.md"
+KERNEL_PAGE = ROOT / "docs/what-the-kernel-could-do.md"
+CASE_PAGE = ROOT / "docs/predicting-an-interface-before-it-exists.md"
+README = ROOT / "README.md"
 TABLES = ROOT / "paste/evidence/kernel-tty"
 
 NUMBER = re.compile(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?%?")
@@ -41,6 +45,8 @@ d1_held = table("prereg/d1-held")
 retirement = table("retirement")
 cooperation = table("cooperation")
 capabilities = table("capabilities")
+with (ROOT / "paste/data/findings.toml").open("rb") as file:
+    findings = tomllib.load(file)["findings"]
 
 PASTES = "text lf nul ctrl-c d o q r s u v w z ctrl-backslash del cr tab esc-end-marker high-0x83".split()
 # The refusal comparator (c_broker in literal.py) lets these through; it refuses the other 15.
@@ -278,6 +284,7 @@ necessary = [c for c in ("boundaries", "lifetime", "validation", "completion") i
 # unit. A number that matches under a different predicate is a wrong check, not a pass.
 CLAIMS = []
 UNSUPPORTED = []
+page_now = KERNEL_PAGE  # the page the claims below are about; set again where a section turns to another page
 
 
 def require(ok, statement):
@@ -287,7 +294,7 @@ def require(ok, statement):
 
 
 def claim(name, phrase, *values):
-    CLAIMS.append((name, phrase, list(values)))
+    CLAIMS.append((page_now, name, phrase, list(values)))
 
 
 WORDS = {5: "five", 6: "six"}
@@ -535,6 +542,46 @@ claim("plus terminals", row("plus terminals", "0 (the {} rows are gated, not del
 require("VINTR" in retires[0]["reason"] and retires[0]["component"] == "xterm", "the one retiring row is xterm's control set")
 claim("row calls", "{} are read from source, {} measured, {} deduced and {} open", basis["source"], basis["measured"], basis["deduction"], basis["open"])
 
+
+# The case study (docs/predicting-an-interface-before-it-exists.md)
+page_now = CASE_PAGE
+claim("case: cells", "there are {}, {} in the ordinary matrix and {} in the held matrix", len(prototype_ordinary) + len(prototype_held), len(prototype_ordinary), len(prototype_held))
+claim("case: readers and pastes", "Nine real readers, {} synthetic pastes in the ordinary matrix and {} in the held one", matrix_pastes, PASTE_COUNT)
+require(readers == 9, "the matrix has nine readers")
+claim("case: opening", "named the wrong outcome in {} of {} accepted cells, but the interface refused {} of {} held-delivery cells the model",
+      len(m_wrong), len(accepted_cells), len(refused_cells), len(prototype_held))
+claim("case: M wrong", "named the wrong reader outcome in {} of {} cells: {} pasted", len(m_wrong), len(accepted_cells), sum(1 for r in m_wrong if r["paste"] == "ctrl-s"))
+claim("case: M wrong split newlines", "and {} split newlines", len(split_newline))
+claim("case: refusals", "The facility refused {} of {} held cells, and M had predicted a reader outcome for every one", len(refused_cells), len(prototype_held))
+claim("case: D1 wrong", "It was wrong in {} of {} accepted cells where it predicted, and it made no prediction in {}",
+      len(cells_wrong_for(d1_determined, "D1")), len(d1_determined), len(accepted_cells) - len(d1_determined))
+claim("case: stand-in wrong", "It was wrong in {} of {} accepted held cells, the same six", len(stand_in_wrong), len(accepted_held_cells))
+require(len(split_newline) == 6, "the split-newline cells are six")
+claim("case: paired accounting", "the facility was literal in {} cells where that sender was not and refused {} where it had been literal. "
+      "Of the cells that were unsafe under the existing sender, {} became refusals, none became literal, and none that were literal became unsafe",
+      cells_literal_under_prototype_not_under_best_existing(prototype_held), cells_literal_under_best_existing_and_refused_by_prototype(prototype_held),
+      cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held))
+require(cells_unsafe_under_best_existing_and_literal_under_prototype(prototype_held) == 0 and cells_literal_under_best_existing_and_unsafe_under_prototype(prototype_held) == 0,
+        "no cell unsafe under the best existing sender became literal, and none literal became unsafe")
+all_cells = prototype_held + prototype_ordinary
+require({r["class_M"] for r in all_cells} <= {"", "predicted-by-D1", "underspecified"} and {r["class_standin"] for r in all_cells} <= {"", "stand-in"}
+        and [r for r in prototype_held if r["class_M"] == "underspecified"] == [r for r in prototype_held if r["class_standin"] == "stand-in"],
+        "no cell falls in the classes 'build misses the contract' or 'measurement does not establish it'; six fall in 'contract underspecified' and the same six in 'stand-in changed a condition'")
+d1_abstained = [r for r in all_cells if r["D1"] == "X"]
+claim("case: abstentions", "Of the {} cells where D1 abstained, M and the stand-in were each right in {}", len(d1_abstained), sum(1 for r in d1_abstained if r["M"] == r["prototype"]))
+require(sum(1 for r in d1_abstained if r["M"] == r["prototype"]) == sum(1 for r in d1_abstained if r["standin"] == r["prototype"]), "M and the stand-in were right in the same number of the cells where D1 abstained")
+require(len(cells_wrong_for(d1_determined, "D1")) == 0, "D1 was right in every cell where it predicted")
+claim("case: coverage", "D1 was right in all {} cells where it predicted, but among the held cells {} of its {} predictions copied M",
+      len(cells_with_prediction(all_cells, "D1")), len(held_cells_with_d1_rule_and_prediction("copy M")), len(cells_with_prediction(d1_held, "D1")))
+claim("case: source", "{} of {} refusals derived from the admission rule and {} of {} flow-control bypasses",
+      *[n for rule in ("refusal", "s-bypass") for n in (len(held_cells_with_d1_rule_predicted_right(rule)), len(held_cells_with_d1_rule_and_prediction(rule)))])
+
+# The README's kernel paragraph
+page_now = README
+claim("readme: findings", "{} findings so far", len(findings))
+claim("readme: retirement", "Of {} existing workarounds in terminals, multiplexers, shells, line editors and OpenSSH, {} would be unnecessary",
+      total_rows, disposition["disappears"][0])
+
 # ---- declared exceptions: numbers the tables cannot support, with the reason
 
 EXCEPTIONS = [
@@ -557,6 +604,17 @@ EXCEPTIONS = [
 ]
 
 
+CASE_EXCEPTIONS = [
+    ("92 probes pass", "probe count from the prototype README, not a table"),
+    ("31,329 trials", "trial count from raw rows kept outside git"),
+    ("4,095", "Linux canonical line limit, a kernel constant"),
+    ("at most 17 bytes and one of 5,000", "paste lengths, from the results README"),
+    ("100 ms", "the detector's threshold, from the analysis script"),
+]
+
+README_EXCEPTIONS = []
+
+
 def fill(phrase, values):
     for value in values:
         phrase = phrase.replace("{}", f"{value:,}" if isinstance(value, int) else f"{value:g}", 1)
@@ -568,11 +626,14 @@ def mask(text):
     def blank(match):
         return re.sub(r"[^\n]", " ", match.group(0))
     text = re.sub(r"`[^`\n]*`", blank, text)
-    return re.sub(r"\]\([^)\n]*\)", blank, text)
+    text = re.sub(r"\]\([^)\n]*\)", blank, text)
+    return re.sub(r"(?m)^\s*\d+\.(?=\s)", blank, text)
 
 
-def main():
-    source = PAGE.read_text(encoding="utf-8")
+def check(page, exceptions, sweep):
+    """Problems on one page: claims that differ, exceptions that went stale and, if sweep, unchecked numbers."""
+    name = page.relative_to(ROOT)
+    source = page.read_text(encoding="utf-8")
     text = mask(source)
     covered = [False] * len(text)
     problems = []
@@ -580,16 +641,17 @@ def main():
     def line_of(index):
         return text.count("\n", 0, index) + 1
 
-    for name, phrase, values in CLAIMS:
+    claims = [(n, phrase, values) for p, n, phrase, values in CLAIMS if p == page]
+    for claim_name, phrase, values in claims:
         parts = phrase.split("{}")
         if len(parts) - 1 != len(values):
-            problems.append(f"claim '{name}': {len(parts) - 1} slots but {len(values)} values (a mistake in this script)")
+            problems.append(f"{name}: claim '{claim_name}': {len(parts) - 1} slots but {len(values)} values (a mistake in this script)")
             continue
         pattern = SLOT.join(re.escape(part) for part in parts)
         matches = list(re.finditer(pattern, text))
         if not matches:
             expected = fill(phrase, values)
-            problems.append(f"claim '{name}': the page has no phrase of the form \"{phrase}\"; the tables give \"{expected}\"")
+            problems.append(f"{name}: claim '{claim_name}': the page has no phrase of the form \"{phrase}\"; the tables give \"{expected}\"")
             continue
         for match in matches:
             for index in range(match.start(), match.end()):
@@ -597,30 +659,40 @@ def main():
             if values:
                 found = [float(g.replace(",", "")) for g in match.groups()]
                 if found != [float(v) for v in values]:
-                    problems.append(f"claim '{name}', line {line_of(match.start())}: the page says \"{match.group(0)}\", "
+                    problems.append(f"{name}: claim '{claim_name}', line {line_of(match.start())}: the page says \"{match.group(0)}\", "
                                     f"the tables give \"{fill(phrase, values)}\"")
 
-    for phrase, reason in EXCEPTIONS:
+    for phrase, reason in exceptions:
         matches = list(re.finditer(re.escape(phrase), text))
         if not matches:
-            problems.append(f"exception \"{phrase}\" ({reason}) is no longer on the page; remove it")
+            problems.append(f"{name}: exception \"{phrase}\" ({reason}) is no longer on the page; remove it")
         for match in matches:
             for index in range(match.start(), match.end()):
                 covered[index] = True
 
-    for match in NUMBER.finditer(text):
-        if not all(covered[match.start():match.end()]):
-            start = text.rfind("\n", 0, match.start()) + 1
-            context = text[max(start, match.start() - 40):match.end() + 30].replace("\n", " ")
-            problems.append(f"line {line_of(match.start())}: number {match.group(0)!r} is neither checked nor a declared exception: ...{context.strip()}...")
+    if sweep:
+        for match in NUMBER.finditer(text):
+            if not all(covered[match.start():match.end()]):
+                start = text.rfind("\n", 0, match.start()) + 1
+                context = text[max(start, match.start() - 40):match.end() + 30].replace("\n", " ")
+                problems.append(f"{name}: line {line_of(match.start())}: number {match.group(0)!r} is neither checked nor a declared exception: ...{context.strip()}...")
+    return problems, len(claims), len(exceptions)
 
+
+def main():
+    problems = []
+    summary = []
+    for page, exceptions, sweep in ((KERNEL_PAGE, EXCEPTIONS, True), (CASE_PAGE, CASE_EXCEPTIONS, True), (README, README_EXCEPTIONS, False)):
+        found, claims, declared = check(page, exceptions, sweep)
+        problems += found
+        summary.append(f"{page.relative_to(ROOT)}: {claims} claims and {declared} declared exceptions")
     problems += [f"the tables do not support: {statement}" for statement in UNSUPPORTED]
     for problem in problems:
         print(problem)
     if problems:
-        print(f"{len(problems)} problem(s) in {PAGE.relative_to(ROOT)}")
+        print(f"{len(problems)} problem(s)")
         return 1
-    print(f"{PAGE.relative_to(ROOT)}: {len(CLAIMS)} claims and {len(EXCEPTIONS)} declared exceptions hold.")
+    print("; ".join(summary) + " hold.")
     return 0
 
 
