@@ -2,7 +2,7 @@
 
 This is a research instrument, not an upstream proposal. [`literal-input.patch`](literal-input.patch) adds an explicit literal-input operation to the pty master of Linux 7.4-rc7: a terminal inserts bytes into the slave's input as data, with no signals, editing, quoting, echo or flow control, whatever the termios settings. It exists so an experiment can measure how unchanged programs behave when input arrives this way. All 92 probes pass on the patched kernel, and the 18 ordinary-path probes among them give the same results on the stock kernel.
 
-The patch implements the preregistered contract (decisions 1–20), and its probes were frozen by hash in [`../../../evidence/kernel-tty/prereg/SHA256SUMS`](../../../evidence/kernel-tty/prereg/SHA256SUMS) before any kernel code was written. It changes 506 lines in `drivers/tty/pty.c`, `tty_buffer.c`, `n_tty.c`, `tty_io.c`, `tty.h`, `include/linux/tty_buffer.h` and `include/uapi/linux/tty.h`.
+The patch implements the preregistered contract (decisions 1–20), and its probes were frozen by hash in [`../../../evidence/kernel-tty/prereg/SHA256SUMS`](../../../evidence/kernel-tty/prereg/SHA256SUMS) before any kernel code was written. The implementer worked from the contract and the probes and was told not to read the predictions; they were in the same repository, so this blinding rests on that instruction, not on enforced separation. It changes 506 lines in `drivers/tty/pty.c`, `tty_buffer.c`, `n_tty.c`, `tty_io.c`, `tty.h`, `include/linux/tty_buffer.h` and `include/uapi/linux/tty.h`.
 
 ## The interface
 
