@@ -1,0 +1,9 @@
+d8a88465167aa59ff9f9374adc5bf8dc26614a81213bbcf01dbdc2dfd988097e  paste/evidence/kernel-tty/prereg/README.md
+ac6c3081c830692f44e6e64f1483aa49d365194231f3d0109dbbf01efef660d3  paste/evidence/kernel-tty/prereg/d1-ordinary.tsv
+0a60595f8f9a7c0acc48d85d336717e7ead1c70be31b9660a5b67617410de22a  paste/evidence/kernel-tty/prereg/d1-held.tsv
+470853cc5c0098b5e5bda23e85dd942b5a45bcca4b1417229f730a07bfd5a7b1  paste/evidence/kernel-tty/prereg/trials.tsv
+c697a87e1c35518171e9d4b53a28f329100d855f5212848fb661f60835584b42  paste/evidence/kernel-tty/prereg/derive.py
+07d7f51439fd922bd62ff5a158febe1af2080d84865d44b9731d7534928a2427  paste/evidence/kernel-tty/literal-cells.tsv
+3fb680ae11104abb061d4b93fd35b29b3d8422d30e7d837b3c4a9b41008aaf1d  paste/evidence/kernel-tty/literal-held.tsv
+0213201c9ec072f7214725ec84cb0b19d3271193892629c06e776a1371b54360  paste/experiments/operation-model/literal.py
+52278839be3b80ed3b7c99333d89c11bec06c150e845608518ee610cee78f847  paste/experiments/operation-model/held.py
