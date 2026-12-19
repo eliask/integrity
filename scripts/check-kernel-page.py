@@ -109,11 +109,13 @@ def held_literal(rows, key="best_existing"):
     return sum(r[key].count("L") for r in rows)
 
 
-def gains(rows):
+def literal_only_under_insertion(rows):
+    """Cells (reader x change x paste) where insertion is literal and the best sender is not."""
     return sum(1 for r in rows for i in range(PASTE_COUNT) if r["kernel_insertion"][i] == "L" and r["best_existing"][i] != "L")
 
 
-def losses(rows):
+def literal_only_under_best(rows):
+    """Cells where the best sender is literal and insertion is not (the reverse direction)."""
     return sum(1 for r in rows for i in range(PASTE_COUNT) if r["best_existing"][i] == "L" and r["kernel_insertion"][i] != "L")
 
 
@@ -203,6 +205,8 @@ necessary = [c for c in ("boundaries", "lifetime", "validation", "completion") i
 
 # ---- the claims: (name, phrase with {} slots, values)
 
+# Each value must come from a helper whose name states its population, predicate, direction and
+# unit. A number that matches under a different predicate is a wrong check, not a pass.
 CLAIMS = []
 UNSUPPORTED = []
 
@@ -311,39 +315,40 @@ claim("refused cells", "and {} are refusals of lines over", best["refused"])
 claim("held pairs", "{} cells ({} reader and change pairs by {} pastes", len(full) * PASTE_COUNT, len(full), PASTE_COUNT)
 claim("held changes", f"changed the reader's settings {WORDS[len({r['change'] for r in held}) - 1]} ways")
 claim("held literal at full queue", "is literal in {} cells and kernel insertion, deduced from the no-change control, in {}", held_literal(full), held_literal(full, "kernel_insertion"))
-claim("held gains and losses", "Insertion gains {} cells and loses {} (", gains(full), losses(full))
-claim("held net", "), a net {}.", gains(full) - losses(full))
+claim("held gains and losses", "Insertion gains {} cells and loses {} (", literal_only_under_insertion(full), literal_only_under_best(full))
+claim("held net", "), a net {}.", literal_only_under_insertion(full) - literal_only_under_best(full))
 by_change = Counter()
 for r in full:
     by_change[r["change"]] += sum(1 for i in range(PASTE_COUNT) if r["kernel_insertion"][i] == "L" and r["best_existing"][i] != "L")
-claim("held gains", "The {} are IEXTEN off", gains(full))
+claim("held gains", "The {} are IEXTEN off", literal_only_under_insertion(full))
 claim("held cells per level", "(cells out of {} each)", len(full) * PASTE_COUNT)
 claim("held gains by change", "IEXTEN off ({}), an editor taking over from canonical mode ({}) and EXTPROC reset by the reader ({})",
       by_change["iexten-off"], by_change["icanon-on-to-off"], by_change["extproc-set-then-reset"])
 claim("stall cells in a full queue", "stalls output under every sender in {} more", stall_cells(full))
 claim("stall cells in the proposals and contracts", "plus {} to {} ", min(v for v in (stall_cells(level(q)) for q in free) if v), stall_cells(full))
-fits = min(next(iter(free[q])) for q in free if gains(level(q)) == 0)
-five_nine = sorted(next(iter(free[q])) for q in free if gains(level(q)) == gains(five))
-two_full = sorted(next(iter(free[q])) for q in free if gains(level(q)) == gains(full))
+fits = min(next(iter(free[q])) for q in free if literal_only_under_insertion(level(q)) == 0)
+five_nine = sorted(next(iter(free[q])) for q in free if literal_only_under_insertion(level(q)) == literal_only_under_insertion(five))
+two_full = sorted(next(iter(free[q])) for q in free if literal_only_under_insertion(level(q)) == literal_only_under_insertion(full))
 assert five_nine == [5, 5, 9] and two_full == [0, 2], (five_nine, two_full)
-claim("held table: fits", row("The whole paste fits ({} bytes or more)", "{}", "{}", "{}"), fits, held_literal(level("empty")), held_literal(level("empty"), "kernel_insertion"), gains(level("empty")))
-claim("held table: 5 or 9 bytes", row("{} or {} bytes", "{}", "{}", "{}"), five_nine[0], five_nine[2], held_literal(five), held_literal(five, "kernel_insertion"), gains(five))
-claim("held table: 2 bytes or full", row("{} bytes, or full", "{}", "{}", "{}"), two_full[1], held_literal(full), held_literal(full, "kernel_insertion"), gains(full))
+claim("held table: fits", row("The whole paste fits ({} bytes or more)", "{}", "{}", "{}"), fits, held_literal(level("empty")), held_literal(level("empty"), "kernel_insertion"), literal_only_under_insertion(level("empty")))
+claim("held table: 5 or 9 bytes", row("{} or {} bytes", "{}", "{}", "{}"), five_nine[0], five_nine[2], held_literal(five), held_literal(five, "kernel_insertion"), literal_only_under_insertion(five))
+claim("held table: 2 bytes or full", row("{} bytes, or full", "{}", "{}", "{}"), two_full[1], held_literal(full), held_literal(full, "kernel_insertion"), literal_only_under_insertion(full))
 claim("unread guard", "refuses all {} cells at 5 free", sum(r["guard_unread"].count("R") for r in five))
 claim("room guard", "and refuses {} of {}. The count is", sum(r["guard_room"].count("R") for r in five), len(five) * PASTE_COUNT)
 claim("mixed queue", "(4,000 queued bytes plus 90 begun)")
-risk = lambda rows, key: sum(1 for r in rows for i in range(PASTE_COUNT) if r["best_existing"][i] != r["kernel_insertion"][i] and r[key][i] == "R")
-risk_all = sum(1 for r in mixed for i in range(PASTE_COUNT) if r["best_existing"][i] != r["kernel_insertion"][i])
-claim("room guard in the mixed queue", "the room guard saw {} of {} risk cells", risk(mixed, "guard_room"), risk_all)
-require(risk(mixed, "guard_unread") == risk_all, "the unread-count guard sees every risk cell")
+outcome_differs_and_refused = lambda rows, key: sum(1 for r in rows for i in range(PASTE_COUNT) if r["best_existing"][i] != r["kernel_insertion"][i] and r[key][i] == "R")
+outcome_differs_mixed = sum(1 for r in mixed for i in range(PASTE_COUNT) if r["best_existing"][i] != r["kernel_insertion"][i])
+claim("room guard in the mixed queue", "the room guard saw {} of {} risk cells", outcome_differs_and_refused(mixed, "guard_room"), outcome_differs_mixed)
+require(outcome_differs_and_refused(mixed, "guard_unread") == outcome_differs_mixed, "the unread-count guard sees every risk cell")
 withheld = sum(1 for r in five for i in range(PASTE_COUNT) if r["guard_room"][i] == "R" and r["best_existing"][i] == "L")
 claim("EXTPROC probe guard", "the guard then sees {} of {} but withholds {} of the {} pastes the best sender delivers literally ({}%)",
-      risk(five, "guard_room"), risk_all, withheld, held_literal(five), round(100 * withheld / held_literal(five)))
+      outcome_differs_and_refused(five, "guard_room"), outcome_differs_mixed, withheld, held_literal(five), round(100 * withheld / held_literal(five)))
 refused_pastes = sum(1 for p in PASTES if p not in PASSES_REFUSAL)
 
 # The contracts table
-claim("contract: faithful", "differs from insertion in {} cells when the whole paste is processed at send, {} with a {} to {} byte tail waiting, {} with {} free or full",
-      gains(level("empty")), gains(five), min(five_nine), max(five_nine), gains(full), two_full[1])
+claim("contract: faithful", "Insertion is literal where the best sender is not in {} cells when the whole paste fits, {} with {} or {} bytes free, {} with {} free or full; the reverse in {} with {} free or full",
+      literal_only_under_insertion(level("empty")), literal_only_under_insertion(five), five_nine[0], five_nine[2], literal_only_under_insertion(full), two_full[1], literal_only_under_best(full), two_full[1])
+require(literal_only_under_best(five) == 0, "with 5 or 9 bytes free the best sender is never literal where insertion is not")
 claim("contract: available", "refuses {} of {} matrix cells and {} of {} held", broker_counts["refused"], readers * matrix_pastes, refused_pastes * len(full), len(full) * PASTE_COUNT)
 claim("contract: safe", "left {} unsafe cells", broker_counts["unsafe"])
 claim("contract: room guard", "the room guard refuses {} of {} at 5 free", sum(r["guard_room"].count("R") for r in five), len(five) * PASTE_COUNT)
@@ -380,7 +385,7 @@ claim("row calls", "{} are read from source, {} measured, {} deduced and {} open
 EXCEPTIONS = [
     ("17,442", "trial count from raw rows kept outside git"),
     ("44 of 120", "trial count from raw rows kept outside git"),
-    ("In 105 the other existing sender is literal; in 12 neither is", "needs each existing sender's own outcome, kept in raw rows"),
+    ("In 105 of them the other existing sender would have been literal and in 12 neither would", "needs each existing sender's own outcome, kept in raw rows"),
     ("12 held-delivery cells", "same: cells with no literal sender, from raw rows"),
     ("12 cells plus", "same"),
     ("18 further combinations", "not-applicable combinations are not rows in the table"),
