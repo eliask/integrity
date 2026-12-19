@@ -6,8 +6,8 @@ Each claim below is a phrase from a page with `{}` where a number goes, and the 
 tables in paste/evidence/kernel-tty/ give for those places. The check fails when the phrase is
 missing or when the page's numbers differ, and names both. On the two docs pages every other
 number must be inside a claim or a declared exception, so a new unchecked number has to be added
-here on purpose; the README's kernel paragraph has only its claims checked, since the rest of the
-README is not about these tables. Code spans, link targets and list markers are not read.
+here on purpose. In the two READMEs only the kernel summary and same-version comparison,
+respectively, are checked. Code spans, link targets and list markers are not read.
 """
 
 import csv
@@ -38,7 +38,8 @@ properties = table("properties")
 endpoint = table("endpoint-binding")
 records = table("records")
 cells = table("literal-cells")
-held = [row for row in table("literal-held") if row["system"] == "Linux 6.18"]
+held_systems = table("literal-held")
+held = [row for row in held_systems if row["system"] == "Linux 6.18"]
 prototype_ordinary = table("prototype/cells-ordinary")
 prototype_held = table("prototype/cells-held")
 d1_held = table("prereg/d1-held")
@@ -125,9 +126,13 @@ def prototype_level(queue):
     return [r for r in prototype_held if r["queue"] == queue]
 
 
+def held_key(row):
+    return PROTOTYPE_LEVELS[row["queue"]], row["reader"], HELD_CHANGE[row["transition"]]
+
+
 def best_existing_letter(row):
     """The best existing sender's outcome in this prototype cell, from the published held table."""
-    published = published_held[(PROTOTYPE_LEVELS[row["queue"]], row["reader"], HELD_CHANGE[row["transition"]])]
+    published = published_held[held_key(row)]
     return published["best_existing"][PROTOTYPE_PASTES.index(row["paste"])]
 
 
@@ -555,7 +560,7 @@ claim("case: M wrong split newlines", "and {} split newlines", len(split_newline
 claim("case: refusals", "The facility refused {} of {} held cells, and M had predicted a reader outcome for every one", len(refused_cells), len(prototype_held))
 claim("case: D1 wrong", "It was wrong in {} of {} accepted cells where it predicted, and it made no prediction in {}",
       len(cells_wrong_for(d1_determined, "D1")), len(d1_determined), len(accepted_cells) - len(d1_determined))
-claim("case: stand-in wrong", "It was wrong in {} of {} accepted held cells, the same six", len(stand_in_wrong), len(accepted_held_cells))
+claim("case: stand-in wrong", "It was wrong in {} of {} accepted held cells, all among the cases D1 left open", len(stand_in_wrong), len(accepted_held_cells))
 require(len(split_newline) == 6, "the split-newline cells are six")
 claim("case: paired accounting", "the facility was literal in {} cells where that sender was not and refused {} where it had been literal. "
       "Of the cells that were unsafe under the existing sender, {} became refusals, none became literal, and none that were literal became unsafe",
@@ -575,6 +580,40 @@ claim("case: coverage", "D1 was right in all {} cells where it predicted, but am
       len(cells_with_prediction(all_cells, "D1")), len(held_cells_with_d1_rule_and_prediction("copy M")), len(cells_with_prediction(d1_held, "D1")))
 claim("case: source", "{} of {} refusals derived from the admission rule and {} of {} flow-control bypasses",
       *[n for rule in ("refusal", "s-bypass") for n in (len(held_cells_with_d1_rule_predicted_right(rule)), len(held_cells_with_d1_rule_and_prediction(rule)))])
+
+# The prototype README's same-version comparison: only complete queue levels with an existing sender on the prototype kernel.
+PROTOTYPE_PAGE = TABLES / "prototype/README.md"
+page_now = PROTOTYPE_PAGE
+matched_levels = {"full", "fill:4090", "fill:4000+typed:90"}
+baseline_rows = [r for r in held_systems if r["system"] == "Linux 7.4-rc7" and r["queue"] in PROTOTYPE_LEVELS.values()]
+baseline = {(r["queue"], r["reader"], r["change"]): r["best_existing"] for r in baseline_rows}
+require(len(baseline) == len(baseline_rows) and {k[0] for k in baseline} == matched_levels,
+        "Linux 7.4-rc7 has unique rows for exactly the three stated queue levels")
+paired = Counter()
+differences = []
+seen = set()
+for r in prototype_held:
+    key = held_key(r)
+    if key[0] not in matched_levels:
+        continue
+    cell = key, r["paste"]
+    require(cell not in seen and key in baseline, "each same-version prototype cell has a unique baseline match")
+    seen.add(cell)
+    previous = best_existing_letter(r)
+    existing = baseline[key][PROTOTYPE_PASTES.index(r["paste"])]
+    paired[existing, r["prototype"]] += 1
+    if existing != previous:
+        differences.append((previous, existing, r["prototype"]))
+require(len(seen) == len(baseline) * len(PROTOTYPE_PASTES), "all same-version baseline cells were matched")
+require(differences == [("U", "I", "R")], "the only baseline change was unsafe to interrupted on a refused paste")
+claim("same-version agreement", "baselines agree in {} of {} matched cells",
+      paired.total() - len(differences), paired.total())
+claim("same-version fidelity", "the prototype gained {} literal deliveries and refused {} previously literal pastes",
+      sum(n for (before, after), n in paired.items() if before != "L" and after == "L"), paired["L", "R"])
+claim("same-version safety", "Of {} unsafe outcomes, {} became refusals and {} remained unsafe",
+      sum(n for (before, _), n in paired.items() if before == "U"), paired["U", "R"], paired["U", "U"])
+require(all(after in ("U", "R") for before, after in paired if before == "U")
+        and not paired["L", "U"], "only refusals removed unsafe outcomes and no literal paste became unsafe")
 
 # The README's kernel paragraph
 page_now = README
@@ -682,7 +721,8 @@ def check(page, exceptions, sweep):
 def main():
     problems = []
     summary = []
-    for page, exceptions, sweep in ((KERNEL_PAGE, EXCEPTIONS, True), (CASE_PAGE, CASE_EXCEPTIONS, True), (README, README_EXCEPTIONS, False)):
+    for page, exceptions, sweep in ((KERNEL_PAGE, EXCEPTIONS, True), (CASE_PAGE, CASE_EXCEPTIONS, True), (README, README_EXCEPTIONS, False),
+                                    (PROTOTYPE_PAGE, [], False)):
         found, claims, declared = check(page, exceptions, sweep)
         problems += found
         summary.append(f"{page.relative_to(ROOT)}: {claims} claims and {declared} declared exceptions")

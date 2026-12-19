@@ -68,6 +68,14 @@ Each of the 5,130 held cells has an outcome under the best existing sender (the 
 
 127 cells that were not literal are literal under the prototype (30 altered, 10 interrupted, 87 stalled), and 882 that were literal are refused. 52 cells that were unsafe are refused, none became literal, and none that were literal became unsafe. Every measured reduction in unsafe outcomes comes from refusing the operation.
 
+### Does the kernel version change the comparison?
+
+The prototype ran on Linux 7.4-rc7. We repeated the comparison using the existing sender’s results on that version for the three queue conditions present in both tables (full, five bytes free, and five free with an unfinished line). We matched [existing sender outcomes](../literal-held.tsv) to [prototype outcomes](cells-held.tsv) by queue, reader, settings change and paste.
+
+The two existing-sender baselines agree in 3,077 of 3,078 matched cells. The one difference was unsafe on Linux 6.18 and interrupted on Linux 7.4-rc7. The prototype refused it.
+
+Against the same-version sender, the prototype gained 76 literal deliveries and refused 463 previously literal pastes. Of 92 unsafe outcomes, 34 became refusals and 58 remained unsafe. No previously literal paste became unsafe. The conclusion about safety holds on this subset. The other queue conditions lack a same-version baseline.
+
 ## D1 by the source of its prediction
 
 D1 is right or wrong per cell, but its predictions come from three sources and one abstention, which differ in how much they claim. Held-delivery cells, correct over predicted:
