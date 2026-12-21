@@ -22,6 +22,7 @@ KERNEL_PAGE = ROOT / "docs/what-the-kernel-could-do.md"
 CASE_PAGE = ROOT / "docs/predicting-an-interface-before-it-exists.md"
 README = ROOT / "README.md"
 TABLES = ROOT / "paste/evidence/kernel-tty"
+LITERAL_PROTOTYPE = ROOT / "paste/experiments/operation-model/literal-prototype"
 
 NUMBER = re.compile(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?%?")
 SLOT = r"(\d+(?:,\d{3})*(?:\.\d+)?)"
@@ -42,8 +43,11 @@ held_systems = table("literal-held")
 held = [row for row in held_systems if row["system"] == "Linux 6.18"]
 prototype_ordinary = table("prototype/cells-ordinary")
 prototype_held = table("prototype/cells-held")
+held_variant = table("prototype-held/cells-held")
 d1_held = table("prereg/d1-held")
 retirement = table("retirement")
+reach_observed = table("reach/observed")
+reach_carriers = {r["cell"]: r for r in table("prereg-reach/carriers")}
 cooperation = table("cooperation")
 capabilities = table("capabilities")
 with (ROOT / "paste/data/findings.toml").open("rb") as file:
@@ -149,10 +153,6 @@ def cells_with_best_existing(rows, letter):
     return sum(1 for r in rows if best_existing_letter(r) == letter)
 
 
-def cells_with_model(rows, letter):
-    return sum(1 for r in rows if r["M"] == letter)
-
-
 def cells_literal_under_prototype_not_under_best_existing(rows):
     return sum(1 for r in rows if r["prototype"] == "L" and best_existing_letter(r) != "L")
 
@@ -228,8 +228,75 @@ def coop(row_part, route, carrier):
 prototype_held_letter = {(r["queue"], r["reader"], r["transition"], r["paste"]): r["prototype"] for r in prototype_held}
 assert len(d1_held) == len(prototype_held) == len(prototype_held_letter) and all((r["queue"], r["reader"], r["transition"], r["paste"]) in prototype_held_letter for r in d1_held)
 
+# The held variant's table covers the same 5,130 cells; its first-prototype column must be the prototype table's.
+assert [tuple(r[k] for k in ("queue", "reader", "transition", "paste")) for r in held_variant] == \
+    [tuple(r[k] for k in ("queue", "reader", "transition", "paste")) for r in prototype_held]
+assert all(a["first_prototype"] == b["prototype"] for a, b in zip(held_variant, prototype_held))
+
+
+def held_variant_cells_measured():
+    """Cells the held-variant campaign ran; the others carry the first prototype's outcome."""
+    return [r for r in held_variant if r["cell_class"] != "carried"]
+
+
+def held_variant_cells_of_class(cell_class):
+    return [r for r in held_variant if r["cell_class"] == cell_class]
+
+
+def held_variant_cells_measured_as_predicted():
+    return [r for r in held_variant_cells_measured() if r["measured"] == r["D2"]]
+
+
+def held_variant_cells_standin_measured_same_as_variant(rows):
+    """Cells in which the stand-in sender's outcome, from the first experiment's table, equals the held variant's measured outcome."""
+    standin = {(r["queue"], r["reader"], r["transition"], r["paste"]): r["standin"] for r in prototype_held}
+    return [r for r in rows if standin[(r["queue"], r["reader"], r["transition"], r["paste"])] == r["measured"]]
+
+
+def held_grid_cells_with_outcome(rows, column, letter):
+    """Cells of a held-grid table whose outcome in the named column is this letter; `composite` is the held variant's."""
+    return sum(1 for r in rows if r[column] == letter)
+
+
+def held_grid_cells_literal_under_variant_and_not_under_best_existing(rows, existing_column):
+    return [r for r in rows if r["composite"] == "L" and r[existing_column] not in ("L", "-")]
+
+
+def held_grid_cells_literal_under_best_existing_and_not_under_variant(rows, existing_column):
+    return [r for r in rows if r[existing_column] == "L" and r["composite"] != "L"]
+
+
+def patch_lines_added_plus_removed(path):
+    """Changed lines of a unified diff, counting only lines inside hunks, as the prototype README counts its 506."""
+    total = 0
+    left_old = left_new = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        header = re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line)
+        if header and not (left_old or left_new):
+            left_old, left_new = (int(g) if g is not None else 1 for g in header.groups())
+        elif left_old or left_new:
+            if line.startswith("-"):
+                total += 1
+                left_old -= 1
+            elif line.startswith("+"):
+                total += 1
+                left_new -= 1
+            elif line.startswith("\\"):
+                pass
+            else:
+                left_old -= 1
+                left_new -= 1
+    return total
+
+
+def reach_frames_downstream_at_least(arm, size):
+    """Reach-survey cells of one arm, a frame carrier (APC, OSC or DCS) sent into the application at this size or larger."""
+    return [r for r in reach_observed if r["cell"] in reach_carriers and reach_carriers[r["cell"]]["arm"] == arm
+            and reach_carriers[r["cell"]]["family"] == "frame-down" and int(reach_carriers[r["cell"]]["size"]) >= size]
+
+
 full = level("full")
-free = {q: {int(r["free_bytes"]) for r in level(q)} for q in PROTOTYPE_LEVELS.values()}
+free ={q: {int(r["free_bytes"]) for r in level(q)} for q in PROTOTYPE_LEVELS.values()}
 assert all(len(v) == 1 for v in free.values())
 free = {q: next(iter(v)) for q, v in free.items()}
 matrix_rows = [r for r in cells if r["experiment"] == "matrix" and r["system"] == "Linux 6.18"]
@@ -339,6 +406,9 @@ claim("proposals: literal cells", "all {} reader and paste cells, {} of them lit
 claim("proposals: literal row over five levels", "Over five queue levels, {} of {} held cells literal that the best existing sender missed, for {} refused that it delivered literally",
       cells_literal_under_prototype_not_under_best_existing(prototype_held), len(prototype_held),
       cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
+claim("proposals: held variant gains and losses", "Holding the paste until there is room instead: {} gained, {} lost, none refused (measured)",
+      len(held_grid_cells_literal_under_variant_and_not_under_best_existing(held_variant, "existing_6_18")),
+      len(held_grid_cells_literal_under_best_existing_and_not_under_variant(held_variant, "existing_6_18")))
 
 # Foreground generation
 per_cell = {int(r["runs"]) for r in endpoint}
@@ -430,37 +500,89 @@ levels_in_table = (("0 (full)", "fill:4095", 0), ("2", "fill:4093", 2), ("5", "f
 for label, queue, free_bytes in levels_in_table:
     at = prototype_level(queue)
     require(free[PROTOTYPE_LEVELS[queue]] == free_bytes, f"queue level {queue} leaves {free_bytes} bytes free")
-    claim(f"prototype table: {label} free", row(label, *["{}"] * 7),
+    claim(f"prototype table: {label} free", row(label, *["{}"] * 5),
           cells_with_prototype(at, "L"), cells_with_prototype(at, "R"), cells_with_prototype(at, "U"),
-          cells_with_best_existing(at, "L"), cells_with_best_existing(at, "U"), cells_with_model(at, "L"), cells_with_model(at, "U"))
+          cells_with_best_existing(at, "L"), cells_with_best_existing(at, "U"))
 begun = prototype_level("fill:4000+typed:90")
 at_five = prototype_level("fill:4090")
-require(free["fill:4000+typed:90"] == 5 and [f(begun, k) for f in (cells_with_prototype, cells_with_best_existing, cells_with_model) for k in "LRU"] ==
-        [f(at_five, k) for f in (cells_with_prototype, cells_with_best_existing, cells_with_model) for k in "LRU"],
+require(free["fill:4000+typed:90"] == 5 and [f(begun, k) for f in (cells_with_prototype, cells_with_best_existing) for k in "LRU"] ==
+        [f(at_five, k) for f in (cells_with_prototype, cells_with_best_existing) for k in "LRU"],
         "a begun line at 5 free changes none of the table's counts")
 at_full = prototype_level("fill:4095")
 
 # Availability
 refused_cells = [r for r in prototype_held if r["prototype"] == "R"]
-refused_ordinary_cells = [r for r in prototype_ordinary if r["prototype"] == "R"]
-claim("prototype refusals", "{} of {} held cells and {} ordinary cells ({} in all)", len(refused_cells), len(prototype_held), len(refused_ordinary_cells), len(refused_cells) + len(refused_ordinary_cells))
 require(all(r["M"] != "R" for r in refused_cells), "M predicted a reader outcome for every held cell the prototype refused")
 
-# Paired by cell: the best existing sender's outcome against the prototype's, over all five levels
+# The prototype against the best existing sender, over all five levels
 require(not any(r["prototype"] == "I" for r in prototype_held), "the prototype interrupted no held cell")
-for label, letter in (("Literal", "L"), ("Altered", "A"), ("Interrupted", "I"), ("Stalled", "S"), ("Unsafe", "U")):
-    claim(f"paired table: best existing sender {label.lower()}", row(label, "{}", *["{}"] * 5),
-          cells_under_best_existing(prototype_held, letter), *[cells_under_best_existing_and_prototype(prototype_held, letter, p) for p in "LRASU"])
-claim("paired table: all cells", row("All cells", "{}", *["{}"] * 5),
-      len(prototype_held), *[cells_with_prototype(prototype_held, p) for p in "LRASU"])
-claim("paired accounting: literal gained and refused", "It is literal in {} cells where the best existing sender was not, and refuses {} where that sender was literal",
+claim("prototype accounting: literal gained and refused", "The prototype was literal in {} cells where the best existing sender was not and refused {} where that sender was literal",
       cells_literal_under_prototype_not_under_best_existing(prototype_held), cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
-claim("paired accounting: unsafe",
-      "Every measured reduction in unsafe outcomes comes from refusing the operation: {} cells unsafe under the best existing sender are refused, {} became literal, and {} cells that were literal became unsafe",
-      cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held), cells_unsafe_under_best_existing_and_literal_under_prototype(prototype_held),
-      cells_literal_under_best_existing_and_unsafe_under_prototype(prototype_held))
+claim("prototype accounting: unsafe", "Its reductions in unsafe outcomes came only from refusal: {} cells unsafe under the best existing sender were refused, and none became literal",
+      cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held))
+require(cells_unsafe_under_best_existing_and_literal_under_prototype(prototype_held) == 0, "no cell unsafe under the best existing sender became literal under the prototype")
 require(cells_under_best_existing_and_prototype(prototype_held, "U", "U") + cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held) == cells_under_best_existing(prototype_held, "U"),
         "every cell the best existing sender left unsafe is unsafe or refused under the prototype")
+
+# The held variant: its table must carry the existing senders' and the prototype's letters unchanged
+require(all(r["existing_6_18"] == best_existing_letter(p) for r, p in zip(held_variant, prototype_held)), "the held variant's table carries the best existing sender's letters from the held table")
+measured_variant = held_variant_cells_measured()
+newly_admitted = held_variant_cells_of_class("newly-admitted")
+split_controls = held_variant_cells_of_class("split-newline-control")
+carried_cells = held_variant_cells_of_class("carried")
+newly_admitted_keys = {(r["queue"], r["reader"], r["transition"], r["paste"]) for r in newly_admitted}
+require(len(newly_admitted) + len(split_controls) + len(carried_cells) == len(held_variant)
+        and newly_admitted_keys == {(r["queue"], r["reader"], r["transition"], r["paste"]) for r in prototype_held if r["prototype"] == "R"},
+        "the newly admitted cells are exactly the held cells the prototype refused")
+require(all(r["measured_reps"][1:] == "3" and r["measured_reps"][0] == r["measured"] for r in measured_variant), "each measured held-variant cell gave one outcome in all three trials")
+require(all(r["composite"] == (r["measured"] if r["cell_class"] != "carried" else r["first_prototype"]) for r in held_variant), "the held variant's whole-grid outcome is the measured one, or the prototype's for carried cells")
+require(not any(r["composite"] in ("R", "I") for r in held_variant), "the held variant refused and interrupted no held cell")
+claim("held variant: size", "It is {} changed lines on top of the prototype's {}", patch_lines_added_plus_removed(LITERAL_PROTOTYPE / "literal-input-held.patch"), patch_lines_added_plus_removed(LITERAL_PROTOTYPE / "literal-input.patch"))
+claim("held variant: predicted outcomes", "right in all {} cells measured (the {} the prototype refused and {} split-newline controls)",
+      len(held_variant_cells_measured_as_predicted()), len(newly_admitted), len(split_controls))
+require(len(held_variant_cells_measured_as_predicted()) == len(measured_variant), "the held variant's measured outcome equals its prediction in every measured cell")
+claim("held variant: stand-in", "was right in all {} of the first kind", len(held_variant_cells_standin_measured_same_as_variant(newly_admitted)))
+require(len(held_variant_cells_standin_measured_same_as_variant(newly_admitted)) == len(newly_admitted), "the stand-in's outcome equals the held variant's in every newly admitted cell")
+claim("held variant: carried cells", "The other {} cells are the prototype's, not rerun", len(carried_cells))
+for label, letter in (("Literal", "L"), ("Altered", "A"), ("Interrupted", "I"), ("Stalled", "S"), ("Unsafe", "U")):
+    under_best = [r for r in held_variant if r["existing_6_18"] == letter]
+    claim(f"held variant paired table: best existing sender {label.lower()}", row(label, "{}", *["{}"] * 4),
+          len(under_best), *[held_grid_cells_with_outcome(under_best, "composite", v) for v in "LASU"])
+claim("held variant paired table: all cells", row("All cells", "{}", *["{}"] * 4),
+      len(held_variant), *[held_grid_cells_with_outcome(held_variant, "composite", v) for v in "LASU"])
+claim("held variant: literal, refused", "The variant refuses none, against the prototype's {}, and is literal in {} cells against {} and the existing sender's {}",
+      held_grid_cells_with_outcome(held_variant, "first_prototype", "R"), held_grid_cells_with_outcome(held_variant, "composite", "L"),
+      held_grid_cells_with_outcome(held_variant, "first_prototype", "L"), held_grid_cells_with_outcome(held_variant, "existing_6_18", "L"))
+variant_losses = held_grid_cells_literal_under_best_existing_and_not_under_variant(held_variant, "existing_6_18")
+same_version = [r for r in held_variant if r["existing_7_4"] != "-"]
+claim("held variant: gains and losses", "It gains {} literal cells and loses {} (same-version subset: {} and {}); unsafe cells fall from {} to {} (prototype {})",
+      len(held_grid_cells_literal_under_variant_and_not_under_best_existing(held_variant, "existing_6_18")), len(variant_losses),
+      len(held_grid_cells_literal_under_variant_and_not_under_best_existing(same_version, "existing_7_4")),
+      len(held_grid_cells_literal_under_best_existing_and_not_under_variant(same_version, "existing_7_4")),
+      held_grid_cells_with_outcome(held_variant, "existing_6_18", "U"), held_grid_cells_with_outcome(held_variant, "composite", "U"), held_grid_cells_with_outcome(held_variant, "first_prototype", "U"))
+variant_losses_to_unsafe = [r for r in variant_losses if r["composite"] == "U"]
+claim("held variant: loss kinds", "{} become altered and {} unsafe (LF, CR and", len([r for r in variant_losses if r["composite"] == "A"]), len(variant_losses_to_unsafe))
+require(all(r["reader"] == "python-readline" and r["transition"] == "icanon-off" for r in variant_losses), "every literal cell the held variant lost is Python readline with canonical mode turned off")
+require({r["paste"] for r in variant_losses_to_unsafe} == {"lf", "cr", "ctrl-o"} and {r["queue"] for r in variant_losses} == {"fill:4095", "fill:4093"},
+        "the losses to unsafe are LF, CR and ^O, at the full queue and 2 bytes free, where the best existing sender was literal")
+claim("held variant: regressions", f"at the cost of {WORDS[len(variant_losses_to_unsafe)]} Python readline regressions")
+open_population_retirements = sum(1 for r in retirement if r["open_population"].startswith("retires"))
+claim("held variant: open population", "retirement in an open population (still about {})", open_population_retirements)
+
+# The reach test's interim result (What comes next)
+reach_by_cell = {r["cell"]: r for r in reach_observed}
+frames_into_console_host = {size: {reach_by_cell[c]["observed"] for c in reach_by_cell if c in reach_carriers and reach_carriers[c]["arm"] == "D"
+                                  and reach_carriers[c]["family"] == "frame-down" and reach_carriers[c]["size"] == str(size)} for size in (64, 4096, 65536)}
+require(frames_into_console_host == {64: {"intact"}, 4096: {"altered"}, 65536: {"altered"}},
+        "through WezTerm's console host a frame into the application is intact at 64 bytes and altered at 4,096 and 65,536")
+require({r["observed"] for r in reach_frames_downstream_at_least("M", 0)} == {"intact"} and len(reach_frames_downstream_at_least("M", 0)) == 9,
+        "through a mux domain in WSL every frame into the application is intact at every size")
+histories_direct_and_mux = [r for r in reach_observed if re.fullmatch(r"H\d\d-[DM]", r["cell"])]
+require(len(histories_direct_and_mux) == 28 and all(r["verdict"] == "matches" or r["verdict"].startswith("gate unavailable") for r in histories_direct_and_mux),
+        "every operation history ran directly into WSL and through the mux domain and matched its prediction, or had its Enter gate unavailable to the judge")
+pane_switch_trials = [reach_by_cell[c]["observed"] for c in ("Z15-Z", "Z16-Z")]
+require(all(re.fullmatch(r"(correct (refusal|delivery) \d+(, )?)+", t) for t in pane_switch_trials) and not any("wrong" in t for t in pane_switch_trials),
+        "after an immediate pane switch inside Zellij every trial was a correct delivery or a correct refusal, none to the wrong pane")
 
 # Interpretation
 accepted_cells = cells_accepted_by_prototype(prototype_held + prototype_ordinary)
@@ -468,8 +590,6 @@ accepted_held_cells = cells_accepted_by_prototype(prototype_held)
 m_wrong = cells_wrong_for(accepted_cells, "M")
 split_newline = [r for r in prototype_held if r["class_M"] == "underspecified"]
 accepted_ordinary_cells = cells_accepted_by_prototype(prototype_ordinary)
-claim("refusal cost, this contract", "The {} and {} measure this implementation and contract",
-      cells_literal_under_prototype_not_under_best_existing(prototype_held), cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
 claim("M wrong cells", "Of the {} accepted cells (ordinary and held pooled: {} + {}), the pre-build prediction named the wrong reader outcome in {}",
       len(accepted_cells), len(accepted_held_cells), len(accepted_ordinary_cells), len(m_wrong))
 require(len(m_wrong) == sum(1 for r in m_wrong if r["paste"] == "ctrl-s") + len(split_newline) and all(r["M"] == "S" and r["prototype"] == "L" for r in m_wrong if r["paste"] == "ctrl-s"),
@@ -480,7 +600,7 @@ d1_abstained_reasons = [r["x_reason"] for r in d1_held if r["D1"] == "X"]
 require(len(d1_abstained_cells) == len(d1_abstained_reasons) and {id(r) for r in d1_abstained_cells} <= {id(r) for r in accepted_held_cells} and all(re.match(r"ICANON off to on with \d+ of \d+ bytes processed before the change$", x) for x in d1_abstained_reasons)
 ,
         "every cell where D1 abstained is a held cell the prototype accepted, where canonical mode switched from off to on after part of the paste was processed")
-claim("D1 wrong cells", "(D1) was wrong in {} of {} accepted cells where it predicts ({} held + {} ordinary). D1 makes no prediction in {} held cells",
+claim("D1 wrong cells", "(D1) was wrong in {} of {} where it predicts ({} held + {} ordinary) and abstained in {} held cells",
       len(cells_wrong_for(d1_determined, "D1")), len(d1_determined), len(cells_with_prediction(accepted_held_cells, "D1")), len(cells_with_prediction(accepted_ordinary_cells, "D1")), len(d1_abstained_cells))
 stand_in_wrong = cells_wrong_for(accepted_held_cells, "standin")
 require(stand_in_wrong == [r for r in prototype_held if r["class_standin"] == "stand-in"] and stand_in_wrong == split_newline,
@@ -493,21 +613,8 @@ claim("split newline cells", "In {} cells a pasted newline is split", len(split_
 readline_cells = [r for r in prototype_held if r["reader"] == "python-readline" and r["transition"] == "icanon-off" and r["paste"] in ("lf", "cr", "ctrl-o")]
 require(len(readline_cells) == 15 and all(r["M"] == "U" for r in readline_cells),
         "M said unsafe for Python readline's LF, CR and ^O after leaving canonical mode at every queue level")
-# (best existing sender, prototype) for LF, CR and ^O at each queue level
-READLINE_BY_LEVEL = {
-    "fill:4095": {"lf": "LR", "cr": "LR", "ctrl-o": "LR"},
-    "fill:4093": {"lf": "LR", "cr": "LR", "ctrl-o": "LR"},
-    "fill:4090": {"lf": "UR", "cr": "UU", "ctrl-o": "UU"},
-    "fill:4086": {"lf": "UU", "cr": "UU", "ctrl-o": "UU"},
-    "fill:4000+typed:90": {"lf": "UR", "cr": "UU", "ctrl-o": "UU"},
-}
-require({q: {r["paste"]: best_existing_letter(r) + r["prototype"] for r in readline_cells if r["queue"] == q} for q in PROTOTYPE_LEVELS} == READLINE_BY_LEVEL,
-        "Python readline's LF, CR and ^O after leaving canonical mode, by queue level: literal under the best existing sender and refused by the prototype at the full queue and 2 bytes free; "
-        "at 5 free (with or without a begun line) unsafe under the best existing sender and refused (LF) or unsafe (CR, ^O) under the prototype; unsafe under both at 9 free")
-claim("readline levels", "At the full queue and at {} bytes free the best existing sender delivers all three literally and the prototype refuses all three. "
-      "At {} free (with or without a begun line) the prototype refuses LF and is unsafe on the other two, and the best existing sender is unsafe on all three. "
-      "At {} free both are unsafe on all three",
-      free["fill:4093"], free["fill:4090"], free["fill:4086"])
+require(all(r["prototype"] in "RU" for r in readline_cells) and all(r["prototype"] == "U" for r in readline_cells if r["queue"] in ("fill:4090", "fill:4086", "fill:4000+typed:90") and r["paste"] != "lf"),
+        "Python readline's LF, CR and ^O after leaving canonical mode were unsafe wherever the prototype accepted them")
 require({r["reader"] for r in at_full if r["prototype"] == "U"} == {"python-readline", "zsh-read"},
         "the prototype's unsafe cells at the full queue are Python readline and zsh read")
 
@@ -531,14 +638,18 @@ ctrl_s_accepted = [r for r in cells_accepted_by_prototype(prototype_held) if r["
 require(all(r["prototype"] == "L" for r in ctrl_s_accepted), "every accepted held pasted ^S that M called a stall arrived literally")
 
 # The contracts table
-claim("contract: safe, unsafe cells", "{} unsafe cells at the full queue (best existing sender {})", cells_with_prototype(at_full, "U"), cells_with_best_existing(at_full, "U"))
-claim("contract: safe, refusals", "over five levels the {} unsafe cells it removed it refused", cells_unsafe_under_best_existing_and_refused_by_prototype(prototype_held))
+claim("contract: safe, unsafe cells", "the held variant leaves {} unsafe cells of {} (best existing sender {})",
+      held_grid_cells_with_outcome(held_variant, "composite", "U"), len(held_variant), held_grid_cells_with_outcome(held_variant, "existing_6_18", "U"))
+unsafe_under_variant = [r for r in held_variant if r["composite"] == "U"]
+require({r["reader"] for r in unsafe_under_variant if r["cell_class"] != "split-newline-control"} == {"python-readline", "zsh-read"} and len(split_controls) == 6 and all(r["composite"] == "U" for r in split_controls),
+        "the held variant's unsafe cells are Python readline and zsh read, plus the six split-newline cells")
 claim("contract: safe", "left {} unsafe cells", broker_counts["unsafe"])
-claim("contract: faithful", "the prototype is literal in {} of the {} cells it accepts; the rest are the reader's own interpretation",
-      cells_with_prototype(at_full, "L"), len(at_full) - cells_with_prototype(at_full, "R"))
-require({r["prototype"] for r in at_full if r["prototype"] not in "LR"} <= set("AUS"), "at the full queue the prototype's accepted cells that are not literal are altered, unsafe or stalled")
+variant_at_full = [r for r in held_variant if r["queue"] == "fill:4095"]
+claim("contract: faithful", "the held variant is literal in {} of {} cells; the rest are the reader's own interpretation",
+      held_grid_cells_with_outcome(variant_at_full, "composite", "L"), len(variant_at_full))
+require({r["composite"] for r in variant_at_full if r["composite"] != "L"} <= set("AUS"), "at the full queue the held variant's cells that are not literal are altered, unsafe or stalled")
 refused_pastes = sum(1 for p in PASTES if p not in PASSES_REFUSAL)
-claim("contract: available, prototype", "the prototype refused {} of {} cells ({} of {} over five levels)", cells_with_prototype(at_full, "R"), len(at_full), len(refused_cells), len(prototype_held))
+claim("contract: available, prototype", "the prototype's immediate refusal ({} of {} cells; {} of {} over five levels); met by the held variant, which refused none", cells_with_prototype(at_full, "R"), len(at_full), len(refused_cells), len(prototype_held))
 claim("contract: available", "refuses {} of {} matrix cells and {} of {} held", broker_counts["refused"], readers * matrix_pastes, refused_pastes * len(full), len(full) * PASTE_COUNT)
 claim("contract: literal", "arrived literally in all {} accepted cells (the pre-build prediction said stall)", len(ctrl_s_accepted))
 
@@ -609,6 +720,16 @@ claim("case: coverage", "D1 was right in all {} cells where it predicted, but am
 claim("case: source", "{} of {} refusals derived from the admission rule and {} of {} flow-control bypasses",
       *[n for rule in ("refusal", "s-bypass") for n in (len(held_cells_with_d1_rule_predicted_right(rule)), len(held_cells_with_d1_rule_and_prediction(rule)))])
 
+claim("case: second experiment, opening", "A second experiment that modelled admission explicitly was right in all {} cells it measured", len(held_variant_cells_measured_as_predicted()))
+claim("case: second experiment, predicted", "They were right in all {} cells measured. The stand-in also predicted all {} cells the first prototype refused",
+      len(held_variant_cells_measured_as_predicted()), len(held_variant_cells_standin_measured_same_as_variant(newly_admitted)))
+claim("case: second experiment, split-newline controls", f"it still differs in the {WORDS[len(split_controls)]} split-newline controls")
+standin_letter = {(r["queue"], r["reader"], r["transition"], r["paste"]): r["standin"] for r in prototype_held}
+require(all(standin_letter[(c["queue"], c["reader"], c["transition"], c["paste"])] != c["measured"] for c in split_controls),
+        "the stand-in differs from the held variant's measured outcome in each split-newline control")
+claim("case: second experiment, grid", f"the variant refused none and was literal in {{}} cells, against the existing sender's {{}}; it lost {{}} cells the existing sender delivered literally, {WORDS[len(variant_losses_to_unsafe)]} of them to unsafe",
+      held_grid_cells_with_outcome(held_variant, "composite", "L"), held_grid_cells_with_outcome(held_variant, "existing_6_18", "L"), len(variant_losses))
+
 # The prototype README's same-version comparison: only complete queue levels with an existing sender on the prototype kernel.
 PROTOTYPE_PAGE = TABLES / "prototype/README.md"
 page_now = PROTOTYPE_PAGE
@@ -667,7 +788,7 @@ EXCEPTIONS = [
     ("Linux 6.18", "kernel release; the tables name it in the system column"),
     ("high-0x83", "paste name from the table's own list"),
     ("U+0003", "a code point, not a count"),
-    ("4,140 literal cells against the existing sender's 3,689 and the prototype's 2,934, with no refusals", "paper prediction, notes only"),
+    ("the first 256 bytes of any input frame longer than 256 bytes", "the console host's limit, found by the reach test's size probe in its README, not a table row"),
     ("An empty record reads as 0, the same as end of input", "the read() return value, from the table's extent rows"),
 ]
 
