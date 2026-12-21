@@ -569,7 +569,7 @@ claim("held variant: regressions", f"at the cost of {WORDS[len(variant_losses_to
 open_population_retirements = sum(1 for r in retirement if r["open_population"].startswith("retires"))
 claim("held variant: open population", "retirement in an open population (still about {})", open_population_retirements)
 
-# The reach test's interim result (What comes next)
+# The reach test's result (What comes next)
 reach_by_cell = {r["cell"]: r for r in reach_observed}
 frames_into_console_host = {size: {reach_by_cell[c]["observed"] for c in reach_by_cell if c in reach_carriers and reach_carriers[c]["arm"] == "D"
                                   and reach_carriers[c]["family"] == "frame-down" and reach_carriers[c]["size"] == str(size)} for size in (64, 4096, 65536)}
@@ -583,6 +583,9 @@ require(len(histories_direct_and_mux) == 28 and all(r["verdict"] == "matches" or
 pane_switch_trials = [reach_by_cell[c]["observed"] for c in ("Z15-Z", "Z16-Z")]
 require(all(re.fullmatch(r"(correct (refusal|delivery) \d+(, )?)+", t) for t in pane_switch_trials) and not any("wrong" in t for t in pane_switch_trials),
         "after an immediate pane switch inside Zellij every trial was a correct delivery or a correct refusal, none to the wrong pane")
+owner_units = [reach_by_cell[f"U{k:02d}"] for k in range(1, 18)]
+require(all(r["verdict"] != "not run" for r in owner_units) and not any("wrong" in r["observed"] for r in owner_units),
+        "the owner's physical-key units ran, and none delivered to the wrong pane")
 
 # Interpretation
 accepted_cells = cells_accepted_by_prototype(prototype_held + prototype_ordinary)
@@ -789,6 +792,8 @@ EXCEPTIONS = [
     ("high-0x83", "paste name from the table's own list"),
     ("U+0003", "a code point, not a count"),
     ("the first 256 bytes of any input frame longer than 256 bytes", "the console host's limit, found by the reach test's size probe in its README, not a table row"),
+    ("0.46.0 plus 279 commits, 78f82c29", "the Zellij build the reach test ran on, from its README, not a table"),
+    ("Zellij 0.46.0", "tool version"),
     ("An empty record reads as 0, the same as end of input", "the read() return value, from the table's extent rows"),
 ]
 

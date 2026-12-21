@@ -157,11 +157,13 @@ Compatibility for existing applications stays for the foreseeable future. When t
 
 ## What comes next
 
-We will test whether the operation path reaches a real terminal across a real deployment boundary, including how the session selects between the operation path and the old one, before spending on an adopter. The experiment must test:
+The session-interface design comes next, not an adopter. Before spending on an adopter we tested whether the operation path reaches a real terminal across a real deployment boundary, including how the session selects between the operation path and the old one. The test covered:
 
 - a legacy program, or a prompt in mid-transition, swallowing an in-band operation sequence;
 - a paste firing twice when an operation falls back to the old path;
 - cross-channel order: a paste followed at once by Enter;
 - keeping a paste with the interaction it was meant for.
 
-Interim, until the owner's physical-key block runs: a side channel carried an operation from WezTerm on Windows into WSL, directly and through stock Zellij, with no wrong recipient, duplicate, silent loss or false completion. In-band frames cannot cross WezTerm's bundled console host, which drops the first 256 bytes of any input frame longer than 256 bytes and passes the rest on as typed text; a WezTerm mux domain inside WSL carries them intact. [Results](../paste/evidence/kernel-tty/reach/README.md)
+A side channel carried an operation from WezTerm on Windows into WSL, directly and through the owner's Zellij fork (0.46.0 plus 279 commits, 78f82c29), with no wrong recipient, duplicate, silent loss or false completion, in automated trials and under the owner's physical keys. In-band frames cannot cross WezTerm's bundled console host, which drops the first 256 bytes of any input frame longer than 256 bytes and passes the rest on as typed text; a WezTerm mux domain inside WSL carries them intact. Cross-channel order failed. An Enter pressed together with the paste chord, with Ctrl or Shift still held, missed the sender's hold, which covered only Enter without modifiers, and overtook the paste, which then expired. [Results](../paste/evidence/kernel-tty/reach/README.md)
+
+By the decision rule set before the test, that failure sends the work back to the session-interface design. It has to decide where Enter waits behind a paste, given that the application submits on a byte while a terminal's key bindings see keys. Any claim about stock Zellij waits for a rerun on official Zellij 0.46.0.
