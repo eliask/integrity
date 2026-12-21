@@ -64,3 +64,42 @@ One probe changed after the freeze. Probe I06 called `mmap.PROT_NONE`, which Pyt
 - The prototype was built and tested with the stock configuration, without lockdep or KASAN. Lock ordering follows the stock order (discipline reference, then the flip buffer lock, then `termios_rwsem`, then the port lock) and was checked by reading the code, not by lockdep.
 - Only one literal run can be outstanding per pty. That is enough for one sender per terminal and is deliberate (decision 7).
 - Ordinary input costs slightly more than on stock (a bit test per stored byte, a bitmap clear per read, one memory barrier per productive flip-buffer pass). Its behaviour matches stock in the 18 ordinary-path probes, but timing-sensitive reader races could shift slightly.
+
+## Held variant
+
+[`literal-input-held.patch`](literal-input-held.patch) changes one rule of the prototype, to measure whether refusals of canonical pastes come from the admission rule. A canonical request is now admitted when the begun line plus the request fits in 4,095 bytes, however much completed input is unread. The whole run then waits in the slave's input queue until the read queue has room for all of it, and is stored in one step. Before, the same request was refused with `ENOSPC` unless the read queue had room at once. A request that does not fit beside the begun line is still refused with `ENOSPC`, and the noncanonical path is unchanged. This is the narrow build that section 6 of the deferred design asks for: it has no spill storage for a full begun line, no foreground generation and no operation status.
+
+A waiting canonical run counts as the pty's one outstanding run, so further requests wait or get `EAGAIN` until it is stored. Ordinary input written after it queues behind it unprocessed, delimiters and editing keys included. Flush, hangup and discipline changes treat it as they treat a waiting noncanonical run. If ICANON goes off while it waits, it is released through the noncanonical path as room appears. A run admitted in noncanonical mode keeps the prototype's processing in every mode.
+
+### Build
+
+The patch applies on top of `literal-input.patch`. The tested build is `out/7.4-rc7-literal-held/` in `target/vm-linux-mainline`: kernel release `7.4.0-rc7-literal-held`, bzImage sha256 `d69be6a7…9eb939`, patch sha256 `ea2a08d5…237d40`. It was a clean build in the guest from a fresh extract of `linux-7.4-rc7.tar.gz`, with the stock `.config` and the stock `KBUILD_BUILD_*` settings:
+
+```sh
+patch -p1 < literal-input.patch
+patch -p1 < literal-input-held.patch
+make -j4 LOCALVERSION=-literal-held bzImage
+```
+
+The guest's stock build tree, `~/linux-build/linux-7.4-rc7`, carries the separate n_tty EXTPROC fix in `drivers/tty/n_tty.c`, so do not build this variant from it. The full record is in `out/7.4-rc7-literal-held/BUILD.txt`.
+
+### Probes and results
+
+The probes in [`probes-deferred/`](probes-deferred/probes.py) were frozen by hash in [`../../../evidence/kernel-tty/prereg-deferred/SHA256SUMS`](../../../evidence/kernel-tty/prereg-deferred/SHA256SUMS) before any kernel code was written. They are the prototype's 93 probes with C03 and C06 re-expected for the new rule, plus 23 new ones. These cover the 4,095/4,096 boundary, whole release as the reader drains lines, ordinary input around a waiting run, flush, hangup and master close while it waits, a reader that never reads, and each settings change while it waits. Run them as for the prototype, from `probes-deferred/`.
+
+| Kernel | Probes | Result |
+|---|---|---|
+| 7.4.0-rc7-literal-held | 88 contract, 9 choice, 18 ordinary path | 115 pass in each of 3 runs; kernel log clean |
+| 7.4.0-rc7 stock | 18 ordinary path, 1 stock only | 19 pass; kernel log clean |
+| 7.4.0-rc7 stock | 97 contract and choice | all fail as expected, except I02 and I03 |
+| 7.4.0-rc7-literal (the prototype) | 97 contract and choice | 22 fail at admission with that kernel's `ENOSPC`; the rest pass |
+
+No probe changed after the freeze, and the kernel needed no iteration.
+
+The prototype's `probes/stress.py 20 4` passes on this variant: 300 teardown rounds, then about 290 MB of literal and 6 MB of ordinary input on 4 ptys, complete and in order. Its race phase uses noncanonical settings only, so [`probes-deferred/stress.py`](probes-deferred/stress.py) does the same for canonical runs that wait behind completed lines, while ICANON and other settings toggle. Its 300 teardown rounds close the slave, flush either side, or turn ICANON off while a canonical run waits and a second request blocks. In its race phase the measurement ioctl saw a canonical run waiting about 7,600 times per pty, and about 115 MB of literal and 3 MB of ordinary input arrived complete and in order. The kernel log stayed clean. Neither stress script is part of the frozen set.
+
+### Limits of the variant
+
+- A canonical run gets one flip buffer, so that n_tty stores it in one step. For a run near 4,095 bytes that is a 16 KiB atomic allocation; under severe memory fragmentation the request would fail with `ENOMEM`, which never happened in the VM.
+- Settings changes do not restart input processing. A run that a change makes storable is stored at the reader's next read. This can delay storage but never stall it, because a waiting canonical run always leaves completed input to read.
+- A waiting run is never timed out. If the reader never reads, it stays queued until a flush, hangup or close.

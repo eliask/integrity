@@ -1,0 +1,177 @@
+--- a/include/linux/tty_buffer.h
++++ b/include/linux/tty_buffer.h
+@@ -46,6 +46,7 @@
+ 	struct tty_buffer *tail;	/* Active buffer */
+ 	/* Experimental literal input (TIOCWRITELITERAL) */
+ 	atomic_t	   literal_pending; /* accepted literal bytes not yet processed */
++	bool		   literal_whole;   /* admitted canonically: store its rest only whole */
+ 	wait_queue_head_t  literal_wait;    /* literal senders waiting for admission */
+ };
+ 
+--- a/drivers/tty/tty.h
++++ b/drivers/tty/tty.h
+@@ -125,11 +125,14 @@
+ /*
+  * Experimental literal input (TIOCWRITELITERAL), a research instrument. A run of bytes flagged
+  * TTY_LITERAL in a pty slave's flip queue is stored by n_tty as data. At most one run is
+- * outstanding per pty; port->buf.literal_pending counts its bytes not yet processed.
++ * outstanding per pty; port->buf.literal_pending counts its bytes not yet processed, and
++ * port->buf.literal_whole marks a run admitted in canonical mode, which waits in the flip
++ * queue until the read queue has room for all of it.
+  */
+ unsigned int tty_buffer_unprocessed(struct tty_port *port);
+ bool tty_buffer_literal_idle(struct tty_port *port);
+-int tty_buffer_insert_literal(struct tty_port *port, const u8 *chars, size_t size);
++int tty_buffer_insert_literal(struct tty_port *port, const u8 *chars, size_t size,
++			      bool whole);
+ void tty_buffer_literal_done(struct tty_port *port, size_t count);
+ 
+ static inline bool tty_buffer_literal_pending(struct tty_port *port)
+@@ -144,7 +147,7 @@
+ }
+ 
+ bool n_tty_literal_capable(const struct tty_ldisc *ld);
+-long n_tty_literal_admit(struct tty_struct *tty, size_t len);
++long n_tty_literal_admit(struct tty_struct *tty, size_t len, bool *whole);
+ long n_tty_literal_queued(struct tty_struct *tty);
+ 
+ #ifdef CONFIG_UNIX98_PTYS
+--- a/drivers/tty/tty_buffer.c
++++ b/drivers/tty/tty_buffer.c
+@@ -620,15 +620,17 @@
+  * @port: pty slave port
+  * @chars: the run
+  * @size: its length, at most 4095
++ * @whole: admitted in canonical mode, so n_tty stores the rest of it only whole
+  *
+  * Preallocates the whole run, flagged %TTY_LITERAL, then links it after the tail under the
+  * same producer serialization as pty_write(), provided the queue is still idle. Subsequent
+- * ordinary input queues behind it. The caller restarts the flip work once it has released
+- * the buffer lock.
++ * ordinary input queues behind it. A @whole run gets one buffer, so that n_tty receives all
++ * of it in one call. The caller restarts the flip work once it has released the buffer lock.
+  *
+  * Returns: @size, -%EAGAIN if the queue is no longer idle, or -%ENOMEM.
+  */
+-int tty_buffer_insert_literal(struct tty_port *port, const u8 *chars, size_t size)
++int tty_buffer_insert_literal(struct tty_port *port, const u8 *chars, size_t size,
++			      bool whole)
+ {
+ 	struct tty_bufhead *buf = &port->buf;
+ 	struct tty_buffer *first = NULL, *last = NULL, *b;
+@@ -637,7 +639,7 @@
+ 	int ret = size;
+ 
+ 	while (done < size) {
+-		size_t n = min_t(size_t, size - done, TTY_BUFFER_PAGE);
++		size_t n = whole ? size : min_t(size_t, size - done, TTY_BUFFER_PAGE);
+ 
+ 		b = tty_buffer_alloc(port, n);
+ 		if (!b) {
+@@ -663,6 +665,7 @@
+ 	} else {
+ 		b = buf->tail;
+ 		buf->tail = last;
++		WRITE_ONCE(buf->literal_whole, whole);
+ 		atomic_set(&buf->literal_pending, size);
+ 		/* Paired w/ acquire in flush_to_ldisc() and lookahead_bufs() */
+ 		smp_store_release(&b->commit, b->used);
+--- a/drivers/tty/n_tty.c
++++ b/drivers/tty/n_tty.c
+@@ -1683,12 +1683,28 @@
+ 	return n;
+ }
+ 
+-/* Store as much of a literal run as fits; returns the count stored. */
++/*
++ * Room a stopped literal run needs before it continues. While reads are canonical, a run
++ * admitted in canonical mode is stored only whole: it needs room for all its unprocessed bytes.
++ * Any other run stores what fits.
++ */
++static size_t n_tty_literal_need(const struct tty_struct *tty)
++{
++	const struct n_tty_data *ldata = tty->disc_data;
++	struct tty_bufhead *buf = &tty->port->buf;
++
++	if (ldata->icanon && !L_EXTPROC(tty) && READ_ONCE(buf->literal_whole))
++		return atomic_read(&buf->literal_pending);
++	return 1;
++}
++
++/* Store as much of a literal run as fits, or all or nothing of a whole one; returns the count. */
+ static size_t n_tty_receive_literal(struct tty_struct *tty, const u8 *cp,
+ 				    size_t count)
+ {
+ 	struct n_tty_data *ldata = tty->disc_data;
+-	size_t n = min(count, n_tty_literal_room(ldata));
++	size_t room = n_tty_literal_room(ldata);
++	size_t n = room >= n_tty_literal_need(tty) ? min(count, room) : 0;
+ 
+ 	for (size_t i = 0; i < n; i++) {
+ 		size_t head = MASK(ldata->read_head);
+@@ -1853,7 +1869,8 @@
+ 		 * A stopped literal run resumes when its own room appears; the
+ 		 * readable-data test would spin the worker under ICANON+EXTPROC.
+ 		 */
+-		if (literal_stop ? n_tty_literal_room(ldata) : !chars_in_buffer(tty))
++		if (literal_stop ? n_tty_literal_room(ldata) >= n_tty_literal_need(tty) :
++				   !chars_in_buffer(tty))
+ 			n_tty_kick_worker(tty);
+ 	}
+ 
+@@ -2644,19 +2661,27 @@
+ 
+ /*
+  * Experimental literal input: how many of @len bytes to accept now. Canonical mode (as n_tty
+- * reads it: ICANON without EXTPROC) accepts all or nothing, keeping the delimiter slot free;
+- * otherwise a bounded run is accepted even when the read queue is full.
++ * reads it: ICANON without EXTPROC) accepts all or nothing: all when the begun line and @len
++ * fit in 4095 bytes, keeping the delimiter slot free, however much completed input is unread.
++ * *@whole is then set: the run waits until the read queue has room for all of it. Otherwise a
++ * bounded run is accepted even when the read queue is full.
+  *
+  * Caller holds a reference to this discipline, the flip buffer exclusively (and has found it
+- * idle) and termios_rwsem for reading, so only the reader can change the queue meanwhile.
++ * idle) and termios_rwsem for reading, so only the reader can change the queue meanwhile, and
++ * a canonical reader cannot take bytes from the begun line.
+  */
+-long n_tty_literal_admit(struct tty_struct *tty, size_t len)
++long n_tty_literal_admit(struct tty_struct *tty, size_t len, bool *whole)
+ {
+ 	struct n_tty_data *ldata = tty->disc_data;
++	size_t begun = ldata->read_head - ldata->canon_head;
+ 
+-	if (!ldata->icanon || L_EXTPROC(tty))
++	*whole = ldata->icanon && !L_EXTPROC(tty);
++	if (!*whole)
+ 		return min_t(size_t, len, N_TTY_BUF_SIZE - 1);
+-	return len <= n_tty_literal_room(ldata) ? len : -ENOSPC;
++	/* A stock-truncated begun line can hold 4096 bytes. */
++	if (begun > N_TTY_BUF_SIZE - 1 || len > N_TTY_BUF_SIZE - 1 - begun)
++		return -ENOSPC;
++	return len;
+ }
+ 
+ /* Experimental literal input: read-queue length including a begun line (same locking). */
+--- a/drivers/tty/pty.c
++++ b/drivers/tty/pty.c
+@@ -640,6 +640,7 @@
+ 	struct tty_struct *slave = tty->link;
+ 	struct tty_port *port = slave->port;
+ 	struct tty_ldisc *ld;
++	bool whole = false;
+ 	long ret;
+ 
+ 	if (tty_hung_up_p(file) || tty_io_error(tty) ||
+@@ -663,9 +664,9 @@
+ 	if (!tty_buffer_literal_idle(port))
+ 		ret = -EAGAIN;
+ 	else
+-		ret = n_tty_literal_admit(slave, len);
++		ret = n_tty_literal_admit(slave, len, &whole);
+ 	if (ret > 0)
+-		ret = tty_buffer_insert_literal(port, buf, ret);
++		ret = tty_buffer_insert_literal(port, buf, ret, whole);
+ 	up_read(&slave->termios_rwsem);
+ 	tty_buffer_unlock_exclusive(port);
+ 	/* The worker may have backed off for us; also starts a published run. */
