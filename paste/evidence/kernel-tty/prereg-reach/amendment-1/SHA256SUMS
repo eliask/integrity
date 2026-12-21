@@ -4,3 +4,6 @@ bc8c5c86589d3c020a4834ed9b0afb5dd43e208e0d8126104c8e090033c86556  paste/evidence
 dbcda97a18ca1d46e5b6b4b1835eac8a3b0125eee0333c145a195815da966d58  paste/evidence/kernel-tty/prereg-reach/amendment-1/probe.tsv
 56676e1c60792bd5576649993c391423066b66c08332949a909135fac761c120  paste/evidence/kernel-tty/prereg-reach/amendment-1/cells.tsv
 5acaaf2946811708087f43d35c4d9b5642d7f9180500619de886997659adf75c  paste/evidence/kernel-tty/prereg-reach/amendment-1/trials.tsv
+9cff7ec7ddc1eac52b26a725cede7acc44ce7bfc143981832ff95f748edff144  paste/experiments/operation-model/reach/reach-a1.lua
+0790ef84e4ee965603e2177a24158e9553db008a63a23407e6e088bca68c5162  paste/experiments/operation-model/reach/amend1.py
+bf5af616f48ed09a30dbe53d9830b720784f4cd1737cb15e566a59edfef7fbcd  paste/experiments/operation-model/reach/owner1.py
