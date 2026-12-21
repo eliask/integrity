@@ -598,6 +598,11 @@ require(fork_switch_trials == stock_switch_trials and not any("wrong" in reach_a
         "official Zellij ran as many immediate pane-switch trials as the fork, none delivered to the wrong pane")
 claim("stock Zellij: refusals after a pane switch", "refused more of the pastes made right after a pane switch: {} of {} against {}",
       stock_refused, stock_switch_trials, fork_refused)
+owner_run_cells = [reach_amendment_by_cell[f"{c}-{arm}"] for arm in "DZ" for c in ("MH", "MM", "MP")]
+owner_run_passed, owner_run_valid = (sum(int(re.match(r"(\d+) of (\d+) valid", r["observed"]).group(g)) for r in owner_run_cells) for g in (1, 2))
+require(all(r["verdict"] == "matches" and not r["stops"] for r in owner_run_cells),
+        "every cell of the owner run with physical keys matched its prediction, with no stop condition")
+claim("owner run with physical keys", "every Enter then waited for its paste, in {} of {} tries", owner_run_passed, owner_run_valid)
 owner_units = [reach_by_cell[f"U{k:02d}"] for k in range(1, 18)]
 require(all(r["verdict"] != "not run" for r in owner_units) and not any("wrong" in r["observed"] for r in owner_units),
         "the owner's physical-key units ran, and none delivered to the wrong pane")
