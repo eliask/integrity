@@ -583,6 +583,21 @@ require(len(histories_direct_and_mux) == 28 and all(r["verdict"] == "matches" or
 pane_switch_trials = [reach_by_cell[c]["observed"] for c in ("Z15-Z", "Z16-Z")]
 require(all(re.fullmatch(r"(correct (refusal|delivery) \d+(, )?)+", t) for t in pane_switch_trials) and not any("wrong" in t for t in pane_switch_trials),
         "after an immediate pane switch inside Zellij every trial was a correct delivery or a correct refusal, none to the wrong pane")
+reach_amendment_by_cell = {r["cell"]: r for r in table("reach/observed-amendment-1")}
+
+
+def pastes_after_pane_switch(observed_by_cell):
+    """Trials of the two immediate pane-switch cells inside Zellij (Z15-Z, Z16-Z): (refused, total)."""
+    counts = [dict((kind, int(n)) for kind, n in re.findall(r"correct (refusal|delivery) (\d+)", observed_by_cell[c]["observed"])) for c in ("Z15-Z", "Z16-Z")]
+    return sum(c.get("refusal", 0) for c in counts), sum(sum(c.values()) for c in counts)
+
+
+stock_refused, stock_switch_trials = pastes_after_pane_switch(reach_amendment_by_cell)
+fork_refused, fork_switch_trials = pastes_after_pane_switch(reach_by_cell)
+require(fork_switch_trials == stock_switch_trials and not any("wrong" in reach_amendment_by_cell[c]["observed"] for c in ("Z15-Z", "Z16-Z")),
+        "official Zellij ran as many immediate pane-switch trials as the fork, none delivered to the wrong pane")
+claim("stock Zellij: refusals after a pane switch", "refused more of the pastes made right after a pane switch: {} of {} against {}",
+      stock_refused, stock_switch_trials, fork_refused)
 owner_units = [reach_by_cell[f"U{k:02d}"] for k in range(1, 18)]
 require(all(r["verdict"] != "not run" for r in owner_units) and not any("wrong" in r["observed"] for r in owner_units),
         "the owner's physical-key units ran, and none delivered to the wrong pane")
@@ -793,6 +808,7 @@ EXCEPTIONS = [
     ("U+0003", "a code point, not a count"),
     ("the first 256 bytes of any input frame longer than 256 bytes", "the console host's limit, found by the reach test's size probe in its README, not a table row"),
     ("0.46.0 plus 279 commits, 78f82c29", "the Zellij build the reach test ran on, from its README, not a table"),
+    ("WezTerm 20240203", "the WezTerm release the reach test ran, a version from its README, not a count"),
     ("Zellij 0.46.0", "tool version"),
     ("An empty record reads as 0, the same as end of input", "the read() return value, from the table's extent rows"),
 ]
