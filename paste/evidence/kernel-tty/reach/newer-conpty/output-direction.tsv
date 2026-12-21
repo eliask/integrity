@@ -1,0 +1,111 @@
+host	frame	write	frame-bytes	out-bytes	verdict	detail
+stable	apc-64	whole	68	107	intact	1x exact frame; 39 other bytes
+stable	apc-64	4096	68	107	intact	1x exact frame; 39 other bytes
+stable	apc-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+stable	apc-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+stable	apc-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+stable	apc-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+stable	dcs-64	whole	68	107	intact	1x exact frame; 39 other bytes
+stable	dcs-64	4096	68	107	intact	1x exact frame; 39 other bytes
+stable	dcs-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+stable	dcs-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+stable	dcs-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+stable	dcs-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+stable	osc-64	whole	68	107	intact	1x exact frame; 39 other bytes
+stable	osc-64	4096	68	107	intact	1x exact frame; 39 other bytes
+stable	osc-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+stable	osc-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+stable	osc-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+stable	osc-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+stable	uservar	whole	42	81	intact	1x exact frame; 39 other bytes
+stable	uservar	4096	42	81	intact	1x exact frame; 39 other bytes
+stable	title	whole	21	60	intact	1x exact frame; 39 other bytes
+stable	title	4096	21	60	intact	1x exact frame; 39 other bytes
+preview	apc-64	whole	68	107	intact	1x exact frame; 39 other bytes
+preview	apc-64	4096	68	107	intact	1x exact frame; 39 other bytes
+preview	apc-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+preview	apc-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+preview	apc-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+preview	apc-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+preview	dcs-64	whole	68	107	intact	1x exact frame; 39 other bytes
+preview	dcs-64	4096	68	107	intact	1x exact frame; 39 other bytes
+preview	dcs-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+preview	dcs-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+preview	dcs-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+preview	dcs-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+preview	osc-64	whole	68	107	intact	1x exact frame; 39 other bytes
+preview	osc-64	4096	68	107	intact	1x exact frame; 39 other bytes
+preview	osc-4096	whole	4100	4139	intact	1x exact frame; 39 other bytes
+preview	osc-4096	4096	4100	4139	intact	1x exact frame; 39 other bytes
+preview	osc-65536	whole	65540	65579	intact	1x exact frame; 39 other bytes
+preview	osc-65536	4096	65540	65579	intact	1x exact frame; 39 other bytes
+preview	uservar	whole	42	81	intact	1x exact frame; 39 other bytes
+preview	uservar	4096	42	81	intact	1x exact frame; 39 other bytes
+preview	title	whole	21	60	intact	1x exact frame; 39 other bytes
+preview	title	4096	21	60	intact	1x exact frame; 39 other bytes
+canary	apc-64	whole	68	114	intact	1x exact frame; 46 other bytes
+canary	apc-64	4096	68	114	intact	1x exact frame; 46 other bytes
+canary	apc-4096	whole	4100	4146	intact	1x exact frame; 46 other bytes
+canary	apc-4096	4096	4100	4146	intact	1x exact frame; 46 other bytes
+canary	apc-65536	whole	65540	65586	intact	1x exact frame; 46 other bytes
+canary	apc-65536	4096	65540	65586	intact	1x exact frame; 46 other bytes
+canary	dcs-64	whole	68	114	intact	1x exact frame; 46 other bytes
+canary	dcs-64	4096	68	114	intact	1x exact frame; 46 other bytes
+canary	dcs-4096	whole	4100	4146	intact	1x exact frame; 46 other bytes
+canary	dcs-4096	4096	4100	4146	intact	1x exact frame; 46 other bytes
+canary	dcs-65536	whole	65540	65586	intact	1x exact frame; 46 other bytes
+canary	dcs-65536	4096	65540	65586	intact	1x exact frame; 46 other bytes
+canary	osc-64	whole	68	114	intact	1x exact frame; 46 other bytes
+canary	osc-64	4096	68	114	intact	1x exact frame; 46 other bytes
+canary	osc-4096	whole	4100	4146	intact	1x exact frame; 46 other bytes
+canary	osc-4096	4096	4100	4146	intact	1x exact frame; 46 other bytes
+canary	osc-65536	whole	65540	65586	intact	1x exact frame; 46 other bytes
+canary	osc-65536	4096	65540	65586	intact	1x exact frame; 46 other bytes
+canary	uservar	whole	42	88	intact	1x exact frame; 46 other bytes
+canary	uservar	4096	42	88	intact	1x exact frame; 46 other bytes
+canary	title	whole	21	67	intact	1x exact frame; 46 other bytes
+canary	title	4096	21	67	intact	1x exact frame; 46 other bytes
+wezterm	apc-64	whole	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	apc-64	4096	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	apc-4096	whole	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	apc-4096	4096	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	apc-65536	whole	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	apc-65536	4096	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-64	whole	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-64	4096	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-4096	whole	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-4096	4096	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-65536	whole	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	dcs-65536	4096	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-64	whole	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-64	4096	68	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-4096	whole	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-4096	4096	4100	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-65536	whole	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	osc-65536	4096	65540	99	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users\<user>\AppData\L
+wezterm	uservar	whole	42	141	intact	1x exact frame; 99 other bytes
+wezterm	uservar	4096	42	141	intact	1x exact frame; 99 other bytes
+wezterm	title	whole	21	58	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;: reach-title-1\x07\x1b[?25h
+wezterm	title	4096	21	58	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;: reach-title-1\x07\x1b[?25h
+inbox	apc-64	whole	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	apc-64	4096	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	apc-4096	whole	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	apc-4096	4096	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	apc-65536	whole	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	apc-65536	4096	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-64	whole	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-64	4096	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-4096	whole	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-4096	4096	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-65536	whole	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	dcs-65536	4096	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-64	whole	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-64	4096	68	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-4096	whole	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-4096	4096	4100	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-65536	whole	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	osc-65536	4096	65540	115	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[?9001l\x1b[?1004l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\Users
+inbox	uservar	whole	42	157	intact	1x exact frame; 115 other bytes
+inbox	uservar	4096	42	157	intact	1x exact frame; 115 other bytes
+inbox	title	whole	21	74	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;: reach-title-1\x07\x1b[?25h\x1b[
+inbox	title	4096	21	74	absent	out: \x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;: reach-title-1\x07\x1b[?25h\x1b[
