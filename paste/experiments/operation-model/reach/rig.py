@@ -219,28 +219,36 @@ class Instrument:
 
 
 class Pty:
-    """Arm L: argv in a Linux pty whose master the driver holds, as a terminal would."""
+    """Arm L: argv in a Linux pty whose master the driver holds, as a terminal would. A reader thread drains
+    the master all the time, as a terminal does; without it a program writing 64 KiB blocks on a full pty."""
     def __init__(self, argv, env=None):
+        import threading
         self.pid, self.fd = spawn_pty(argv, env)
         STARTED.append(("pty", self.pid))
-        self.log = bytearray()
+        self.log, self.lock = bytearray(), threading.Lock()
+        threading.Thread(target=self.drain, daemon=True).start()
 
-    def pump(self, t=0.0):
+    def drain(self):
         import select
-        while select.select([self.fd], [], [], t)[0]:
+        while True:
             try:
+                select.select([self.fd], [], [], 1.0)
                 d = os.read(self.fd, 1 << 16)
+            except BlockingIOError:
+                continue
             except OSError:
                 return
             if not d:
                 return
-            self.log += d
-            t = 0
+            with self.lock:
+                self.log += d
+
+    def pump(self, t=0.0):
+        time.sleep(t)
 
     def write(self, data):
         view = memoryview(data)
         while view:
-            self.pump()
             try:
                 view = view[os.write(self.fd, view[:4096]):]
             except BlockingIOError:

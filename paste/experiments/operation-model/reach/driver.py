@@ -3,6 +3,8 @@ per trial to target/reach/rows/BLOCK.jsonl, with the trial's captures under targ
 It records what happened; judge.py classifies it.
     driver.py BLOCK [BLOCK ...]        e.g. survey-L survey-C survey-D survey-Z survey-M
     driver.py --dev OUT BLOCK CELL...  the same procedure for named cells into OUT, for harness checks only
+    driver.py --rerun BLOCK TRIAL...   attempt 3 of trials whose two attempts failed on a since-fixed harness fault
+    driver.py --isolate                where arm C's frame loss happens (supplementary, target/reach/isolate)
 Stand-ins, recorded in every row: a Lua command file polled from update-status in place of a key press (it
 calls the function the key binding calls); the driver writing bytes in place of a terminal (arms L and C);
 the Zellij command line in place of a pane-switch key."""
@@ -163,9 +165,26 @@ class Z(D):
         return new
 
     def use(self, which):
-        self.which, self.pane, self.host = which, self.panes[which], self.hosts[which]
+        self.which, self.host = which, self.hosts[which]
         self.screen_only = which == "plain"
-        self.gui.cmd("activate", self.pane)
+        try:
+            self.gui.cmd("activate", self.panes[which])
+        except RuntimeError as e:               # a trial ended this tab's Zellij session: start a fresh one
+            if "not found" not in str(e):
+                raise
+            self.restarted = f"{which} tab gone; fresh session {self.fresh(which)}"
+        self.pane = self.panes[which]
+
+    def fresh(self, which):
+        self.hosts[which] = self.host = rig.Host(self.name + ("" if which == "tap" else "p"))
+        self.generation = getattr(self, "generation", 0) + 1
+        new = self.session(f"reach-{self.name.lower()}-{which}{self.generation}", self.host)
+        argv = rig.wsl(*PY, os.path.join(HERE, "tap.py"), self.tapdir, "--", *new) if which == "tap" else rig.wsl(*new)
+        self.panes[which] = self.gui.cmd("spawn", "active", *argv).strip()
+        if not wait_for(lambda: os.path.exists(self.host.ctl), rig.STARTUP):
+            raise RuntimeError("Zellij pane host did not start")
+        self.gui.cmd("activate", self.panes[which])
+        return self.sessions[-1][0]
 
     def up_bytes(self):
         return read(f"{self.tapdir}/out.bin") if self.which == "tap" else self.screen().encode()
@@ -232,6 +251,7 @@ def survey_trial(arm, t, d):
     cell = CELLS[t["cell"]]
     fam, carrier, size, trial = cell["family"], cell["carrier"], cell["size"], t["trial"]
     if isinstance(arm, Z):
+        arm.restarted = None
         arm.use("plain" if fam in ("reply", "lua-observation", "cli-observation") else "tap")
     rec, rctl = f"{d}/recorder.bin", os.path.join(SOCKS, f"r-{trial}.sock")
     for p in (rec, rctl):
@@ -297,28 +317,35 @@ def survey_trial(arm, t, d):
             f.write(arm.screen())
     arm.host.kill(9)
     arm.host.wait(3)
-    return {**row, "valid": True, "t1": time.time(), "topology": getattr(arm, "topology", None)}
+    return {**row, "valid": True, "t1": time.time(), "topology": getattr(arm, "topology", None),
+            "setup_restarted": getattr(arm, "restarted", None)}
 
 
 ARMS = {"L": L, "C": C, "D": D, "Z": Z, "M": M}
 
 
-def run_block(block, out, only=None):
+def run_block(block, out, only=None, rerun=None):
     trials = [t for t in TRIALS if t["block"] == block and (not only or t["cell"] in only)]
     if only:                                    # harness checks: at most two trials per cell
         trials = [t for i, t in enumerate(trials) if [x["cell"] for x in trials[:i]].count(t["cell"]) < 2]
-    if block.startswith("survey-"):
-        a = block.split("-")[1]
-        arm = ARMS[a](f"{a}s")
-        runner = survey_trial
-    else:
-        return ops.run_block(block, trials, out)
+    attempts = (1, 2)
+    if rerun:                                   # both attempts failed on a harness fault since fixed: attempt 3
+        trials, attempts = [t for t in TRIALS if t["trial"] in rerun], (3,)
+        for t in trials:                        # the judge reads any later attempt from TRIAL-r; keep attempt 2 apart
+            d = os.path.join(out, "trials", t["trial"])
+            if os.path.isdir(d + "-r"):
+                os.rename(d + "-r", d + "-r2")
+    if not block.startswith("survey-"):
+        return ops.run_block(block, trials, out, attempts)
+    a = block.split("-")[1]
+    arm = ARMS[a](f"{a}s")
+    runner = survey_trial
     arm.start()
     rows = os.path.join(out, "rows", f"{block}.jsonl")
     os.makedirs(os.path.dirname(rows), exist_ok=True)
     try:
         for t in trials:
-            for attempt in (1, 2):              # an invalid setup is replaced once; both records are kept
+            for attempt in attempts:            # an invalid setup is replaced once; both records are kept
                 d = os.path.join(out, "trials", t["trial"] + ("" if attempt == 1 else "-r"))
                 os.makedirs(d, exist_ok=True)
                 try:
@@ -335,10 +362,50 @@ def run_block(block, out, only=None):
         arm.stop()
 
 
+def isolate(out):
+    """Supplementary to arm C, outside the frozen cells: the same downstream frames, at sizes around the loss
+    seen in C, into a Windows console recorder (winrec.exe) in place of wsl.exe, under WezTerm's bundled console
+    host and under the inbox one. If the Windows recorder shows C's loss, wsl.exe is not where it happens."""
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", "-Wall", "-o", f"{WINDIR}/winrec.exe", os.path.join(HERE, "winrec.c")],
+                   check=True)
+    os.makedirs(out, exist_ok=True)
+    rows = []
+    for host, dll in (("bundled", rig.CONPTY_DLL), ("inbox", "kernel32")):
+        log = f"{WINDIR}/iso-{host}.bin"
+        inst = rig.Instrument(f"{WINDIR}/iso-{host}", [rig.winpath(f"{WINDIR}/winrec.exe"), rig.winpath(log), "120"], dll)
+        try:
+            wait_for(lambda: os.path.exists(log), rig.STARTUP)
+            for kind in ("apc", "osc", "dcs"):
+                for size in (64, 248, 252, 253, 256, 300, 4096):
+                    f = checked(frame(kind, body(size, f"down-{kind}-{size}")), "recorder")
+                    end = checked(f": reach-end-iso-{host}-{kind}-{size}".encode(), "shell")
+                    start = len(read(log))
+                    inst.write(f)
+                    inst.write(end)
+                    ok = wait_for(lambda: end in read(log)[start:], LIMIT)
+                    got = read(log)[start:]
+                    got = got[:got.find(end)] if ok else got
+                    lost = len(f) - len(got) if f.endswith(got) else None
+                    rows.append({"host": host, "kind": kind, "frame_bytes": len(f), "received": len(got),
+                                 "head_lost": lost, "sentinel": bool(ok)})
+                    print(host, kind, len(f), "sentinel" if ok else "no sentinel",
+                          "intact" if lost == 0 else f"first {lost} bytes lost" if lost else "other", flush=True)
+        finally:
+            inst.close()
+        with open(log, "rb") as src, open(os.path.join(out, f"{host}.bin"), "wb") as dst:
+            dst.write(src.read())
+    with open(os.path.join(out, "isolate.jsonl"), "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+
+
 if __name__ == "__main__":
     rig.deploy()
-    if sys.argv[1] == "--dev":
+    if sys.argv[1] == "--isolate":
+        isolate(os.path.join(RAW, "isolate"))
+    elif sys.argv[1] == "--dev":
         run_block(sys.argv[3], os.path.abspath(sys.argv[2]), set(sys.argv[4:]))
+    elif sys.argv[1] == "--rerun":
+        run_block(sys.argv[2], RAW, rerun=set(sys.argv[3:]))
     else:
         for b in sys.argv[1:]:
             run_block(b, RAW)

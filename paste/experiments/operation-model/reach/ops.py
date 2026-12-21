@@ -671,7 +671,7 @@ def control_trial(arm, t, d):
 ARMS = {"L": LOps, "D": DOps, "Z": ZOps, "M": MOps}
 
 
-def run_block(block, trials, out):
+def run_block(block, trials, out, attempts=(1, 2)):
     if block.startswith(("conditional-IB", "conditional-MN")):
         raise SystemExit(f"{block}: needs an in-band carrier implementation; run only if it qualifies")
     letter = "L" if block == "controls" else block.split("-")[-1]
@@ -687,7 +687,7 @@ def run_block(block, trials, out):
                     f.write(json.dumps({"trial": t["trial"], "cell": t["cell"], "block": block, "valid": False,
                                         "why": f"arm stopped after {stopped}"}) + "\n")
                 continue
-            for attempt in (1, 2):                  # an invalid setup is replaced once; both records are kept
+            for attempt in attempts:                # an invalid setup is replaced once; both records are kept
                 d = os.path.join(out, "trials", t["trial"] + ("" if attempt == 1 else "-r"))
                 os.makedirs(d, exist_ok=True)
                 base = {"trial": t["trial"], "cell": t["cell"], "rep": t["rep"], "block": block, "arm": t["arm"],
