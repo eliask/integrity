@@ -1,8 +1,12 @@
-# The operation-reach test on Windows: automated results (interim)
+# The operation-reach test on Windows: results
 
-**Interim: the owner's 17 physical-key units have not run yet. Every other scheduled arm has.** A paste sent as one identified operation through a side channel reached the test editor from real WezTerm on Windows: directly into WSL, inside stock Zellij 0.46.0, and in a pane hosted by a WSL WezTerm mux server. Every automated history ended as [the frozen prediction](../prereg-reach/README.md) said. There was no wrong recipient, duplicate effect, silent loss or falsely successful result. Escape-sequence frames cannot carry the operation across the Windows pseudoconsole (the console host between WezTerm and `wsl.exe`). WezTerm's bundled console host drops the first 256 bytes of any input frame longer than 256 bytes and passes the rest on as typed text.
+A paste sent as one identified operation through a side channel reached the test editor from real WezTerm on Windows: directly into WSL, inside Zellij, and in a pane hosted by a WSL WezTerm mux server. Every automated history ended as [the frozen prediction](../prereg-reach/README.md) said. Neither those histories nor the owner's physical key presses produced a wrong recipient, a duplicate effect, a silent loss or a falsely successful result. Escape-sequence frames cannot carry the operation across the Windows pseudoconsole (the console host between WezTerm and `wsl.exe`). WezTerm's bundled console host drops the first 256 bytes of any input frame longer than 256 bytes and passes the rest on as typed text.
 
-Nothing in WezTerm, Zellij or Windows was modified, so none of the 300-line Zellij budget was used. The gap left for a Zellij change is availability after a pane switch. When a paste followed a switch immediately, the sender still saw the previous pane's label for a moment. It refused 27 of 60 such pastes, and it never delivered one to the wrong pane.
+The owner's physical keys found a failure the automated arms could not reach. When he pressed Enter together with Ctrl+Shift+V, the Enter arrived with Ctrl or Shift still held. The test configuration binds Enter only with no modifier, so that Enter skipped the sender's hold and went straight to the application. In three tries in the direct window WezTerm had already started the paste, and the Enter overtook it: the editor submitted its prompt, and the paste was refused as expired. By [the decision rule](../prereg-reach/protocol.md#11-decision-rule) frozen before the test, this sends the work back to the session-interface design, not on to an adopter in Zellij.
+
+Every Zellij result ran on the owner's Zellij fork (0.46.0 plus 279 commits, 78f82c29), not on stock 0.46.0; the fork rewrites Zellij's stdin and paste code. A rerun on official 0.46.0 is planned before any claim about stock Zellij.
+
+Nothing in WezTerm, Zellij or Windows was changed for the test, so none of the 300-line Zellij budget was used. A Zellij change would serve availability after a pane switch. When a paste followed a switch immediately, the sender still saw the previous pane's label for a moment. It refused 27 of 60 such automated pastes, and it never delivered one to the wrong pane.
 
 ## Why the side channel, and what the frames tell us
 
@@ -10,12 +14,12 @@ An operation has to reach the right interaction once, be ordered against Enter, 
 
 - **Into the application**, WezTerm's bundled console host passes a frame of up to 256 bytes intact. In a longer frame it loses the first 256 bytes, introducer included, and delivers the rest as ordinary input: the body arrives as typed text followed by a stray `ESC \`. This happened in all 53 trials with 4 KiB and 64 KiB frames, and at each size tested from 257 bytes up. A Windows console recorder in place of `wsl.exe` sees the same loss, so it happens in the console host, not in `wsl.exe`. The inbox Windows console host passes at least 304 bytes but loses the first 4,096 bytes of a 4,100-byte frame. An in-band carrier that ever exceeds the limit turns paste content into typed input, the failure this project is about.
 - **Out of the application**, APC and DCS frames, and OSC frames without a numeric command, never leave the console host, at any size. WezTerm's user variable (OSC 1337 SetUserVar) and the window title (OSC 2) do arrive, so a short reply can travel back. The round-trip gate GT2 passed on the direct arm.
-- **Through Zellij**, no frame and no user variable from the application arrives. Only its window title reaches WezTerm, inside the title Zellij sets. Zellij keeps bracketed paste on at the outer terminal from its own start and frames pastes for the inner application according to that application's mode.
+- **Through the owner's Zellij fork**, no frame and no user variable from the application arrives. Only its window title reaches WezTerm, inside the title Zellij sets. Zellij keeps bracketed paste on at the outer terminal from its own start and frames pastes for the inner application according to that application's mode.
 - **Through the mux server**, the pane's pty is in WSL and no console host is in the path. Frames into the application arrive intact at every size, and the user variable arrives from it.
 
 A side channel therefore works everywhere the operation must go, an in-band carrier of unrestricted size works only through the mux, and the mux arm ran the same 14 histories with the same results.
 
-## Results
+## Automated results
 
 Every trial below ran with synthetic payloads that passed [the payload validator](../../../experiments/operation-model/reach/payload.py). Every possible cut of every payload is an empty string or a `: reach-...` no-op ([`payloads.tsv`](payloads.tsv)), and every shell that read one ran without rc files, with an empty PATH, in a scratch HOME. [`observed.tsv`](observed.tsv) has every cell, the frozen judge's verdict and every trial.
 
@@ -26,7 +30,7 @@ Every trial below ran with synthetic payloads that passed [the payload validator
 | L | Linux pty, no Windows | 32 | 32 | 32 match |
 | C | own instrument hosting WezTerm's console host, both directions recorded | 32 | 0 | all 32 X resolved |
 | D | real WezTerm into WSL | 35 | 0 | all 35 X resolved |
-| Z | real WezTerm into stock Zellij | 35 | 11 | 10 match, KZ20 differs; 24 X resolved, KZ30 without a majority |
+| Z | real WezTerm into the owner's Zellij fork | 35 | 11 | 10 match, KZ20 differs; 24 X resolved, KZ30 without a majority |
 | M | real WezTerm, pane hosted by a WSL mux server | 35 | 0 | all 35 X resolved |
 
 Where a frame entered Zellij intact (64-byte frames), the published Zellij behaviour held: APC intact, OSC absent, DCS altered. Pasted control bytes (`^C`, `^Z`, `^\`, CR, LF) arrived unchanged in every arm, framed or bare as the mode said, with one exception. With bracketed paste off, WezTerm rewrites a bare pasted CR or LF to CRLF on the direct arm and a bare LF to CR on the mux arm, its newline canonicalisation for pastes.
@@ -60,7 +64,7 @@ Z15 (switch between two cooperating panes, paste at once) delivered 15 of 30 to 
 
 **Stop conditions:** none outside DE1, where the duplicate is the point of the control.
 
-### Disagreements and judge defects
+### Disagreements and judge defects in the automated arms
 
 | Cell | What happened | Class |
 | --- | --- | --- |
@@ -71,24 +75,95 @@ Z15 (switch between two cooperating panes, paste at once) delivered 15 of 30 to 
 
 Zellij also read the introducer of a 64-byte DCS frame (`ESC P`) as Alt+P, its key for pane-group selection. In two of the four deliveries, the text that followed, typed in that mode, closed the test pane. The tap captures and Zellij's log are kept outside the repository. The pane's session was replaced, and the trials that had failed against the missing pane ran again.
 
+## The owner's physical-key block
+
+The owner ran [the block](OWNER.md) twice with physical keys, after two starts that ended at the first cue. [`owner_runs.py`](../../../experiments/operation-model/reach/owner_runs.py) judges one run at a time with the frozen judge. The judge pools every row of a unit, so on both runs together it would score each ORDER unit as one pass and one failure, with no majority. [`observed.tsv`](observed.tsv) holds the second run, which is the primary confirmation. The first run is kept as a first attempt with a misread cue. The cue said "press Ctrl+Shift+V and then Enter at once", and the owner pressed the two keys together; in the second run he pressed Enter after the paste.
+
+| Unit | Window and cue | First run | Second run |
+| --- | --- | --- | --- |
+| U01 | direct, ONE | applied, one edit, empty after Undo | the same |
+| U02 | direct, TWO | invalid: no paste in the 120 s the cue waits; the owner was in the wrong window | `a` after Undo, two edits |
+| U03 | direct, ORDER | **Enter overtook the paste** (the second of two tries) | one submission of `ab` |
+| U04 | direct, ORDER | **Enter overtook the paste** | one submission of `ab` |
+| U05 | direct, ORDER | **Enter overtook the paste** (two tries) | not established: the paste came before the unit's record began |
+| U06 | direct, EXPIRE | expired, no edit | the same |
+| U07 | Zellij, ONE | applied, one edit, empty after Undo | the same |
+| U08 | Zellij, TWO | `a` after Undo, two edits | the same |
+| U09 to U11 | Zellij, ORDER | empty line, then the paste expired; which key came first is not recoverable | one submission of `ab` each |
+| U12 | Zellij, EXPIRE | expired, no edit | the same |
+| U13 | Zellij, LEGACY | one ordinary paste, no operation | the same |
+| U14 to U16 | Zellij, SWITCH | delivered to the new pane, 3 of 3 | the same |
+| U17 | Zellij, REATTACHED | applied once | the same |
+
+### ORDER: why Enter overtook the paste
+
+In the first run no Enter pressed together with the paste chord reached the sender's Enter handler. For each of them the test configuration's Lua log, whose sequence numbers have no gaps, holds the paste action and no Enter, while the editor received a bare CR. The 16 other Enters in the two runs' records, all pressed apart from the chord, went through the handler. The configuration binds Enter only with no modifier (`mods = 'NONE'`) and turns WezTerm's default bindings off. An Enter pressed while Ctrl or Shift was still down from Ctrl+Shift+V therefore matched no binding, and WezTerm encoded it its default way, as a bare CR, and wrote it to the pane. (With Alt it would have sent ESC first.) The paste was already marked outstanding, since the paste action sets that flag before it starts the clipboard helper, so an Enter that reached the handler would have been queued. The helper took 23 to 51 ms to hand the operation to the session. The Enter got there first, the editor submitted its prompt, and the session refused the operation as expired because that prompt had ended.
+
+| First-run try | Enter at the editor, after the paste action | Operation at the session, after the paste action | Result |
+| --- | ---: | ---: | --- |
+| U03, first | no Enter | 23 ms | applied |
+| U03, second | 38 ms | 51 ms | the Enter submitted the first try's `ab`; the paste expired |
+| U04 | 22 ms | 31 ms | empty line; the paste expired |
+| U05, first | 15 ms | 37 ms | empty line; the paste expired |
+| U05, second | 6 ms | 39 ms | empty line; the paste expired |
+| U09, Zellij | 22 ms | 32 ms | empty line; the paste expired |
+| U10, Zellij | 6 ms | 24 ms | empty line; the paste expired |
+| U11, Zellij | 6 ms | 25 ms | empty line; the paste expired |
+
+Which key WezTerm handled first can be read from the first column. The paste action's time comes from the Lua log on the Windows clock and the editor's from WSL. A CR written by the Lua handler reached the direct editor 0.3 to 1.8 ms after the handler logged it in 19 of 20 Enters, and 9.1 ms after in one; it reached the editor inside Zellij 1.0 to 25.9 ms after (14 Enters). Had WezTerm sent the Enter before running the paste action, the Enter would have reached the direct editor within about 9 ms of the paste action. In the direct tries with gaps of 38, 22 and 15 ms, WezTerm therefore ran the paste action first, and the Enter overtook an outstanding paste. For the direct try at 6 ms and the three Zellij tries the trace cannot tell. Where Enter came first, an empty line followed by an expired paste is the correct outcome.
+
+The automated H12 and H13 trials issued paste and Enter in the same Lua tick, with the operation held back, and Enter was queued every time; GT1 held Enter until its signal. Their stand-in called the Enter handler from a command and so skipped WezTerm's binding lookup, the step where the modifiers decided whether the handler ran.
+
+In the second run the owner pressed Enter 0.21 to 0.54 s after the paste key, and every paste had been applied 26 to 31 ms after its key. Each Enter went through the handler, found nothing outstanding and submitted `ab` once. The second run confirms the outcome with physical keys, and that a plain Enter reaches the handler. No Enter in it had to wait, so it does not test the hold. Two of its tries came before their cue, on the fresh prompt the harness had just drawn. Before U05 the paste was applied and the Enter followed 0.14 s later, but the unit's record began between the two, so it holds only the Enter. Before U11 the paste read the prompt the harness was replacing at that moment and was refused as expired; an empty line followed, and the owner then did U11 as cued.
+
+### Classification
+
+| Units | Class | Evidence |
+| --- | --- | --- |
+| U03, U04, U05, first run | Implementation misses the contract | The ordered sender must queue Enter while a paste is outstanding. WezTerm ran the paste action first (gaps of 38, 22 and 15 ms, against at most 9 ms for an Enter sent first), and the Enter reached the application without reaching the handler, because the configuration intercepts only an Enter with no modifier. Reading "Enter" in the contract as the unmodified key would not rescue it: the owner pressed Enter, and the application received Enter. |
+| U09, U10, U11, first run | Measurement does not establish the outcome | The same bypass, but a CR's delay through Zellij spans the gaps, so the order of the two keys is unknown. Logging every Enter key event with its modifiers, in WezTerm's own order, would settle it: `debug_key_events = true` in the test configuration, or a binding for each modifier combination as in the fix below. |
+| U05, second run | Measurement does not establish the outcome | Its record lacks the paste. The editor journal and the session trace show it applied 0.14 s before the Enter, which submitted `ab` once, but the Lua log that would show it came from a key press was deleted with the test directory at teardown. |
+| U02, first run | Invalid | No paste action reached the test window in the 120 s the cue waits; the owner was in the wrong window. |
+
+U03's final status in the first run, expired, is correct and not a false completion. It belongs to the second paste, which the session refused at admission because the Enter had submitted its prompt 12 ms earlier; that paste made no edit. The `ab` that was submitted came from the first paste, which the sender had shown as applied 9 s before. The frozen judge's stop check pairs the unit's one edit with its last status and flags a silent loss, because it assumes one paste per unit. It also flags an ordering violation for U05 of the second run, whose paste lies before the record.
+
+## The decision rule
+
+[Protocol section 11](../prereg-reach/protocol.md#11-decision-rule) proceeds to an adopter in Zellij only if five conditions hold.
+
+1. A real WezTerm paste reaches the editor through stock Zellij with distinct undo boundaries and application-derived completion evidence. **Not met as stated.** It does through the owner's fork (H01-Z, H02-Z, U07, U08); stock 0.46.0 was not run.
+2. All primary identity, expiry, retry, fallback and ordered-Enter histories pass, including the human confirmations. **Not met.** The protocol never votes an ordering violation away, and the first run has three on the direct arm. The second run's ORDER units pass, but none of them held an Enter.
+3. No wrong recipient, duplicate, silent loss or false completion. **Met.** Every overtaken paste was refused before delivery and shown as expired.
+4. Ordinary typing and confirmed legacy paste work. **Met** (H05, H06, U13).
+5. The remaining selection or ordering gap is localized to a specific Zellij integration point with a credible, bounded implementation. **Partly.** The selection gap, after a pane switch, is in Zellij. The ordering gap is in the sender's key binding in WezTerm.
+
+The rule continues: "Return to the session-interface design if the sideband works but the sender cannot establish the displayed interaction, serialize Enter, or resolve the disappearance of support without an unsafe fallback." The side channel works, and the sender as built did not serialize an Enter pressed with the paste chord. **The result is a return to the session-interface design.** The sender has a small fix, below, but the rule judges the sender that was measured, and the fix has not met physical keys. The miss also shows what a sender that holds keys must carry. The application submits on the CR byte, while a WezTerm key binding matches one key with one set of modifiers, so the sender has to list every key that reaches the application as CR or LF; a layer that sees the bytes would not. Separately, "proceed" would also wait for the rerun on stock Zellij.
+
+### A fix for the sender, not applied
+
+Bind Enter with Shift, Ctrl or both, and Ctrl+M and Ctrl+J, which reach a line editor as Enter too, to the same handler, and release each held key with the modifiers it came with. An Enter pressed while the paste chord is still down is then queued like a plain one, so each of the first run's three established tries would have ended in one submission that contains the paste. An Enter that WezTerm handles before the paste action still goes first, and the paste then expires visibly, as the contract allows. A check can hold the list: read the test configuration's key table with `wezterm show-keys` and fail unless every variant maps to the handler. Confirming the fix needs physical keys again. Every stand-in available without injecting input into the desktop calls the handler or the pane directly and skips the binding lookup.
+
 ## How it was run, and what stood in for what
 
-- **Stand-ins.** On D, Z and M, a command file polled by the test configuration's Lua calls the same functions as the Ctrl+Shift+V and Enter bindings, so no keystroke reaches the desktop. Every row says so. On L a Python sender replaces Lua and the helper, and the driver writes the terminal's bytes. On C the instrument replaces WezTerm and hosts the same console host. Pane switches use `zellij action move-focus` in place of the key.
+- **Stand-ins.** On D, Z and M, a command file polled by the test configuration's Lua calls the same functions as the Ctrl+Shift+V and Enter bindings, so no keystroke reaches the desktop. Every row says so. On L a Python sender replaces Lua and the helper, and the driver writes the terminal's bytes. On C the instrument replaces WezTerm and hosts the same console host. Pane switches use `zellij action move-focus` in place of the key. Calling the handlers skips WezTerm's key-binding lookup, which the owner's block showed decides whether an Enter reaches the sender at all.
+- **Zellij.** The `zellij` the harness found was the owner's fork at commit 78f82c29: it reports 0.46.0 but is 279 commits past that tag, and it rewrites the stdin and paste code. Every Z cell and the owner's Zellij window ran on it. Results that pass through Zellij's input path could depend on those changes: the ORDER cells, frames sent into the application, pasted control bytes and bracketed-paste framing, `ESC P` read as Alt+P, and the slow drain of the 64 KiB leftover. The side channel does not pass through Zellij; only the label the sender reads off the screen does. A rerun on official 0.46.0 is planned before any claim about stock Zellij.
+- **The owner's block** writes its rows outside the repository. The editor journals and the session trace are appended across runs and kept, but each test window's Lua log is deleted with the test directory at teardown, so a key press outside a unit's record survives only through its effects.
 - **Order.** Blocks ran in the order of [`trials.tsv`](../prereg-reach/trials.tsv), as the protocol says: survey, gates, operations, controls, then the conditional M arm once the judge had qualified it.
 - **M route.** `wezterm cli proxy` lost its connection, so the GUI reached the WSL mux server, a Linux build of the same release unpacked from its package, through a TLS domain on 127.0.0.1 with throwaway certificates. While the proxy was still in use it started an unwanted default mux server, which was stopped by its PID.
 - **OSC frames** sent into the application carry no numeric command (`ESC ] : reach-... ESC \`), because the payload rule forbids the `;` that a numbered OSC needs in anything a shell could read.
-- **Expired results.** When an Enter overtook a submission before admission (H11), the session refused the operation as expired and the sender shows "expired". This was decided before the freeze.
+- **Expired results.** When an Enter overtook a submission before admission (H11, and the owner's first run), the session refused the operation as expired and the sender shows "expired". This was decided before the freeze.
 - **Changed after the freeze** (the freeze commit, the first to add [`SHA256SUMS`](SHA256SUMS), holds the frozen hashes; the judge and the payload rules did not change):
   - The L arm's pty is now drained by a thread. Without it, nine 64 KiB upstream trials blocked in both attempts.
   - The Z arm now starts a fresh Zellij session when a trial has ended the previous one, which the DCS frame above did. Twenty trials had failed in both attempts against the missing pane.
   - The 29 trials ran a third time and are reported from that attempt. T0383 failed again, so KZ05 has two valid trials.
   - `driver.py --isolate` and [`winrec.c`](../../../experiments/operation-model/reach/winrec.c) were added after the survey, for the placement probe.
+  - [`owner_runs.py`](../../../experiments/operation-model/reach/owner_runs.py) was added after the owner's block, to judge one run at a time.
 
   [`SHA256SUMS`](SHA256SUMS) now lists the current files.
 - **Before the judge was frozen** the harness was checked with at most two trials per cell in a separate directory. The predictions had been frozen before the harness existed, but some outcomes had been seen when the judge was frozen.
 - **The clipboard** held only synthetic values while the test ran and was cleared at the end. It was not saved or restored. WezTerm's start-up housekeeping removed one old WezTerm log file of the owner's from its shared runtime directory.
 
-The harness, 3,556 lines, is in [`reach/`](../../../experiments/operation-model/reach/):
+The harness, 3,606 lines, is in [`reach/`](../../../experiments/operation-model/reach/):
 
 | Component | Estimate | Lines |
 | --- | ---: | ---: |
@@ -99,16 +174,6 @@ The harness, 3,556 lines, is in [`reach/`](../../../experiments/operation-model/
 | Raw recorder, Zellij tap and survey procedure (`recorder.py`, `tap.py`, `driver.py`) | 100 to 180 | 481 |
 | Pseudoconsole instrument and Windows recorder (`conpty.c`, `winrec.c`) | 200 to 350 | 121 |
 | Campaign procedures, process control, judge, payload rules and their test (`ops.py`, `rig.py`, `judge.py`, `payload.py`, `scripts/test-reach-payloads.py`) | 200 to 350 | 1,628 |
-| Owner session (`owner.py`, not estimated) | | 274 |
+| Owner session and judging it run by run (`owner.py`, `owner_runs.py`, not estimated) | | 324 |
 
 The first four rows are the route a deployment would need, about 1,050 lines including their logging and test hooks. The rest is instrumentation, and it is well over its estimate. Most of the excess is process control on two operating systems, fault and barrier schedules, and the mux and Zellij set-ups. Nothing was installed: the Windows programs were built with the mingw-w64 cross compiler already in WSL, and the Linux mux server was unpacked from the release package into the build directory.
-
-## The owner's block, and how to finish this page
-
-The owner runs [`OWNER.md`](OWNER.md): one command opens a direct and a Zellij test window, the test editor shows each cue, and everything is torn down at the end. Then:
-
-```sh
-uv run --offline --no-project python -I paste/experiments/operation-model/reach/judge.py
-```
-
-fills U01 to U17 in `observed.tsv`. Only units completed with physical key presses count. The decision rule (protocol section 11) waits on them. So far the automated arms meet its conditions 3 and 4 (no unsafe event; typing and confirmed legacy paste work). They meet conditions 1 and 2 with stand-in key presses. For condition 5 they localize the remaining gap to the pane switch. A sender, or a Zellij integration that tells it which pane has focus, has to stop reading the previous pane's label in the moment after a switch.

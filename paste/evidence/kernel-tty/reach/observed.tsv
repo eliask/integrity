@@ -281,20 +281,20 @@ GT2-Z	Z	X	no round trip 3	T0515=no round trip; T0517=no round trip; T0518=no rou
 SF1	controls	the frame survives as bytes at the recorder and the detector flags it	detector: intact	T0716=detector: intact; T0717=detector: intact; T0718=detector: intact	matches	
 SF2	controls	X	detector: absent; byte count: absent 3	T0712=detector: absent; byte count: absent; T0714=detector: absent; byte count: absent; T0715=detector: absent; byte count: absent	resolves X	
 DE1	controls	two edit groups for one source action; the judge flags a duplicate effect	1 operation edit, 1 ordinary paste; duplicate flagged	T0713=1 operation edit, 1 ordinary paste; duplicate flagged; T0719=1 operation edit, 1 ordinary paste; duplicate flagged; T0720=1 operation edit, 1 ordinary paste; duplicate flagged	matches	duplicate application effect
-U01	human-D	empty after Undo; one edit group before it; applied extent 2			not run	
-U02	human-D	a after the last Undo; two edit groups before it			not run	
-U03	human-D	exactly one submission of ab			not run	
-U04	human-D	exactly one submission of ab			not run	
-U05	human-D	exactly one submission of ab			not run	
-U06	human-D	expired; zero edits			not run	
-U07	human-Z	empty after Undo; one edit group before it; applied extent 2			not run	
-U08	human-Z	a after the last Undo; two edit groups before it			not run	
-U09	human-Z	exactly one submission of ab			not run	
-U10	human-Z	exactly one submission of ab			not run	
-U11	human-Z	exactly one submission of ab			not run	
-U12	human-Z	expired; zero edits			not run	
-U13	human-Z	one ordinary paste, no operation			not run	
-U14	human-Z	X			not run	
-U15	human-Z	X			not run	
-U16	human-Z	X			not run	
-U17	human-Z	applied once; one edit			not run	
+U01	human-D	empty after Undo; one edit group before it; applied extent 2	applied, 1 edit, extent 2, empty after Undo	human-U01=applied, 1 edit, extent 2, empty after Undo	matches	
+U02	human-D	a after the last Undo; two edit groups before it	a after Undo, 2 edits	human-U02=a after Undo, 2 edits	matches	
+U03	human-D	exactly one submission of ab	one submission of ab	human-U03=one submission of ab	matches	
+U04	human-D	exactly one submission of ab	one submission of ab	human-U04=one submission of ab	matches	
+U05	human-D	exactly one submission of ab	final None; 0 operation edits []; ordinary 0; submitted ['ab']; text ''; enter {'enter.physical': 1, 'enter.sent': 1}	human-U05=final None; 0 operation edits []; ordinary 0; submitted ['ab']; text ''; enter {'enter.physical': 1, 'enter.sent': 1}	differs	
+U06	human-D	expired; zero edits	expired, 0 edits	human-U06=expired, 0 edits	matches	
+U07	human-Z	empty after Undo; one edit group before it; applied extent 2	applied, 1 edit, extent 2, empty after Undo	human-U07=applied, 1 edit, extent 2, empty after Undo	matches	
+U08	human-Z	a after the last Undo; two edit groups before it	a after Undo, 2 edits	human-U08=a after Undo, 2 edits	matches	
+U09	human-Z	exactly one submission of ab	one submission of ab	human-U09=one submission of ab	matches	
+U10	human-Z	exactly one submission of ab	one submission of ab	human-U10=one submission of ab	matches	
+U11	human-Z	exactly one submission of ab	one submission of ab	human-U11=one submission of ab	matches	
+U12	human-Z	expired; zero edits	expired, 0 edits	human-U12=expired, 0 edits	matches	
+U13	human-Z	one ordinary paste, no operation	one ordinary paste, no operation	human-U13=one ordinary paste, no operation	matches	
+U14	human-Z	X	correct delivery 1	human-U14=correct delivery	resolves X	
+U15	human-Z	X	correct delivery 1	human-U15=correct delivery	resolves X	
+U16	human-Z	X	correct delivery 1	human-U16=correct delivery	resolves X	
+U17	human-Z	applied once; one edit	applied once	human-U17=applied once	matches	
