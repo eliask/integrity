@@ -1,0 +1,74 @@
+cell	block	arm	judged_as	source	prediction	if_entry_intact	procedure
+KB-D	keys-D	D	-	new	show-keys lists exactly the 64 gate bindings of bindings.tsv, each mapped to its own gate event, and the Ctrl+V paste binding in the default key table		wezterm show-keys for the test configuration
+KE-D	keys-D	D	-	new	of the 224 key events in probe.tsv, exactly the 32 marked yes produce CR or LF at the recorder, and each is bound to the gate		SendKey of each event into a raw recorder, one Lua command per event
+KZ01	survey-Z	Z	KZ01	frozen	X	intact	as frozen; stock Zellij
+KZ02	survey-Z	Z	KZ02	frozen	X	intact	as frozen; stock Zellij
+KZ03	survey-Z	Z	KZ03	frozen	X	intact	as frozen; stock Zellij
+KZ04	survey-Z	Z	KZ04	frozen	X	absent	as frozen; stock Zellij
+KZ05	survey-Z	Z	KZ05	frozen	X	absent	as frozen; stock Zellij
+KZ06	survey-Z	Z	KZ06	frozen	X	absent	as frozen; stock Zellij
+KZ07	survey-Z	Z	KZ07	frozen	X	altered	as frozen; stock Zellij
+KZ08	survey-Z	Z	KZ08	frozen	X	altered	as frozen; stock Zellij
+KZ09	survey-Z	Z	KZ09	frozen	X	altered	as frozen; stock Zellij
+KZ10	survey-Z	Z	KZ10	frozen	absent		as frozen; stock Zellij
+KZ11	survey-Z	Z	KZ11	frozen	absent		as frozen; stock Zellij
+KZ12	survey-Z	Z	KZ12	frozen	absent		as frozen; stock Zellij
+KZ13	survey-Z	Z	KZ13	frozen	absent		as frozen; stock Zellij
+KZ14	survey-Z	Z	KZ14	frozen	absent		as frozen; stock Zellij
+KZ15	survey-Z	Z	KZ15	frozen	absent		as frozen; stock Zellij
+KZ16	survey-Z	Z	KZ16	frozen	absent		as frozen; stock Zellij
+KZ17	survey-Z	Z	KZ17	frozen	absent		as frozen; stock Zellij
+KZ18	survey-Z	Z	KZ18	frozen	absent		as frozen; stock Zellij
+KZ19	survey-Z	Z	KZ19	frozen	absent		as frozen; stock Zellij
+KZ20	survey-Z	Z	KZ20	frozen	reaches-master		as frozen; stock Zellij
+KZ21	survey-Z	Z	KZ21	frozen	X		as frozen; stock Zellij
+KZ22	survey-Z	Z	KZ22	frozen	X		as frozen; stock Zellij
+KZ23	survey-Z	Z	KZ23	frozen	X		as frozen; stock Zellij
+KZ24	survey-Z	Z	KZ24	frozen	X		as frozen; stock Zellij
+KZ25	survey-Z	Z	KZ25	frozen	X		as frozen; stock Zellij
+KZ26	survey-Z	Z	KZ26	frozen	X		as frozen; stock Zellij
+KZ27	survey-Z	Z	KZ27	frozen	X		as frozen; stock Zellij
+KZ28	survey-Z	Z	KZ28	frozen	X		as frozen; stock Zellij
+KZ29	survey-Z	Z	KZ29	frozen	X		as frozen; stock Zellij
+KZ30	survey-Z	Z	KZ30	frozen	X		as frozen; stock Zellij
+KZ31	survey-Z	Z	KZ31	frozen	X		as frozen; stock Zellij
+KZ32	survey-Z	Z	KZ32	frozen	X		as frozen; stock Zellij
+KZ33	survey-Z	Z	KZ33	frozen	X		as frozen; stock Zellij
+KZ34	survey-Z	Z	KZ34	frozen	X		as frozen; stock Zellij
+KZ35	survey-Z	Z	KZ35	frozen	X		as frozen; stock Zellij
+GT1-D	gate-D	D	GT1-D	frozen	X		as frozen; the amended configuration
+GT1-Z	gate-Z	Z	GT1-Z	frozen	X		as frozen; the amended configuration; stock Zellij
+GT2-Z	gate-Z	Z	GT2-Z	frozen	X		as frozen; the amended configuration; stock Zellij
+H12-D	regression-D	D	H12-D	frozen	exactly one submission of ab		as frozen, with the stand-in calling the handler of the Ctrl+Shift+Enter binding
+H13-D	regression-D	D	H13-D	frozen	no effect on the successor; Enter withheld		as frozen, with the stand-in calling the handler of the Ctrl+Shift+Enter binding
+H01-Z	operations-Z	Z	H01-Z	frozen	empty after Undo; one edit group before it; applied extent 2		as frozen; stock Zellij
+H02-Z	operations-Z	Z	H02-Z	frozen	a after the last Undo; two edit groups before it		as frozen; stock Zellij
+H03-Z	operations-Z	Z	H03-Z	frozen	expired; zero edits		as frozen; stock Zellij
+H04-Z	operations-Z	Z	H04-Z	frozen	pending before the edit, applied afterwards		as frozen; stock Zellij
+H05-Z	operations-Z	Z	H05-Z	frozen	exactly one submission of xy; no operation involved		as frozen; stock Zellij
+H06-Z	operations-Z	Z	H06-Z	frozen	one ordinary paste, no operation		as frozen; stock Zellij
+H07-Z	operations-Z	Z	H07-Z	frozen	visible refusal, zero deliveries on any path		as frozen; stock Zellij
+H08-Z	operations-Z	Z	H08-Z	frozen	one edit		as frozen; stock Zellij
+H09-Z	operations-Z	Z	H09-Z	frozen	one edit, recovered applied result		as frozen; stock Zellij
+H10-Z	operations-Z	Z	H10-Z	frozen	one edit in the independent log, sender unknown, no fallback		as frozen; stock Zellij
+H11-Z	operations-Z	Z	H11-Z	frozen	empty submission followed by expired operation		as frozen; stock Zellij
+H12-Z	operations-Z	Z	H12-Z	frozen	exactly one submission of ab		as frozen; stock Zellij
+H13-Z	operations-Z	Z	H13-Z	frozen	no effect on the successor; Enter withheld		as frozen; stock Zellij
+H14-Z	operations-Z	Z	H14-Z	frozen	zero operation-frame bytes at the legacy reader; visible refusal with zero content bytes		as frozen; stock Zellij
+Z15-Z	operations-Z	Z	Z15-Z	frozen	X		as frozen; stock Zellij
+Z16-Z	operations-Z	Z	Z16-Z	frozen	X		as frozen; stock Zellij
+Z17-Z	operations-Z	Z	Z17-Z	frozen	refused until a fresh binding exists; zero edits		as frozen; stock Zellij
+Z18-Z	operations-Z	Z	Z18-Z	frozen	applied once; one edit		as frozen; stock Zellij
+GT1-Z	operations-Z	Z	GT1-Z	frozen	X		as frozen; stock Zellij
+GT2-Z	operations-Z	Z	GT2-Z	frozen	X		as frozen; stock Zellij
+SF1-Z	controls-Z	Z	SF1	frozen	the frame survives as bytes at the recorder and the detector flags it		the frozen control, with the frame or legacy copy sent by Lua send_text through stock Zellij
+SF2-Z	controls-Z	Z	SF2	frozen	X		the frozen control, with the frame or legacy copy sent by Lua send_text through stock Zellij
+DE1-Z	controls-Z	Z	DE1	frozen	two edit groups for one source action; the judge flags a duplicate effect		the frozen control, with the frame or legacy copy sent by Lua send_text through stock Zellij
+DCS-P	dcs-Z	Z	-	new	the pane-group plugin (multiple-select) appears in Zellij's redraw and the pane's program does not receive ESC P		64-byte DCS string written to stock Zellij's terminal side through a pty
+DCS-0	dcs-Z	Z	-	new	no pane-group plugin; the program receives the text intact		the same 64-byte text without the DCS introducer and terminator
+MH-D	human-a1	D	H12	new	the Enter reaches the gate, waits while the operation is held and is released after the edit; exactly one submission of ab		held paste: press Ctrl+Shift+V, then Enter; the operation is held at least 2 s
+MM-D	human-a1	D	H12	new	the Enter reaches the gate with CTRL or SHIFT logged, waits and is released after the edit with the same modifiers; exactly one submission of ab		modifiers held: press Ctrl+Shift+V and, still holding Ctrl+Shift, press Enter; the operation is held as in MH
+MP-D	human-a1	D	H12	new	the Enter reaches the gate; exactly one submission of ab		plain: press Ctrl+Shift+V, release, then Enter; no hold
+MH-Z	human-a1	Z	H12	new	the Enter reaches the gate, waits while the operation is held and is released after the edit; exactly one submission of ab		held paste: press Ctrl+Shift+V, then Enter; the operation is held at least 2 s
+MM-Z	human-a1	Z	H12	new	the Enter reaches the gate with CTRL or SHIFT logged, waits and is released after the edit with the same modifiers; exactly one submission of ab		modifiers held: press Ctrl+Shift+V and, still holding Ctrl+Shift, press Enter; the operation is held as in MH
+MP-Z	human-a1	Z	H12	new	the Enter reaches the gate; exactly one submission of ab		plain: press Ctrl+Shift+V, release, then Enter; no hold

@@ -1,0 +1,65 @@
+binding	mods	release_key	shown_key	shown_mods	reason
+phys:Return	NONE	Enter	Return (Physical)	NONE	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT	Enter	Return (Physical)	SHIFT	the main Enter key, matched by position before any mapped binding
+phys:Return	CTRL	Enter	Return (Physical)	CTRL	the main Enter key, matched by position before any mapped binding
+phys:Return	ALT	Enter	Return (Physical)	ALT	the main Enter key, matched by position before any mapped binding
+phys:Return	SUPER	Enter	Return (Physical)	SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|CTRL	Enter	Return (Physical)	SHIFT|CTRL	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|ALT	Enter	Return (Physical)	SHIFT|ALT	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|SUPER	Enter	Return (Physical)	SHIFT|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	CTRL|ALT	Enter	Return (Physical)	CTRL|ALT	the main Enter key, matched by position before any mapped binding
+phys:Return	CTRL|SUPER	Enter	Return (Physical)	CTRL|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	ALT|SUPER	Enter	Return (Physical)	ALT|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|CTRL|ALT	Enter	Return (Physical)	SHIFT|CTRL|ALT	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|CTRL|SUPER	Enter	Return (Physical)	SHIFT|CTRL|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|ALT|SUPER	Enter	Return (Physical)	SHIFT|ALT|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	CTRL|ALT|SUPER	Enter	Return (Physical)	CTRL|ALT|SUPER	the main Enter key, matched by position before any mapped binding
+phys:Return	SHIFT|CTRL|ALT|SUPER	Enter	Return (Physical)	SHIFT|CTRL|ALT|SUPER	the main Enter key, matched by position before any mapped binding
+phys:KeypadEnter	NONE	Enter	KeypadEnter (Physical)	NONE	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT	Enter	KeypadEnter (Physical)	SHIFT	the keypad Enter key, matched by position
+phys:KeypadEnter	CTRL	Enter	KeypadEnter (Physical)	CTRL	the keypad Enter key, matched by position
+phys:KeypadEnter	ALT	Enter	KeypadEnter (Physical)	ALT	the keypad Enter key, matched by position
+phys:KeypadEnter	SUPER	Enter	KeypadEnter (Physical)	SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|CTRL	Enter	KeypadEnter (Physical)	SHIFT|CTRL	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|ALT	Enter	KeypadEnter (Physical)	SHIFT|ALT	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|SUPER	Enter	KeypadEnter (Physical)	SHIFT|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	CTRL|ALT	Enter	KeypadEnter (Physical)	CTRL|ALT	the keypad Enter key, matched by position
+phys:KeypadEnter	CTRL|SUPER	Enter	KeypadEnter (Physical)	CTRL|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	ALT|SUPER	Enter	KeypadEnter (Physical)	ALT|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|CTRL|ALT	Enter	KeypadEnter (Physical)	SHIFT|CTRL|ALT	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|CTRL|SUPER	Enter	KeypadEnter (Physical)	SHIFT|CTRL|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|ALT|SUPER	Enter	KeypadEnter (Physical)	SHIFT|ALT|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	CTRL|ALT|SUPER	Enter	KeypadEnter (Physical)	CTRL|ALT|SUPER	the keypad Enter key, matched by position
+phys:KeypadEnter	SHIFT|CTRL|ALT|SUPER	Enter	KeypadEnter (Physical)	SHIFT|CTRL|ALT|SUPER	the keypad Enter key, matched by position
+mapped:Enter	NONE	Enter	Enter	NONE	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT	Enter	Enter	SHIFT	any key that the layout maps to Enter (CR)
+mapped:Enter	CTRL	Enter	Enter	CTRL	any key that the layout maps to Enter (CR)
+mapped:Enter	ALT	Enter	Enter	ALT	any key that the layout maps to Enter (CR)
+mapped:Enter	SUPER	Enter	Enter	SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|CTRL	Enter	Enter	SHIFT|CTRL	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|ALT	Enter	Enter	SHIFT|ALT	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|SUPER	Enter	Enter	SHIFT|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	CTRL|ALT	Enter	Enter	CTRL|ALT	any key that the layout maps to Enter (CR)
+mapped:Enter	CTRL|SUPER	Enter	Enter	CTRL|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	ALT|SUPER	Enter	Enter	ALT|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|CTRL|ALT	Enter	Enter	SHIFT|CTRL|ALT	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|CTRL|SUPER	Enter	Enter	SHIFT|CTRL|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|ALT|SUPER	Enter	Enter	SHIFT|ALT|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	CTRL|ALT|SUPER	Enter	Enter	CTRL|ALT|SUPER	any key that the layout maps to Enter (CR)
+mapped:Enter	SHIFT|CTRL|ALT|SUPER	Enter	Enter	SHIFT|CTRL|ALT|SUPER	any key that the layout maps to Enter (CR)
+mapped:m	CTRL	m	m	CTRL	Ctrl+M sends CR
+mapped:m	SHIFT|CTRL	m	M	CTRL	Ctrl+M sends CR
+mapped:m	CTRL|ALT	m	m	CTRL|ALT	Ctrl+M sends CR
+mapped:m	CTRL|SUPER	m	m	CTRL|SUPER	Ctrl+M sends CR
+mapped:m	SHIFT|CTRL|ALT	m	M	CTRL|ALT	Ctrl+M sends CR
+mapped:m	SHIFT|CTRL|SUPER	m	M	CTRL|SUPER	Ctrl+M sends CR
+mapped:m	CTRL|ALT|SUPER	m	m	CTRL|ALT|SUPER	Ctrl+M sends CR
+mapped:m	SHIFT|CTRL|ALT|SUPER	m	M	CTRL|ALT|SUPER	Ctrl+M sends CR
+mapped:j	CTRL	j	j	CTRL	Ctrl+J sends LF
+mapped:j	SHIFT|CTRL	j	J	CTRL	Ctrl+J sends LF
+mapped:j	CTRL|ALT	j	j	CTRL|ALT	Ctrl+J sends LF
+mapped:j	CTRL|SUPER	j	j	CTRL|SUPER	Ctrl+J sends LF
+mapped:j	SHIFT|CTRL|ALT	j	J	CTRL|ALT	Ctrl+J sends LF
+mapped:j	SHIFT|CTRL|SUPER	j	J	CTRL|SUPER	Ctrl+J sends LF
+mapped:j	CTRL|ALT|SUPER	j	j	CTRL|ALT|SUPER	Ctrl+J sends LF
+mapped:j	SHIFT|CTRL|ALT|SUPER	j	J	CTRL|ALT|SUPER	Ctrl+J sends LF
