@@ -11,7 +11,7 @@ The first experiment [froze its predictions](../prereg/README.md) so that a chan
 | [`d2-held.tsv`](d2-held.tsv) | all 5,130 held-delivery cells with the first prototype's outcome, the stand-in's, the best existing sender's, and the prediction D2 |
 | [`trials.tsv`](trials.tsv) | every arm, cell and repetition count, and the targeted probes with their predictions |
 | [`derive.py`](derive.py) | produces both tables from the first experiment's tables and the harness; rerunning reproduces them byte for byte and prints the counts below |
-| [`SHA256SUMS`](SHA256SUMS) | hashes of these files, of the first experiment's tables and harness, and of the internal design paper |
+| [`SHA256SUMS`](SHA256SUMS) | hashes of these files and of the first experiment's tables and harness (the internal design paper's hash is stated below) |
 
 The design paper that holds the prediction rules is not published; it is committed here by its SHA-256 only, `462a130a4917937cc4c704fe9a45603d5d86ffa506fc83ee41d4064aeea46536`. Its rules are restated below, so this note stands without it. The sender policy, judge and deadlines are those of the first experiment's protocol (SHA-256 `efe532a95350e7a38b6b0b8ef6abcf54533f91aca792650f5adaf931c10a2e24`), unchanged. The probe programs and the analysis scripts do not exist yet; they will be added to `SHA256SUMS` before they run.
 
@@ -72,6 +72,7 @@ The comparisons reported:
 - The whole-grid composite: the new measurements for the 1,409 cells and the first prototype's for the other 3,721, which are carried, not rerun. This composite is the reversal claim. It assumes the unchanged paths are unchanged; the six controls are the only rerun that tests that.
 - Literal gains and losses against the existing sender, with the same-version subset kept apart.
 - The 379 timing-sensitive cells reported separately from the 4,751 others.
+- The 328 newly admitted cells that are canonical when admitted but noncanonical when room appears (`canonical_at_release` in the table), reported separately. D2 takes their outcome from the stand-in, which writes after the reader has drained the queue, while the held kernel releases the paste as soon as room appears, possibly mid-drain, so these are where the release schedule could matter. Their predictions are not changed.
 
 ## When a result disagrees
 
