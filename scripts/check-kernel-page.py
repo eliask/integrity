@@ -89,6 +89,11 @@ def cells_of(path):
     return [r for r in endpoint if r["path"] == path]
 
 
+def runs_of_path_ending_with_outcome(path, outcome_prefix):
+    """Runs of one path whose recorded outcome starts with this text."""
+    return sum(int(r["runs"]) for r in cells_of(path) if r["outcome"].startswith(outcome_prefix))
+
+
 def reclamation_histories(path):
     return sum(1 for r in cells_of(path) if "reclamation violated" in r["verdicts"])
 
@@ -343,6 +348,12 @@ claim("controlled comparison", "the same {} histories, {} runs each", len(cells_
 for label, path, validates in (("Private (one per program instance)", private, "yes"), ("Private", private_raw, "no"), ("Shared (one for the view)", shared, "yes"), ("Shared", shared_raw, "no")):
     claim(f"endpoint table: {label}, validates {validates}", row(label, validates, "{}/{}", "{}/{}", "{}/{}"),
           wrong_runs(path), runs(path), delivered_runs(path), runs(path), reclamation_histories(path), len(cells_of(path)))
+private_other = [("no effect; reported expired", "expiry"), ("no effect; reported refused", "a changed interaction"), ("no effect; reported unknown", "an unknown outcome")]
+private_not_delivered = runs(private) - delivered_runs(private)
+require(wrong_runs(private) == 0 and sum(runs_of_path_ending_with_outcome(private, o) for o, _ in private_other) == private_not_delivered,
+        "every private run with validation that did not deliver had no effect and a reported expiry, refusal or unknown outcome, and none had a wrong effect")
+claim("private runs: delivered and not", "Of the {} private runs with validation, {} delivered the paste to its recipient. The other {} had no effect: {} reported expiry, {} refused a changed interaction and {} reported an unknown outcome",
+      runs(private), delivered_runs(private), private_not_delivered, *[runs_of_path_ending_with_outcome(private, o) for o, _ in private_other])
 claim("unvalidated private endpoint wrong effects", "without validation a private endpoint had {} wrong effects", wrong_runs(private_raw))
 require(all(r["history"] == "prompts" and "later interaction" in r["outcome"] for r in cells_of(private_raw) if r["wrong_effect"] == "yes"),
         "the private endpoint without validation went wrong only on a new prompt in the same recipient")
@@ -376,7 +387,7 @@ for system in ("Linux 6.18", "OpenBSD 7.7"):
         require("reader gets [none]" in rec("publication", case, "seqpacket", system)["result"], f"nothing is published when the source faults mid-copy ({system})")
 
 # Literal input: the sender table
-claim("nine readers, pastes, cells, trials", "by {} pastes: {} cells, {} trials (five senders, three repetitions)",
+claim("nine readers, pastes, cells, trials", "by {} pastes: {} cells, {} trials, and three more per cell",
       matrix_pastes, readers * matrix_pastes, int(sum(int(r["n"]) for r in cells if r["experiment"] == "matrix" and r["system"] == "Linux 6.18" and r["sender"] in ("plain", "vlnext", "extproc", "broker", "tiocsti"))))
 assert readers == 9 and matrix_pastes == PASTE_COUNT + 1  # the extra matrix paste is the 5,000-byte line, which the held run leaves out
 broker_counts, broker_rows = matrix("broker")
@@ -406,18 +417,22 @@ claim("refused cells", "and {} are refusals of lines over", best["refused"])
 
 # Literal input: held delivery
 claim("held pairs", "{} cells ({} reader and change pairs by {} pastes", len(full) * PASTE_COUNT, len(full), PASTE_COUNT)
-claim("held changes", f"changed the reader's settings {WORDS[len({r['change'] for r in held}) - 1]} ways")
+conditions_per_reader = {reader: {r["change"] for r in full if r["reader"] == reader} for reader in {r["reader"] for r in full}}
+assert {len(v) for v in conditions_per_reader.values()} == {6} and len({r["change"] for r in full}) == 7
+claim("held conditions", f"The {{}} pairs are nine readers with {WORDS[6]} applicable conditions each: no change, plus {WORDS[5]} settings changes", len(full))
+require(all("none" in v for v in conditions_per_reader.values()), "each reader has a no-change condition")
+require({"icanon-off-to-on" in v for v in conditions_per_reader.values()} == {True, False} and all(("icanon-off-to-on" in v) != ("icanon-on-to-off" in v) for v in conditions_per_reader.values()),
+        "each reader has one change of canonical mode, and its direction depends on the reader")
 claim("prototype held cells", f"ran the same cells at {WORDS[len(PROTOTYPE_LEVELS)]} queue levels, {{}} in all", len(prototype_held))
 require(all(re.fullmatch(r"[LRAIUS]3", r["prototype_reps"]) for r in prototype_held + prototype_ordinary), "each prototype cell's three trials gave one outcome")
-claim("prototype table caption", "Cells of {} at each level", len(full) * PASTE_COUNT)
-levels_in_table = (("0 (full)", "fill:4095", 0), ("2", "fill:4093", 2), ("5", "fill:4090", 5), ("9", "fill:4086", 9))
+claim("prototype table caption", "Each row counts {} cells", len(full) * PASTE_COUNT)
+levels_in_table = (("0 (full)", "fill:4095", 0), ("2", "fill:4093", 2), ("5", "fill:4090", 5), ("5, begun line", "fill:4000+typed:90", 5), ("9", "fill:4086", 9))
 for label, queue, free_bytes in levels_in_table:
     at = prototype_level(queue)
     require(free[PROTOTYPE_LEVELS[queue]] == free_bytes, f"queue level {queue} leaves {free_bytes} bytes free")
     claim(f"prototype table: {label} free", row(label, *["{}"] * 7),
           cells_with_prototype(at, "L"), cells_with_prototype(at, "R"), cells_with_prototype(at, "U"),
           cells_with_best_existing(at, "L"), cells_with_best_existing(at, "U"), cells_with_model(at, "L"), cells_with_model(at, "U"))
-claim("begun line", "A begun line at {} free changes none of these counts", free["fill:4000+typed:90"])
 begun = prototype_level("fill:4000+typed:90")
 at_five = prototype_level("fill:4090")
 require(free["fill:4000+typed:90"] == 5 and [f(begun, k) for f in (cells_with_prototype, cells_with_best_existing, cells_with_model) for k in "LRU"] ==
@@ -427,7 +442,8 @@ at_full = prototype_level("fill:4095")
 
 # Availability
 refused_cells = [r for r in prototype_held if r["prototype"] == "R"]
-claim("prototype refusals", "It refused {} of {} cells, and M had predicted", len(refused_cells), len(prototype_held))
+refused_ordinary_cells = [r for r in prototype_ordinary if r["prototype"] == "R"]
+claim("prototype refusals", "{} of {} held cells and {} ordinary cells ({} in all)", len(refused_cells), len(prototype_held), len(refused_ordinary_cells), len(refused_cells) + len(refused_ordinary_cells))
 require(all(r["M"] != "R" for r in refused_cells), "M predicted a reader outcome for every held cell the prototype refused")
 
 # Paired by cell: the best existing sender's outcome against the prototype's, over all five levels
@@ -451,15 +467,22 @@ accepted_cells = cells_accepted_by_prototype(prototype_held + prototype_ordinary
 accepted_held_cells = cells_accepted_by_prototype(prototype_held)
 m_wrong = cells_wrong_for(accepted_cells, "M")
 split_newline = [r for r in prototype_held if r["class_M"] == "underspecified"]
-claim("M wrong cells", "named the wrong reader outcome in {} of {} cells: {} pasted", len(m_wrong), len(accepted_cells), sum(1 for r in m_wrong if r["paste"] == "ctrl-s"))
-claim("M wrong split newline cells", "and {} split-newline cells", len(split_newline))
+accepted_ordinary_cells = cells_accepted_by_prototype(prototype_ordinary)
+claim("refusal cost, this contract", "The {} and {} measure this implementation and contract",
+      cells_literal_under_prototype_not_under_best_existing(prototype_held), cells_literal_under_best_existing_and_refused_by_prototype(prototype_held))
+claim("M wrong cells", "Of the {} accepted cells (ordinary and held pooled: {} + {}), the pre-build prediction named the wrong reader outcome in {}",
+      len(accepted_cells), len(accepted_held_cells), len(accepted_ordinary_cells), len(m_wrong))
 require(len(m_wrong) == sum(1 for r in m_wrong if r["paste"] == "ctrl-s") + len(split_newline) and all(r["M"] == "S" and r["prototype"] == "L" for r in m_wrong if r["paste"] == "ctrl-s"),
         "M's wrong cells are the pasted ^S cells, where M said stall and the prototype was literal, and the split-newline cells")
 d1_determined = cells_with_prediction(accepted_cells, "D1")
-claim("D1 wrong cells", "D1 was wrong in {} of {} accepted cells where it makes a prediction; it makes none in {}",
-      len(cells_wrong_for(d1_determined, "D1")), len(d1_determined), len(accepted_cells) - len(d1_determined))
+d1_abstained_cells = [r for r in prototype_held + prototype_ordinary if r["D1"] == "X"]
+d1_abstained_reasons = [r["x_reason"] for r in d1_held if r["D1"] == "X"]
+require(len(d1_abstained_cells) == len(d1_abstained_reasons) and {id(r) for r in d1_abstained_cells} <= {id(r) for r in accepted_held_cells} and all(re.match(r"ICANON off to on with \d+ of \d+ bytes processed before the change$", x) for x in d1_abstained_reasons)
+,
+        "every cell where D1 abstained is a held cell the prototype accepted, where canonical mode switched from off to on after part of the paste was processed")
+claim("D1 wrong cells", "(D1) was wrong in {} of {} accepted cells where it predicts ({} held + {} ordinary). D1 makes no prediction in {} held cells",
+      len(cells_wrong_for(d1_determined, "D1")), len(d1_determined), len(cells_with_prediction(accepted_held_cells, "D1")), len(cells_with_prediction(accepted_ordinary_cells, "D1")), len(d1_abstained_cells))
 stand_in_wrong = cells_wrong_for(accepted_held_cells, "standin")
-claim("stand-in wrong cells", "was wrong in {} of {} accepted held cells, the same {}", len(stand_in_wrong), len(accepted_held_cells), len(split_newline))
 require(stand_in_wrong == [r for r in prototype_held if r["class_standin"] == "stand-in"] and stand_in_wrong == split_newline,
         "the stand-in's wrong cells are the split-newline cells")
 require(all(r["class_standin"] == "" for r in prototype_ordinary), "no ordinary cell differs for the stand-in")
@@ -494,14 +517,13 @@ require({(r["reader"], r["queue"], r["prototype"], r["M"], r["standin"]) for r i
         "the six split-newline cells are bash read, read -s and Python input() at 5 free: unsafe under the prototype, altered under M and the stand-in")
 
 # D1 by the source of each prediction (the page links the results README for the detail)
-claim("D1 by source", "D1 was right in {} of {} held cells copied from M, {} of {} refusals from the admission rule and {} of {} flow-control bypasses",
-      *[n for rule in ("copy M", "refusal", "s-bypass") for n in (len(held_cells_with_d1_rule_predicted_right(rule)), len(held_cells_with_d1_rule_and_prediction(rule)))])
+require(all(len(held_cells_with_d1_rule_predicted_right(rule)) == len(held_cells_with_d1_rule_and_prediction(rule)) for rule in ("copy M", "refusal", "s-bypass")),
+        "D1 was right in every held cell where it predicted, from each source")
 require(all(r["D1"] == "X" for r in held_cells_with_d1_rule("undetermined")) and all(r["D1"] != "X" for rule in ("copy M", "refusal", "s-bypass") for r in held_cells_with_d1_rule(rule)),
         "D1 makes no prediction in exactly the undetermined cells")
 require({r["rule"] for r in d1_held} == {"copy M", "refusal", "s-bypass", "undetermined"}, "D1's sources are copied M, the admission rule, the flow-control bypass and abstention")
 
 # Admission rule
-claim("admission rule", "D1's admission rule predicted all {} refusals and no other cell", sum(1 for r in prototype_held + prototype_ordinary if r["D1"] == "R"))
 require(all((r["D1"] == "R") == (r["prototype"] == "R") for r in prototype_held + prototype_ordinary), "D1 says refused exactly where the prototype refused")
 
 # ^S
@@ -518,7 +540,7 @@ require({r["prototype"] for r in at_full if r["prototype"] not in "LR"} <= set("
 refused_pastes = sum(1 for p in PASTES if p not in PASSES_REFUSAL)
 claim("contract: available, prototype", "the prototype refused {} of {} cells ({} of {} over five levels)", cells_with_prototype(at_full, "R"), len(at_full), len(refused_cells), len(prototype_held))
 claim("contract: available", "refuses {} of {} matrix cells and {} of {} held", broker_counts["refused"], readers * matrix_pastes, refused_pastes * len(full), len(full) * PASTE_COUNT)
-claim("contract: literal", "arrived literally in all {} accepted cells (M said stall)", len(ctrl_s_accepted))
+claim("contract: literal", "arrived literally in all {} accepted cells (the pre-build prediction said stall)", len(ctrl_s_accepted))
 
 # Architectures
 claim("histories", "across {} histories", int(next(iter(unchanged_denominators))))
@@ -540,10 +562,16 @@ for label, key in (("Disappears", "disappears"), ("Migrates to a shared session 
 claim("retirement table: total", row("Total", "{}", "{}"), total_rows, total_lines)
 claim("rows concerning the tty", "{} rows ({} lines) concern the tty's reading", len(gated), sum(int(r["lines"]) for r in gated))
 claim("other rows", "The other {} guard framing", total_rows - len(gated))
-claim("kernel-only adoption", row("Kernel only", "{} of {} rows", "0"), 0, total_rows)
 require(len(retires) == 1, "exactly one row retires on a closed Linux stack")
-claim("beyond terminals", row("plus multiplexers, then shells", "0 more", "0 more"))
-claim("plus terminals", row("plus terminals", "0 (the {} rows are gated, not deleted)", "{} row, {} lines ({}%)"), len(gated), len(retires), int(retires[0]["lines"]), round(100 * int(retires[0]["lines"]) / total_lines, 1))
+require(all("terminals" in r["adopters_needed"] for r in gated + retires) and not any("multiplexer" in r["adopters_needed"] or "shell" in r["adopters_needed"] for r in retirement),
+        "literal insertion's rows need terminals as well as the kernel, and none needs multiplexers or shells")
+retired_lines = int(retires[0]["lines"])
+disappearing_rows, disappearing_lines = disposition["disappears"]
+claim("retirement comparison: literal insertion", row("Literal insertion", "0 of {} mechanisms (the {} rows are gated, not deleted)", "{} of {} mechanisms ({}%), {} of {} lines ({}% of lines)"),
+      total_rows, len(gated), len(retires), total_rows, round(100 * len(retires) / total_rows, 1), retired_lines, total_lines, round(100 * retired_lines / total_lines, 1))
+claim("retirement comparison: operation path", row("Operation path (reference design)", "Legacy machinery stays while unchanged programs exist (deduced, not counted)",
+      "{} of {} mechanisms ({}%), {} of {} lines ({}%), estimated unnecessary under full adoption"),
+      disappearing_rows, total_rows, round(100 * disappearing_rows / total_rows), disappearing_lines, total_lines, round(100 * disappearing_lines / total_lines))
 require("VINTR" in retires[0]["reason"] and retires[0]["component"] == "xterm", "the one retiring row is xterm's control set")
 claim("row calls", "{} are read from source, {} measured, {} deduced and {} open", basis["source"], basis["measured"], basis["deduction"], basis["open"])
 
@@ -639,6 +667,7 @@ EXCEPTIONS = [
     ("Linux 6.18", "kernel release; the tables name it in the system column"),
     ("high-0x83", "paste name from the table's own list"),
     ("U+0003", "a code point, not a count"),
+    ("4,140 literal cells against the existing sender's 3,689 and the prototype's 2,934, with no refusals", "paper prediction, notes only"),
     ("An empty record reads as 0, the same as end of input", "the read() return value, from the table's extent rows"),
 ]
 
