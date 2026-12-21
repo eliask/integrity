@@ -94,7 +94,7 @@ The probes in [`probes-deferred/`](probes-deferred/probes.py) were frozen by has
 | 7.4.0-rc7 stock | 97 contract and choice | all fail as expected, except I02 and I03 |
 | 7.4.0-rc7-literal (the prototype) | 97 contract and choice | 22 fail at admission with that kernel's `ENOSPC`; the rest pass |
 
-No probe changed after the freeze, and the kernel needed no iteration.
+No probe changed after the freeze, and the kernel needed no iteration. The campaign that measured the 1,403 cells the prototype refused, with this variant, is in [`../../../evidence/kernel-tty/prototype-held/`](../../../evidence/kernel-tty/prototype-held/README.md).
 
 The prototype's `probes/stress.py 20 4` passes on this variant: 300 teardown rounds, then about 290 MB of literal and 6 MB of ordinary input on 4 ptys, complete and in order. Its race phase uses noncanonical settings only, so [`probes-deferred/stress.py`](probes-deferred/stress.py) does the same for canonical runs that wait behind completed lines, while ICANON and other settings toggle. Its 300 teardown rounds close the slave, flush either side, or turn ICANON off while a canonical run waits and a second request blocks. In its race phase the measurement ioctl saw a canonical run waiting about 7,600 times per pty, and about 115 MB of literal and 3 MB of ordinary input arrived complete and in order. The kernel log stayed clean. Neither stress script is part of the frozen set.
 
