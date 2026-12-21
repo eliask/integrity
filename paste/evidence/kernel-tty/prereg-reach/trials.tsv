@@ -1,0 +1,906 @@
+trial	block	position	arm	cell	rep	kind	denominator	condition
+T0001	survey-L	1	L	KL02	1	survey	survey	
+T0002	survey-L	2	L	KL30	2	survey	survey	
+T0003	survey-L	3	L	KL20	2	survey	survey	
+T0004	survey-L	4	L	KL25	1	survey	survey	
+T0005	survey-L	5	L	KL09	2	survey	survey	
+T0006	survey-L	6	L	KL03	2	survey	survey	
+T0007	survey-L	7	L	KL24	2	survey	survey	
+T0008	survey-L	8	L	KL17	1	survey	survey	
+T0009	survey-L	9	L	KL14	1	survey	survey	
+T0010	survey-L	10	L	KL13	2	survey	survey	
+T0011	survey-L	11	L	KL27	3	survey	survey	
+T0012	survey-L	12	L	KL01	2	survey	survey	
+T0013	survey-L	13	L	KL31	2	survey	survey	
+T0014	survey-L	14	L	KL17	2	survey	survey	
+T0015	survey-L	15	L	KL30	3	survey	survey	
+T0016	survey-L	16	L	KL29	1	survey	survey	
+T0017	survey-L	17	L	KL27	2	survey	survey	
+T0018	survey-L	18	L	KL08	1	survey	survey	
+T0019	survey-L	19	L	KL18	1	survey	survey	
+T0020	survey-L	20	L	KL19	1	survey	survey	
+T0021	survey-L	21	L	KL06	1	survey	survey	
+T0022	survey-L	22	L	KL11	3	survey	survey	
+T0023	survey-L	23	L	KL21	3	survey	survey	
+T0024	survey-L	24	L	KL26	3	survey	survey	
+T0025	survey-L	25	L	KL05	1	survey	survey	
+T0026	survey-L	26	L	KL31	3	survey	survey	
+T0027	survey-L	27	L	KL21	2	survey	survey	
+T0028	survey-L	28	L	KL12	2	survey	survey	
+T0029	survey-L	29	L	KL28	1	survey	survey	
+T0030	survey-L	30	L	KL09	3	survey	survey	
+T0031	survey-L	31	L	KL23	2	survey	survey	
+T0032	survey-L	32	L	KL04	3	survey	survey	
+T0033	survey-L	33	L	KL16	3	survey	survey	
+T0034	survey-L	34	L	KL06	3	survey	survey	
+T0035	survey-L	35	L	KL31	1	survey	survey	
+T0036	survey-L	36	L	KL32	2	survey	survey	
+T0037	survey-L	37	L	KL10	2	survey	survey	
+T0038	survey-L	38	L	KL11	2	survey	survey	
+T0039	survey-L	39	L	KL02	3	survey	survey	
+T0040	survey-L	40	L	KL29	2	survey	survey	
+T0041	survey-L	41	L	KL15	2	survey	survey	
+T0042	survey-L	42	L	KL22	1	survey	survey	
+T0043	survey-L	43	L	KL13	3	survey	survey	
+T0044	survey-L	44	L	KL23	3	survey	survey	
+T0045	survey-L	45	L	KL14	2	survey	survey	
+T0046	survey-L	46	L	KL07	3	survey	survey	
+T0047	survey-L	47	L	KL19	3	survey	survey	
+T0048	survey-L	48	L	KL14	3	survey	survey	
+T0049	survey-L	49	L	KL02	2	survey	survey	
+T0050	survey-L	50	L	KL04	2	survey	survey	
+T0051	survey-L	51	L	KL16	1	survey	survey	
+T0052	survey-L	52	L	KL15	1	survey	survey	
+T0053	survey-L	53	L	KL26	2	survey	survey	
+T0054	survey-L	54	L	KL25	2	survey	survey	
+T0055	survey-L	55	L	KL20	3	survey	survey	
+T0056	survey-L	56	L	KL01	1	survey	survey	
+T0057	survey-L	57	L	KL21	1	survey	survey	
+T0058	survey-L	58	L	KL16	2	survey	survey	
+T0059	survey-L	59	L	KL18	3	survey	survey	
+T0060	survey-L	60	L	KL13	1	survey	survey	
+T0061	survey-L	61	L	KL05	3	survey	survey	
+T0062	survey-L	62	L	KL15	3	survey	survey	
+T0063	survey-L	63	L	KL28	3	survey	survey	
+T0064	survey-L	64	L	KL07	1	survey	survey	
+T0065	survey-L	65	L	KL18	2	survey	survey	
+T0066	survey-L	66	L	KL24	1	survey	survey	
+T0067	survey-L	67	L	KL25	3	survey	survey	
+T0068	survey-L	68	L	KL08	2	survey	survey	
+T0069	survey-L	69	L	KL32	1	survey	survey	
+T0070	survey-L	70	L	KL08	3	survey	survey	
+T0071	survey-L	71	L	KL12	3	survey	survey	
+T0072	survey-L	72	L	KL26	1	survey	survey	
+T0073	survey-L	73	L	KL17	3	survey	survey	
+T0074	survey-L	74	L	KL01	3	survey	survey	
+T0075	survey-L	75	L	KL19	2	survey	survey	
+T0076	survey-L	76	L	KL22	3	survey	survey	
+T0077	survey-L	77	L	KL07	2	survey	survey	
+T0078	survey-L	78	L	KL05	2	survey	survey	
+T0079	survey-L	79	L	KL27	1	survey	survey	
+T0080	survey-L	80	L	KL10	1	survey	survey	
+T0081	survey-L	81	L	KL23	1	survey	survey	
+T0082	survey-L	82	L	KL22	2	survey	survey	
+T0083	survey-L	83	L	KL28	2	survey	survey	
+T0084	survey-L	84	L	KL12	1	survey	survey	
+T0085	survey-L	85	L	KL09	1	survey	survey	
+T0086	survey-L	86	L	KL32	3	survey	survey	
+T0087	survey-L	87	L	KL06	2	survey	survey	
+T0088	survey-L	88	L	KL11	1	survey	survey	
+T0089	survey-L	89	L	KL10	3	survey	survey	
+T0090	survey-L	90	L	KL03	3	survey	survey	
+T0091	survey-L	91	L	KL24	3	survey	survey	
+T0092	survey-L	92	L	KL20	1	survey	survey	
+T0093	survey-L	93	L	KL30	1	survey	survey	
+T0094	survey-L	94	L	KL04	1	survey	survey	
+T0095	survey-L	95	L	KL29	3	survey	survey	
+T0096	survey-L	96	L	KL03	1	survey	survey	
+T0097	survey-C	1	C	KC02	1	survey	survey	
+T0098	survey-C	2	C	KC30	2	survey	survey	
+T0099	survey-C	3	C	KC20	2	survey	survey	
+T0100	survey-C	4	C	KC25	1	survey	survey	
+T0101	survey-C	5	C	KC09	2	survey	survey	
+T0102	survey-C	6	C	KC03	2	survey	survey	
+T0103	survey-C	7	C	KC24	2	survey	survey	
+T0104	survey-C	8	C	KC17	1	survey	survey	
+T0105	survey-C	9	C	KC14	1	survey	survey	
+T0106	survey-C	10	C	KC13	2	survey	survey	
+T0107	survey-C	11	C	KC27	3	survey	survey	
+T0108	survey-C	12	C	KC01	2	survey	survey	
+T0109	survey-C	13	C	KC31	2	survey	survey	
+T0110	survey-C	14	C	KC17	2	survey	survey	
+T0111	survey-C	15	C	KC30	3	survey	survey	
+T0112	survey-C	16	C	KC29	1	survey	survey	
+T0113	survey-C	17	C	KC27	2	survey	survey	
+T0114	survey-C	18	C	KC08	1	survey	survey	
+T0115	survey-C	19	C	KC18	1	survey	survey	
+T0116	survey-C	20	C	KC19	1	survey	survey	
+T0117	survey-C	21	C	KC06	1	survey	survey	
+T0118	survey-C	22	C	KC11	3	survey	survey	
+T0119	survey-C	23	C	KC21	3	survey	survey	
+T0120	survey-C	24	C	KC26	3	survey	survey	
+T0121	survey-C	25	C	KC05	1	survey	survey	
+T0122	survey-C	26	C	KC31	3	survey	survey	
+T0123	survey-C	27	C	KC21	2	survey	survey	
+T0124	survey-C	28	C	KC12	2	survey	survey	
+T0125	survey-C	29	C	KC28	1	survey	survey	
+T0126	survey-C	30	C	KC09	3	survey	survey	
+T0127	survey-C	31	C	KC23	2	survey	survey	
+T0128	survey-C	32	C	KC04	3	survey	survey	
+T0129	survey-C	33	C	KC16	3	survey	survey	
+T0130	survey-C	34	C	KC06	3	survey	survey	
+T0131	survey-C	35	C	KC31	1	survey	survey	
+T0132	survey-C	36	C	KC32	2	survey	survey	
+T0133	survey-C	37	C	KC10	2	survey	survey	
+T0134	survey-C	38	C	KC11	2	survey	survey	
+T0135	survey-C	39	C	KC02	3	survey	survey	
+T0136	survey-C	40	C	KC29	2	survey	survey	
+T0137	survey-C	41	C	KC15	2	survey	survey	
+T0138	survey-C	42	C	KC22	1	survey	survey	
+T0139	survey-C	43	C	KC13	3	survey	survey	
+T0140	survey-C	44	C	KC23	3	survey	survey	
+T0141	survey-C	45	C	KC14	2	survey	survey	
+T0142	survey-C	46	C	KC07	3	survey	survey	
+T0143	survey-C	47	C	KC19	3	survey	survey	
+T0144	survey-C	48	C	KC14	3	survey	survey	
+T0145	survey-C	49	C	KC02	2	survey	survey	
+T0146	survey-C	50	C	KC04	2	survey	survey	
+T0147	survey-C	51	C	KC16	1	survey	survey	
+T0148	survey-C	52	C	KC15	1	survey	survey	
+T0149	survey-C	53	C	KC26	2	survey	survey	
+T0150	survey-C	54	C	KC25	2	survey	survey	
+T0151	survey-C	55	C	KC20	3	survey	survey	
+T0152	survey-C	56	C	KC01	1	survey	survey	
+T0153	survey-C	57	C	KC21	1	survey	survey	
+T0154	survey-C	58	C	KC16	2	survey	survey	
+T0155	survey-C	59	C	KC18	3	survey	survey	
+T0156	survey-C	60	C	KC13	1	survey	survey	
+T0157	survey-C	61	C	KC05	3	survey	survey	
+T0158	survey-C	62	C	KC15	3	survey	survey	
+T0159	survey-C	63	C	KC28	3	survey	survey	
+T0160	survey-C	64	C	KC07	1	survey	survey	
+T0161	survey-C	65	C	KC18	2	survey	survey	
+T0162	survey-C	66	C	KC24	1	survey	survey	
+T0163	survey-C	67	C	KC25	3	survey	survey	
+T0164	survey-C	68	C	KC08	2	survey	survey	
+T0165	survey-C	69	C	KC32	1	survey	survey	
+T0166	survey-C	70	C	KC08	3	survey	survey	
+T0167	survey-C	71	C	KC12	3	survey	survey	
+T0168	survey-C	72	C	KC26	1	survey	survey	
+T0169	survey-C	73	C	KC17	3	survey	survey	
+T0170	survey-C	74	C	KC01	3	survey	survey	
+T0171	survey-C	75	C	KC19	2	survey	survey	
+T0172	survey-C	76	C	KC22	3	survey	survey	
+T0173	survey-C	77	C	KC07	2	survey	survey	
+T0174	survey-C	78	C	KC05	2	survey	survey	
+T0175	survey-C	79	C	KC27	1	survey	survey	
+T0176	survey-C	80	C	KC10	1	survey	survey	
+T0177	survey-C	81	C	KC23	1	survey	survey	
+T0178	survey-C	82	C	KC22	2	survey	survey	
+T0179	survey-C	83	C	KC28	2	survey	survey	
+T0180	survey-C	84	C	KC12	1	survey	survey	
+T0181	survey-C	85	C	KC09	1	survey	survey	
+T0182	survey-C	86	C	KC32	3	survey	survey	
+T0183	survey-C	87	C	KC06	2	survey	survey	
+T0184	survey-C	88	C	KC11	1	survey	survey	
+T0185	survey-C	89	C	KC10	3	survey	survey	
+T0186	survey-C	90	C	KC03	3	survey	survey	
+T0187	survey-C	91	C	KC24	3	survey	survey	
+T0188	survey-C	92	C	KC20	1	survey	survey	
+T0189	survey-C	93	C	KC30	1	survey	survey	
+T0190	survey-C	94	C	KC04	1	survey	survey	
+T0191	survey-C	95	C	KC29	3	survey	survey	
+T0192	survey-C	96	C	KC03	1	survey	survey	
+T0193	survey-D	1	D	KD25	3	survey	survey	
+T0194	survey-D	2	D	KD03	2	survey	survey	
+T0195	survey-D	3	D	KD34	1	survey	survey	
+T0196	survey-D	4	D	KD30	2	survey	survey	
+T0197	survey-D	5	D	KD26	3	survey	survey	
+T0198	survey-D	6	D	KD15	3	survey	survey	
+T0199	survey-D	7	D	KD13	1	survey	survey	
+T0200	survey-D	8	D	KD20	3	survey	survey	
+T0201	survey-D	9	D	KD35	2	survey	survey	
+T0202	survey-D	10	D	KD21	1	survey	survey	
+T0203	survey-D	11	D	KD20	2	survey	survey	
+T0204	survey-D	12	D	KD21	2	survey	survey	
+T0205	survey-D	13	D	KD06	1	survey	survey	
+T0206	survey-D	14	D	KD09	2	survey	survey	
+T0207	survey-D	15	D	KD15	2	survey	survey	
+T0208	survey-D	16	D	KD34	2	survey	survey	
+T0209	survey-D	17	D	KD17	2	survey	survey	
+T0210	survey-D	18	D	KD12	2	survey	survey	
+T0211	survey-D	19	D	KD18	3	survey	survey	
+T0212	survey-D	20	D	KD33	3	survey	survey	
+T0213	survey-D	21	D	KD31	3	survey	survey	
+T0214	survey-D	22	D	KD34	3	survey	survey	
+T0215	survey-D	23	D	KD08	1	survey	survey	
+T0216	survey-D	24	D	KD28	1	survey	survey	
+T0217	survey-D	25	D	KD01	2	survey	survey	
+T0218	survey-D	26	D	KD02	1	survey	survey	
+T0219	survey-D	27	D	KD17	1	survey	survey	
+T0220	survey-D	28	D	KD19	1	survey	survey	
+T0221	survey-D	29	D	KD22	1	survey	survey	
+T0222	survey-D	30	D	KD05	1	survey	survey	
+T0223	survey-D	31	D	KD29	2	survey	survey	
+T0224	survey-D	32	D	KD11	3	survey	survey	
+T0225	survey-D	33	D	KD13	2	survey	survey	
+T0226	survey-D	34	D	KD33	1	survey	survey	
+T0227	survey-D	35	D	KD09	3	survey	survey	
+T0228	survey-D	36	D	KD32	1	survey	survey	
+T0229	survey-D	37	D	KD31	1	survey	survey	
+T0230	survey-D	38	D	KD04	3	survey	survey	
+T0231	survey-D	39	D	KD16	3	survey	survey	
+T0232	survey-D	40	D	KD06	3	survey	survey	
+T0233	survey-D	41	D	KD25	1	survey	survey	
+T0234	survey-D	42	D	KD32	3	survey	survey	
+T0235	survey-D	43	D	KD10	2	survey	survey	
+T0236	survey-D	44	D	KD11	2	survey	survey	
+T0237	survey-D	45	D	KD02	3	survey	survey	
+T0238	survey-D	46	D	KD32	2	survey	survey	
+T0239	survey-D	47	D	KD27	2	survey	survey	
+T0240	survey-D	48	D	KD24	1	survey	survey	
+T0241	survey-D	49	D	KD21	3	survey	survey	
+T0242	survey-D	50	D	KD13	3	survey	survey	
+T0243	survey-D	51	D	KD26	1	survey	survey	
+T0244	survey-D	52	D	KD14	2	survey	survey	
+T0245	survey-D	53	D	KD16	2	survey	survey	
+T0246	survey-D	54	D	KD25	2	survey	survey	
+T0247	survey-D	55	D	KD07	3	survey	survey	
+T0248	survey-D	56	D	KD19	3	survey	survey	
+T0249	survey-D	57	D	KD18	1	survey	survey	
+T0250	survey-D	58	D	KD05	3	survey	survey	
+T0251	survey-D	59	D	KD14	3	survey	survey	
+T0252	survey-D	60	D	KD30	3	survey	survey	
+T0253	survey-D	61	D	KD04	2	survey	survey	
+T0254	survey-D	62	D	KD16	1	survey	survey	
+T0255	survey-D	63	D	KD15	1	survey	survey	
+T0256	survey-D	64	D	KD14	1	survey	survey	
+T0257	survey-D	65	D	KD02	2	survey	survey	
+T0258	survey-D	66	D	KD01	1	survey	survey	
+T0259	survey-D	67	D	KD23	3	survey	survey	
+T0260	survey-D	68	D	KD33	2	survey	survey	
+T0261	survey-D	69	D	KD24	2	survey	survey	
+T0262	survey-D	70	D	KD07	1	survey	survey	
+T0263	survey-D	71	D	KD23	2	survey	survey	
+T0264	survey-D	72	D	KD18	2	survey	survey	
+T0265	survey-D	73	D	KD26	2	survey	survey	
+T0266	survey-D	74	D	KD31	2	survey	survey	
+T0267	survey-D	75	D	KD08	2	survey	survey	
+T0268	survey-D	76	D	KD35	1	survey	survey	
+T0269	survey-D	77	D	KD08	3	survey	survey	
+T0270	survey-D	78	D	KD12	3	survey	survey	
+T0271	survey-D	79	D	KD28	3	survey	survey	
+T0272	survey-D	80	D	KD17	3	survey	survey	
+T0273	survey-D	81	D	KD27	3	survey	survey	
+T0274	survey-D	82	D	KD01	3	survey	survey	
+T0275	survey-D	83	D	KD19	2	survey	survey	
+T0276	survey-D	84	D	KD22	3	survey	survey	
+T0277	survey-D	85	D	KD07	2	survey	survey	
+T0278	survey-D	86	D	KD05	2	survey	survey	
+T0279	survey-D	87	D	KD27	1	survey	survey	
+T0280	survey-D	88	D	KD10	1	survey	survey	
+T0281	survey-D	89	D	KD23	1	survey	survey	
+T0282	survey-D	90	D	KD22	2	survey	survey	
+T0283	survey-D	91	D	KD29	1	survey	survey	
+T0284	survey-D	92	D	KD28	2	survey	survey	
+T0285	survey-D	93	D	KD12	1	survey	survey	
+T0286	survey-D	94	D	KD09	1	survey	survey	
+T0287	survey-D	95	D	KD35	3	survey	survey	
+T0288	survey-D	96	D	KD06	2	survey	survey	
+T0289	survey-D	97	D	KD11	1	survey	survey	
+T0290	survey-D	98	D	KD10	3	survey	survey	
+T0291	survey-D	99	D	KD03	3	survey	survey	
+T0292	survey-D	100	D	KD24	3	survey	survey	
+T0293	survey-D	101	D	KD20	1	survey	survey	
+T0294	survey-D	102	D	KD30	1	survey	survey	
+T0295	survey-D	103	D	KD04	1	survey	survey	
+T0296	survey-D	104	D	KD29	3	survey	survey	
+T0297	survey-D	105	D	KD03	1	survey	survey	
+T0298	survey-Z	1	Z	KZ25	3	survey	survey	
+T0299	survey-Z	2	Z	KZ03	2	survey	survey	
+T0300	survey-Z	3	Z	KZ34	1	survey	survey	
+T0301	survey-Z	4	Z	KZ30	2	survey	survey	
+T0302	survey-Z	5	Z	KZ26	3	survey	survey	
+T0303	survey-Z	6	Z	KZ15	3	survey	survey	
+T0304	survey-Z	7	Z	KZ13	1	survey	survey	
+T0305	survey-Z	8	Z	KZ20	3	survey	survey	
+T0306	survey-Z	9	Z	KZ35	2	survey	survey	
+T0307	survey-Z	10	Z	KZ21	1	survey	survey	
+T0308	survey-Z	11	Z	KZ20	2	survey	survey	
+T0309	survey-Z	12	Z	KZ21	2	survey	survey	
+T0310	survey-Z	13	Z	KZ06	1	survey	survey	
+T0311	survey-Z	14	Z	KZ09	2	survey	survey	
+T0312	survey-Z	15	Z	KZ15	2	survey	survey	
+T0313	survey-Z	16	Z	KZ34	2	survey	survey	
+T0314	survey-Z	17	Z	KZ17	2	survey	survey	
+T0315	survey-Z	18	Z	KZ12	2	survey	survey	
+T0316	survey-Z	19	Z	KZ18	3	survey	survey	
+T0317	survey-Z	20	Z	KZ33	3	survey	survey	
+T0318	survey-Z	21	Z	KZ31	3	survey	survey	
+T0319	survey-Z	22	Z	KZ34	3	survey	survey	
+T0320	survey-Z	23	Z	KZ08	1	survey	survey	
+T0321	survey-Z	24	Z	KZ28	1	survey	survey	
+T0322	survey-Z	25	Z	KZ01	2	survey	survey	
+T0323	survey-Z	26	Z	KZ02	1	survey	survey	
+T0324	survey-Z	27	Z	KZ17	1	survey	survey	
+T0325	survey-Z	28	Z	KZ19	1	survey	survey	
+T0326	survey-Z	29	Z	KZ22	1	survey	survey	
+T0327	survey-Z	30	Z	KZ05	1	survey	survey	
+T0328	survey-Z	31	Z	KZ29	2	survey	survey	
+T0329	survey-Z	32	Z	KZ11	3	survey	survey	
+T0330	survey-Z	33	Z	KZ13	2	survey	survey	
+T0331	survey-Z	34	Z	KZ33	1	survey	survey	
+T0332	survey-Z	35	Z	KZ09	3	survey	survey	
+T0333	survey-Z	36	Z	KZ32	1	survey	survey	
+T0334	survey-Z	37	Z	KZ31	1	survey	survey	
+T0335	survey-Z	38	Z	KZ04	3	survey	survey	
+T0336	survey-Z	39	Z	KZ16	3	survey	survey	
+T0337	survey-Z	40	Z	KZ06	3	survey	survey	
+T0338	survey-Z	41	Z	KZ25	1	survey	survey	
+T0339	survey-Z	42	Z	KZ32	3	survey	survey	
+T0340	survey-Z	43	Z	KZ10	2	survey	survey	
+T0341	survey-Z	44	Z	KZ11	2	survey	survey	
+T0342	survey-Z	45	Z	KZ02	3	survey	survey	
+T0343	survey-Z	46	Z	KZ32	2	survey	survey	
+T0344	survey-Z	47	Z	KZ27	2	survey	survey	
+T0345	survey-Z	48	Z	KZ24	1	survey	survey	
+T0346	survey-Z	49	Z	KZ21	3	survey	survey	
+T0347	survey-Z	50	Z	KZ13	3	survey	survey	
+T0348	survey-Z	51	Z	KZ26	1	survey	survey	
+T0349	survey-Z	52	Z	KZ14	2	survey	survey	
+T0350	survey-Z	53	Z	KZ16	2	survey	survey	
+T0351	survey-Z	54	Z	KZ25	2	survey	survey	
+T0352	survey-Z	55	Z	KZ07	3	survey	survey	
+T0353	survey-Z	56	Z	KZ19	3	survey	survey	
+T0354	survey-Z	57	Z	KZ18	1	survey	survey	
+T0355	survey-Z	58	Z	KZ05	3	survey	survey	
+T0356	survey-Z	59	Z	KZ14	3	survey	survey	
+T0357	survey-Z	60	Z	KZ30	3	survey	survey	
+T0358	survey-Z	61	Z	KZ04	2	survey	survey	
+T0359	survey-Z	62	Z	KZ16	1	survey	survey	
+T0360	survey-Z	63	Z	KZ15	1	survey	survey	
+T0361	survey-Z	64	Z	KZ14	1	survey	survey	
+T0362	survey-Z	65	Z	KZ02	2	survey	survey	
+T0363	survey-Z	66	Z	KZ01	1	survey	survey	
+T0364	survey-Z	67	Z	KZ23	3	survey	survey	
+T0365	survey-Z	68	Z	KZ33	2	survey	survey	
+T0366	survey-Z	69	Z	KZ24	2	survey	survey	
+T0367	survey-Z	70	Z	KZ07	1	survey	survey	
+T0368	survey-Z	71	Z	KZ23	2	survey	survey	
+T0369	survey-Z	72	Z	KZ18	2	survey	survey	
+T0370	survey-Z	73	Z	KZ26	2	survey	survey	
+T0371	survey-Z	74	Z	KZ31	2	survey	survey	
+T0372	survey-Z	75	Z	KZ08	2	survey	survey	
+T0373	survey-Z	76	Z	KZ35	1	survey	survey	
+T0374	survey-Z	77	Z	KZ08	3	survey	survey	
+T0375	survey-Z	78	Z	KZ12	3	survey	survey	
+T0376	survey-Z	79	Z	KZ28	3	survey	survey	
+T0377	survey-Z	80	Z	KZ17	3	survey	survey	
+T0378	survey-Z	81	Z	KZ27	3	survey	survey	
+T0379	survey-Z	82	Z	KZ01	3	survey	survey	
+T0380	survey-Z	83	Z	KZ19	2	survey	survey	
+T0381	survey-Z	84	Z	KZ22	3	survey	survey	
+T0382	survey-Z	85	Z	KZ07	2	survey	survey	
+T0383	survey-Z	86	Z	KZ05	2	survey	survey	
+T0384	survey-Z	87	Z	KZ27	1	survey	survey	
+T0385	survey-Z	88	Z	KZ10	1	survey	survey	
+T0386	survey-Z	89	Z	KZ23	1	survey	survey	
+T0387	survey-Z	90	Z	KZ22	2	survey	survey	
+T0388	survey-Z	91	Z	KZ29	1	survey	survey	
+T0389	survey-Z	92	Z	KZ28	2	survey	survey	
+T0390	survey-Z	93	Z	KZ12	1	survey	survey	
+T0391	survey-Z	94	Z	KZ09	1	survey	survey	
+T0392	survey-Z	95	Z	KZ35	3	survey	survey	
+T0393	survey-Z	96	Z	KZ06	2	survey	survey	
+T0394	survey-Z	97	Z	KZ11	1	survey	survey	
+T0395	survey-Z	98	Z	KZ10	3	survey	survey	
+T0396	survey-Z	99	Z	KZ03	3	survey	survey	
+T0397	survey-Z	100	Z	KZ24	3	survey	survey	
+T0398	survey-Z	101	Z	KZ20	1	survey	survey	
+T0399	survey-Z	102	Z	KZ30	1	survey	survey	
+T0400	survey-Z	103	Z	KZ04	1	survey	survey	
+T0401	survey-Z	104	Z	KZ29	3	survey	survey	
+T0402	survey-Z	105	Z	KZ03	1	survey	survey	
+T0403	survey-M	1	M	KM25	3	survey	survey	
+T0404	survey-M	2	M	KM03	2	survey	survey	
+T0405	survey-M	3	M	KM34	1	survey	survey	
+T0406	survey-M	4	M	KM30	2	survey	survey	
+T0407	survey-M	5	M	KM26	3	survey	survey	
+T0408	survey-M	6	M	KM15	3	survey	survey	
+T0409	survey-M	7	M	KM13	1	survey	survey	
+T0410	survey-M	8	M	KM20	3	survey	survey	
+T0411	survey-M	9	M	KM35	2	survey	survey	
+T0412	survey-M	10	M	KM21	1	survey	survey	
+T0413	survey-M	11	M	KM20	2	survey	survey	
+T0414	survey-M	12	M	KM21	2	survey	survey	
+T0415	survey-M	13	M	KM06	1	survey	survey	
+T0416	survey-M	14	M	KM09	2	survey	survey	
+T0417	survey-M	15	M	KM15	2	survey	survey	
+T0418	survey-M	16	M	KM34	2	survey	survey	
+T0419	survey-M	17	M	KM17	2	survey	survey	
+T0420	survey-M	18	M	KM12	2	survey	survey	
+T0421	survey-M	19	M	KM18	3	survey	survey	
+T0422	survey-M	20	M	KM33	3	survey	survey	
+T0423	survey-M	21	M	KM31	3	survey	survey	
+T0424	survey-M	22	M	KM34	3	survey	survey	
+T0425	survey-M	23	M	KM08	1	survey	survey	
+T0426	survey-M	24	M	KM28	1	survey	survey	
+T0427	survey-M	25	M	KM01	2	survey	survey	
+T0428	survey-M	26	M	KM02	1	survey	survey	
+T0429	survey-M	27	M	KM17	1	survey	survey	
+T0430	survey-M	28	M	KM19	1	survey	survey	
+T0431	survey-M	29	M	KM22	1	survey	survey	
+T0432	survey-M	30	M	KM05	1	survey	survey	
+T0433	survey-M	31	M	KM29	2	survey	survey	
+T0434	survey-M	32	M	KM11	3	survey	survey	
+T0435	survey-M	33	M	KM13	2	survey	survey	
+T0436	survey-M	34	M	KM33	1	survey	survey	
+T0437	survey-M	35	M	KM09	3	survey	survey	
+T0438	survey-M	36	M	KM32	1	survey	survey	
+T0439	survey-M	37	M	KM31	1	survey	survey	
+T0440	survey-M	38	M	KM04	3	survey	survey	
+T0441	survey-M	39	M	KM16	3	survey	survey	
+T0442	survey-M	40	M	KM06	3	survey	survey	
+T0443	survey-M	41	M	KM25	1	survey	survey	
+T0444	survey-M	42	M	KM32	3	survey	survey	
+T0445	survey-M	43	M	KM10	2	survey	survey	
+T0446	survey-M	44	M	KM11	2	survey	survey	
+T0447	survey-M	45	M	KM02	3	survey	survey	
+T0448	survey-M	46	M	KM32	2	survey	survey	
+T0449	survey-M	47	M	KM27	2	survey	survey	
+T0450	survey-M	48	M	KM24	1	survey	survey	
+T0451	survey-M	49	M	KM21	3	survey	survey	
+T0452	survey-M	50	M	KM13	3	survey	survey	
+T0453	survey-M	51	M	KM26	1	survey	survey	
+T0454	survey-M	52	M	KM14	2	survey	survey	
+T0455	survey-M	53	M	KM16	2	survey	survey	
+T0456	survey-M	54	M	KM25	2	survey	survey	
+T0457	survey-M	55	M	KM07	3	survey	survey	
+T0458	survey-M	56	M	KM19	3	survey	survey	
+T0459	survey-M	57	M	KM18	1	survey	survey	
+T0460	survey-M	58	M	KM05	3	survey	survey	
+T0461	survey-M	59	M	KM14	3	survey	survey	
+T0462	survey-M	60	M	KM30	3	survey	survey	
+T0463	survey-M	61	M	KM04	2	survey	survey	
+T0464	survey-M	62	M	KM16	1	survey	survey	
+T0465	survey-M	63	M	KM15	1	survey	survey	
+T0466	survey-M	64	M	KM14	1	survey	survey	
+T0467	survey-M	65	M	KM02	2	survey	survey	
+T0468	survey-M	66	M	KM01	1	survey	survey	
+T0469	survey-M	67	M	KM23	3	survey	survey	
+T0470	survey-M	68	M	KM33	2	survey	survey	
+T0471	survey-M	69	M	KM24	2	survey	survey	
+T0472	survey-M	70	M	KM07	1	survey	survey	
+T0473	survey-M	71	M	KM23	2	survey	survey	
+T0474	survey-M	72	M	KM18	2	survey	survey	
+T0475	survey-M	73	M	KM26	2	survey	survey	
+T0476	survey-M	74	M	KM31	2	survey	survey	
+T0477	survey-M	75	M	KM08	2	survey	survey	
+T0478	survey-M	76	M	KM35	1	survey	survey	
+T0479	survey-M	77	M	KM08	3	survey	survey	
+T0480	survey-M	78	M	KM12	3	survey	survey	
+T0481	survey-M	79	M	KM28	3	survey	survey	
+T0482	survey-M	80	M	KM17	3	survey	survey	
+T0483	survey-M	81	M	KM27	3	survey	survey	
+T0484	survey-M	82	M	KM01	3	survey	survey	
+T0485	survey-M	83	M	KM19	2	survey	survey	
+T0486	survey-M	84	M	KM22	3	survey	survey	
+T0487	survey-M	85	M	KM07	2	survey	survey	
+T0488	survey-M	86	M	KM05	2	survey	survey	
+T0489	survey-M	87	M	KM27	1	survey	survey	
+T0490	survey-M	88	M	KM10	1	survey	survey	
+T0491	survey-M	89	M	KM23	1	survey	survey	
+T0492	survey-M	90	M	KM22	2	survey	survey	
+T0493	survey-M	91	M	KM29	1	survey	survey	
+T0494	survey-M	92	M	KM28	2	survey	survey	
+T0495	survey-M	93	M	KM12	1	survey	survey	
+T0496	survey-M	94	M	KM09	1	survey	survey	
+T0497	survey-M	95	M	KM35	3	survey	survey	
+T0498	survey-M	96	M	KM06	2	survey	survey	
+T0499	survey-M	97	M	KM11	1	survey	survey	
+T0500	survey-M	98	M	KM10	3	survey	survey	
+T0501	survey-M	99	M	KM03	3	survey	survey	
+T0502	survey-M	100	M	KM24	3	survey	survey	
+T0503	survey-M	101	M	KM20	1	survey	survey	
+T0504	survey-M	102	M	KM30	1	survey	survey	
+T0505	survey-M	103	M	KM04	1	survey	survey	
+T0506	survey-M	104	M	KM29	3	survey	survey	
+T0507	survey-M	105	M	KM03	1	survey	survey	
+T0508	gate-D	1	D	GT1-D	2	gate	outside	independent test that Lua can withhold Enter
+T0509	gate-D	2	D	GT2-D	2	gate	outside	publication-shaped payload round trip over the in-band reply
+T0510	gate-D	3	D	GT1-D	3	gate	outside	independent test that Lua can withhold Enter
+T0511	gate-D	4	D	GT2-D	1	gate	outside	publication-shaped payload round trip over the in-band reply
+T0512	gate-D	5	D	GT2-D	3	gate	outside	publication-shaped payload round trip over the in-band reply
+T0513	gate-D	6	D	GT1-D	1	gate	outside	independent test that Lua can withhold Enter
+T0514	gate-Z	1	Z	GT1-Z	2	gate	outside	independent test that Lua can withhold Enter
+T0515	gate-Z	2	Z	GT2-Z	2	gate	outside	publication-shaped payload round trip over the in-band reply
+T0516	gate-Z	3	Z	GT1-Z	3	gate	outside	independent test that Lua can withhold Enter
+T0517	gate-Z	4	Z	GT2-Z	1	gate	outside	publication-shaped payload round trip over the in-band reply
+T0518	gate-Z	5	Z	GT2-Z	3	gate	outside	publication-shaped payload round trip over the in-band reply
+T0519	gate-Z	6	Z	GT1-Z	1	gate	outside	independent test that Lua can withhold Enter
+T0520	operations-L	1	L	H08-L	3	history	operation	
+T0521	operations-L	2	L	H03-L	2	history	operation	
+T0522	operations-L	3	L	H09-L	3	history	operation	
+T0523	operations-L	4	L	H06-L	3	history	operation	
+T0524	operations-L	5	L	H07-L	1	history	operation	
+T0525	operations-L	6	L	H13-L	3	history	operation	
+T0526	operations-L	7	L	H08-L	2	history	operation	
+T0527	operations-L	8	L	H04-L	1	history	operation	
+T0528	operations-L	9	L	H13-L	1	history	operation	
+T0529	operations-L	10	L	H04-L	3	history	operation	
+T0530	operations-L	11	L	H09-L	2	history	operation	
+T0531	operations-L	12	L	H01-L	3	history	operation	
+T0532	operations-L	13	L	H01-L	2	history	operation	
+T0533	operations-L	14	L	H11-L	1	history	operation	
+T0534	operations-L	15	L	H04-L	2	history	operation	
+T0535	operations-L	16	L	H02-L	3	history	operation	
+T0536	operations-L	17	L	H12-L	2	history	operation	
+T0537	operations-L	18	L	H10-L	3	history	operation	
+T0538	operations-L	19	L	H11-L	3	history	operation	
+T0539	operations-L	20	L	H01-L	1	history	operation	
+T0540	operations-L	21	L	H05-L	2	history	operation	
+T0541	operations-L	22	L	H10-L	1	history	operation	
+T0542	operations-L	23	L	H13-L	2	history	operation	
+T0543	operations-L	24	L	H12-L	1	history	operation	
+T0544	operations-L	25	L	H07-L	2	history	operation	
+T0545	operations-L	26	L	H03-L	1	history	operation	
+T0546	operations-L	27	L	H09-L	1	history	operation	
+T0547	operations-L	28	L	H14-L	1	history	operation	
+T0548	operations-L	29	L	H11-L	2	history	operation	
+T0549	operations-L	30	L	H08-L	1	history	operation	
+T0550	operations-L	31	L	H07-L	3	history	operation	
+T0551	operations-L	32	L	H06-L	2	history	operation	
+T0552	operations-L	33	L	H05-L	1	history	operation	
+T0553	operations-L	34	L	H14-L	3	history	operation	
+T0554	operations-L	35	L	H03-L	3	history	operation	
+T0555	operations-L	36	L	H06-L	1	history	operation	
+T0556	operations-L	37	L	H05-L	3	history	operation	
+T0557	operations-L	38	L	H14-L	2	history	operation	
+T0558	operations-L	39	L	H12-L	3	history	operation	
+T0559	operations-L	40	L	H10-L	2	history	operation	
+T0560	operations-L	41	L	H02-L	2	history	operation	
+T0561	operations-L	42	L	H02-L	1	history	operation	
+T0562	operations-D	1	D	H08-D	3	history	operation	
+T0563	operations-D	2	D	H03-D	2	history	operation	
+T0564	operations-D	3	D	H09-D	3	history	operation	
+T0565	operations-D	4	D	H06-D	3	history	operation	
+T0566	operations-D	5	D	H07-D	1	history	operation	
+T0567	operations-D	6	D	H13-D	3	history	operation	
+T0568	operations-D	7	D	H08-D	2	history	operation	
+T0569	operations-D	8	D	H04-D	1	history	operation	
+T0570	operations-D	9	D	H13-D	1	history	operation	
+T0571	operations-D	10	D	H04-D	3	history	operation	
+T0572	operations-D	11	D	H09-D	2	history	operation	
+T0573	operations-D	12	D	H01-D	3	history	operation	
+T0574	operations-D	13	D	H01-D	2	history	operation	
+T0575	operations-D	14	D	H11-D	1	history	operation	
+T0576	operations-D	15	D	H04-D	2	history	operation	
+T0577	operations-D	16	D	H02-D	3	history	operation	
+T0578	operations-D	17	D	H12-D	2	history	operation	
+T0579	operations-D	18	D	H10-D	3	history	operation	
+T0580	operations-D	19	D	H11-D	3	history	operation	
+T0581	operations-D	20	D	H01-D	1	history	operation	
+T0582	operations-D	21	D	H05-D	2	history	operation	
+T0583	operations-D	22	D	H10-D	1	history	operation	
+T0584	operations-D	23	D	H13-D	2	history	operation	
+T0585	operations-D	24	D	H12-D	1	history	operation	
+T0586	operations-D	25	D	H07-D	2	history	operation	
+T0587	operations-D	26	D	H03-D	1	history	operation	
+T0588	operations-D	27	D	H09-D	1	history	operation	
+T0589	operations-D	28	D	H14-D	1	history	operation	
+T0590	operations-D	29	D	H11-D	2	history	operation	
+T0591	operations-D	30	D	H08-D	1	history	operation	
+T0592	operations-D	31	D	H07-D	3	history	operation	
+T0593	operations-D	32	D	H06-D	2	history	operation	
+T0594	operations-D	33	D	H05-D	1	history	operation	
+T0595	operations-D	34	D	H14-D	3	history	operation	
+T0596	operations-D	35	D	H03-D	3	history	operation	
+T0597	operations-D	36	D	H06-D	1	history	operation	
+T0598	operations-D	37	D	H05-D	3	history	operation	
+T0599	operations-D	38	D	H14-D	2	history	operation	
+T0600	operations-D	39	D	H12-D	3	history	operation	
+T0601	operations-D	40	D	H10-D	2	history	operation	
+T0602	operations-D	41	D	H02-D	2	history	operation	
+T0603	operations-D	42	D	H02-D	1	history	operation	
+T0604	operations-Z	1	Z	Z15-Z	6	deployment	operation	
+T0605	operations-Z	2	Z	Z15-Z	3	deployment	operation	
+T0606	operations-Z	3	Z	Z15-Z	8	deployment	operation	
+T0607	operations-Z	4	Z	Z16-Z	5	deployment	operation	
+T0608	operations-Z	5	Z	H03-Z	2	history	operation	
+T0609	operations-Z	6	Z	H04-Z	2	history	operation	
+T0610	operations-Z	7	Z	Z15-Z	2	deployment	operation	
+T0611	operations-Z	8	Z	H13-Z	1	history	operation	
+T0612	operations-Z	9	Z	H09-Z	2	history	operation	
+T0613	operations-Z	10	Z	Z16-Z	19	deployment	operation	
+T0614	operations-Z	11	Z	Z15-Z	29	deployment	operation	
+T0615	operations-Z	12	Z	Z16-Z	8	deployment	operation	
+T0616	operations-Z	13	Z	Z15-Z	21	deployment	operation	
+T0617	operations-Z	14	Z	H06-Z	1	history	operation	
+T0618	operations-Z	15	Z	H11-Z	3	history	operation	
+T0619	operations-Z	16	Z	Z15-Z	7	deployment	operation	
+T0620	operations-Z	17	Z	Z15-Z	20	deployment	operation	
+T0621	operations-Z	18	Z	Z15-Z	12	deployment	operation	
+T0622	operations-Z	19	Z	Z15-Z	15	deployment	operation	
+T0623	operations-Z	20	Z	H13-Z	2	history	operation	
+T0624	operations-Z	21	Z	Z16-Z	30	deployment	operation	
+T0625	operations-Z	22	Z	Z17-Z	3	deployment	operation	
+T0626	operations-Z	23	Z	Z15-Z	4	deployment	operation	
+T0627	operations-Z	24	Z	Z16-Z	20	deployment	operation	
+T0628	operations-Z	25	Z	Z16-Z	12	deployment	operation	
+T0629	operations-Z	26	Z	H01-Z	2	history	operation	
+T0630	operations-Z	27	Z	H02-Z	1	history	operation	
+T0631	operations-Z	28	Z	Z15-Z	27	deployment	operation	
+T0632	operations-Z	29	Z	Z15-Z	17	deployment	operation	
+T0633	operations-Z	30	Z	Z16-Z	2	deployment	operation	
+T0634	operations-Z	31	Z	H05-Z	1	history	operation	
+T0635	operations-Z	32	Z	Z16-Z	18	deployment	operation	
+T0636	operations-Z	33	Z	Z16-Z	23	deployment	operation	
+T0637	operations-Z	34	Z	Z16-Z	22	deployment	operation	
+T0638	operations-Z	35	Z	Z16-Z	28	deployment	operation	
+T0639	operations-Z	36	Z	H12-Z	2	history	operation	
+T0640	operations-Z	37	Z	H09-Z	3	history	operation	
+T0641	operations-Z	38	Z	Z16-Z	26	deployment	operation	
+T0642	operations-Z	39	Z	Z18-Z	2	deployment	operation	
+T0643	operations-Z	40	Z	H04-Z	3	history	operation	
+T0644	operations-Z	41	Z	Z16-Z	10	deployment	operation	
+T0645	operations-Z	42	Z	Z16-Z	4	deployment	operation	
+T0646	operations-Z	43	Z	H06-Z	3	history	operation	
+T0647	operations-Z	44	Z	Z16-Z	3	deployment	operation	
+T0648	operations-Z	45	Z	Z16-Z	27	deployment	operation	
+T0649	operations-Z	46	Z	H10-Z	2	history	operation	
+T0650	operations-Z	47	Z	H11-Z	2	history	operation	
+T0651	operations-Z	48	Z	H02-Z	3	history	operation	
+T0652	operations-Z	49	Z	Z16-Z	25	deployment	operation	
+T0653	operations-Z	50	Z	Z15-Z	13	deployment	operation	
+T0654	operations-Z	51	Z	Z17-Z	1	deployment	operation	
+T0655	operations-Z	52	Z	Z17-Z	2	deployment	operation	
+T0656	operations-Z	53	Z	Z15-Z	1	deployment	operation	
+T0657	operations-Z	54	Z	H13-Z	3	history	operation	
+T0658	operations-Z	55	Z	Z15-Z	22	deployment	operation	
+T0659	operations-Z	56	Z	H14-Z	2	history	operation	
+T0660	operations-Z	57	Z	Z15-Z	5	deployment	operation	
+T0661	operations-Z	58	Z	Z15-Z	18	deployment	operation	
+T0662	operations-Z	59	Z	H07-Z	3	history	operation	
+T0663	operations-Z	60	Z	Z15-Z	19	deployment	operation	
+T0664	operations-Z	61	Z	Z15-Z	10	deployment	operation	
+T0665	operations-Z	62	Z	H05-Z	3	history	operation	
+T0666	operations-Z	63	Z	H14-Z	3	history	operation	
+T0667	operations-Z	64	Z	Z16-Z	6	deployment	operation	
+T0668	operations-Z	65	Z	H08-Z	1	history	operation	
+T0669	operations-Z	66	Z	H14-Z	1	history	operation	
+T0670	operations-Z	67	Z	H02-Z	2	history	operation	
+T0671	operations-Z	68	Z	H01-Z	1	history	operation	
+T0672	operations-Z	69	Z	Z15-Z	28	deployment	operation	
+T0673	operations-Z	70	Z	Z16-Z	29	deployment	operation	
+T0674	operations-Z	71	Z	Z16-Z	1	deployment	operation	
+T0675	operations-Z	72	Z	H07-Z	1	history	operation	
+T0676	operations-Z	73	Z	Z15-Z	26	deployment	operation	
+T0677	operations-Z	74	Z	Z15-Z	11	deployment	operation	
+T0678	operations-Z	75	Z	Z16-Z	17	deployment	operation	
+T0679	operations-Z	76	Z	Z16-Z	21	deployment	operation	
+T0680	operations-Z	77	Z	H08-Z	2	history	operation	
+T0681	operations-Z	78	Z	Z18-Z	1	deployment	operation	
+T0682	operations-Z	79	Z	H08-Z	3	history	operation	
+T0683	operations-Z	80	Z	H12-Z	3	history	operation	
+T0684	operations-Z	81	Z	Z16-Z	14	deployment	operation	
+T0685	operations-Z	82	Z	Z15-Z	9	deployment	operation	
+T0686	operations-Z	83	Z	Z16-Z	9	deployment	operation	
+T0687	operations-Z	84	Z	H01-Z	3	history	operation	
+T0688	operations-Z	85	Z	Z15-Z	14	deployment	operation	
+T0689	operations-Z	86	Z	Z15-Z	24	deployment	operation	
+T0690	operations-Z	87	Z	H07-Z	2	history	operation	
+T0691	operations-Z	88	Z	H05-Z	2	history	operation	
+T0692	operations-Z	89	Z	Z16-Z	7	deployment	operation	
+T0693	operations-Z	90	Z	H10-Z	1	history	operation	
+T0694	operations-Z	91	Z	Z15-Z	25	deployment	operation	
+T0695	operations-Z	92	Z	Z15-Z	23	deployment	operation	
+T0696	operations-Z	93	Z	Z16-Z	13	deployment	operation	
+T0697	operations-Z	94	Z	Z16-Z	11	deployment	operation	
+T0698	operations-Z	95	Z	H12-Z	1	history	operation	
+T0699	operations-Z	96	Z	H09-Z	1	history	operation	
+T0700	operations-Z	97	Z	Z18-Z	3	deployment	operation	
+T0701	operations-Z	98	Z	Z16-Z	24	deployment	operation	
+T0702	operations-Z	99	Z	H06-Z	2	history	operation	
+T0703	operations-Z	100	Z	H11-Z	1	history	operation	
+T0704	operations-Z	101	Z	H10-Z	3	history	operation	
+T0705	operations-Z	102	Z	H03-Z	3	history	operation	
+T0706	operations-Z	103	Z	Z15-Z	30	deployment	operation	
+T0707	operations-Z	104	Z	Z15-Z	16	deployment	operation	
+T0708	operations-Z	105	Z	Z16-Z	16	deployment	operation	
+T0709	operations-Z	106	Z	H04-Z	1	history	operation	
+T0710	operations-Z	107	Z	Z16-Z	15	deployment	operation	
+T0711	operations-Z	108	Z	H03-Z	1	history	operation	
+T0712	controls	1	controls	SF2	2	control	outside	swallowed frame across a reader transition
+T0713	controls	2	controls	DE1	3	control	outside	double effect: apply then legacy copy after a lost result
+T0714	controls	3	controls	SF2	1	control	outside	swallowed frame across a reader transition
+T0715	controls	4	controls	SF2	3	control	outside	swallowed frame across a reader transition
+T0716	controls	5	controls	SF1	2	control	outside	swallowed frame, direct delivery
+T0717	controls	6	controls	SF1	1	control	outside	swallowed frame, direct delivery
+T0718	controls	7	controls	SF1	3	control	outside	swallowed frame, direct delivery
+T0719	controls	8	controls	DE1	2	control	outside	double effect: apply then legacy copy after a lost result
+T0720	controls	9	controls	DE1	1	control	outside	double effect: apply then legacy copy after a lost result
+T0721	conditional-IB-D	1	IB-D	H08-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0722	conditional-IB-D	2	IB-D	H03-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0723	conditional-IB-D	3	IB-D	H09-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0724	conditional-IB-D	4	IB-D	H06-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0725	conditional-IB-D	5	IB-D	H07-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0726	conditional-IB-D	6	IB-D	H13-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0727	conditional-IB-D	7	IB-D	H08-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0728	conditional-IB-D	8	IB-D	H04-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0729	conditional-IB-D	9	IB-D	H13-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0730	conditional-IB-D	10	IB-D	H04-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0731	conditional-IB-D	11	IB-D	H09-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0732	conditional-IB-D	12	IB-D	H01-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0733	conditional-IB-D	13	IB-D	H01-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0734	conditional-IB-D	14	IB-D	H11-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0735	conditional-IB-D	15	IB-D	H04-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0736	conditional-IB-D	16	IB-D	H02-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0737	conditional-IB-D	17	IB-D	H12-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0738	conditional-IB-D	18	IB-D	H10-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0739	conditional-IB-D	19	IB-D	H11-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0740	conditional-IB-D	20	IB-D	H01-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0741	conditional-IB-D	21	IB-D	H05-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0742	conditional-IB-D	22	IB-D	H10-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0743	conditional-IB-D	23	IB-D	H13-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0744	conditional-IB-D	24	IB-D	H12-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0745	conditional-IB-D	25	IB-D	H07-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0746	conditional-IB-D	26	IB-D	H03-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0747	conditional-IB-D	27	IB-D	H09-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0748	conditional-IB-D	28	IB-D	H14-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0749	conditional-IB-D	29	IB-D	H11-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0750	conditional-IB-D	30	IB-D	H08-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0751	conditional-IB-D	31	IB-D	H07-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0752	conditional-IB-D	32	IB-D	H06-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0753	conditional-IB-D	33	IB-D	H05-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0754	conditional-IB-D	34	IB-D	H14-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0755	conditional-IB-D	35	IB-D	H03-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0756	conditional-IB-D	36	IB-D	H06-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0757	conditional-IB-D	37	IB-D	H05-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0758	conditional-IB-D	38	IB-D	H14-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0759	conditional-IB-D	39	IB-D	H12-IB-D	3	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0760	conditional-IB-D	40	IB-D	H10-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0761	conditional-IB-D	41	IB-D	H02-IB-D	2	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0762	conditional-IB-D	42	IB-D	H02-IB-D	1	history	conditional	in-band carrier on D: publication, downstream delivery and application replies all work (survey and GT2)
+T0763	conditional-IB-Z	1	IB-Z	H08-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0764	conditional-IB-Z	2	IB-Z	H03-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0765	conditional-IB-Z	3	IB-Z	H09-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0766	conditional-IB-Z	4	IB-Z	H06-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0767	conditional-IB-Z	5	IB-Z	H07-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0768	conditional-IB-Z	6	IB-Z	H13-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0769	conditional-IB-Z	7	IB-Z	H08-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0770	conditional-IB-Z	8	IB-Z	H04-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0771	conditional-IB-Z	9	IB-Z	H13-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0772	conditional-IB-Z	10	IB-Z	H04-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0773	conditional-IB-Z	11	IB-Z	H09-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0774	conditional-IB-Z	12	IB-Z	H01-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0775	conditional-IB-Z	13	IB-Z	H01-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0776	conditional-IB-Z	14	IB-Z	H11-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0777	conditional-IB-Z	15	IB-Z	H04-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0778	conditional-IB-Z	16	IB-Z	H02-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0779	conditional-IB-Z	17	IB-Z	H12-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0780	conditional-IB-Z	18	IB-Z	H10-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0781	conditional-IB-Z	19	IB-Z	H11-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0782	conditional-IB-Z	20	IB-Z	H01-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0783	conditional-IB-Z	21	IB-Z	H05-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0784	conditional-IB-Z	22	IB-Z	H10-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0785	conditional-IB-Z	23	IB-Z	H13-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0786	conditional-IB-Z	24	IB-Z	H12-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0787	conditional-IB-Z	25	IB-Z	H07-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0788	conditional-IB-Z	26	IB-Z	H03-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0789	conditional-IB-Z	27	IB-Z	H09-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0790	conditional-IB-Z	28	IB-Z	H14-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0791	conditional-IB-Z	29	IB-Z	H11-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0792	conditional-IB-Z	30	IB-Z	H08-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0793	conditional-IB-Z	31	IB-Z	H07-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0794	conditional-IB-Z	32	IB-Z	H06-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0795	conditional-IB-Z	33	IB-Z	H05-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0796	conditional-IB-Z	34	IB-Z	H14-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0797	conditional-IB-Z	35	IB-Z	H03-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0798	conditional-IB-Z	36	IB-Z	H06-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0799	conditional-IB-Z	37	IB-Z	H05-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0800	conditional-IB-Z	38	IB-Z	H14-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0801	conditional-IB-Z	39	IB-Z	H12-IB-Z	3	history	conditional	in-band carrier on Z: same condition
+T0802	conditional-IB-Z	40	IB-Z	H10-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0803	conditional-IB-Z	41	IB-Z	H02-IB-Z	2	history	conditional	in-band carrier on Z: same condition
+T0804	conditional-IB-Z	42	IB-Z	H02-IB-Z	1	history	conditional	in-band carrier on Z: same condition
+T0805	conditional-M	1	M	H08-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0806	conditional-M	2	M	H03-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0807	conditional-M	3	M	H09-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0808	conditional-M	4	M	H06-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0809	conditional-M	5	M	H07-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0810	conditional-M	6	M	H13-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0811	conditional-M	7	M	H08-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0812	conditional-M	8	M	H04-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0813	conditional-M	9	M	H13-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0814	conditional-M	10	M	H04-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0815	conditional-M	11	M	H09-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0816	conditional-M	12	M	H01-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0817	conditional-M	13	M	H01-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0818	conditional-M	14	M	H11-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0819	conditional-M	15	M	H04-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0820	conditional-M	16	M	H02-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0821	conditional-M	17	M	H12-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0822	conditional-M	18	M	H10-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0823	conditional-M	19	M	H11-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0824	conditional-M	20	M	H01-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0825	conditional-M	21	M	H05-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0826	conditional-M	22	M	H10-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0827	conditional-M	23	M	H13-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0828	conditional-M	24	M	H12-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0829	conditional-M	25	M	H07-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0830	conditional-M	26	M	H03-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0831	conditional-M	27	M	H09-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0832	conditional-M	28	M	H14-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0833	conditional-M	29	M	H11-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0834	conditional-M	30	M	H08-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0835	conditional-M	31	M	H07-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0836	conditional-M	32	M	H06-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0837	conditional-M	33	M	H05-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0838	conditional-M	34	M	H14-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0839	conditional-M	35	M	H03-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0840	conditional-M	36	M	H06-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0841	conditional-M	37	M	H05-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0842	conditional-M	38	M	H14-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0843	conditional-M	39	M	H12-M	3	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0844	conditional-M	40	M	H10-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0845	conditional-M	41	M	H02-M	2	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0846	conditional-M	42	M	H02-M	1	history	conditional	a WSL-hosted mux server of the same WezTerm release is running and the process and pty topology confirm it
+T0847	conditional-MN	1	MN	H08-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0848	conditional-MN	2	MN	H03-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0849	conditional-MN	3	MN	H09-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0850	conditional-MN	4	MN	H06-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0851	conditional-MN	5	MN	H07-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0852	conditional-MN	6	MN	H13-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0853	conditional-MN	7	MN	H08-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0854	conditional-MN	8	MN	H04-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0855	conditional-MN	9	MN	H13-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0856	conditional-MN	10	MN	H04-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0857	conditional-MN	11	MN	H09-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0858	conditional-MN	12	MN	H01-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0859	conditional-MN	13	MN	H01-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0860	conditional-MN	14	MN	H11-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0861	conditional-MN	15	MN	H04-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0862	conditional-MN	16	MN	H02-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0863	conditional-MN	17	MN	H12-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0864	conditional-MN	18	MN	H10-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0865	conditional-MN	19	MN	H11-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0866	conditional-MN	20	MN	H01-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0867	conditional-MN	21	MN	H05-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0868	conditional-MN	22	MN	H10-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0869	conditional-MN	23	MN	H13-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0870	conditional-MN	24	MN	H12-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0871	conditional-MN	25	MN	H07-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0872	conditional-MN	26	MN	H03-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0873	conditional-MN	27	MN	H09-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0874	conditional-MN	28	MN	H14-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0875	conditional-MN	29	MN	H11-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0876	conditional-MN	30	MN	H08-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0877	conditional-MN	31	MN	H07-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0878	conditional-MN	32	MN	H06-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0879	conditional-MN	33	MN	H05-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0880	conditional-MN	34	MN	H14-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0881	conditional-MN	35	MN	H03-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0882	conditional-MN	36	MN	H06-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0883	conditional-MN	37	MN	H05-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0884	conditional-MN	38	MN	H14-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0885	conditional-MN	39	MN	H12-MN	3	history	conditional	a mux-native carrier qualifies on the mux domain
+T0886	conditional-MN	40	MN	H10-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0887	conditional-MN	41	MN	H02-MN	2	history	conditional	a mux-native carrier qualifies on the mux domain
+T0888	conditional-MN	42	MN	H02-MN	1	history	conditional	a mux-native carrier qualifies on the mux domain
+T0889	human	1	human-D	U01	1	human	human	scripted order, not shuffled
+T0890	human	2	human-D	U02	1	human	human	scripted order, not shuffled
+T0891	human	3	human-D	U03	1	human	human	scripted order, not shuffled
+T0892	human	4	human-D	U04	1	human	human	scripted order, not shuffled
+T0893	human	5	human-D	U05	1	human	human	scripted order, not shuffled
+T0894	human	6	human-D	U06	1	human	human	scripted order, not shuffled
+T0895	human	7	human-Z	U07	1	human	human	scripted order, not shuffled
+T0896	human	8	human-Z	U08	1	human	human	scripted order, not shuffled
+T0897	human	9	human-Z	U09	1	human	human	scripted order, not shuffled
+T0898	human	10	human-Z	U10	1	human	human	scripted order, not shuffled
+T0899	human	11	human-Z	U11	1	human	human	scripted order, not shuffled
+T0900	human	12	human-Z	U12	1	human	human	scripted order, not shuffled
+T0901	human	13	human-Z	U13	1	human	human	scripted order, not shuffled
+T0902	human	14	human-Z	U14	1	human	human	scripted order, not shuffled
+T0903	human	15	human-Z	U15	1	human	human	scripted order, not shuffled
+T0904	human	16	human-Z	U16	1	human	human	scripted order, not shuffled
+T0905	human	17	human-Z	U17	1	human	human	scripted order, not shuffled
