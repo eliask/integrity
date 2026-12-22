@@ -1306,16 +1306,18 @@ through = "F-051"
 id = "F-063"
 discovered = 2026-12-21
 layer = "Shell and line editor"
-component = "Bash devel fbf37032 and Readline devel dc3ab2d5"
-finding = "A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs; Bash 5.3 keeps reading the paste."
+component = "Bash devel fbf37032 and Readline devel dc3ab2d5; Bash 5.3 patch 20 on OpenBSD 7.7"
+finding = "A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD 7.7 it abandons it too, because the wait in rl_getc() fails with EINTR and rl_getc() then calls Bash's event hook."
 classification = "defect"
 property = "framing"
 basis = "measured"
 status = "confirmed"
 report = "paste/reports/readline-bash.md"
-ev = ["Bug 1, devel abandons a paste|paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives", "Devel rl_getc() post-processing|https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862"]
+ev = ["Bug 1, devel abandons a paste|paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives", "Devel rl_getc() post-processing|https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862", "OpenBSD 7.7|paste/evidence/2026-12-14-conformance.md#openbsd-77"]
 repro = [
     { case = "signals", entry = "host-split", sample = "^C", fails_on = "bash@devel (Bash devel fbf37032), direct input" },
+    { case = "signals", entry = "host-split", sample = "^C", fails_on = "bash@obsd-release (Bash 5.3 patch 20 on OpenBSD 7.7), direct input" },
+    { script = "paste/evidence/readline-noflsh/openbsd-split-trace.py", fails_on = "Bash 5.3 patch 20 on OpenBSD 7.7" },
     { script = "paste/evidence/readline-noflsh/signal-path.py", fails_on = "Bash devel fbf37032 and Readline devel dc3ab2d5" },
 ]
 since_basis = "development revision"
@@ -1328,7 +1330,7 @@ id = "F-064"
 discovered = 2026-12-21
 layer = "Shell and line editor"
 component = "Bash 5.3 patch 20 and Bash devel fbf37032 (Readline)"
-finding = "A ^C followed by more input in one write costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps."
+finding = "A ^C followed by more input in one write costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps. Measured on Linux; on OpenBSD 7.7 it did not occur in 3 attempts per build."
 classification = "defect"
 property = "fidelity"
 basis = "measured"
