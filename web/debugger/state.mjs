@@ -389,6 +389,7 @@ export function reduce(state, action) {
           input: action.input,
           message: action.message,
           part: action.part ?? null,
+          editions: action.editions ?? null,
         }),
         evaluationVm: null,
         anatomyFrame: null,
@@ -1576,7 +1577,7 @@ function buildAppliedPolicy(policy, state) {
       policy.repertoire.mode === "packs" ? formatListPlain(packLabels) : "Any writing system",
     length: formatLimits(policy.limits),
     bom: BOM_MODE_TEXT[policy.bom],
-    edition: policy.edition.id,
+    edition: policy.edition,
     pinned: policy.pinned,
   });
 }
@@ -2049,7 +2050,7 @@ export function deriveFirstScreenViewModel(state) {
 
   const aboutParts = [];
   if (state.policy?.edition) {
-    aboutParts.push(`Unicode edition ${state.policy.edition.id}`);
+    aboutParts.push(`Unicode edition ${state.policy.edition}`);
   }
   aboutParts.push(
     "Acceptance checks this field policy only; it does not prove text is safe to paste into every terminal or application.",

@@ -3,6 +3,7 @@
 
 use std::fmt::{self, Write as _};
 
+use text_policy::inspection::INSPECTION_FORMAT;
 use text_policy::{Edition, EncodingFailure, Location};
 
 use crate::records;
@@ -89,13 +90,14 @@ pub(crate) fn editions(out: &mut Sink<'_>) -> fmt::Result {
     out.write_char(']')
 }
 
-/// `{"error":"invalid_utf8","location":{...}}`: where an inspected input stops being well formed.
+/// `{"error":"invalid_utf8","format":"inspection-experimental-2","location":{...}}`: where an
+/// inspected input stops being well formed.
 pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
     write!(
         out,
-        "{{\"error\":\"{}\",\"location\":",
+        "{{\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"location\":",
         records::encoding_error_id(failure.kind())
     )?;
-    records::location(out, &Location::Exact(failure.span()))?;
+    records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
 }

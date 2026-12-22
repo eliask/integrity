@@ -3,7 +3,13 @@
 //! result. Also the inspection counts and characters each ingress form gives.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+mod support {
+    pub mod coordinates;
+}
+
 use std::borrow::Cow;
+
+use support::coordinates::Place;
 
 #[cfg(feature = "anatomy")]
 use text_policy::Class;
@@ -14,22 +20,15 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, BuildError, CheckPoint, ConflictCause,
-    Direction, EncodingErrorKind, Input, LimitBounds, Location, MatchKind, Offset, OffsetUnit,
-    OperationError, Options, PackId, Policy, PolicyBuilder, PresetId, Reason, Refused,
-    RepairImpact, Repertoire, Resource, RuleId, SourceEncoding, SourceId, Span, SpanSet, Subject,
-    Unit,
+    Direction, EncodingErrorKind, Input, LimitBounds, MatchKind, OffsetUnit, OperationError,
+    Options, PackId, Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, Repertoire,
+    Resource, RuleId, SourceEncoding, Subject, Unit,
 };
-
-const ORIG: SourceId = SourceId::new(1);
 
 const FULL: Options = Options::for_max_input(1_000_000);
 
-fn span(start: Offset, end: Offset) -> Span {
-    Span::new(ORIG, start, end).unwrap()
-}
-
-fn exact(start: Offset, end: Offset) -> Location {
-    Location::Exact(span(start, end))
+fn exact(start: usize, end: usize) -> Place {
+    Place::Exact(start..end)
 }
 
 fn nfc_profile(strip_bom: bool) -> Policy {
@@ -69,11 +68,11 @@ fn refused<'a>(policy: &Policy, input: impl Into<Input<'a>>, options: &Options) 
 }
 
 /// Each violation's reason and location, in order.
-fn witnesses(refused: &Refused) -> Vec<(Reason, Location)> {
+fn witnesses(refused: &Refused) -> Vec<(Reason, Place)> {
     refused
         .violations()
         .iter()
-        .map(|violation| (*violation.reason(), violation.location().clone()))
+        .map(|violation| (*violation.reason(), Place::location(violation.location())))
         .collect()
 }
 
@@ -84,7 +83,7 @@ fn scalar_kind(scalar: char) -> MatchKind {
     }
 }
 
-fn limit(unit: Unit, direction: Direction, bound: u64, actual: u64) -> (Reason, Location) {
+fn limit(unit: Unit, direction: Direction, bound: u64, actual: u64) -> (Reason, Place) {
     (
         Reason::Limit {
             unit,
@@ -92,7 +91,7 @@ fn limit(unit: Unit, direction: Direction, bound: u64, actual: u64) -> (Reason, 
             bound,
             actual,
         },
-        Location::WholeField,
+        Place::WholeField,
     )
 }
 
@@ -123,8 +122,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_str.repairs().len(), 1);
     assert_eq!(acc_str.repairs().get(0).unwrap().rule(), RuleId::NON_NFC_V1);
     assert_eq!(
-        acc_str.repairs().get(0).unwrap().impact(),
-        RepairImpact::Spelling
+        acc_str.repairs().get(0).unwrap().rule().repair_impact(),
+        Some(RepairImpact::Spelling)
     );
     assert_eq!(acc_str.counts().bytes, 8);
     assert_eq!(
@@ -148,10 +147,10 @@ fn pass_across_all_five_ingress_forms() {
     utf8_bom.extend_from_slice("e\u{0301} @name".as_bytes());
     let acc_utf8 = passed(&profile_strip, Input::utf8_bytes(&utf8_bom), &FULL);
     assert_eq!(acc_utf8.as_str(), "é @name");
-    assert_eq!(acc_utf8.ingress().consumed_signature(), Some(span(0, 3)));
+    assert_eq!(acc_utf8.ingress().consumed_signature(), Some(0..3));
     assert_eq!(
-        acc_utf8.repairs().get(0).unwrap().attribution(),
-        Attribution::Exact(span(3, 6))
+        acc_utf8.repairs().get(0).unwrap().source(),
+        Attribution::Exact(3..6)
     );
 
     // 3. UTF-16LE + BOM: FF FE + "e\u{0301} @name"
@@ -161,10 +160,10 @@ fn pass_across_all_five_ingress_forms() {
     }
     let acc_le = passed(&profile_strip, Input::utf16_le_bytes(&le_bytes), &FULL);
     assert_eq!(acc_le.as_str(), "é @name");
-    assert_eq!(acc_le.ingress().consumed_signature(), Some(span(0, 2)));
+    assert_eq!(acc_le.ingress().consumed_signature(), Some(0..2));
     assert_eq!(
-        acc_le.repairs().get(0).unwrap().attribution(),
-        Attribution::Exact(span(2, 6))
+        acc_le.repairs().get(0).unwrap().source(),
+        Attribution::Exact(2..6)
     );
 
     // 4. UTF-16BE (no BOM): "e\u{0301} @name"
@@ -176,8 +175,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_be.as_str(), "é @name");
     assert_eq!(acc_be.ingress().consumed_signature(), None);
     assert_eq!(
-        acc_be.repairs().get(0).unwrap().attribution(),
-        Attribution::Exact(span(0, 4))
+        acc_be.repairs().get(0).unwrap().source(),
+        Attribution::Exact(0..4)
     );
 
     // 5. Native UTF-16 units: "e\u{0301} @name"
@@ -186,8 +185,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_units.as_str(), "é @name");
     assert_eq!(acc_units.ingress().consumed_signature(), None);
     assert_eq!(
-        acc_units.repairs().get(0).unwrap().attribution(),
-        Attribution::Exact(span(0, 2))
+        acc_units.repairs().get(0).unwrap().source(),
+        Attribution::Exact(0..2)
     );
     assert_eq!(acc_units.ingress().offset_unit(), OffsetUnit::Utf16Units);
 
@@ -212,7 +211,7 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
     let profile_strip = nfc_profile(true);
     // Ingress refuses with the first encoding error alone, and has no refused text to keep.
     let options = FULL.with_diagnostic(true);
-    let invalid = |input: Input<'_>, kind: EncodingErrorKind, start: Offset, end: Offset| {
+    let invalid = |input: Input<'_>, kind: EncodingErrorKind, start: usize, end: usize| {
         let refusal = refused(&profile_strip, input, &options);
         assert_eq!(refusal.at(), CheckPoint::Ingress, "{input:?}");
         assert_eq!(
@@ -241,7 +240,7 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
         4,
         5,
     );
-    assert_eq!(refusal.ingress().consumed_signature(), Some(span(0, 2)));
+    assert_eq!(refusal.ingress().consumed_signature(), Some(0..2));
 
     // 3. UTF-16BE high surrogate followed by single byte: FE FF D8 00 DC -> sig [0, 2), error [2, 4)
     let refusal = invalid(
@@ -250,7 +249,7 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
         2,
         4,
     );
-    assert_eq!(refusal.ingress().consumed_signature(), Some(span(0, 2)));
+    assert_eq!(refusal.ingress().consumed_signature(), Some(0..2));
 
     // 4. Native UTF-16 unpaired low surrogate: [0x0061, 0xDC00] -> [1, 2) in Utf16Units
     let refusal = invalid(
@@ -340,7 +339,7 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
                 id: RuleId::LINE_END_WHITESPACE_V1,
                 cause: ConflictCause::ChangesGraphemeSegmentation,
             },
-            Location::Disjoint(SpanSet::new(vec![span(0, 1), span(2, 4)]).unwrap())
+            Place::Disjoint(vec![0..1, 2..4])
         )]
     );
 
@@ -460,13 +459,11 @@ fn inspect_complete(
 
 #[cfg(feature = "anatomy")]
 fn with_characters(characters: usize, skip_plain_whitespace: bool) -> InspectionRequest {
-    let mut request = InspectionRequest::new(Edition::U18_0_2026);
-    request.detail = DetailRequest {
-        characters,
-        skip_plain_whitespace,
-        ..DetailRequest::NONE
-    };
-    request
+    InspectionRequest::new(Edition::U18_0_2026).detail(
+        DetailRequest::NONE
+            .characters(characters)
+            .skip_plain_whitespace(skip_plain_whitespace),
+    )
 }
 
 #[cfg(feature = "anatomy")]
@@ -511,9 +508,9 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
         assert_eq!(character.scalar(), '\u{202E}');
         assert!(character.classes().contains(Class::BidiControl));
         let expected = match input {
-            Input::Str(_) | Input::Utf8Bytes(_) => span(1, 4),
-            Input::Utf16LeBytes(_) | Input::Utf16BeBytes(_) => span(2, 4),
-            Input::Utf16Units(_) => span(1, 2),
+            Input::Str(_) | Input::Utf8Bytes(_) => 1..4,
+            Input::Utf16LeBytes(_) | Input::Utf16BeBytes(_) => 2..4,
+            Input::Utf16Units(_) => 1..2,
         };
         assert_eq!(character.location(), expected, "case {idx}");
     }
@@ -641,7 +638,10 @@ fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
                     "{name}/{form_name}"
                 );
                 if form_name == "str" {
-                    assert_eq!(refusal.violations()[0].location(), &exact(1, 2));
+                    assert_eq!(
+                        Place::location(refusal.violations()[0].location()),
+                        exact(1, 2)
+                    );
                 }
             }
         }
@@ -984,4 +984,65 @@ fn two_fields_share_one_host_allowance_through_options_alone() {
             limit: 0,
         })
     );
+}
+
+/// The input and output caps stop at 4,294,967,295 bytes, the most the engine's 32-bit offsets
+/// address, however they are set; the storage cap does not. An input over the input cap is not
+/// evaluated, and the error reports the cap.
+#[test]
+fn input_and_output_caps_clamp_to_the_32_bit_ceiling() {
+    const CEILING: u64 = 4_294_967_295;
+    let largest = Options::for_max_input(u64::MAX);
+    assert_eq!(
+        (
+            largest.input_bytes(),
+            largest.output_bytes(),
+            largest.storage_bytes()
+        ),
+        (CEILING, CEILING, CEILING * 72 + 65_536)
+    );
+    assert_eq!(Options::for_max_input(CEILING + 1), largest);
+    assert_eq!(Options::for_max_input(CEILING), largest);
+    // The output cap is four times the input cap, up to the ceiling.
+    let quarter = Options::for_max_input(1 << 30);
+    assert_eq!(
+        (quarter.input_bytes(), quarter.output_bytes()),
+        (1 << 30, CEILING)
+    );
+    let below = Options::for_max_input((1 << 30) - 1);
+    assert_eq!(below.output_bytes(), 4 * ((1 << 30) - 1));
+
+    for bytes in [CEILING + 1, 1 << 40, u64::MAX] {
+        let caps = Options::for_max_input(16)
+            .with_input_bytes(bytes)
+            .with_output_bytes(bytes)
+            .with_storage_bytes(bytes);
+        assert_eq!(
+            (
+                caps.input_bytes(),
+                caps.output_bytes(),
+                caps.storage_bytes()
+            ),
+            (CEILING, CEILING, bytes),
+            "{bytes}"
+        );
+    }
+    for bytes in [0, CEILING - 1, CEILING] {
+        let caps = Options::for_max_input(16)
+            .with_input_bytes(bytes)
+            .with_output_bytes(bytes);
+        assert_eq!((caps.input_bytes(), caps.output_bytes()), (bytes, bytes));
+    }
+
+    // Native UTF-16 counts two bytes a code unit.
+    let any = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    let caps = largest.with_input_bytes(5);
+    let too_large = Err(OperationError::InputTooLarge { limit: 5 });
+    assert!(any.admit("abcde", &caps).is_ok());
+    assert_eq!(any.admit("abcdef", &caps), too_large);
+    assert!(any.admit(Input::utf16_units(&[0x61; 2]), &caps).is_ok());
+    assert_eq!(any.admit(Input::utf16_units(&[0x61; 3]), &caps), too_large);
 }

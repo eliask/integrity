@@ -17,15 +17,6 @@ export const MAX_BULK_RAW_TEXT_BYTES = 4 * 1024 * 1024; // 4 MiB
 
 const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
 
-const VALID_SPECIMEN_ORIGINS = Object.freeze([
-  "editor-observation",
-  "raw-editor",
-  "file",
-  "preset",
-  "conversion",
-  "case",
-]);
-
 export class SpecimenError extends Error {
   constructor(code, message, details = undefined) {
     super(message);
@@ -146,8 +137,6 @@ export async function readBoundedFile(file, options = {}) {
     revision: options.revision ?? "1",
     kind: "bytes",
     data: bytes,
-    origin: "file",
-    originMetadata: options.originMetadata ?? (typeof file.name === "string" ? { filename: file.name } : undefined),
     declaredEncoding: options.declaredEncoding ?? "utf-8",
   });
 }
@@ -301,8 +290,6 @@ class ImmutableSpecimen {
   #id;
   #revision;
   #kind;
-  #origin;
-  #originMetadata;
   #defaultInterpretation;
   #bytes;
   #units;
@@ -312,16 +299,11 @@ class ImmutableSpecimen {
     revision,
     kind,
     data,
-    origin,
-    originMetadata = undefined,
     declaredEncoding = "utf-8",
     interpretation = undefined,
   }) {
     if (!VALID_SPECIMEN_KINDS.includes(kind)) {
       throw new SpecimenError("invalid-specimen-kind", `Unsupported specimen kind: ${String(kind)}`);
-    }
-    if (!VALID_SPECIMEN_ORIGINS.includes(origin)) {
-      throw new SpecimenError("invalid-specimen-origin", `Unsupported specimen origin: ${String(origin)}`);
     }
     assertValidU64(revision, "specimen.revision");
     const resolvedId = id ?? nextSpecimenId();
@@ -332,8 +314,6 @@ class ImmutableSpecimen {
     this.#id = resolvedId;
     this.#revision = revision;
     this.#kind = kind;
-    this.#origin = origin;
-    this.#originMetadata = originMetadata ? Object.freeze({ ...originMetadata }) : undefined;
 
     if (kind === "bytes") {
       this.#bytes = copyBytesInput(data);
@@ -362,12 +342,6 @@ class ImmutableSpecimen {
   get kind() {
     return this.#kind;
   }
-  get origin() {
-    return this.#origin;
-  }
-  get originMetadata() {
-    return this.#originMetadata;
-  }
   get defaultInterpretation() {
     return this.#defaultInterpretation;
   }
@@ -376,9 +350,6 @@ class ImmutableSpecimen {
   }
   get storageBytes() {
     return this.#kind === "bytes" ? this.#bytes.byteLength : this.#units.length * 2;
-  }
-  get serialization() {
-    return this.#kind === "bytes" ? "bytes" : "utf16-units-le";
   }
 
   /**
@@ -437,30 +408,16 @@ class ImmutableSpecimen {
   }
 
   /**
-   * Produces a Specimen contract descriptor + disposable ArrayBuffer payload.
+   * The specimen as `register-specimen` names it, with a disposable copy of its payload: its
+   * bytes, or its UTF-16 units little-endian.
    */
-  toProtocolRecord(bufferId = `buf-${this.#id}-r${this.#revision}`) {
-    const payloadBytes = this.serializePayloadBytes();
-    const record = {
-      id: this.#id,
-      revision: this.#revision,
-      kind: this.#kind,
-      length: this.length,
-      origin: this.#origin,
-      payload: {
-        buffer: {
-          id: bufferId,
-          byte_length: payloadBytes.byteLength,
-          residency: "host-copy",
-        },
-        serialization: this.serialization,
-      },
+  toProtocolRecord() {
+    return {
+      specimen: { id: this.#id, revision: this.#revision, kind: this.#kind, length: this.length },
+      buffer: this.serializePayloadBytes(),
     };
-    if (this.#originMetadata !== undefined) {
-      record.origin_metadata = this.#originMetadata;
-    }
-    return { specimen: record, buffer: payloadBytes };
   }
+
 }
 
 export function createSpecimen(options) {

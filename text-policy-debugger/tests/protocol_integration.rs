@@ -11,8 +11,6 @@ use text_policy_debugger::{
     demo_catalogue_json, wasm_abi,
 };
 
-const ZERO_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-
 fn parse_json(s: &str) -> JcsValue {
     // Use generous parse limits for large test responses
     JcsValue::parse_with_limits(
@@ -24,7 +22,7 @@ fn parse_json(s: &str) -> JcsValue {
 
 fn envelope(req_id: &str, epoch: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":3}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":5}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"operation\":{op_json}}}"
     )
 }
 
@@ -40,7 +38,7 @@ fn try_register_bytes(
         &format!("reg-{spec_id}"),
         epoch,
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"{rev}\",\"kind\":\"bytes\",\"length\":{len},\"origin\":\"preset\",\"payload\":{{\"buffer\":{{\"id\":\"buf-{spec_id}\",\"byte_length\":{len},\"residency\":\"host-copy\"}},\"serialization\":\"bytes\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"{rev}\",\"kind\":\"bytes\",\"length\":{len}}}}}"
         ),
     );
     let reply = engine.handle_json(&req, Some(bytes));
@@ -74,12 +72,11 @@ fn register_u16(
         le_bytes.extend_from_slice(&u.to_le_bytes());
     }
     let ulen = units.len();
-    let blen = le_bytes.len();
     let req = envelope(
         &format!("reg-{spec_id}"),
         epoch,
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"{rev}\",\"kind\":\"utf16-units\",\"length\":{ulen},\"origin\":\"preset\",\"payload\":{{\"buffer\":{{\"id\":\"buf-{spec_id}\",\"byte_length\":{blen},\"residency\":\"host-copy\"}},\"serialization\":\"utf16-units-le\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"{rev}\",\"kind\":\"utf16-units\",\"length\":{ulen}}}}}"
         ),
     );
     let reply = engine.handle_json(&req, Some(&le_bytes));
@@ -128,12 +125,6 @@ fn run_key_policy(engine: &mut DemoEngine, policy_string: &str) -> String {
     let res = compile_policy_string(engine, policy_string);
     let pinned = at(&res, &["policy", "pinned"]).as_str().unwrap();
     JcsValue::String(pinned.to_owned()).to_canonical_string()
-}
-
-fn provider_stub_json(edition_id: &str, edition_digest: &str) -> String {
-    format!(
-        "{{\"id\":\"text-policy-debugger\",\"adapter\":{{\"build_id\":\"{ZERO_SHA}\",\"artifact_sha256\":\"{ZERO_SHA}\"}},\"implementation\":{{\"name\":{{\"status\":\"known\",\"value\":\"text-policy-debugger\"}},\"version\":{{\"status\":\"known\",\"value\":\"0.1.0\"}},\"artifact_sha256\":{{\"status\":\"unknown\",\"reason\":\"test\"}}}},\"kind\":\"pinned-engine\",\"editions\":[{{\"id\":\"{edition_id}\",\"digest\":\"{edition_digest}\"}}],\"algorithms\":[]}}"
-    )
 }
 
 fn core_options_json(options: Options) -> String {
@@ -191,7 +182,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
         "r4",
         "1",
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"s-big\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{over_bytes},\"origin\":\"file\",\"payload\":{{\"buffer\":{{\"id\":\"b1\",\"byte_length\":{over_bytes},\"residency\":\"host-copy\"}},\"serialization\":\"bytes\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"s-big\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{over_bytes}}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&req_over_b));
@@ -209,12 +200,11 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
     );
 
     let over_u16 = MAX_SPECIMEN_UTF16_UNITS + 1;
-    let over_u16_bytes = over_u16 * 2;
     let req_over_u = envelope(
         "r5",
         "1",
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"s-big-u\",\"revision\":\"1\",\"kind\":\"utf16-units\",\"length\":{over_u16},\"origin\":\"file\",\"payload\":{{\"buffer\":{{\"id\":\"b2\",\"byte_length\":{over_u16_bytes},\"residency\":\"host-copy\"}},\"serialization\":\"utf16-units-le\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"s-big-u\",\"revision\":\"1\",\"kind\":\"utf16-units\",\"length\":{over_u16}}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&req_over_u));
@@ -236,7 +226,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
         "r6",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-x\",\"worker_epoch\":\"1\"}},\"value\":\"v\",\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"query\":\"q\",\"budget\":{{\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"page_items\":{}}}}}",
+            "{{\"op\":\"read-value\",\"run\":\"run-x\",\"value\":\"v\",\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"budget\":{{\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"page_items\":{}}}}}",
             MAX_PAGE_ITEMS + 1
         ),
     );
@@ -345,42 +335,11 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
         );
     }
 
-    let cap_list = caps.get("capabilities").unwrap().as_array().unwrap();
-    let find_cap = |id: &str| {
-        cap_list
-            .iter()
-            .find(|c| c.as_object().unwrap().get("id").unwrap().as_str() == Some(id))
-            .unwrap()
-            .as_object()
-            .unwrap()
-    };
-
+    // The caps every evaluation passes back, which text-policy gives the largest specimen.
+    let core_options = caps.get("core_options").unwrap();
     assert_eq!(
-        find_cap("anatomy").get("status").unwrap().as_str(),
-        Some("available")
-    );
-    assert_eq!(
-        find_cap("scalar-names").get("status").unwrap().as_str(),
-        Some("available")
-    );
-    // The debugger announces only what it can do.
-    let ids: Vec<&str> = cap_list
-        .iter()
-        .map(|c| c.as_object().unwrap().get("id").unwrap().as_str().unwrap())
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            "register-specimen",
-            "release-specimen",
-            "anatomy",
-            "scalar-names",
-            "compile-policy",
-            "evaluate",
-            "page",
-            "read-value",
-            "release-run"
-        ]
+        core_options.to_canonical_string(),
+        default_core_options_json(MAX_SPECIMEN_BYTES as u64)
     );
 }
 
@@ -388,13 +347,12 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_marks() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. Tiny hostile: Control 0x03 + invalid UTF-8 0xFF 0xFE (F07)
     let _ = register_bytes(&mut engine, "f07", "1", "1", b"\x03\xff\xfe");
     let op_f07 = |edition: &str, run: &str| {
         format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"{edition}\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f07\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"{edition}\",\"key\":{{\"run\":\"{run}\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
         )
     };
     // An edition this build does not install is refused, never replaced by another.
@@ -425,15 +383,6 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         .unwrap()
         .as_object()
         .unwrap();
-
-    // Every evidence record names the edition whose data explains the range.
-    for record in frame.get("evidence_records").unwrap().as_array().unwrap() {
-        let references = at(record, &["references"]).as_array().unwrap();
-        assert!(
-            references.iter().any(|r| r.as_str() == Some(ed.id())),
-            "{references:?}"
-        );
-    }
 
     let anat = frame.get("anatomy").unwrap().as_object().unwrap();
     assert_eq!(anat.get("status").unwrap().as_str(), Some("partial"));
@@ -505,37 +454,12 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
             .as_str(),
         Some("unexamined")
     );
-    // Grapheme space is partial-prefix
-    let gspace = frame
-        .get("spaces")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s.as_object().unwrap().get("unit").unwrap().as_str() == Some("grapheme"))
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(
-        gspace
-            .get("extent")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("kind")
-            .unwrap()
-            .as_str(),
-        Some("partial-prefix")
-    );
-
     // 2. Unpaired UTF-16 surrogate: [0x0041, 0xD800, 0x0042] (F04)
     let _ = register_u16(&mut engine, "f04", "1", "1", &[0x0041, 0xD800, 0x0042]);
     let insp_f04 = envelope(
         "anat-f04",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-f04\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f04\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"native-utf16\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f04\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-f04\",\"specimen\":{\"id\":\"f04\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"native-utf16\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res = parse_json(&engine.handle_json_only(&insp_f04));
     let items_f04 = res
@@ -584,7 +508,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-ae",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"query\":\"q-ae\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_ae));
@@ -649,7 +573,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         .as_str();
     assert_eq!(script_val, Some("Arab"));
 
-    // 4. 10,000 combining marks: bounded paging (<= 256 items, <= 256 KiB) + op: "page"
+    // 4. 10,000 combining marks: one bounded page (<= 256 items, <= 256 KiB)
     let mut marks = String::from("a");
     for _ in 0..10_000 {
         marks.push('\u{0301}');
@@ -660,7 +584,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k\",\"budget\":{{\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_10k));
@@ -685,16 +609,9 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         .as_object()
         .unwrap();
     let p1_items = page1.get("items").unwrap().as_array().unwrap();
-    assert!(p1_items.len() <= MAX_PAGE_ITEMS);
-    assert!(!p1_items.is_empty());
-    let p1_bytes: usize = page1
-        .get("serialized_bytes")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(p1_bytes <= MAX_PAGE_BYTES);
+    assert_eq!(p1_items.len(), MAX_PAGE_ITEMS);
+    let p1_json = frame_10k.get("anatomy").unwrap().to_canonical_string();
+    assert!(p1_json.len() <= MAX_PAGE_BYTES);
     // All 10,001 scalars form 1 grapheme cluster!
     assert_eq!(
         frame_10k
@@ -705,70 +622,13 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
             .len(),
         1
     );
-    // Fetch page 2 via op: "page"
-    let p1_ref = page1.get("reference").unwrap();
-    assert!(p1_ref.as_object().unwrap().get("next").is_some());
-    let page2_req = envelope(
-        "anat-10k-p2",
-        "1",
-        &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\"}},\"reference\":{},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}",
-            p1_ref.to_canonical_string()
-        ),
-    );
-    let res_p2 = parse_json(&engine.handle_json_only(&page2_req));
-    let p2 = res_p2
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("page")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    let p2_items = p2.get("items").unwrap().as_array().unwrap();
-    assert!(p2_items.len() <= MAX_PAGE_ITEMS);
-    assert!(!p2_items.is_empty());
-    // Ensure page 2 starts strictly after page 1's last end
-    let p1_last_end = p1_items
-        .last()
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("span")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("end")
-        .unwrap()
-        .as_u64()
-        .unwrap();
-    let p2_first_start = p2_items[0]
-        .as_object()
-        .unwrap()
-        .get("span")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("start")
-        .unwrap()
-        .as_u64()
-        .unwrap();
-    assert_eq!(p2_first_start, p1_last_end);
-
     // 5. A tight retained-bytes budget stops inspect-range on 10k combining marks cleanly, with
     // a partial result and an unexamined tail
     let insp_10k_tight = envelope(
         "anat-10k-tight",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k-t\",\"budget\":{{\"retained_bytes\":\"256\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"256\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
         ),
     );
     let tight_res = parse_json(&engine.handle_json_only(&insp_10k_tight));
@@ -816,20 +676,6 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
             .unwrap()
             .as_u64(),
         u64::try_from(marks_len).ok()
-    );
-    let tight_spaces = tight_frame.get("spaces").unwrap().as_array().unwrap();
-    assert_eq!(
-        tight_spaces[1]
-            .as_object()
-            .unwrap()
-            .get("extent")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("kind")
-            .unwrap()
-            .as_str(),
-        Some("partial-prefix")
     );
 }
 
@@ -885,11 +731,7 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
         at(policy, &["limits"]).to_canonical_string(),
         r#"{"graphemes":{"max":80}}"#
     );
-    assert_eq!(at(policy, &["edition", "id"]).as_str(), Some(ed.id()));
-    assert_eq!(
-        at(policy, &["edition", "digest"]).as_str(),
-        Some(ed.digest())
-    );
+    assert_eq!(at(policy, &["edition"]).as_str(), Some(ed.id()));
     assert_eq!(at(policy, &["bom"]).as_str(), Some("text"));
     let rules = at(policy, &["rules"]).as_object().unwrap();
     assert_eq!(rules.len(), PresetId::LABEL_V1.expansion().len());
@@ -1082,7 +924,6 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
 fn a_run_names_its_policy_by_the_pinned_string() {
     let mut engine = DemoEngine::new();
     let ed = Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
     let cb = default_core_options_json(4096);
     register_bytes(
         &mut engine,
@@ -1096,7 +937,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
             "eval-named",
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-named\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"named\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-named\",\"specimen\":{{\"id\":\"named\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy},\"core_options\":{cb},\"report_options\":{{}}}}}}"
             ),
         )))
     };
@@ -1131,8 +972,6 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 #[test]
 fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
 
     let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
 
@@ -1145,7 +984,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-pass",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
         ),
     );
     let eval_reply = engine.handle_json(&eval_req, None);
@@ -1218,8 +1057,8 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     assert_eq!(
         items,
         [
-            "{\"before\":[1,3],\"impact\":\"spelling\",\"replacement\":\"\\n\",\"rule\":\"cr@1\",\"source\":{\"kind\":\"exact\",\"span\":[1,3]},\"surviving\":[1,2]}",
-            "{\"before\":[2,5],\"impact\":\"spelling\",\"replacement\":\"\u{e9}\",\"rule\":\"non-nfc@1\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[2,4]}",
+            "{\"before\":[1,3],\"replacement\":\"\\n\",\"rule\":\"cr@1\",\"source\":{\"kind\":\"exact\",\"span\":[1,3]},\"surviving\":[1,2]}",
+            "{\"before\":[2,5],\"replacement\":\"\u{e9}\",\"rule\":\"non-nfc@1\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[2,4]}",
         ]
     );
 
@@ -1228,7 +1067,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-min",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let min_reply = engine.handle_json(&eval_min_req, None);
@@ -1255,7 +1094,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-obs-filtered",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64,\"skip_plain_whitespace\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
     let obs_json = parse_json(&engine.handle_json(&obs_req, None).json);
@@ -1281,7 +1120,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-refuse",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let ref_json = parse_json(&engine.handle_json(&ref_req, None).json);
@@ -1343,7 +1182,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
             &format!("eval-{run}"),
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{caps},\"report_options\":{{}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{caps},\"report_options\":{{}}}}}}"
             ),
         );
         let cap_reply = engine.handle_json(&cap_req, None);
@@ -1364,7 +1203,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
             &format!("rv-{run}"),
             "1",
             &format!(
-                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run}-orig\",\"range\":{{\"value\":\"val-{run}-orig\",\"space\":\"space-{run}-orig\",\"start\":0,\"end\":1}},\"query\":\"q-{run}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
+                "{{\"op\":\"read-value\",\"run\":\"{run}\",\"value\":\"val-{run}-orig\",\"range\":{{\"value\":\"val-{run}-orig\",\"space\":\"space-{run}-orig\",\"start\":0,\"end\":1}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
             ),
         );
         let read_res = parse_json(&engine.handle_json_only(&read_stopped));
@@ -1375,42 +1214,11 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         );
     }
 
-    // 5. Release run -> subsequent read-value returns released-run
-    let rel_req = envelope(
-        "rel-1",
-        "1",
-        "{\"op\":\"release-run\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"}}",
-    );
-    let rel_res = parse_json(&engine.handle_json_only(&rel_req));
-    assert_eq!(
-        rel_res.as_object().unwrap().get("status").unwrap().as_str(),
-        Some("ok")
-    );
-    let post_rel_req = envelope(
-        "rv-rel",
-        "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"},\"value\":\"val-run-pass-accepted\",\"range\":{\"value\":\"val-run-pass-accepted\",\"space\":\"space-run-pass-accepted\",\"start\":0,\"end\":1},\"query\":\"q-rv-rel\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
-    );
-    let post_rel = parse_json(&engine.handle_json_only(&post_rel_req));
-    assert_eq!(
-        post_rel
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("released-run")
-    );
-
     // 6. read-value on run-min
     let read_req = envelope(
         "rv-1",
         "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-min\",\"worker_epoch\":\"1\"},\"value\":\"val-run-min-accepted\",\"range\":{\"value\":\"val-run-min-accepted\",\"space\":\"space-run-min-accepted\",\"start\":0,\"end\":4},\"query\":\"q-rv\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"read-value\",\"run\":\"run-min\",\"value\":\"val-run-min-accepted\",\"range\":{\"value\":\"val-run-min-accepted\",\"space\":\"space-run-min-accepted\",\"start\":0,\"end\":4},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let rv_reply = engine.handle_json(&read_req, None);
     let rv_json = parse_json(&rv_reply.json);
@@ -1460,8 +1268,6 @@ fn native_c_abi_smoke() {
 #[test]
 fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
 
     let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
 
@@ -1474,7 +1280,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "eval-big",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"big\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-big\",\"specimen\":{{\"id\":\"big\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let ev_res = parse_json(&engine.handle_json_only(&eval_req));
@@ -1483,12 +1289,12 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         Some("ok")
     );
 
-    // 1. read-value on >= 262_144-byte specimen stays <= MAX_PAGE_BYTES and serialized_bytes == page_json.len()
+    // 1. read-value on a >= 262,144-byte value returns at most one page, and where it ended
     let rv1_req = envelope(
         "rv-big-1",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":{big_len}}},\"query\":\"q-big-1\",\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"page_items\":64}}}}"
+            "{{\"op\":\"read-value\",\"run\":\"run-big\",\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":{big_len}}},\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"page_items\":64}}}}"
         ),
     );
     let rv1_reply = engine.handle_json(&rv1_req, None);
@@ -1502,16 +1308,6 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
             .as_str(),
         Some("ok")
     );
-    let rv1_ev_records = rv1_json
-        .as_object()
-        .unwrap()
-        .get("evidence_records")
-        .unwrap()
-        .as_array()
-        .unwrap();
-    assert!(rv1_ev_records.iter().any(
-        |e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-read-value-1")
-    ));
     let rv1_page = rv1_json
         .as_object()
         .unwrap()
@@ -1526,17 +1322,16 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         .get("value")
         .unwrap();
     let rv1_page_obj = rv1_page.as_object().unwrap();
-    let sbytes: usize = rv1_page_obj
-        .get("serialized_bytes")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(sbytes <= MAX_PAGE_BYTES);
-    assert_eq!(sbytes, rv1_page.to_canonical_string().len());
+    assert!(rv1_page.to_canonical_string().len() <= MAX_PAGE_BYTES);
+    assert_eq!(
+        at(
+            &rv1_page_obj.get("items").unwrap().as_array().unwrap()[0],
+            &["range", "end"]
+        )
+        .as_u64(),
+        Some(MAX_PAGE_BYTES as u64)
+    );
     let rv1_ref = rv1_page_obj.get("reference").unwrap().as_object().unwrap();
-    assert!(rv1_ref.get("next").is_some());
     assert_eq!(
         rv1_ref
             .get("total")
@@ -1556,41 +1351,17 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "rv-big-2",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":{MAX_PAGE_BYTES},\"end\":{big_len}}},\"query\":\"q-big-2\",\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"page_items\":64}}}}"
+            "{{\"op\":\"read-value\",\"run\":\"run-big\",\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":{MAX_PAGE_BYTES},\"end\":{big_len}}},\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"page_items\":64}}}}"
         ),
     );
     let rv2_reply = engine.handle_json(&rv2_req, None);
     let rv2_json = parse_json(&rv2_reply.json);
-    let rv2_ref = rv2_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("page")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("reference")
-        .unwrap()
-        .as_object()
+    let rv2_items = at(&rv2_json, &["operation", "page", "value", "items"])
+        .as_array()
         .unwrap();
-    assert!(rv2_ref.get("next").is_none());
     assert_eq!(
-        rv2_ref
-            .get("total")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("value")
-            .unwrap()
-            .as_str(),
-        Some("1")
+        at(&rv2_items[0], &["range", "end"]).as_u64(),
+        Some(big_len as u64)
     );
     assert_eq!(rv2_reply.buffers[0].bytes.len(), big_len - MAX_PAGE_BYTES);
 
@@ -1598,7 +1369,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
     let rv_tiny = envelope(
         "rv-tiny",
         "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-big\",\"worker_epoch\":\"1\"},\"value\":\"val-run-big-accepted\",\"range\":{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":10},\"query\":\"q-tiny\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"page_items\":64}}",
+        "{\"op\":\"read-value\",\"run\":\"run-big\",\"value\":\"val-run-big-accepted\",\"range\":{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"page_items\":64}}",
     );
     let rv_tiny_res = parse_json(&engine.handle_json_only(&rv_tiny));
     assert_eq!(
@@ -1623,163 +1394,11 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
             .as_str(),
         Some("resource-limit")
     );
-
-    // 3. op: "page" for repair-records and anatomy emit evidence_records & reject tiny serialized_bytes
-    let _ = register_bytes(&mut engine, "rep-p", "1", "1", "a\r\ne\u{0301}".as_bytes());
-    let eval_rep = envelope(
-        "eval-rep-p",
-        "1",
-        &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
-        ),
-    );
-    let eval_rep_res = parse_json(&engine.handle_json_only(&eval_rep));
-    let ledger_ref = eval_rep_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("ledgers")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
-        .as_object()
-        .unwrap()
-        .get("reference")
-        .unwrap()
-        .to_canonical_string();
-
-    let page_rep_ok = envelope(
-        "pg-rep-ok",
-        "1",
-        &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
-    );
-    let page_rep_json = parse_json(&engine.handle_json_only(&page_rep_ok));
-    let rep_ev_recs = page_rep_json
-        .as_object()
-        .unwrap()
-        .get("evidence_records")
-        .unwrap()
-        .as_array()
-        .unwrap();
-    assert!(rep_ev_recs.iter().any(
-        |e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-eval-core")
-    ));
-    let rep_page = page_rep_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("page")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap();
-    let rep_sb: usize = rep_page
-        .as_object()
-        .unwrap()
-        .get("serialized_bytes")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(rep_sb, rep_page.to_canonical_string().len());
-
-    let page_rep_tiny = envelope(
-        "pg-rep-tiny",
-        "1",
-        &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"page_items\":64}}}}"
-        ),
-    );
-    let page_rep_tiny_json = parse_json(&engine.handle_json_only(&page_rep_tiny));
-    assert_eq!(
-        page_rep_tiny_json
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("resource-limit")
-    );
-
-    // Anatomy page evidence_records check
-    let insp_req = envelope(
-        "anat-pg",
-        "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-rep-p\",\"space\":\"space-rep-p\",\"start\":0,\"end\":5}},\"query\":\"q-anat-pg\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
-    );
-    let insp_json = parse_json(&engine.handle_json_only(&insp_req));
-    let anat_ref = insp_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("anatomy")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("reference")
-        .unwrap()
-        .to_canonical_string();
-    let page_anat_ok = envelope(
-        "pg-anat-ok",
-        "1",
-        &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\"}},\"reference\":{anat_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
-    );
-    let page_anat_json = parse_json(&engine.handle_json_only(&page_anat_ok));
-    let anat_ev_recs = page_anat_json
-        .as_object()
-        .unwrap()
-        .get("evidence_records")
-        .unwrap()
-        .as_array()
-        .unwrap();
-    assert!(anat_ev_recs.iter().any(
-        |e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-anatomy-1")
-    ));
-    assert!(
-        anat_ev_recs
-            .iter()
-            .any(|e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-nfc-1"))
-    );
 }
 
 #[test]
 fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. Initial registration succeeds
     let first = register_bytes(&mut engine, "imm-1", "1", "1", b"alpha");
@@ -1826,7 +1445,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() 
     let conflict_kind_req = envelope(
         "reg-u16-conflict",
         "1",
-        "{\"op\":\"register-specimen\",\"specimen\":{\"id\":\"imm-1\",\"revision\":\"1\",\"kind\":\"utf16-units\",\"length\":2,\"origin\":\"preset\",\"payload\":{\"buffer\":{\"id\":\"buf-u16-c\",\"byte_length\":4,\"residency\":\"host-copy\"},\"serialization\":\"utf16-units-le\"}}}",
+        "{\"op\":\"register-specimen\",\"specimen\":{\"id\":\"imm-1\",\"revision\":\"1\",\"kind\":\"utf16-units\",\"length\":2}}",
     );
     assert_conflict(
         &parse_json(&engine.handle_json(&conflict_kind_req, Some(u16_bytes)).json),
@@ -1841,7 +1460,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() 
         "eval-imm",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-imm\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"imm-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-imm\",\"specimen\":{{\"id\":\"imm-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let imm_reply = engine.handle_json(&eval_imm, None);
@@ -1856,8 +1475,6 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() 
 #[test]
 fn policy_cache_cap_and_refusal_record() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
     let _ = register_bytes(&mut engine, "p-spec", "1", "1", b"hello");
 
     // 1. Exercise resolve_policy_for_run across 70 distinct policies (> MAX_RETAINED_POLICIES=64)
@@ -1871,7 +1488,7 @@ fn policy_cache_cap_and_refusal_record() {
             &format!("eval-pol-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pol-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pol-{i}\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
             ),
         );
         let res = parse_json(&engine.handle_json_only(&eval_req));
@@ -1897,7 +1514,7 @@ fn policy_cache_cap_and_refusal_record() {
             "eval-zero-opt",
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_options\":{opt_cb},\"report_options\":{report_options}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{pol0_ident},\"core_options\":{opt_cb},\"report_options\":{report_options}}}}}"
             ),
         )
     };
@@ -1911,13 +1528,6 @@ fn policy_cache_cap_and_refusal_record() {
     assert_eq!(
         refusal.to_canonical_string(),
         "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}}],\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"bidi-controls@1\"}}],\"total\":1,\"truncated\":false}}"
-    );
-    let evidence = at(frame, &["evidence_records"]).as_array().unwrap();
-    assert_eq!(evidence.len(), 1);
-    assert_eq!(at(&evidence[0], &["id"]).as_str(), Some("ev-eval-core"));
-    assert_eq!(
-        at(&evidence[0], &["domain_scan"]).as_str(),
-        Some("complete")
     );
     let roles: Vec<&str> = at(frame, &["values"])
         .as_array()
@@ -1940,38 +1550,8 @@ fn policy_cache_cap_and_refusal_record() {
 }
 
 #[test]
-fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_refreshes_lru() {
+fn inspect_range_keeps_nothing_and_read_value_refreshes_lru() {
     let mut engine = DemoEngine::new();
-    let cats =
-        parse_json(&engine.handle_json_only(&envelope("cats", "1", "{\"op\":\"capabilities\"}")));
-    let ed = cats
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("capabilities")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("provider")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("editions")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .first()
-        .unwrap()
-        .as_object()
-        .unwrap();
-    let prov = provider_stub_json(
-        ed.get("id").unwrap().as_str().unwrap(),
-        ed.get("digest").unwrap().as_str().unwrap(),
-    );
-
     register_bytes(&mut engine, "spec-lru", "1", "1", b"Cafe\xcc\x81");
     let pol_ident = run_key_policy(&mut engine, "prose@1:any");
     let cb = default_core_options_json(4096);
@@ -1981,7 +1561,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             run_id,
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
             ),
         )
     };
@@ -2016,13 +1596,13 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
     let acc_val_id = acc_val.get("id").unwrap().as_str().unwrap();
     let acc_space_id = acc_val.get("primary_space").unwrap().as_str().unwrap();
 
-    // Flood 40 inspect-range runs (> MAX_RETAINED_RUNS=32): must NEVER evict run-1-1
+    // 40 inspect-range requests (> MAX_RETAINED_RUNS=32) keep nothing, so run-1-1 stays
     for i in 1..=40 {
         let req = envelope(
             &format!("anat-req-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
+                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
             ),
         );
         let anat_res = parse_json(&engine.handle_json_only(&req));
@@ -2042,7 +1622,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             qid,
             "1",
             &format!(
-                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run_id}-accepted\",\"range\":{{\"value\":\"val-{run_id}-accepted\",\"space\":\"space-{run_id}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{qid}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
+                "{{\"op\":\"read-value\",\"run\":\"{run_id}\",\"value\":\"val-{run_id}-accepted\",\"range\":{{\"value\":\"val-{run_id}-accepted\",\"space\":\"space-{run_id}-accepted\",\"start\":0,\"end\":1}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
             ),
         )
     };
@@ -2109,8 +1689,6 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
 fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_evaluation_stops_strictly()
  {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. UTF-8 multi-malformation: `61 FF 62 C3 28` => a[FF]b[C3](
     let payload = b"\x61\xff\x62\xc3\x28";
@@ -2118,9 +1696,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_req = envelope(
         "anat-mal-e1",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-mal-e1\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res = parse_json(&engine.handle_json_only(&insp_req));
     let items = res
@@ -2214,7 +1790,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "eval-mal-e1",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64}}}}}}"
         ),
     );
     let eval_res = parse_json(&engine.handle_json_only(&eval_req));
@@ -2230,14 +1806,6 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     );
     // A text that does not decode has no characters to inspect.
     assert_eq!(at(frame, &["metadata", "inspection"]), &JcsValue::Null);
-    assert_eq!(
-        at(
-            &at(frame, &["evidence_records"]).as_array().unwrap()[0],
-            &["domain_scan"]
-        )
-        .as_str(),
-        Some("partial")
-    );
 
     // 2. UTF-16LE bytes with two unpaired surrogates + valid tail + tiny retained-bytes budget
     // yielding unexamined
@@ -2249,9 +1817,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_u16 = envelope(
         "anat-u16",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-u16-mal\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res_u16 = parse_json(&engine.handle_json_only(&insp_u16));
     let u16_items = res_u16
@@ -2295,9 +1861,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_u16_tiny = envelope(
         "anat-u16-tiny",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"budget\":{{\"retained_bytes\":\"100\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-u16-tiny\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"100\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res_tiny = parse_json(&engine.handle_json_only(&insp_u16_tiny));
     let tiny_items = res_tiny
@@ -2346,9 +1910,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let win_req = envelope(
         "anat-win",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":16}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-win-32k\",\"specimen\":{\"id\":\"win-32k\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":16}}",
     );
     let win_res = parse_json(&engine.handle_json_only(&win_req));
     let win_items = win_res
@@ -2393,9 +1955,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let bad_scan = envelope(
         "anat-bad-scan",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
-        ),
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-bad-scan\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"bogus\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let bad_res = parse_json(&engine.handle_json_only(&bad_scan));
     assert_eq!(
@@ -2424,8 +1984,6 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 #[test]
 fn violations_and_characters_past_their_limits_keep_exact_totals() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let prov = provider_stub_json(ed.id(), ed.digest());
     let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
     let cb = default_core_options_json(65_536);
 
@@ -2438,7 +1996,7 @@ fn violations_and_characters_past_their_limits_keep_exact_totals() {
         "eval-many-rlo",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&req));
@@ -2461,4 +2019,172 @@ fn violations_and_characters_past_their_limits_keep_exact_totals() {
     assert_eq!(at(characters, &["items"]).as_array().unwrap().len(), 256);
     assert_eq!(at(characters, &["total"]).as_u64(), Some(300));
     assert_eq!(at(characters, &["truncated"]), &JcsValue::Bool(true));
+}
+
+/// The names of an object's members, sorted.
+fn members(value: &JcsValue) -> Vec<&str> {
+    let mut names: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Each reply carries only what the page or the worker client reads, so a member nothing reads
+/// cannot be added without changing this list.
+#[test]
+fn replies_carry_only_what_the_page_reads() {
+    let mut engine = DemoEngine::new();
+    let envelope_members = ["operation", "request", "schema", "status", "worker_epoch"];
+
+    let caps =
+        parse_json(&engine.handle_json_only(&envelope("c", "1", "{\"op\":\"capabilities\"}")));
+    assert_eq!(members(&caps), envelope_members);
+    let capabilities = at(&caps, &["operation", "capabilities"]);
+    assert_eq!(
+        members(capabilities),
+        ["catalogue", "core_options", "provider"]
+    );
+    // The one provider identity: the build the client holds later workers to, and the editions.
+    let provider = at(capabilities, &["provider"]);
+    assert_eq!(members(provider), ["adapter", "editions"]);
+    assert_eq!(
+        members(at(provider, &["adapter"])),
+        ["artifact_sha256", "build_id"]
+    );
+
+    let compiled = compile_policy_string(&mut engine, "prose@1:any");
+    assert_eq!(
+        members(at(&compiled, &["policy"])),
+        [
+            "bom",
+            "edition",
+            "label",
+            "limits",
+            "pinned",
+            "repertoire",
+            "rules"
+        ]
+    );
+    assert_eq!(
+        at(&compiled, &["policy", "edition"]).as_str(),
+        Some(Edition::U18_0_2026.id())
+    );
+    let policy = run_key_policy(&mut engine, "prose@1:any");
+
+    let registered = register_bytes(&mut engine, "s", "1", "1", "a\u{200B}b".as_bytes());
+    assert_eq!(members(&registered), envelope_members);
+    assert_eq!(members(at(&registered, &["operation"])), ["op", "specimen"]);
+    assert_eq!(
+        members(at(&registered, &["operation", "specimen"])),
+        ["id", "revision"]
+    );
+    let cb = default_core_options_json(4096);
+    let eval = parse_json(&engine.handle_json_only(&envelope(
+        "e",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-m\",\"specimen\":{{\"id\":\"s\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy},\"core_options\":{cb},\"report_options\":{{\"characters\":8}}}}}}"
+        ),
+    )));
+    assert_eq!(members(&eval), envelope_members);
+    let frame = at(&eval, &["operation", "frame"]);
+    assert_eq!(
+        members(frame),
+        ["evaluations", "ledgers", "metadata", "values"]
+    );
+    let evaluation = &at(frame, &["evaluations"]).as_array().unwrap()[0];
+    assert_eq!(members(evaluation), ["core", "key"]);
+    assert_eq!(members(at(evaluation, &["core"])), ["status", "value"]);
+    // What the client checks the reply against: the run, specimen revision, policy and
+    // interpretation it asked for.
+    assert_eq!(
+        members(at(evaluation, &["key"])),
+        ["interpretation", "policy", "run", "specimen"]
+    );
+    assert_eq!(members(at(frame, &["metadata"])), ["inspection"]);
+    let ledger = &at(frame, &["ledgers"]).as_array().unwrap()[0];
+    assert_eq!(members(ledger), ["items", "reference"]);
+    assert_eq!(
+        members(at(ledger, &["reference"])),
+        ["run", "specimen", "total"]
+    );
+    assert_eq!(
+        members(at(ledger, &["reference", "total"])),
+        ["status", "value"]
+    );
+    let accepted = &at(frame, &["values"]).as_array().unwrap()[1];
+    let chunk = &at(accepted, &["content", "chunks"]).as_array().unwrap()[0];
+    assert_eq!(members(chunk), ["buffer", "range", "serialization"]);
+    assert_eq!(members(at(chunk, &["buffer"])), ["byte_length", "id"]);
+
+    let read = parse_json(&engine.handle_json_only(&envelope(
+        "r",
+        "1",
+        "{\"op\":\"read-value\",\"run\":\"run-m\",\"value\":\"val-run-m-accepted\",\"range\":{\"value\":\"val-run-m-accepted\",\"space\":\"space-run-m-accepted\",\"start\":0,\"end\":1},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":8}}",
+    )));
+    assert_eq!(members(&read), envelope_members);
+    assert_eq!(
+        members(at(&read, &["operation", "page"])),
+        ["status", "value"]
+    );
+    assert_eq!(
+        members(at(&read, &["operation", "page", "value"])),
+        ["items", "reference"]
+    );
+
+    let anatomy = parse_json(&engine.handle_json_only(&envelope(
+        "a",
+        "1",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"anat-m\",\"specimen\":{\"id\":\"s\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-s-r1-orig\",\"space\":\"space-s-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":8}}",
+    )));
+    assert_eq!(members(&anatomy), envelope_members);
+    let frame = at(&anatomy, &["operation", "frame"]);
+    assert_eq!(members(frame), ["anatomy", "relations"]);
+    assert_eq!(members(at(frame, &["anatomy"])), ["status", "value"]);
+    assert_eq!(
+        members(at(frame, &["anatomy", "value"])),
+        ["items", "reference"]
+    );
+    let relation = &at(frame, &["relations"]).as_array().unwrap()[0];
+    assert_eq!(
+        members(relation),
+        ["id", "precision", "semantics", "sources", "targets"]
+    );
+    let token = &at(frame, &["anatomy", "value", "items"])
+        .as_array()
+        .unwrap()[0];
+    for property in at(token, &["properties"]).as_array().unwrap() {
+        assert_eq!(members(at(property, &["value"])), ["status", "value"]);
+    }
+    // Nothing of the anatomy is kept: reading from its run finds no run.
+    let gone = parse_json(&engine.handle_json_only(&envelope(
+        "g",
+        "1",
+        "{\"op\":\"read-value\",\"run\":\"anat-m\",\"value\":\"val-s-r1-orig\",\"range\":{\"value\":\"val-s-r1-orig\",\"space\":\"space-s-r1-orig\",\"start\":0,\"end\":1},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":8}}",
+    )));
+    assert_eq!(at(&gone, &["error", "code"]).as_str(), Some("released-run"));
+
+    let error =
+        parse_json(&engine.handle_json_only(&envelope("x", "1", "{\"op\":\"read-value\"}")));
+    assert_eq!(
+        members(&error),
+        ["error", "op", "request", "schema", "status", "worker_epoch"]
+    );
+    // The operations the page never sends are not served.
+    for op in ["page", "release-run", "release-specimen"] {
+        let reply = parse_json(&engine.handle_json_only(&envelope(
+            "y",
+            "1",
+            &format!("{{\"op\":\"{op}\"}}"),
+        )));
+        assert_eq!(
+            at(&reply, &["error", "message"]).as_str(),
+            Some(format!("unknown operation: {op}").as_str())
+        );
+    }
 }

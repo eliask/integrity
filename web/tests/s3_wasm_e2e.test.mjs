@@ -21,6 +21,7 @@ import {
   loadPackagedBuildMetadata,
 } from "../debugger/worker.mjs";
 import { compilePolicyString } from "../debugger/policy.mjs";
+import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { ProtocolError, validateFrame } from "../shared/protocol.mjs";
 
@@ -50,7 +51,6 @@ function instantiateFixture(id, override = {}) {
       revision: override.revision ?? "1",
       kind: "bytes",
       data: parsed.bytes,
-      origin: "preset",
       declaredEncoding: override.declaredEncoding ?? f.storage.declared_encoding ?? "utf-8",
     });
   }
@@ -69,7 +69,6 @@ function instantiateFixture(id, override = {}) {
     revision: override.revision ?? "1",
     kind: "utf16-units",
     data: units,
-    origin: "preset",
   });
 }
 
@@ -108,48 +107,26 @@ function createRealWasmPortFactory(bridge) {
   return { factory, ports, handler };
 }
 
+// The caps the engine announces for an evaluation.
+const announcedCoreOptions = (capabilities) => capabilities.core_options;
+
 // Register the specimen and evaluate it the way the page's engine session does. `policy` is the
 // pinned tp1: string.
-// The caps the engine announces for an evaluation.
-function announcedCoreOptions(capabilities) {
-  const { limits } = capabilities.capabilities.find((cap) => cap.id === "evaluate");
-  return {
-    input_bytes: limits.input_bytes,
-    output_bytes: limits.output_bytes,
-    storage_bytes: limits.storage_bytes,
-  };
-}
-
-async function evaluateSpecimen(client, { specimen, policy, provider, coreOptions, reportOptions }) {
+async function evaluateSpecimen(client, { specimen, policy, coreOptions, reportOptions }) {
   const registered = await client.registerSpecimen(specimen);
   assert.equal(registered.response?.status, "ok");
-  const settled = await client.runPrimary({
+  const settled = await client.run({
     op: "evaluate",
     key: {
       run: `run-${client.workerEpoch}-${specimen.id}`,
-      worker_epoch: client.workerEpoch,
       specimen: { id: specimen.id, revision: specimen.revision },
       interpretation: specimen.defaultInterpretation,
-      provider,
-      analysis_options: {},
       policy,
       core_options: coreOptions,
       report_options: reportOptions,
     },
   });
-  const viewModel = deriveEvaluationViewModel({
-    settled,
-    expectedContext: {
-      specimenId: specimen.id,
-      specimenRevision: specimen.revision,
-      interpretation: specimen.defaultInterpretation,
-      policy,
-      providerBuild: provider.adapter.build_id,
-    },
-    policyIsStale: false,
-    workerEpoch: client.workerEpoch,
-  });
-  return { settled, viewModel };
+  return { settled, viewModel: deriveEvaluationViewModel(settled) };
 }
 
 test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", async () => {
@@ -167,7 +144,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
 
   const handler = createWasmWorkerHandler({ bridge });
   const capResp = handler({
-    schema: { family: "text-policy-debugger", major: 0, minor: 3 },
+    schema: { family: "text-policy-debugger", major: 0, minor: 5 },
     request: "req-cap-1",
     worker_epoch: "1",
     operation: { op: "capabilities" },
@@ -177,21 +154,9 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
   assert.equal(caps.provider.adapter.build_id, TEST_BUILD_ID);
   assert.equal(caps.provider.adapter.artifact_sha256, WASM_SHA256);
 
-  const capMap = new Map(caps.capabilities.map((c) => [c.id, c]));
-  assert.equal(capMap.get("scalar-names")?.status, "available");
-  assert.equal(capMap.get("anatomy")?.status, "available");
-  // Only what the engine does: no capability is listed as a placeholder.
-  assert.deepEqual([...capMap.keys()], [
-    "register-specimen",
-    "release-specimen",
-    "anatomy",
-    "scalar-names",
-    "compile-policy",
-    "evaluate",
-    "page",
-    "read-value",
-    "release-run",
-  ]);
+  // What the page reads before it checks text, and nothing else.
+  assert.deepEqual(Object.keys(caps).sort(), ["catalogue", "core_options", "provider"]);
+  assert.deepEqual(caps.provider.editions.map((e) => e.id), [EDITION_ID]);
 
   bridge.dispose();
   assert.equal(bridge.disposed, true);
@@ -210,28 +175,24 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
   const client = new DebuggerWorkerClient({ workerFactory: factory });
 
   try {
-    const capSettled = await client.runPrimary({ op: "capabilities" });
-    const capabilities = capSettled.response.operation.capabilities;
-    const provider = capabilities.provider;
+    const capSettled = await client.run({ op: "capabilities" });
+    assert.equal(capSettled.response.status, "ok");
 
     // 1. F04 (lone high surrogate in utf16-units) -> invalid-unit stop
     const f04 = instantiateFixture("F04");
     const regF04 = await client.registerSpecimen(f04);
     assert.equal(regF04.response.status, "ok");
 
-    const anatF04 = await client.runSecondary({
+    const anatF04 = await client.run({
       op: "inspect-range",
       key: {
         run: "anat-f04",
-        worker_epoch: client.workerEpoch,
         specimen: { id: f04.id, revision: f04.revision },
         interpretation: { kind: "native-utf16" },
-        provider,
         analysis_options: {},
       },
       edition: EDITION_ID,
       range: { value: `val-${f04.id}-r1-orig`, space: `space-${f04.id}-r1-orig`, start: 0, end: f04.length },
-      query: "q-f04",
       budget: { retained_bytes: "262144", serialized_bytes: "262144", page_items: 32 },
     });
     assert.equal(anatF04.response.status, "ok");
@@ -247,19 +208,16 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       const spec = instantiateFixture(id);
       const reg = await client.registerSpecimen(spec);
       assert.equal(reg.response.status, "ok", `${id} register`);
-      const anat = await client.runSecondary({
+      const anat = await client.run({
         op: "inspect-range",
         key: {
           run: `anat-${id}`,
-          worker_epoch: client.workerEpoch,
           specimen: { id: spec.id, revision: spec.revision },
           interpretation: spec.defaultInterpretation,
-          provider,
           analysis_options: {},
         },
         edition: EDITION_ID,
         range: { value: `val-${spec.id}-r1-orig`, space: `space-${spec.id}-r1-orig`, start: 0, end: spec.length },
-        query: `q-${id}`,
         budget: { retained_bytes: "262144", serialized_bytes: "262144", page_items: 64 },
       });
       assert.equal(anat.response.status, "ok", `${id} inspect-range`);
@@ -272,19 +230,16 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
     // 3. F34 multilingual prose: inspect-range returns real UCD scalar names, GC, Script, ScriptExtensions, graphemes
     const f34 = instantiateFixture("F34");
     await client.registerSpecimen(f34);
-    const anatF34 = await client.runSecondary({
+    const anatF34 = await client.run({
       op: "inspect-range",
       key: {
         run: "anat-f34",
-        worker_epoch: client.workerEpoch,
         specimen: { id: f34.id, revision: f34.revision },
         interpretation: f34.defaultInterpretation,
-        provider,
         analysis_options: {},
       },
       edition: EDITION_ID,
       range: { value: `val-${f34.id}-r1-orig`, space: `space-${f34.id}-r1-orig`, start: 0, end: 32 },
-      query: "q-f34",
       budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
     });
     const frame34 = anatF34.response.operation.frame;
@@ -309,9 +264,8 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
   const client = new DebuggerWorkerClient({ workerFactory: factory });
 
   try {
-    const capSettled = await client.runPrimary({ op: "capabilities" });
+    const capSettled = await client.run({ op: "capabilities" });
     const capabilities = capSettled.response.operation.capabilities;
-    const provider = capabilities.provider;
 
     // 1. Only NFC repair: rules that match no preset are labelled Custom.
     const compNfc = await compilePolicyString(client, "any:non-nfc@1=repair");
@@ -323,7 +277,6 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     const evalNfc = await evaluateSpecimen(client, {
       specimen: f13,
       policy: compNfc.policy.pinned,
-      provider,
       coreOptions,
       reportOptions: { characters: 64 },
     });
@@ -331,7 +284,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     assert.equal(evalNfc.viewModel.verdictKind, "pass");
 
     // Accepted output buffer contains exact UTF-8 bytes of U+00E9 ([0xc3, 0xa9])
-    const accVal = evalNfc.viewModel.acceptedOutput.value;
+    const accVal = evalNfc.viewModel.acceptedValue;
     const accBufId = accVal.content.chunks[0].buffer.id;
     const accBytes = evalNfc.settled.outboundBuffers.find((b) => b.id === accBufId)?.bytes;
     assert.deepEqual([...accBytes], [0xc3, 0xa9]);
@@ -351,7 +304,6 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     const evalRefuse = await evaluateSpecimen(client, {
       specimen: f01,
       policy: compProse.policy.pinned,
-      provider,
       coreOptions,
       reportOptions: {},
     });
@@ -390,7 +342,6 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     const evalTight = await evaluateSpecimen(client, {
       specimen: instantiateFixture("F13", { id: "spec-F13-tight" }),
       policy: compNfc.policy.pinned,
-      provider,
       coreOptions: { ...coreOptions, storage_bytes: "64" },
       reportOptions: {},
     });
@@ -404,46 +355,68 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
   }
 });
 
-test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
+test("An accepted text longer than one page is read whole, so copying it copies all of it", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
   });
   const { factory } = createRealWasmPortFactory(bridge);
+  const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 60000 });
+  // 500,000 letters around a zero-width space, which prose@1 removes: two pages of text.
+  const letters = "a".repeat(250000);
+  const session = createDebuggerSession({ client, initialText: `${letters}\u200B${letters}` });
+  try {
+    await session.init();
+    const vm = session.getViewModel();
+    assert.equal(vm.decision.heading, "Accepted with 1 repair");
+    assert.equal(vm.decision.canCopyAccepted, true);
+    assert.equal(vm.decision.copyText.length, 500000);
+    assert.equal(vm.decision.copyText, letters + letters);
+  } finally {
+    session.dispose();
+    client.dispose();
+    bridge.dispose();
+  }
+});
+
+test("F30 (10k marks) WASM evaluation, then a crashed worker's replacement evaluates", async () => {
+  const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
+    buildId: TEST_BUILD_ID,
+    artifactSha256: WASM_SHA256,
+  });
+  const { factory, ports } = createRealWasmPortFactory(bridge);
   const client = new DebuggerWorkerClient({ workerFactory: factory });
 
   try {
-    const capSettled = await client.runPrimary({ op: "capabilities" });
+    const capSettled = await client.run({ op: "capabilities" });
     const capabilities = capSettled.response.operation.capabilities;
-    const provider = capabilities.provider;
 
     const f30 = instantiateFixture("F30");
 
     const comp = await compilePolicyString(client, "any:non-nfc@1=repair");
 
-    // Evaluate F30, then verify Stop recovers on F13
+    // Evaluate F30, then crash the worker; its replacement evaluates F13.
     const coreOptions = announcedCoreOptions(capabilities);
     const res30 = await evaluateSpecimen(client, {
       specimen: f30,
       policy: comp.policy.pinned,
-      provider,
       coreOptions,
       reportOptions: {},
     });
     assert.equal(res30.viewModel.status, "evaluated");
 
-    const stopRecord = client.stop("user");
-    assert.equal(stopRecord.worker_epoch, "2");
+    ports[0].onerror({ message: "WASM unreachable trap" });
+    assert.equal(client.workerEpoch, "2");
 
     const f13 = instantiateFixture("F13");
     const reloadedEval = await evaluateSpecimen(client, {
       specimen: f13,
       policy: comp.policy.pinned,
-      provider,
       coreOptions,
       reportOptions: {},
     });
     assert.equal(reloadedEval.viewModel.verdictKind, "pass");
+    assert.equal(reloadedEval.settled.workerEpoch, "2");
   } finally {
     client.dispose();
     bridge.dispose();
@@ -483,7 +456,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
 
     // Verify every asset hash & byte count in manifest.json matches disk
     const manifest = JSON.parse(manifestA.toString("utf8"));
-    assert.equal(manifest.protocol_version, "0.3");
+    assert.equal(manifest.protocol_version, "0.5");
     assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
     assert.ok(manifest.assets["text-policy/index.html"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);
@@ -654,6 +627,31 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
     });
     assert.equal(validBoot.meta.build_id, metaObj.build_id);
     validBoot.handler.dispose();
+
+    // A worker started for the page's build starts only if it is that build.
+    const packagedFetch = async (url) => {
+      if (String(url).endsWith("build-meta.json")) {
+        return new Response(metaBytes, { status: 200 });
+      }
+      return new Response(WASM_BYTES, { status: 200 });
+    };
+    const sameBuild = await bootstrapPackagedWasmWorker({
+      metaUrl: "/text-policy/build-meta.json",
+      wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      fetchFn: packagedFetch,
+      expectedBuild: metaObj.build_id,
+    });
+    sameBuild.handler.dispose();
+    await assert.rejects(
+      () =>
+        bootstrapPackagedWasmWorker({
+          metaUrl: "/text-policy/build-meta.json",
+          wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+          fetchFn: packagedFetch,
+          expectedBuild: "e".repeat(64),
+        }),
+      /The debugger was updated after this page opened\. Reload the page/,
+    );
 
     // A build-meta.json that names other module bytes -> fails closed!
     const badMetaBytes = Buffer.from(JSON.stringify({ ...metaObj, wasm_sha256: "0".repeat(64) }), "utf8");

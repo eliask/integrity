@@ -1,9 +1,21 @@
-"""Zero-dependency Python ctypes bindings for the text-policy C11 ABI (version 2).
+"""Zero-dependency Python ctypes bindings for the text-policy C library.
 
-Two operations: `Policy.admit` says whether a policy accepts a text and returns `Accepted` or
-`Refused`; `inspect` counts what a text contains under one edition and returns `Inspection` or
-`InvalidEncoding`. The records inside them (counts, repairs, violations, occurrences,
-characters) are the dicts and lists of the C library's JSON, described in `text_policy.h`.
+`Policy.admit` says whether a policy accepts a text and returns `Accepted` or `Refused`: the
+stable admission ABI, version `ABI_VERSION`. Loading a library of another ABI version raises
+`TextPolicyError` with `Status.UNSUPPORTED` before any other call.
+
+`inspect` counts what a text contains under one edition and returns `Inspection` or
+`InvalidEncoding`. It is experimental: before each inspection the binding checks that the library
+implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the format
+`INSPECTION_FORMAT`, and raises `TextPolicyError` with `Status.UNSUPPORTED` otherwise, without
+calling the library's inspection.
+
+The records inside the results (counts, repairs, violations, occurrences, characters, scalars)
+are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies.
+Ranges into the input count bytes for `bytes` input (UTF-16 code units for bytes declared
+`utf-16-native`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
+`surviving` is a code-point range of the accepted text; its `before` counts UTF-8 bytes of the
+repair pass's input.
 """
 
 from __future__ import annotations
@@ -11,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,7 +31,12 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, ClassVar
 
-ABI_VERSION = 3
+ABI_VERSION = 4
+"""The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
+INSPECTION_ABI_VERSION = 1
+"""The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
+INSPECTION_FORMAT = "inspection-experimental-2"
+"""The inspection result format this binding reads, which every inspection result carries."""
 
 
 class Status(IntEnum):
@@ -97,6 +115,8 @@ ENCODING_UTF16_BE = int(Encoding.UTF16_BE)
 
 _U32_MAX = (1 << 32) - 1
 _U64_MAX = (1 << 64) - 1
+# Input and output caps above this count as this: the most the library addresses.
+_CAP_CEILING = _U32_MAX
 
 # Builder constants of the C ABI, by the names the policy string uses.
 _ACTIONS = {"permit": 1, "reject": 2, "repair": 3}
@@ -151,26 +171,30 @@ class Refused:
 @dataclass(frozen=True)
 class Inspection:
     """What a text contains: its `counts`, each counted feature with a nonzero count
-    (`features`), one entry per `Script_Extensions` value (`scripts`), the occurrences and
-    characters kept (`occurrences`, `characters`: `items`, `total`, `truncated`) and the input's
-    form (`ingress`)."""
+    (`features`), one entry per `Script_Extensions` value (`scripts`), the occurrences,
+    characters and distinct scalars kept (`occurrences`, `characters`, `scalars`: `items`,
+    `total`, `truncated`; `scalars` is None unless asked for), the input's form (`ingress`) and
+    the result's `format`, `INSPECTION_FORMAT`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.COMPLETE
     characters: dict[str, Any]
     counts: dict[str, int]
     features: list[dict[str, Any]]
+    format: str
     ingress: dict[str, Any]
     occurrences: dict[str, Any]
+    scalars: dict[str, Any] | None
     scripts: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
 class InvalidEncoding:
-    """An input malformed in its encoding, so nothing was counted: the `error` and the
-    `location` of the first malformed subsequence."""
+    """An input malformed in its encoding, so nothing was counted: the `error`, the `location`
+    of the first malformed subsequence and the result's `format`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.INVALID_ENCODING
     error: str
+    format: str
     location: dict[str, Any]
 
 
@@ -239,16 +263,19 @@ class _tp_policy_error_t(ctypes.Structure):
 
 
 class _tp_inspection_request_t(ctypes.Structure):
+    """`tp_inspection_request_t` of inspection ABI `INSPECTION_ABI_VERSION`: `version` first."""
+
     _fields_ = [
-        ("rules", ctypes.POINTER(ctypes.c_uint8)),
-        ("rules_len", ctypes.c_size_t),
+        ("version", ctypes.c_uint32),
         ("occurrences", ctypes.c_uint32),
         ("occurrences_per_feature", ctypes.c_uint32),
         ("characters", ctypes.c_uint32),
-        ("script_characters", ctypes.c_uint32),
+        ("scalars", ctypes.c_uint32),
         ("every_rule", ctypes.c_uint8),
         ("packs", ctypes.c_uint8),
         ("skip_plain_whitespace", ctypes.c_uint8),
+        ("rules", ctypes.POINTER(ctypes.c_uint8)),
+        ("rules_len", ctypes.c_size_t),
     ]
 
 
@@ -288,6 +315,8 @@ def _platform_lib_names() -> tuple[str, ...]:
 
 
 def _discover_library_path() -> Path:
+    """`TEXT_POLICY_LIB`, else the library installed beside this module, else a build in this
+    repository's Cargo target directory."""
     env_path = os.environ.get("TEXT_POLICY_LIB")
     if env_path:
         candidate = Path(env_path)
@@ -298,15 +327,22 @@ def _discover_library_path() -> Path:
             )
         return candidate.resolve()
 
-    repo_root = Path(__file__).resolve().parents[3]
+    here = Path(__file__).resolve().parent
     names = _platform_lib_names()
+    candidates: list[Path] = []
+    for name in names:
+        candidate = here / name
+        candidates.append(candidate)
+        if candidate.is_file():
+            return candidate
+
+    repo_root = here.parents[2] if len(here.parents) > 2 else here
     search_roots: list[Path] = []
     cargo_target = os.environ.get("CARGO_TARGET_DIR")
     if cargo_target:
         search_roots.append(Path(cargo_target))
     search_roots.append(repo_root / "target")
 
-    candidates: list[Path] = []
     for target_dir in search_roots:
         for profile in ("debug", "release"):
             for name in names:
@@ -337,7 +373,14 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         fn.argtypes = list(argtypes)
         fn.restype = restype
 
+    # A library of another ABI version may lack or change any other function: check first.
     declare("tp_abi_version", u32)
+    version = cdll.tp_abi_version()
+    if version != ABI_VERSION:
+        raise TextPolicyError(
+            STATUS_UNSUPPORTED,
+            f"the library implements text-policy ABI {version}; this binding needs ABI {ABI_VERSION}",
+        )
     declare("tp_editions_json", u32, u8_ptr, size, size_ptr)
     declare("tp_options_for_max_input", u32, ctypes.c_uint64, options_ptr)
 
@@ -383,6 +426,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
     declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
+    declare("tp_inspection_abi_version", u32)
+    declare("tp_inspection_format", u32, ctypes.POINTER(u8_ptr), size_ptr)
     out_inspection = ctypes.POINTER(_TpInspectionPtr)
     declare(
         "tp_inspect_bytes", u32, u8_ptr, size, u32, u8_ptr, size, request_ptr, options_ptr, out_inspection
@@ -391,13 +436,6 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_inspection_free", None, _TpInspectionPtr)
     declare("tp_inspection_outcome", u32, _TpInspectionPtr)
     declare("tp_inspection_json", u32, _TpInspectionPtr, u8_ptr, size, size_ptr)
-
-    version = cdll.tp_abi_version()
-    if version != ABI_VERSION:
-        raise TextPolicyError(
-            STATUS_UNSUPPORTED,
-            f"ABI version mismatch: expected {ABI_VERSION}, got {version}",
-        )
     return cdll
 
 
@@ -697,13 +735,20 @@ class Policy:
         encoding: str | int | None = None,
         diagnostic: bool = False,
     ) -> Accepted | Refused:
-        """Admit text (`str` as native UTF-16 code units) or encoded bytes under this policy.
+        """Admit a `str` or encoded bytes under this policy.
 
-        Returns `Accepted` or `Refused`; locations count bytes, or UTF-16 code units for a
-        `str`. `diagnostic=True` asks a refusal at the candidate or the output to keep the
-        refused text at that stage. A call that needs more than a cap in `options` raises
-        `TextPolicyError` with `STATUS_INPUT_TOO_LARGE` (checked before the input is copied),
-        `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`.
+        Returns `Accepted` or `Refused`. Only these carry a decision: on any `TextPolicyError`,
+        withhold the text. A `str` passes to the library as UTF-16 code units, and any surrogate
+        code point in it is unpaired: the first is refused at ingress as an unpaired high or low
+        surrogate, even when a low one follows a high one. Ranges into a `str` (violation
+        locations, repair `source`) are code-point indices of `input_data`, with
+        `ingress["offset_unit"]` set to `"code_points"`. Bytes are UTF-8 unless `encoding` says otherwise, located in bytes (in
+        code units for `"utf-16-native"`). Repair `surviving` is a code-point range of the
+        accepted text whatever the input; `before` counts UTF-8 bytes of the repair pass's
+        input. `diagnostic=True` asks a refusal at the candidate or the output to keep the
+        refused text at that stage, as evidence, never as accepted text. A call that needs more
+        than a cap in `options` raises `TextPolicyError` with `STATUS_INPUT_TOO_LARGE` (checked
+        before the input is copied), `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`.
         """
         ptr = self._require_ptr()
         _check_options(options)
@@ -718,12 +763,15 @@ class Policy:
         _check_status(status, "tp_admit")
         try:
             record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
+            if isinstance(input_data, str):
+                _locate_input_in_code_points(record, input_data)
             outcome = lib.tp_admission_outcome(out)
             if outcome == OUTCOME_PASS:
                 accepted = _read_borrowed_bytes(
                     lambda p, n: lib.tp_admission_accepted_utf8(out, p, n), "tp_admission_accepted_utf8"
-                )
-                return Accepted(text=accepted.decode("utf-8"), **record)
+                ).decode("utf-8")
+                _locate_surviving_in_code_points(record["repairs"], accepted)
+                return Accepted(text=accepted, **record)
             if outcome == OUTCOME_REFUSE:
                 return Refused(diagnostic=record.pop("diagnostic", None), **record)
             raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
@@ -743,40 +791,45 @@ def inspect(
     occurrences_per_feature: int = 0,
     characters: int = 0,
     skip_plain_whitespace: bool = False,
-    script_characters: int = 0,
+    scalars: int = 0,
     lib_path: str | os.PathLike[str] | None = None,
 ) -> Inspection | InvalidEncoding:
-    """Count what a text (`str` as native UTF-16 code units) or encoded bytes contains under the
-    installed `edition`, with no policy.
+    """Count what a `str` or encoded bytes contains under the installed `edition`, with no
+    policy. Experimental: the result has the format `INSPECTION_FORMAT`.
 
     Scalar properties and scripts are always counted. `rules` names the rules whose matches are
     counted, such as `["controls@1"]`; `None` counts every rule and `[]` none. `packs` also counts
     each pack's repertoire matches. Each rule and pack counted runs a matcher over the text.
     `occurrences` and `occurrences_per_feature` keep that many occurrences in all and of each
     feature, and `characters` that many characters with an inspection class;
-    `skip_plain_whitespace` leaves U+0020 and U+000A out of them. `script_characters` lists, under
-    each entry of `scripts`, its distinct scalars, keeping the lowest `script_characters` of the
-    whole text. Counts never depend on what is kept. Returns `Inspection`, or `InvalidEncoding`
-    for a malformed input. An edition the library does not install or a rule ID it does not know
-    raises `TextPolicyError` with `STATUS_UNSUPPORTED`, and the caps in `options` raise as in
-    `Policy.admit`.
+    `skip_plain_whitespace` leaves U+0020 and U+000A out of them. `scalars` keeps the facts of
+    the text's lowest `scalars` distinct scalars (none by default, and then `Inspection.scalars`
+    is None). Each kept list has its exact `total` and `truncated`; counts never depend on what
+    is kept. Locations follow `Policy.admit`: code-point indices for a `str`.
+
+    Returns `Inspection`, or `InvalidEncoding` for a malformed input. Raises `TextPolicyError`
+    with `STATUS_UNSUPPORTED` when the library's inspection ABI or format is not the one this
+    binding reads (before calling its inspection), for an edition it does not install or a rule
+    ID it does not know; the caps in `options` raise as in `Policy.admit`.
     """
     lib = _get_library(lib_path)
+    _check_inspection(lib)
     _check_options(options)
     if rules is not None and (isinstance(rules, str) or not all(isinstance(rule, str) for rule in rules)):
         raise TypeError("rules must be a sequence of rule ID strings or None")
     units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
     rule_buf, rule_len = _bytes_arg(",".join(rules or ()).encode("utf-8", "surrogatepass"))
     request = _tp_inspection_request_t(
-        ctypes.cast(rule_buf, ctypes.POINTER(ctypes.c_uint8)) if rule_buf is not None else None,
-        rule_len,
-        _check_u32(occurrences, "occurrences"),
-        _check_u32(occurrences_per_feature, "occurrences_per_feature"),
-        _check_u32(characters, "characters"),
-        _check_u32(script_characters, "script_characters"),
-        int(rules is None),
-        int(bool(packs)),
-        int(bool(skip_plain_whitespace)),
+        version=INSPECTION_ABI_VERSION,
+        occurrences=_check_u32(occurrences, "occurrences"),
+        occurrences_per_feature=_check_u32(occurrences_per_feature, "occurrences_per_feature"),
+        characters=_check_u32(characters, "characters"),
+        scalars=_check_u32(scalars, "scalars"),
+        every_rule=int(rules is None),
+        packs=int(bool(packs)),
+        skip_plain_whitespace=int(bool(skip_plain_whitespace)),
+        rules=ctypes.cast(rule_buf, ctypes.POINTER(ctypes.c_uint8)) if rule_buf is not None else None,
+        rules_len=rule_len,
     )
     edition_buf, edition_len = _id_arg(edition, "edition")
     out = _TpInspectionPtr()
@@ -802,6 +855,8 @@ def inspect(
     _check_status(status, "tp_inspect")
     try:
         record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
+        if isinstance(input_data, str):
+            _locate_input_in_code_points(record, input_data)
         outcome = lib.tp_inspection_outcome(out)
         if outcome == INSPECTION_COMPLETE:
             return Inspection(**record)
@@ -812,15 +867,113 @@ def inspect(
         lib.tp_inspection_free(out)
 
 
+def _check_inspection(lib: ctypes.CDLL) -> None:
+    """Raise unless `lib` takes the inspection request this binding writes and writes the format
+    it reads."""
+    version = lib.tp_inspection_abi_version()
+    if version != INSPECTION_ABI_VERSION:
+        raise TextPolicyError(
+            STATUS_UNSUPPORTED,
+            f"the library implements inspection ABI {version}; this binding writes {INSPECTION_ABI_VERSION}",
+        )
+    tag = _read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format").decode("utf-8", "replace")
+    if tag != INSPECTION_FORMAT:
+        raise TextPolicyError(
+            STATUS_UNSUPPORTED,
+            f"the library writes inspection format {tag!r}; this binding reads {INSPECTION_FORMAT!r}",
+        )
+
+
+_SUPPLEMENTARY = re.compile("[\U00010000-\U0010ffff]")
+_NON_ASCII = re.compile("[^\x00-\x7f]")
+
+
+def _utf16_width(ch: str) -> int:
+    return 2
+
+
+def _utf8_width(ch: str) -> int:
+    code = ord(ch)
+    return 2 if code < 0x800 else 3 if code < 0x10000 else 4
+
+
+def _to_code_points(
+    spans: list[list[int]], text: str, wide: re.Pattern[str], width: Callable[[str], int]
+) -> None:
+    """Move in place every offset of `spans`, which count units of an encoding of `text`, to the
+    code-point index `text[start:end]` uses. `wide` finds the code points that take more than one
+    unit, and `width` says how many.
+
+    One pass over those code points, up to the last offset, with one entry per offset.
+    """
+    if not spans or text.isascii():
+        return
+    slots = sorted(((span[i], span, i) for span in spans for i in (0, 1)), key=lambda slot: slot[0])
+    chars = wide.finditer(text)
+    pending = next(chars, None)
+    extra = 0  # Units beyond one of the wide code points before `pending`.
+    for offset, span, i in slots:
+        while pending is not None:
+            start = pending.start() + extra
+            size = width(pending.group())
+            if start + size > offset:
+                if start < offset:
+                    raise TextPolicyError(STATUS_INTERNAL_ERROR, f"location {offset} splits a code point")
+                break
+            extra += size - 1
+            pending = next(chars, None)
+        span[i] = offset - extra
+
+
+def _input_spans(record: dict[str, Any]) -> list[list[int]]:
+    """Every range of a record into the input: locations, repair sources, a consumed signature."""
+    spans: list[list[int]] = []
+
+    def add(location: dict[str, Any]) -> None:
+        if "span" in location:
+            spans.append(location["span"])
+        spans.extend(location.get("spans", ()))
+
+    ingress = record.get("ingress")
+    if ingress is not None and ingress["consumed_signature"] is not None:
+        spans.append(ingress["consumed_signature"])
+    for repair in record.get("repairs", ()):
+        add(repair["source"])
+    for key in ("violations", "occurrences", "characters"):
+        for item in record.get(key, {}).get("items", ()):
+            add(item["location"])
+    if "location" in record:
+        add(record["location"])
+    return spans
+
+
+def _locate_input_in_code_points(record: dict[str, Any], text: str) -> None:
+    """Rewrite in place the ranges of a record into the `str` `text`, which the library read as
+    UTF-16, as the code-point indices `text[start:end]` uses. Each code point of a `str` takes
+    one UTF-16 unit, a surrogate included, and one above U+FFFF two."""
+    ingress = record.get("ingress")
+    if ingress is not None:
+        ingress["offset_unit"] = "code_points"
+    _to_code_points(_input_spans(record), text, _SUPPLEMENTARY, _utf16_width)
+
+
+def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: str) -> None:
+    """Rewrite in place each repair's `surviving`, which the library counts in UTF-8 bytes of the
+    accepted text, as code-point indices of `accepted`. `before` counts UTF-8 bytes of a repair
+    pass's input, which the caller never holds, and stays as it is."""
+    surviving = [repair["surviving"] for repair in repairs if repair["surviving"] is not None]
+    _to_code_points(surviving, accepted, _NON_ASCII, _utf8_width)
+
+
 def _check_options(options: Any) -> None:
     if not isinstance(options, tp_options_t):
         raise TypeError(f"options must be tp_options_t, got {type(options).__name__}")
 
 
 def _input_size(input_data: str | memoryview) -> int:
-    """The bytes the call passes for `input_data`, counted without copying it.
+    """The bytes `input_data` counts against the input cap, counted without copying it.
 
-    A `str` passes as UTF-16: 2 bytes per code unit, and a scalar above U+FFFF takes two units.
+    A `str` counts as UTF-16: 2 bytes per code unit, and a scalar above U+FFFF takes two units.
     """
     if isinstance(input_data, memoryview):
         return input_data.nbytes
@@ -831,8 +984,17 @@ def _input_size(input_data: str | memoryview) -> int:
 
 
 def _encode_utf16(text: str) -> bytes:
-    """`text` as native UTF-16 code units, lone surrogates included."""
-    return text.encode("utf-16-le" if sys.byteorder == "little" else "utf-16-be", "surrogatepass")
+    """`text` as native UTF-16 code units, through its first surrogate code point if it has one.
+
+    Every surrogate code point in a `str` is unpaired, even a high one followed by a low one, so
+    the units stop after the first: the library refuses them there as an unpaired surrogate, as
+    it would the whole text, since it decodes in order and stops at the first malformed unit.
+    """
+    codec = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+    try:
+        return text.encode(codec)
+    except UnicodeEncodeError as error:
+        return text[: error.start + 1].encode(codec, "surrogatepass")
 
 
 def _copy_input(raw: bytes | memoryview, units: bool) -> Any:
@@ -847,16 +1009,16 @@ def _input_buffer(
 ) -> tuple[bool, Encoding, Any, int]:
     """`(units, encoding, buffer, length)`: native UTF-16 code units when `units`, else encoded bytes.
 
-    A `str` passes as native UTF-16 code units (`surrogatepass`), so lone surrogates reach the engine.
-    An input longer than `input_cap` bytes raises `STATUS_INPUT_TOO_LARGE` before it is encoded or
-    copied.
+    A `str` passes as native UTF-16 code units, and a surrogate code point in it is refused as
+    unpaired (see `_encode_utf16`). An input longer than `input_cap` bytes, or than 4294967295 bytes whatever the cap,
+    raises `STATUS_INPUT_TOO_LARGE` before it is encoded or copied.
     """
     data: str | memoryview
     if isinstance(input_data, str):
         if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
-                "str inputs use native UTF-16 code units; encode to bytes for explicit byte encodings",
+                "a str passes as UTF-16 code units; encode it to bytes for another encoding",
             )
         enc = Encoding.UTF16_NATIVE
         data = input_data
@@ -867,10 +1029,11 @@ def _input_buffer(
         raise TypeError(
             f"input_data must be str, bytes, bytearray, or memoryview, got {type(input_data).__name__}"
         )
-    if _input_size(data) > input_cap:
+    cap = min(input_cap, _CAP_CEILING)
+    if _input_size(data) > cap:
         raise TextPolicyError(
             STATUS_INPUT_TOO_LARGE,
-            f"input not read: longer than the {input_cap}-byte input cap",
+            f"input not read: longer than the {cap}-byte input cap",
         )
     raw = _encode_utf16(data) if isinstance(data, str) else data
     if enc == Encoding.UTF16_NATIVE:
@@ -885,6 +1048,8 @@ def _input_buffer(
 
 __all__ = [
     "ABI_VERSION",
+    "INSPECTION_ABI_VERSION",
+    "INSPECTION_FORMAT",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",

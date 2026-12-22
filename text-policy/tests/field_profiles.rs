@@ -1,27 +1,43 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
-use std::borrow::Cow;
+mod support {
+    pub mod coordinates;
+}
 
+use std::borrow::Cow;
+use std::ops::Range;
+
+use support::coordinates::Place;
 use text_policy::Edition;
 use text_policy::{
     Accepted, Action, Admission, BuildError, CheckPoint, DecompositionTag, Direction, Input,
     LimitBounds, Location, MatchKind, OperationError, Options, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, Reason, Refused, Repertoire, RuleId, SourceId, Span, SpanSet, Subject,
-    Unit, Violation,
+    PolicyBuilder, PresetId, Reason, Refused, Repertoire, RuleId, Subject, Unit, Violation,
 };
 use unicode_normalization::UnicodeNormalization;
 
-const ORIG: SourceId = SourceId::new(1);
-
 const OPTIONS: Options = Options::for_max_input(4096);
 
-fn span(start: u64, end: u64) -> Span {
-    Span::new(ORIG, start, end).unwrap()
+fn exact(start: usize, end: usize) -> Place {
+    Place::Exact(start..end)
 }
 
-fn exact(start: u64, end: u64) -> Location {
-    Location::Exact(span(start, end))
+/// Latin, Greek and Cyrillic.
+fn european() -> PackSet {
+    PackSet::new([
+        PackId::LATIN_V1,
+        PackId::GREEK_LIMITED_V1,
+        PackId::CYRILLIC_LIMITED_V1,
+    ])
+    .unwrap()
+}
+
+/// Latin, Greek, Cyrillic and CJK.
+fn multilingual() -> PackSet {
+    let mut packs = european();
+    packs.insert(PackId::CJK_LIMITED_V1);
+    packs
 }
 
 fn admit<'a>(policy: &Policy, input: &'a str) -> Admission<'a> {
@@ -63,13 +79,12 @@ fn describe(refused: &Refused) -> String {
                 Subject::Limit { unit, direction } => format!("{}:{}", unit.id(), direction.id()),
                 other => format!("{other:?}"),
             };
-            let range = |span: &Span| format!("[{},{})", span.start(), span.end());
+            let range = |span: Range<usize>| format!("[{},{})", span.start, span.end);
             let location = match violation.location() {
                 Location::Exact(exact) => range(exact),
-                Location::Disjoint(set) => set.spans().iter().map(range).collect(),
+                Location::Disjoint(spans) => spans.iter().map(range).collect(),
                 Location::Covering(covering) => format!("~{}", range(covering)),
                 Location::WholeField => "field".to_owned(),
-                other => format!("{other:?}"),
             };
             format!("{subject} {location}")
         })
@@ -78,12 +93,13 @@ fn describe(refused: &Refused) -> String {
 }
 
 /// The violation of `refused` against `subject` at `location`, which it must have.
-fn violation<'r>(refused: &'r Refused, subject: Subject, location: &Location) -> &'r Violation {
+fn violation<'r>(refused: &'r Refused, subject: Subject, location: &Place) -> &'r Violation {
     refused
         .violations()
         .iter()
         .find(|violation| {
-            violation.reason().subject() == subject && violation.location() == location
+            violation.reason().subject() == subject
+                && Place::location(violation.location()) == *location
         })
         .unwrap_or_else(|| panic!("no {subject:?} at {location:?} in {}", describe(refused)))
 }
@@ -147,8 +163,10 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
 #[test]
 fn pack_configuration_and_frozen_identity() {
     let latin = PackSet::from(PackId::LATIN_V1);
+    let mut doubled = latin;
+    doubled.insert(PackId::LATIN_V1);
     let resolved = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(latin.union(&latin)))
+        .repertoire(Repertoire::packs(doubled))
         .build()
         .unwrap();
     assert_eq!(pack_ids(&resolved), ["latin@1"]);
@@ -156,11 +174,11 @@ fn pack_configuration_and_frozen_identity() {
 
     for (packs, ids) in [
         (
-            PackSet::EUROPEAN_LIMITED,
+            european(),
             &["cyrillic-limited@1", "greek-limited@1", "latin@1"][..],
         ),
         (
-            PackSet::MULTILINGUAL_LIMITED,
+            multilingual(),
             &[
                 "cjk-limited@1",
                 "cyrillic-limited@1",
@@ -256,7 +274,7 @@ fn pack_configuration_and_frozen_identity() {
             .build()
             .unwrap();
         assert_eq!(unrestricted.preset(), Some(field_id));
-        assert!(unrestricted.repertoire().is_unrestricted());
+        assert_eq!(unrestricted.repertoire().pack_set(), None);
 
         let custom_rules = policy
             .into_builder()
@@ -385,8 +403,8 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
         (PackSet::from(PackId::CJK_LIMITED_V1), "ㄷ 불규칙 활용"),
         (PackSet::from(PackId::CJK_LIMITED_V1), "ㅋㅋㅋ"),
         (PackSet::from(PackId::CJK_LIMITED_V1), "　「」"),
-        (PackSet::MULTILINGUAL_LIMITED, "が　text"),
-        (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝"),
+        (multilingual(), "が　text"),
+        (multilingual(), "Tシャツ iPhone用 K팝"),
     ] {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
@@ -429,7 +447,7 @@ fn cjk_labels_accept_japanese_marks_and_name_spellings() {
 fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
     let cjk = PackSet::from(PackId::CJK_LIMITED_V1);
     let greek = PackSet::from(PackId::GREEK_LIMITED_V1);
-    let multi = PackSet::MULTILINGUAL_LIMITED;
+    let multi = multilingual();
     for (packs, input, range, kind) in [
         (
             multi,
@@ -585,7 +603,7 @@ fn cjk_fields_refuse_circled_kana() {
         let refused = refuse(&profile, input);
         assert_eq!(describe(&refused), expected, "{field_id}");
         assert_eq!(
-            violation(&refused, subject, &exact(0, input.len() as u64)).reason(),
+            violation(&refused, subject, &exact(0, input.len())).reason(),
             &reason
         );
     }
@@ -595,7 +613,7 @@ fn cjk_fields_refuse_circled_kana() {
 fn mixed_script_checks_letter_and_mark_words() {
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+        .repertoire(Repertoire::packs(european()))
         .build()
         .unwrap();
     assert_eq!(
@@ -605,7 +623,7 @@ fn mixed_script_checks_letter_and_mark_words() {
     );
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+        .repertoire(Repertoire::packs(european()))
         .build()
         .unwrap();
     let refused = refuse(&label, "A pаypal");
@@ -627,7 +645,7 @@ fn mixed_script_checks_letter_and_mark_words() {
     violation(
         &refused2,
         Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-        &Location::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 8)]).unwrap()),
+        &Place::Disjoint(vec![0..1, 4..8]),
     );
 
     let standalone = PolicyBuilder::new(Edition::U18_0_2026)
@@ -756,14 +774,14 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
     ] {
         let input = format!("a{separator}\u{0301}\u{0300}x");
         let refused = refuse(&profile, &input);
-        let start = (1 + separator.len()) as u64;
-        let runs: Vec<&Location> = refused
+        let start = 1 + separator.len();
+        let runs: Vec<Place> = refused
             .violations()
             .iter()
             .filter(|violation| violation.reason() == &invalid)
-            .map(Violation::location)
+            .map(|violation| Place::location(violation.location()))
             .collect();
-        assert_eq!(runs, [&exact(start, start + 4)], "{separator:?}");
+        assert_eq!(runs, [exact(start, start + 4)], "{separator:?}");
     }
 }
 
@@ -771,7 +789,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
 fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
     for (packs, input, range) in [
         (PackSet::from(PackId::GREEK_LIMITED_V1), "α\u{0341}β", 0..4),
-        (PackSet::EUROPEAN_LIMITED, "α\u{0341}β", 0..4),
+        (european(), "α\u{0341}β", 0..4),
         (PackSet::from(PackId::LATIN_V1), "x\u{0301}y", 0..3),
         (
             PackSet::from(PackId::GREEK_LIMITED_V1),
@@ -855,10 +873,7 @@ fn line_breaking_characters_follow_the_field_and_their_own_rules() {
         panic!("one repair");
     };
     assert_eq!(record.rule(), RuleId::SOFT_HYPHENS_V1);
-    assert_eq!(
-        record.attribution(),
-        text_policy::Attribution::Exact(span(4, 6))
-    );
+    assert_eq!(record.source(), text_policy::Attribution::Exact(4..6));
     let refusing = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::SOFT_HYPHENS_V1, Action::Reject)
@@ -1111,7 +1126,7 @@ fn frozen_profile_boundaries_and_refusals() {
             } else {
                 let refused = refuse(profile, &text);
                 assert_eq!(refused.at(), CheckPoint::Candidate, "{text:?}");
-                violation(&refused, subject, &exact(1, 1 + scalar.len_utf8() as u64));
+                violation(&refused, subject, &exact(1, 1 + scalar.len_utf8()));
             }
         }
     }

@@ -107,6 +107,13 @@ std::string admission_json(const TpAdmission* admission) {
 
 int main() {
     require(tp_abi_version() == TP_ABI_VERSION, "ABI version mismatch");
+    // Negotiate inspection: the request layout and the result format.
+    const std::string format = "inspection-experimental-2";
+    require(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection ABI version mismatch");
+    const uint8_t* tag = nullptr;
+    size_t tag_len = 0;
+    require(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
+    require(std::string(reinterpret_cast<const char*>(tag), tag_len) == format, "inspection format mismatch");
 
     const std::string editions = read_json_buf(
         [](uint8_t* buf, size_t cap, size_t* len) { return tp_editions_json(buf, cap, len); });
@@ -177,6 +184,7 @@ int main() {
     // Inspection locates a zero width space in UTF-16 code units.
     const std::u16string zwsp = {u'a', static_cast<char16_t>(0x200B), u'b'};
     tp_inspection_request_t request{};
+    request.version = TP_INSPECTION_ABI_VERSION;
     request.every_rule = 1;
     request.packs = 1;
     request.occurrences = 8;
@@ -196,6 +204,7 @@ int main() {
         counted.find("{\"feature\":\"rule/invisibles@1\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}")
             != std::string::npos,
         "zero width space in code units");
+    require(counted.find("\"format\":\"" + format + "\"") != std::string::npos, "result carries the format");
 
     return 0;
 }

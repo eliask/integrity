@@ -6,7 +6,7 @@ use crate::json::{JcsObject, JcsValue, ParseLimits, write_jcs_string};
 
 pub const PROTOCOL_FAMILY: &str = "text-policy-debugger";
 pub const PROTOCOL_MAJOR: u64 = 0;
-pub const PROTOCOL_MINOR: u64 = 3;
+pub const PROTOCOL_MINOR: u64 = 5;
 
 pub const MAX_SPECIMEN_BYTES: usize = 1_048_576; // 1 MiB
 pub const MAX_SPECIMEN_UTF16_UNITS: usize = 524_288; // 512 Ki units
@@ -14,7 +14,7 @@ pub const MAX_PAGE_ITEMS: usize = 256;
 pub const MAX_PAGE_BYTES: usize = 262_144; // 256 KiB
 pub const MAX_FRAME_BYTES: usize = 8_388_608; // 8 MiB
 pub const MAX_JSON_DEPTH: usize = 32;
-/// The caps the debugger announces for evaluations, in the `evaluate` capability's limits: those
+/// The caps the debugger announces for evaluations, in its capabilities' `core_options`: those
 /// text-policy gives an entry point whose largest input is the largest specimen.
 pub const CORE_OPTIONS: text_policy::Options =
     text_policy::Options::for_max_input(MAX_SPECIMEN_BYTES as u64);
@@ -77,7 +77,6 @@ pub(crate) enum RpcErrorCode {
     UnsupportedCapability,
     StaleEpoch,
     ReleasedRun,
-    InvalidPage,
     InvalidValue,
     ResourceLimit,
     InternalError,
@@ -91,7 +90,6 @@ impl RpcErrorCode {
             Self::UnsupportedCapability => "unsupported-capability",
             Self::StaleEpoch => "stale-epoch",
             Self::ReleasedRun => "released-run",
-            Self::InvalidPage => "invalid-page",
             Self::InvalidValue => "invalid-value",
             Self::ResourceLimit => "resource-limit",
             Self::InternalError => "internal-error",
@@ -167,13 +165,6 @@ pub(crate) enum SpecimenKind {
 }
 
 impl SpecimenKind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bytes => "bytes",
-            Self::Utf16Units => "utf16-units",
-        }
-    }
-
     pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
             "bytes" => Some(Self::Bytes),
@@ -183,99 +174,20 @@ impl SpecimenKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpecimenSerialization {
-    Bytes,
-    Utf16UnitsLe,
-}
-
-impl SpecimenSerialization {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bytes => "bytes",
-            Self::Utf16UnitsLe => "utf16-units-le",
-        }
-    }
-
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s {
-            "bytes" => Some(Self::Bytes),
-            "utf16-units-le" => Some(Self::Utf16UnitsLe),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpecimenOrigin {
-    EditorObservation,
-    RawEditor,
-    File,
-    Preset,
-    Conversion,
-    Case,
-}
-
-impl SpecimenOrigin {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::EditorObservation => "editor-observation",
-            Self::RawEditor => "raw-editor",
-            Self::File => "file",
-            Self::Preset => "preset",
-            Self::Conversion => "conversion",
-            Self::Case => "case",
-        }
-    }
-
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s {
-            "editor-observation" => Some(Self::EditorObservation),
-            "raw-editor" => Some(Self::RawEditor),
-            "file" => Some(Self::File),
-            "preset" => Some(Self::Preset),
-            "conversion" => Some(Self::Conversion),
-            "case" => Some(Self::Case),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BufferResidency {
-    HostCopy,
-    WorkerHandle { worker_epoch: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ParsedBufferRef {
-    pub(crate) id: String,
-    pub(crate) byte_length: usize,
-    pub(crate) residency: BufferResidency,
-}
-
+/// A specimen to register: its ID and revision, and its kind and length, which the binary payload
+/// must match (bytes, or UTF-16 units little-endian).
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedSpecimen {
     pub(crate) id: String,
     pub(crate) revision: String,
     pub(crate) kind: SpecimenKind,
     pub(crate) length: usize,
-    pub(crate) origin: SpecimenOrigin,
-    pub(crate) origin_metadata: Option<JcsValue>,
-    pub(crate) buffer: ParsedBufferRef,
-    pub(crate) serialization: SpecimenSerialization,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpecimenRef {
     pub(crate) id: String,
     pub(crate) revision: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RetainedRunRef {
-    pub(crate) run: String,
-    pub(crate) worker_epoch: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,10 +223,8 @@ pub(crate) struct ParsedDebugBudget {
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedAnalysisKey {
     pub(crate) run: String,
-    pub(crate) worker_epoch: String,
     pub(crate) specimen: SpecimenRef,
     pub(crate) interpretation: ParsedInterpretation,
-    pub(crate) analysis_options: JcsValue,
 }
 
 #[derive(Clone, Debug)]
@@ -324,52 +234,6 @@ pub(crate) struct ParsedRunKey {
     pub(crate) policy: String,
     pub(crate) core_options: ParsedCoreOptions,
     pub(crate) report_options: JcsValue,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PageKind {
-    ValueChunks,
-    RepairRecords,
-    Anatomy,
-}
-
-impl PageKind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::ValueChunks => "value-chunks",
-            Self::RepairRecords => "repair-records",
-            Self::Anatomy => "anatomy",
-        }
-    }
-
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s {
-            "value-chunks" => Some(Self::ValueChunks),
-            "repair-records" => Some(Self::RepairRecords),
-            "anatomy" => Some(Self::Anatomy),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ParsedPageQuery {
-    pub(crate) id: String,
-    pub(crate) lens: String,
-    pub(crate) ranges: Vec<ParsedSpan>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ParsedPageRef {
-    pub(crate) id: String,
-    pub(crate) run: String,
-    pub(crate) kind: PageKind,
-    pub(crate) query: ParsedPageQuery,
-    pub(crate) snapshot: String,
-    pub(crate) specimen: SpecimenRef,
-    pub(crate) provider: String,
-    pub(crate) next: Option<String>,
-    pub(crate) worker_epoch: String,
 }
 
 /// What `compile-policy` compiles: the debugger's policy controls as a draft object, or a
@@ -384,32 +248,25 @@ pub(crate) enum PolicySource {
 pub(crate) enum RequestOp {
     Capabilities,
     RegisterSpecimen(ParsedSpecimen),
-    ReleaseSpecimen(SpecimenRef),
     CompilePolicy(PolicySource),
     Evaluate {
         key: ParsedRunKey,
     },
     InspectRange {
         key: ParsedAnalysisKey,
+        /// Whether the scan resumes after each malformed sequence (`analysis_options.display_scan`
+        /// `resume-malformed`) instead of stopping at the first.
+        resume_malformed: bool,
         edition: String,
         range: ParsedSpan,
-        query: String,
         budget: ParsedDebugBudget,
     },
+    /// A chunk of a value a retained run holds, by run ID.
     ReadValue {
-        run: RetainedRunRef,
+        run: String,
         value: String,
         range: ParsedSpan,
-        query: String,
         budget: ParsedDebugBudget,
-    },
-    Page {
-        run: RetainedRunRef,
-        reference: ParsedPageRef,
-        budget: ParsedDebugBudget,
-    },
-    ReleaseRun {
-        run: RetainedRunRef,
     },
 }
 
@@ -455,9 +312,6 @@ fn known_op_name(s: &str) -> Option<&'static str> {
         "evaluate" => Some("evaluate"),
         "inspect-range" => Some("inspect-range"),
         "read-value" => Some("read-value"),
-        "page" => Some("page"),
-        "release-run" => Some("release-run"),
-        "release-specimen" => Some("release-specimen"),
         _ => None,
     }
 }
@@ -544,22 +398,6 @@ fn req_index_usize(
     })
 }
 
-fn req_sha256_str(
-    obj: &JcsObject,
-    key: &str,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<String, RequestError> {
-    let s = req_str(obj, key, label, ctx)?;
-    if !is_sha256_hex(s) {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label} must be 64 lowercase hex characters"),
-        ));
-    }
-    Ok(s.to_owned())
-}
-
 fn req_object<'a>(
     val: &'a JcsValue,
     label: &str,
@@ -605,42 +443,6 @@ fn validate_schema(val: &JcsValue, ctx: &ErrorCtx) -> Result<(), RequestError> {
     Ok(())
 }
 
-fn parse_buffer_ref(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<ParsedBufferRef, RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let id = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?.to_owned();
-    let byte_length = req_index_usize(obj, "byte_length", &format!("{label}.byte_length"), ctx)?;
-    if byte_length > MAX_FRAME_BYTES {
-        return Err(ctx.err(
-            RpcErrorCode::ResourceLimit,
-            format!("{label}.byte_length ({byte_length}) exceeds cap {MAX_FRAME_BYTES}"),
-        ));
-    }
-    let residency_str = req_str(obj, "residency", &format!("{label}.residency"), ctx)?;
-    let residency = match residency_str {
-        "host-copy" => BufferResidency::HostCopy,
-        "worker-handle" => {
-            let (_, worker_epoch) =
-                req_u64_str(obj, "worker_epoch", &format!("{label}.worker_epoch"), ctx)?;
-            BufferResidency::WorkerHandle { worker_epoch }
-        }
-        other => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("unsupported buffer residency: {other}"),
-            ));
-        }
-    };
-    Ok(ParsedBufferRef {
-        id,
-        byte_length,
-        residency,
-    })
-}
-
 fn parse_specimen_ref(
     val: &JcsValue,
     label: &str,
@@ -650,18 +452,6 @@ fn parse_specimen_ref(
     let id = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?.to_owned();
     let (_, revision) = req_u64_str(obj, "revision", &format!("{label}.revision"), ctx)?;
     Ok(SpecimenRef { id, revision })
-}
-
-fn parse_retained_run_ref(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<RetainedRunRef, RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let run = req_non_empty_str(obj, "run", &format!("{label}.run"), ctx)?.to_owned();
-    let (_, worker_epoch) =
-        req_u64_str(obj, "worker_epoch", &format!("{label}.worker_epoch"), ctx)?;
-    Ok(RetainedRunRef { run, worker_epoch })
 }
 
 fn parse_specimen(val: &JcsValue, ctx: &ErrorCtx) -> Result<ParsedSpecimen, RequestError> {
@@ -675,116 +465,23 @@ fn parse_specimen(val: &JcsValue, ctx: &ErrorCtx) -> Result<ParsedSpecimen, Requ
             format!("unsupported specimen kind: {kind_str}"),
         )
     })?;
-    let origin_str = req_str(obj, "origin", "specimen.origin", ctx)?;
-    let origin = SpecimenOrigin::parse(origin_str).ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("unsupported specimen origin: {origin_str}"),
-        )
-    })?;
     let length = req_index_usize(obj, "length", "specimen.length", ctx)?;
     match kind {
-        SpecimenKind::Bytes if length > MAX_SPECIMEN_BYTES => {
-            return Err(ctx.err(
-                RpcErrorCode::ResourceLimit,
-                format!("bytes specimen length {length} exceeds cap {MAX_SPECIMEN_BYTES}"),
-            ));
-        }
-        SpecimenKind::Utf16Units if length > MAX_SPECIMEN_UTF16_UNITS => {
-            return Err(ctx.err(
-                RpcErrorCode::ResourceLimit,
-                format!(
-                    "utf16-units specimen length {length} exceeds cap {MAX_SPECIMEN_UTF16_UNITS}"
-                ),
-            ));
-        }
-        _ => {}
+        SpecimenKind::Bytes if length > MAX_SPECIMEN_BYTES => Err(ctx.err(
+            RpcErrorCode::ResourceLimit,
+            format!("bytes specimen length {length} exceeds cap {MAX_SPECIMEN_BYTES}"),
+        )),
+        SpecimenKind::Utf16Units if length > MAX_SPECIMEN_UTF16_UNITS => Err(ctx.err(
+            RpcErrorCode::ResourceLimit,
+            format!("utf16-units specimen length {length} exceeds cap {MAX_SPECIMEN_UTF16_UNITS}"),
+        )),
+        _ => Ok(ParsedSpecimen {
+            id,
+            revision,
+            kind,
+            length,
+        }),
     }
-    let origin_metadata = match obj.get("origin_metadata") {
-        None => None,
-        Some(v) if v.as_object().is_some() => Some(v.clone()),
-        Some(_) => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                "specimen.origin_metadata must be an object",
-            ));
-        }
-    };
-    let payload_val = obj
-        .get("payload")
-        .ok_or_else(|| ctx.err(RpcErrorCode::InvalidRequest, "specimen.payload is required"))?;
-    let payload_obj = req_object(payload_val, "specimen.payload", ctx)?;
-    let buf_val = payload_obj.get("buffer").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            "specimen.payload.buffer is required",
-        )
-    })?;
-    let buffer = parse_buffer_ref(buf_val, "specimen.payload.buffer", ctx)?;
-    let ser_str = req_str(
-        payload_obj,
-        "serialization",
-        "specimen.payload.serialization",
-        ctx,
-    )?;
-    let serialization = SpecimenSerialization::parse(ser_str).ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("unsupported specimen serialization: {ser_str}"),
-        )
-    })?;
-
-    match (kind, serialization) {
-        (SpecimenKind::Bytes, SpecimenSerialization::Bytes) => {
-            if buffer.byte_length != length {
-                return Err(ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    format!(
-                        "bytes specimen length {length} disagrees with buffer byte_length {}",
-                        buffer.byte_length
-                    ),
-                ));
-            }
-        }
-        (SpecimenKind::Utf16Units, SpecimenSerialization::Utf16UnitsLe) => {
-            let expected = length.checked_mul(2).ok_or_else(|| {
-                ctx.err(
-                    RpcErrorCode::ResourceLimit,
-                    "utf16-units byte_length overflow",
-                )
-            })?;
-            if buffer.byte_length != expected {
-                return Err(ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    format!(
-                        "utf16-units specimen length {length} disagrees with buffer byte_length {}",
-                        buffer.byte_length
-                    ),
-                ));
-            }
-        }
-        _ => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!(
-                    "specimen kind {} mismatches payload serialization {}",
-                    kind.as_str(),
-                    serialization.as_str()
-                ),
-            ));
-        }
-    }
-
-    Ok(ParsedSpecimen {
-        id,
-        revision,
-        kind,
-        length,
-        origin,
-        origin_metadata,
-        buffer,
-        serialization,
-    })
 }
 
 fn parse_interpretation(
@@ -894,148 +591,6 @@ fn parse_debug_budget(
     })
 }
 
-fn validate_known_str(val: &JcsValue, label: &str, ctx: &ErrorCtx) -> Result<(), RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    match req_str(obj, "status", &format!("{label}.status"), ctx)? {
-        "known" => {
-            let _ = req_str(obj, "value", &format!("{label}.value"), ctx)?;
-            Ok(())
-        }
-        "unknown" => {
-            let _ = req_str(obj, "reason", &format!("{label}.reason"), ctx)?;
-            Ok(())
-        }
-        other => Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("invalid Known status at {label}: {other}"),
-        )),
-    }
-}
-
-fn validate_known_sha256(val: &JcsValue, label: &str, ctx: &ErrorCtx) -> Result<(), RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    match req_str(obj, "status", &format!("{label}.status"), ctx)? {
-        "known" => {
-            let _ = req_sha256_str(obj, "value", &format!("{label}.value"), ctx)?;
-            Ok(())
-        }
-        "unknown" => {
-            let _ = req_str(obj, "reason", &format!("{label}.reason"), ctx)?;
-            Ok(())
-        }
-        other => Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("invalid Known status at {label}: {other}"),
-        )),
-    }
-}
-
-fn validate_provider_identity(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<(), RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let _ = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?;
-    let kind = req_str(obj, "kind", &format!("{label}.kind"), ctx)?;
-    if kind != "pinned-engine" {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("unsupported provider kind: {kind}"),
-        ));
-    }
-    let adapter_val = obj.get("adapter").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.adapter is required"),
-        )
-    })?;
-    let adapter = req_object(adapter_val, &format!("{label}.adapter"), ctx)?;
-    let _ = req_sha256_str(
-        adapter,
-        "build_id",
-        &format!("{label}.adapter.build_id"),
-        ctx,
-    )?;
-    let _ = req_sha256_str(
-        adapter,
-        "artifact_sha256",
-        &format!("{label}.adapter.artifact_sha256"),
-        ctx,
-    )?;
-
-    let impl_val = obj.get("implementation").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.implementation is required"),
-        )
-    })?;
-    let imp = req_object(impl_val, &format!("{label}.implementation"), ctx)?;
-    let name_val = imp.get("name").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.implementation.name is required"),
-        )
-    })?;
-    validate_known_str(name_val, &format!("{label}.implementation.name"), ctx)?;
-    let ver_val = imp.get("version").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.implementation.version is required"),
-        )
-    })?;
-    validate_known_str(ver_val, &format!("{label}.implementation.version"), ctx)?;
-    let sha_val = imp.get("artifact_sha256").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.implementation.artifact_sha256 is required"),
-        )
-    })?;
-    validate_known_sha256(
-        sha_val,
-        &format!("{label}.implementation.artifact_sha256"),
-        ctx,
-    )?;
-
-    if let Some(eds_val) = obj.get("editions") {
-        let Some(eds) = eds_val.as_array() else {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.editions must be an array"),
-            ));
-        };
-        for (idx, ed_val) in eds.iter().enumerate() {
-            let ed = req_object(ed_val, &format!("{label}.editions[{idx}]"), ctx)?;
-            let _ = req_non_empty_str(ed, "id", &format!("{label}.editions[{idx}].id"), ctx)?;
-            let _ = req_sha256_str(
-                ed,
-                "digest",
-                &format!("{label}.editions[{idx}].digest"),
-                ctx,
-            )?;
-        }
-    }
-
-    let Some(algs) = obj.get("algorithms").and_then(JcsValue::as_array) else {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.algorithms must be an array"),
-        ));
-    };
-    for (i, alg_val) in algs.iter().enumerate() {
-        let alg = req_object(alg_val, &format!("{label}.algorithms[{i}]"), ctx)?;
-        let _ = req_non_empty_str(alg, "id", &format!("{label}.algorithms[{i}].id"), ctx)?;
-        let v = alg.get("version").ok_or_else(|| {
-            ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.algorithms[{i}].version is required"),
-            )
-        })?;
-        validate_known_str(v, &format!("{label}.algorithms[{i}].version"), ctx)?;
-    }
-    Ok(())
-}
-
 fn parse_analysis_key(
     val: &JcsValue,
     label: &str,
@@ -1043,8 +598,6 @@ fn parse_analysis_key(
 ) -> Result<ParsedAnalysisKey, RequestError> {
     let obj = req_object(val, label, ctx)?;
     let run = req_non_empty_str(obj, "run", &format!("{label}.run"), ctx)?.to_owned();
-    let (_, worker_epoch) =
-        req_u64_str(obj, "worker_epoch", &format!("{label}.worker_epoch"), ctx)?;
     let spec_val = obj.get("specimen").ok_or_else(|| {
         ctx.err(
             RpcErrorCode::InvalidRequest,
@@ -1059,30 +612,32 @@ fn parse_analysis_key(
         )
     })?;
     let interpretation = parse_interpretation(interp_val, &format!("{label}.interpretation"), ctx)?;
-    let prov_val = obj.get("provider").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.provider is required"),
-        )
-    })?;
-    validate_provider_identity(prov_val, &format!("{label}.provider"), ctx)?;
-    let analysis_options = obj
-        .get("analysis_options")
-        .ok_or_else(|| {
-            ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.analysis_options is required"),
-            )
-        })?
-        .clone();
-
     Ok(ParsedAnalysisKey {
         run,
-        worker_epoch,
         specimen,
         interpretation,
-        analysis_options,
     })
+}
+
+/// The anatomy pass's one option, `analysis_options.display_scan` of an `inspect-range` key:
+/// absent to stop at the first malformed sequence, `resume-malformed` to resume after each.
+fn parse_resume_malformed(key: &JcsValue, ctx: &ErrorCtx) -> Result<bool, RequestError> {
+    let key = req_object(key, "operation.key", ctx)?;
+    let options = key.get("analysis_options").ok_or_else(|| {
+        ctx.err(
+            RpcErrorCode::InvalidRequest,
+            "operation.key.analysis_options is required",
+        )
+    })?;
+    let options = req_object(options, "operation.key.analysis_options", ctx)?;
+    match options.get("display_scan") {
+        None => Ok(false),
+        Some(v) if v.as_str() == Some("resume-malformed") => Ok(true),
+        Some(_) => Err(ctx.err(
+            RpcErrorCode::InvalidRequest,
+            "unsupported analysis_options.display_scan",
+        )),
+    }
 }
 
 fn parse_run_key(
@@ -1114,82 +669,6 @@ fn parse_run_key(
         policy,
         core_options,
         report_options,
-    })
-}
-
-fn parse_page_query(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<ParsedPageQuery, RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let id = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?.to_owned();
-    let lens = req_non_empty_str(obj, "lens", &format!("{label}.lens"), ctx)?.to_owned();
-    let Some(raw_ranges) = obj.get("ranges").and_then(JcsValue::as_array) else {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.ranges must be an array"),
-        ));
-    };
-    let mut ranges = Vec::new();
-    ranges
-        .try_reserve_exact(raw_ranges.len())
-        .map_err(|_| ctx.err(RpcErrorCode::ResourceLimit, "ranges allocation failed"))?;
-    for (i, r) in raw_ranges.iter().enumerate() {
-        ranges.push(parse_span(r, &format!("{label}.ranges[{i}]"), ctx)?);
-    }
-    Ok(ParsedPageQuery { id, lens, ranges })
-}
-
-fn parse_page_ref(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<ParsedPageRef, RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let id = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?.to_owned();
-    let run = req_non_empty_str(obj, "run", &format!("{label}.run"), ctx)?.to_owned();
-    let kind_str = req_str(obj, "kind", &format!("{label}.kind"), ctx)?;
-    let kind = PageKind::parse(kind_str).ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("unsupported page kind: {kind_str}"),
-        )
-    })?;
-    let query_val = obj.get("query").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.query is required"),
-        )
-    })?;
-    let query = parse_page_query(query_val, &format!("{label}.query"), ctx)?;
-    let snapshot =
-        req_non_empty_str(obj, "snapshot", &format!("{label}.snapshot"), ctx)?.to_owned();
-    let spec_val = obj.get("specimen").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.specimen is required"),
-        )
-    })?;
-    let specimen = parse_specimen_ref(spec_val, &format!("{label}.specimen"), ctx)?;
-    let provider =
-        req_non_empty_str(obj, "provider", &format!("{label}.provider"), ctx)?.to_owned();
-    let next = match obj.get("next") {
-        None => None,
-        Some(_) => Some(req_str(obj, "next", &format!("{label}.next"), ctx)?.to_owned()),
-    };
-    let (_, worker_epoch) =
-        req_u64_str(obj, "worker_epoch", &format!("{label}.worker_epoch"), ctx)?;
-    Ok(ParsedPageRef {
-        id,
-        run,
-        kind,
-        query,
-        snapshot,
-        specimen,
-        provider,
-        next,
-        worker_epoch,
     })
 }
 
@@ -1290,15 +769,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             })?;
             RequestOp::RegisterSpecimen(parse_specimen(spec_val, &ctx)?)
         }
-        "release-specimen" => {
-            let spec_val = op_obj.get("specimen").ok_or_else(|| {
-                ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    "operation.specimen is required",
-                )
-            })?;
-            RequestOp::ReleaseSpecimen(parse_specimen_ref(spec_val, "operation.specimen", &ctx)?)
-        }
         "compile-policy" => match (op_obj.get("draft"), op_obj.get("policy_string")) {
             (Some(draft), None) => RequestOp::CompilePolicy(PolicySource::Draft(draft.clone())),
             (None, Some(_)) => RequestOp::CompilePolicy(PolicySource::String(
@@ -1324,36 +794,32 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
             })?;
             let key = parse_analysis_key(key_val, "operation.key", &ctx)?;
+            let resume_malformed = parse_resume_malformed(key_val, &ctx)?;
             let edition =
                 req_non_empty_str(op_obj, "edition", "operation.edition", &ctx)?.to_owned();
             let range_val = op_obj.get("range").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.range is required")
             })?;
             let range = parse_span(range_val, "operation.range", &ctx)?;
-            let query = req_non_empty_str(op_obj, "query", "operation.query", &ctx)?.to_owned();
             let budget_val = op_obj.get("budget").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
             })?;
             let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
             RequestOp::InspectRange {
                 key,
+                resume_malformed,
                 edition,
                 range,
-                query,
                 budget,
             }
         }
         "read-value" => {
-            let run_val = op_obj.get("run").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.run is required")
-            })?;
-            let run = parse_retained_run_ref(run_val, "operation.run", &ctx)?;
+            let run = req_non_empty_str(op_obj, "run", "operation.run", &ctx)?.to_owned();
             let value = req_non_empty_str(op_obj, "value", "operation.value", &ctx)?.to_owned();
             let range_val = op_obj.get("range").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.range is required")
             })?;
             let range = parse_span(range_val, "operation.range", &ctx)?;
-            let query = req_non_empty_str(op_obj, "query", "operation.query", &ctx)?.to_owned();
             let budget_val = op_obj.get("budget").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
             })?;
@@ -1362,38 +828,8 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 run,
                 value,
                 range,
-                query,
                 budget,
             }
-        }
-        "page" => {
-            let run_val = op_obj.get("run").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.run is required")
-            })?;
-            let run = parse_retained_run_ref(run_val, "operation.run", &ctx)?;
-            let ref_val = op_obj.get("reference").ok_or_else(|| {
-                ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    "operation.reference is required",
-                )
-            })?;
-            let reference = parse_page_ref(ref_val, "operation.reference", &ctx)?;
-            let budget_val = op_obj.get("budget").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
-            })?;
-            let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
-            RequestOp::Page {
-                run,
-                reference,
-                budget,
-            }
-        }
-        "release-run" => {
-            let run_val = op_obj.get("run").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.run is required")
-            })?;
-            let run = parse_retained_run_ref(run_val, "operation.run", &ctx)?;
-            RequestOp::ReleaseRun { run }
         }
         _ => {
             return Err(ctx.err(
@@ -1426,29 +862,6 @@ pub(crate) fn write_schema(out: &mut FallibleString) -> fmt::Result {
     )
 }
 
-pub(crate) fn write_jcs_value(out: &mut FallibleString, val: &JcsValue) -> fmt::Result {
-    val.write_canonical(out)
-}
-
-pub(crate) fn write_known_str(
-    out: &mut FallibleString,
-    val: Option<&str>,
-    reason: &str,
-) -> fmt::Result {
-    match val {
-        Some(v) => {
-            out.write_str("{\"status\":\"known\",\"value\":")?;
-            write_str(out, v)?;
-            out.write_char('}')
-        }
-        None => {
-            out.write_str("{\"reason\":")?;
-            write_str(out, reason)?;
-            out.write_str(",\"status\":\"unknown\"}")
-        }
-    }
-}
-
 pub(crate) fn write_span(
     out: &mut FallibleString,
     value: &str,
@@ -1464,62 +877,21 @@ pub(crate) fn write_span(
     out.write_char('}')
 }
 
+/// A buffer that travels with the reply: `{"byte_length":N,"id":ID}`.
 pub(crate) fn write_buffer_ref(
     out: &mut FallibleString,
     id: &str,
     byte_length: usize,
-    worker_epoch: Option<&str>,
 ) -> fmt::Result {
     write!(out, "{{\"byte_length\":{byte_length},\"id\":")?;
     write_str(out, id)?;
-    match worker_epoch {
-        None => out.write_str(",\"residency\":\"host-copy\"")?,
-        Some(epoch) => {
-            out.write_str(",\"residency\":\"worker-handle\",\"worker_epoch\":")?;
-            write_str(out, epoch)?;
-        }
-    }
-    out.write_char('}')
-}
-
-pub(crate) fn write_specimen_json(
-    out: &mut FallibleString,
-    id: &str,
-    revision: &str,
-    kind: SpecimenKind,
-    length: usize,
-    origin: SpecimenOrigin,
-    origin_metadata: Option<&JcsValue>,
-    buffer: &ParsedBufferRef,
-    serialization: SpecimenSerialization,
-) -> fmt::Result {
-    out.write_str("{\"id\":")?;
-    write_str(out, id)?;
-    out.write_str(",\"kind\":")?;
-    write_str(out, kind.as_str())?;
-    write!(out, ",\"length\":{length},\"origin\":")?;
-    write_str(out, origin.as_str())?;
-    if let Some(meta) = origin_metadata {
-        out.write_str(",\"origin_metadata\":")?;
-        write_jcs_value(out, meta)?;
-    }
-    out.write_str(",\"payload\":{\"buffer\":")?;
-    let epoch = match &buffer.residency {
-        BufferResidency::HostCopy => None,
-        BufferResidency::WorkerHandle { worker_epoch } => Some(worker_epoch.as_str()),
-    };
-    write_buffer_ref(out, &buffer.id, buffer.byte_length, epoch)?;
-    out.write_str(",\"serialization\":")?;
-    write_str(out, serialization.as_str())?;
-    out.write_str("},\"revision\":")?;
-    write_str(out, revision)?;
     out.write_char('}')
 }
 
 pub(crate) fn serialize_error_response(err: &RequestError) -> Result<String, ()> {
     let mut out = FallibleString::new();
     let res = (|| -> fmt::Result {
-        out.write_str("{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":")?;
+        out.write_str("{\"error\":{\"code\":")?;
         write_str(&mut out, err.code.as_str())?;
         out.write_str(",\"message\":")?;
         write_str(&mut out, &err.message)?;
@@ -1536,57 +908,55 @@ pub(crate) fn serialize_error_response(err: &RequestError) -> Result<String, ()>
     res.map(|()| out.into_string()).map_err(|_| ())
 }
 
-pub(crate) fn finalize_serialized_page_json(
-    coverage_id: &str,
+/// A page: `{"items":[ITEMS],"reference":REFERENCE}`, or the error naming the cap when it would
+/// be longer than `max_bytes`.
+pub(crate) fn page_json(
     items_json: &str,
-    ref_json: &str,
+    reference_json: &str,
     max_bytes: usize,
 ) -> Result<String, (&'static str, String)> {
-    let mut prefix = FallibleString::new();
-    let prefix_res = (|| -> fmt::Result {
-        prefix.write_str("{\"coverage\":")?;
-        write_str(&mut prefix, coverage_id)?;
-        prefix.write_str(",\"items\":[")?;
-        prefix.write_str(items_json)?;
-        prefix.write_str("],\"reference\":")?;
-        prefix.write_str(ref_json)?;
-        prefix.write_str(",\"serialized_bytes\":\"")
+    let mut page = FallibleString::new();
+    let res = (|| -> fmt::Result {
+        page.write_str("{\"items\":[")?;
+        page.write_str(items_json)?;
+        page.write_str("],\"reference\":")?;
+        page.write_str(reference_json)?;
+        page.write_char('}')
     })();
-    if prefix_res.is_err() {
+    if res.is_err() {
         return Err((
             "resource-limit",
-            "allocation failed building serialized page".to_owned(),
+            "allocation failed building a page".to_owned(),
         ));
     }
-    let suffix = "\"}";
-    let base_len = prefix.len().saturating_add(suffix.len());
-    let mut est_digits = 1usize;
-    let mut total_bytes = base_len.saturating_add(est_digits);
-    for _ in 0..5 {
-        est_digits = total_bytes.to_string().len();
-        total_bytes = base_len.saturating_add(est_digits);
-    }
-
-    let mut page_out = FallibleString::new();
-    let page_res = (|| -> fmt::Result {
-        page_out.write_str(prefix.as_str())?;
-        write!(page_out, "{total_bytes}")?;
-        page_out.write_str(suffix)
-    })();
-    if page_res.is_err() {
-        return Err((
-            "resource-limit",
-            "allocation failed finalizing serialized page".to_owned(),
-        ));
-    }
-    if page_out.len() > max_bytes {
+    if page.len() > max_bytes {
         return Err((
             "resource-limit",
             format!(
-                "serialized page ({}) exceeds serialized_bytes cap ({max_bytes}) (budget-exceeded)",
-                page_out.len()
+                "page ({}) exceeds serialized_bytes cap ({max_bytes}) (budget-exceeded)",
+                page.len()
             ),
         ));
     }
-    Ok(page_out.into_string())
+    Ok(page.into_string())
+}
+
+/// What a page is of: `{"run":RUN,"specimen":{"id":ID,"revision":REV},"total":TOTAL}`, where
+/// `total_json` is the page's `total` record.
+pub(crate) fn write_page_reference(
+    out: &mut FallibleString,
+    run: &str,
+    specimen_id: &str,
+    specimen_rev: &str,
+    total_json: &str,
+) -> fmt::Result {
+    out.write_str("{\"run\":")?;
+    write_str(out, run)?;
+    out.write_str(",\"specimen\":{\"id\":")?;
+    write_str(out, specimen_id)?;
+    out.write_str(",\"revision\":")?;
+    write_str(out, specimen_rev)?;
+    out.write_str("},\"total\":")?;
+    out.write_str(total_json)?;
+    out.write_char('}')
 }

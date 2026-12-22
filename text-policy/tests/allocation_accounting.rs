@@ -7,9 +7,9 @@ use std::sync::Mutex;
 
 use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
-    Action, Admission, BuildError, CheckPoint, Direction, Edition, Input, LimitBounds, Location,
-    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError,
-    PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId, Span, Unit, Violation,
+    Action, Admission, Attribution, BuildError, CheckPoint, Direction, Edition, Input, LimitBounds,
+    Location, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError,
+    PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId, Unit, Violation,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -394,25 +394,20 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
     let text = "\u{0E20}\u{0E32}\u{0E29}\u{0E32} \u{0645}\u{0631}\u{060C} e\u{301}\u{200B}\r\n";
     let units: Vec<u16> = text.encode_utf16().collect();
     for input in [Input::str(text), Input::utf16_units(&units)] {
-        let request = InspectionRequest {
-            detail: DetailRequest {
-                occurrences: usize::MAX,
-                occurrences_per_feature: 16,
-                characters: 64,
-                skip_plain_whitespace: false,
-                script_characters: 64,
-            },
-            ..InspectionRequest::new(Edition::U18_0_2026)
-        };
+        let request = InspectionRequest::new(Edition::U18_0_2026).detail(
+            DetailRequest::NONE
+                .occurrences(usize::MAX, 16)
+                .characters(64)
+                .skip_plain_whitespace(false)
+                .scalars(64),
+        );
         sweep(
             "inspect",
             || inspect(input, &request, &caps),
             |outcome| {
                 matches!(outcome, InspectionOutcome::Complete(i)
                     if i.scripts().len() == 5
-                        && i.scripts().iter().all(|count| count
-                            .characters()
-                            .is_some_and(|listed| !listed.is_truncated()))
+                        && i.scalars().is_some_and(|table| !table.is_truncated())
                         && !i.occurrences().is_truncated()
                         && !i.characters().items().is_empty())
             },
@@ -535,6 +530,10 @@ fn probe_5_the_diagnostic_needs_no_storage_beyond_admission() {
     assert!(diagnostic.text().starts_with('\n'));
 }
 
+/// The bytes a refusal keeps for each span of a disjoint location: a source ID and two 64-bit
+/// offsets.
+const SPAN_BYTES: usize = 24;
+
 /// The most a refusal's witnesses take outside the storage cap. They are detail, bounded by their
 /// number instead: the kept violations grow a heap from four entries in doubling steps, each
 /// with a sort key of at most 48 bytes, then move to a vector of their own, with the spans of
@@ -550,12 +549,12 @@ fn witness_detail(admission: &Admission<'_>) -> u64 {
         .violations()
         .iter()
         .map(|v| match v.location() {
-            Location::Disjoint(set) => set.spans().len(),
+            Location::Disjoint(spans) => spans.iter().len(),
             _ => 0,
         })
         .sum();
     let heap = kept.next_power_of_two().max(4) * (violation + 48);
-    u64::try_from(heap + witnesses + spans * size_of::<Span>()).unwrap()
+    u64::try_from(heap + witnesses + spans * SPAN_BYTES).unwrap()
 }
 
 /// Every byte an admission allocates is within its storage cap, apart from a refusal's witnesses:
@@ -612,7 +611,7 @@ fn probe_6_limit_refusal_after_repairs_stays_within_mandatory_storage() {
         panic!("expected Refuse");
     };
     assert_eq!(refused.at(), CheckPoint::Output);
-    let only: Vec<(&Reason, &Location)> = refused
+    let only: Vec<(&Reason, Location<'_>)> = refused
         .violations()
         .iter()
         .map(|v| (v.reason(), v.location()))
@@ -626,7 +625,7 @@ fn probe_6_limit_refusal_after_repairs_stays_within_mandatory_storage() {
                 bound: 0,
                 actual: 11,
             },
-            &Location::WholeField
+            Location::WholeField
         )]
     );
 
@@ -808,8 +807,9 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
 /// What an admission result reports holding on the heap is exactly what stays allocated once
 /// the call returns: the accepted text and ledger of a pass, the violations, disjoint spans
 /// and diagnostic of a refusal.
+#[cfg(feature = "unstable-retained-heap")]
 #[test]
-fn heap_bytes_are_what_a_result_keeps_allocated() {
+fn retained_heap_bytes_are_what_a_result_keeps_allocated() {
     let caps = Options::for_max_input(1 << 16).with_diagnostic(true);
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
@@ -826,24 +826,67 @@ fn heap_bytes_are_what_a_result_keeps_allocated() {
         refused.as_str(),
     ] {
         let (admission, stats) = run_with_probe(None, || label.admit(Input::str(text), &caps));
-        let held = match admission.unwrap() {
-            Admission::Pass(accepted) => {
-                if accepted.repairs().is_empty() {
-                    unchanged = true;
-                } else {
-                    repaired = true;
-                }
-                accepted.heap_bytes()
-            }
-            Admission::Refuse(refused) => {
-                refusals = true;
-                refused.heap_bytes()
-            }
-        };
-        assert_eq!(held, stats.live_requested, "{text:?}");
+        let admission = admission.unwrap();
+        match &admission {
+            Admission::Pass(accepted) if accepted.repairs().is_empty() => unchanged = true,
+            Admission::Pass(_) => repaired = true,
+            Admission::Refuse(_) => refusals = true,
+        }
+        assert_eq!(
+            admission.retained_heap_bytes(),
+            stats.live_requested,
+            "{text:?}"
+        );
     }
     assert!(
         repaired && unchanged && refusals,
         "a repaired pass, an unchanged pass and a refusal"
+    );
+}
+
+/// Reading a repair's source allocates nothing, a disjoint source included: its ranges are
+/// borrowed from the ledger.
+#[test]
+fn reading_repair_sources_allocates_nothing() {
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
+    // Outer whitespace deletes the leading LF, space and tab: the CR and the space and tab on
+    // either side of the deleted ZWSP, two ranges of the original.
+    let text = "\r\u{200B} \ta\u{00A0}";
+    let Admission::Pass(accepted) = label.admit(text, &Options::for_max_input(64)).unwrap() else {
+        panic!("{text:?} is accepted");
+    };
+    let ((disjoint, units), stats) = run_with_probe(None, || {
+        let (mut disjoint, mut units) = (0usize, 0usize);
+        let repairs = accepted.repairs();
+        for index in 0..repairs.len() {
+            let by_index = repairs.get(index).unwrap().source();
+            for repair in repairs.iter().skip(index).take(1) {
+                assert_eq!(repair.source(), by_index);
+            }
+            match by_index {
+                Attribution::Exact(range) | Attribution::Covering(range) => units += range.len(),
+                Attribution::Disjoint(spans) => {
+                    disjoint += 1;
+                    assert!(spans.iter().eq([0..1, 4..6]), "{spans:?}");
+                    assert!(spans.iter().rev().eq([4..6, 0..1]), "{spans:?}");
+                    assert_eq!(spans.covering(), 0..6);
+                    assert_eq!(spans.iter().len(), 2);
+                    units += spans.into_iter().map(|range| range.len()).sum::<usize>();
+                }
+            }
+        }
+        (disjoint, units)
+    });
+    assert_eq!(disjoint, 1, "{:?}", accepted.repairs());
+    assert!(units > 0);
+    assert_eq!(
+        (stats.alloc_calls, stats.total_requested),
+        (0, 0),
+        "{:?}",
+        accepted.repairs()
     );
 }

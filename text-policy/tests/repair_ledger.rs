@@ -2,39 +2,32 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 mod support {
+    pub mod coordinates;
     pub mod replay;
 }
 
+use support::coordinates::Place;
 use support::replay::{RawReplayRecord, Replay, ReplayError, replay_raw};
 
 use std::ops::Range;
 
 use text_policy::{
     Action, Admission, Attribution, BomMode, CheckPoint, Direction, Edition, IngressInfo, Input,
-    LimitBounds, Location, Offset, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
+    LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
     PolicyBuilder, PresetId, Reason, RepairImpact, RepairLedger, Repertoire, Resource, RuleId,
-    SourceEncoding, SourceId, Span, SpanSet, Unit,
+    SourceEncoding, Unit,
 };
 
 const FULL: Options = Options::for_max_input(1_000_000);
-
-fn span(source: SourceId, start: Offset, end: Offset) -> Span {
-    Span::new(source, start, end).unwrap()
-}
 
 type ExpectedLedgerRecord<'a> = (
     RuleId,
     RepairImpact,
     Range<usize>,
     &'a str,
-    Attribution,
-    Option<Range<Offset>>,
+    Place,
+    Option<Range<usize>>,
 );
-
-/// The source IDs of a repair record's spans: its attribution in the original input and its
-/// final span in the accepted text.
-const ORIGINAL: SourceId = SourceId::new(1);
-const OUTPUT: SourceId = SourceId::new(3);
 
 /// The accepted text, its ledger and its ingress, for an input `profile` passes.
 fn run_pass<'a>(
@@ -68,14 +61,11 @@ fn assert_ledger_table(
 
     for (rec, (rule, impact, pass_range, repl, attr, final_range)) in ledger.iter().zip(expected) {
         assert_eq!(rec.rule(), *rule);
-        assert_eq!(rec.impact(), *impact);
-        assert_eq!(rec.pass_input_range(), *pass_range);
+        assert_eq!(rec.rule().repair_impact(), Some(*impact));
+        assert_eq!(rec.before(), *pass_range);
         assert_eq!(rec.replacement(), *repl);
-        assert_eq!(&rec.attribution(), attr);
-        assert_eq!(
-            rec.final_span(),
-            final_range.as_ref().map(|r| span(OUTPUT, r.start, r.end))
-        );
+        assert_eq!(&Place::source(rec.source()), attr);
+        assert_eq!(rec.surviving(), *final_range);
     }
 
     assert_eq!(ledger.replay(decoded_x, profile), Ok(output_y));
@@ -107,7 +97,6 @@ fn label_latin() -> Policy {
 
 #[test]
 fn worked_ledgers_all_eight_through_real_engine() {
-    let orig = SourceId::new(1);
     let mut total_records = 0usize;
 
     // 1. P, "a\u{200B}\r \n" -> "a\n\n" (3 records)
@@ -121,7 +110,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 4..5,
                 "\n",
-                Attribution::Exact(span(orig, 4, 5)),
+                Place::Exact(4..5),
                 Some(1..2),
             ),
             (
@@ -129,7 +118,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 1..4,
                 "",
-                Attribution::Exact(span(orig, 1, 4)),
+                Place::Exact(1..4),
                 None,
             ),
             (
@@ -137,7 +126,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 2..3,
                 "",
-                Attribution::Exact(span(orig, 5, 6)),
+                Place::Exact(5..6),
                 None,
             ),
         ],
@@ -155,7 +144,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 11..13,
                 "\n",
-                Attribution::Exact(span(orig, 11, 13)),
+                Place::Exact(11..13),
                 None,
             ),
             (
@@ -163,7 +152,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 1..3,
                 " ",
-                Attribution::Exact(span(orig, 1, 3)),
+                Place::Exact(1..3),
                 None,
             ),
             (
@@ -171,7 +160,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 3..6,
                 "-",
-                Attribution::Exact(span(orig, 4, 7)),
+                Place::Exact(4..7),
                 Some(1..2),
             ),
             (
@@ -179,7 +168,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 0..2,
                 "",
-                Attribution::Exact(span(orig, 0, 3)),
+                Place::Exact(0..3),
                 None,
             ),
             (
@@ -187,7 +176,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 7..9,
                 "",
-                Attribution::Exact(span(orig, 10, 13)),
+                Place::Exact(10..13),
                 None,
             ),
             (
@@ -195,7 +184,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 2..5,
                 "\u{00E9}",
-                Attribution::Exact(span(orig, 7, 10)),
+                Place::Exact(7..10),
                 Some(2..4),
             ),
         ],
@@ -213,7 +202,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 9..10,
                 "\n",
-                Attribution::Exact(span(orig, 9, 10)),
+                Place::Exact(9..10),
                 Some(1..2),
             ),
             (
@@ -221,7 +210,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 3..6,
                 "",
-                Attribution::Exact(span(orig, 3, 6)),
+                Place::Exact(3..6),
                 None,
             ),
             (
@@ -229,9 +218,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 1..6,
                 "",
-                Attribution::Disjoint(
-                    SpanSet::new(vec![span(orig, 1, 3), span(orig, 6, 9)]).unwrap(),
-                ),
+                Place::Disjoint(vec![1..3, 6..9]),
                 None,
             ),
         ],
@@ -239,8 +226,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l3.len();
 
     // 4. L, "\r\u{200B} \ta\u{00A0}" -> "a" (5 records)
-    let disjoint_4 =
-        Attribution::Disjoint(SpanSet::new(vec![span(orig, 0, 1), span(orig, 4, 6)]).unwrap());
+    let disjoint_4 = Place::Disjoint(vec![0..1, 4..6]);
     let l4 = assert_ledger_table(
         &label_latin(),
         "\r\u{200B} \ta\u{00A0}",
@@ -251,7 +237,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 0..1,
                 "\n",
-                Attribution::Exact(span(orig, 0, 1)),
+                Place::Exact(0..1),
                 None,
             ),
             (
@@ -259,7 +245,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 1..4,
                 "",
-                Attribution::Exact(span(orig, 1, 4)),
+                Place::Exact(1..4),
                 None,
             ),
             (
@@ -267,7 +253,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 4..6,
                 " ",
-                Attribution::Exact(span(orig, 7, 9)),
+                Place::Exact(7..9),
                 None,
             ),
             (
@@ -283,7 +269,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 4..5,
                 "",
-                Attribution::Exact(span(orig, 7, 9)),
+                Place::Exact(7..9),
                 None,
             ),
         ],
@@ -301,7 +287,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 3..4,
                 "\n",
-                Attribution::Exact(span(orig, 3, 4)),
+                Place::Exact(3..4),
                 Some(1..2),
             ),
             (
@@ -309,7 +295,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Spelling,
                 8..10,
                 "\n",
-                Attribution::Exact(span(orig, 8, 10)),
+                Place::Exact(8..10),
                 Some(2..3),
             ),
             (
@@ -317,7 +303,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 1..3,
                 "",
-                Attribution::Exact(span(orig, 1, 3)),
+                Place::Exact(1..3),
                 None,
             ),
             (
@@ -325,7 +311,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 4..8,
                 "",
-                Attribution::Exact(span(orig, 4, 8)),
+                Place::Exact(4..8),
                 None,
             ),
         ],
@@ -349,7 +335,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::Layout,
                 0..5,
                 "  ",
-                Attribution::Exact(span(orig, 0, 5)),
+                Place::Exact(0..5),
                 None,
             ),
             (
@@ -357,7 +343,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 RepairImpact::DiscardedWhitespace,
                 0..2,
                 "",
-                Attribution::Exact(span(orig, 0, 5)),
+                Place::Exact(0..5),
                 None,
             ),
         ],
@@ -379,7 +365,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
             RepairImpact::Spelling,
             0..7,
             "q\u{0300}\u{0315}\u{0345}",
-            Attribution::Exact(span(orig, 0, 7)),
+            Place::Exact(0..7),
             Some(0..7),
         )],
     );
@@ -395,7 +381,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
             RepairImpact::Spelling,
             0..6,
             "\u{00E9}\u{00E9}",
-            Attribution::Exact(span(orig, 0, 6)),
+            Place::Exact(0..6),
             Some(0..4),
         )],
     );
@@ -412,7 +398,6 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
-    let orig = SourceId::new(1);
     assert_ledger_table(
         &profile,
         "\u{00A0}\u{0315}\u{0300}",
@@ -423,7 +408,7 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
                 RepairImpact::Layout,
                 0..2,
                 " ",
-                Attribution::Exact(span(orig, 0, 2)),
+                Place::Exact(0..2),
                 Some(0..1),
             ),
             (
@@ -431,7 +416,7 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
                 RepairImpact::Spelling,
                 0..5,
                 " \u{0300}\u{0315}",
-                Attribution::Exact(span(orig, 0, 6)),
+                Place::Exact(0..6),
                 Some(0..5),
             ),
         ],
@@ -458,13 +443,10 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     assert_eq!(in_u8.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_u8.len(), 1);
     let rec_u8 = led_u8.get(0).unwrap();
-    assert_eq!(rec_u8.pass_input_range(), 0..3);
+    assert_eq!(rec_u8.before(), 0..3);
     assert_eq!(rec_u8.replacement(), "\u{00E9}");
-    assert_eq!(
-        rec_u8.attribution(),
-        Attribution::Exact(span(ORIGINAL, 0, 3))
-    );
-    assert_eq!(rec_u8.final_span(), Some(span(OUTPUT, 0, 2)));
+    assert_eq!(rec_u8.source(), Attribution::Exact(0..3));
+    assert_eq!(rec_u8.surviving(), Some(0..2));
     assert_eq!(led_u8.replay(decoded, &profile), Ok(out_u8));
 
     // 2. Native UTF-16 code units
@@ -476,31 +458,25 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     assert_eq!(in_u16.offset_unit(), OffsetUnit::Utf16Units);
     assert_eq!(led_u16.len(), 1);
     let rec_u16 = led_u16.get(0).unwrap();
-    assert_eq!(rec_u16.pass_input_range(), 0..3);
+    assert_eq!(rec_u16.before(), 0..3);
     assert_eq!(rec_u16.replacement(), "\u{00E9}");
-    assert_eq!(
-        rec_u16.attribution(),
-        Attribution::Exact(span(ORIGINAL, 0, 2))
-    );
-    assert_eq!(rec_u16.final_span(), Some(span(OUTPUT, 0, 2)));
+    assert_eq!(rec_u16.source(), Attribution::Exact(0..2));
+    assert_eq!(rec_u16.surviving(), Some(0..2));
     assert_eq!(led_u16.replay(decoded, &profile), Ok(out_u16));
 
     // 3. BOM-prefixed UTF-16LE bytes under BomMode::StripEncodedSignature
     let bom_utf16le = [0xFFu8, 0xFE, 0x65, 0x00, 0x01, 0x03];
     let (out_le, led_le, in_le) = run_pass(&profile, Input::utf16_le_bytes(&bom_utf16le), FULL);
     assert_eq!(out_le, "\u{00E9}");
-    assert_eq!(in_le.consumed_signature(), Some(span(ORIGINAL, 0, 2)));
+    assert_eq!(in_le.consumed_signature(), Some(0..2));
     assert_eq!(in_le.encoding(), SourceEncoding::Utf16Le);
     assert_eq!(in_le.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_le.len(), 1);
     let rec_le = led_le.get(0).unwrap();
-    assert_eq!(rec_le.pass_input_range(), 0..3);
+    assert_eq!(rec_le.before(), 0..3);
     assert_eq!(rec_le.replacement(), "\u{00E9}");
-    assert_eq!(
-        rec_le.attribution(),
-        Attribution::Exact(span(ORIGINAL, 2, 6))
-    );
-    assert_eq!(rec_le.final_span(), Some(span(OUTPUT, 0, 2)));
+    assert_eq!(rec_le.source(), Attribution::Exact(2..6));
+    assert_eq!(rec_le.surviving(), Some(0..2));
     assert_eq!(led_le.replay(decoded, &profile), Ok(out_le));
 }
 
@@ -637,6 +613,13 @@ fn replay_rejects_all_invalid_ledgers() {
     let split_end = [rec(RuleId::CR_V1, 0..1, "\n")];
     assert_eq!(replay(&split_end, "é"), Err(ReplayError::SplitsUtf8Scalar));
 
+    // UnchangedReplacement: a record that replaces bytes with the same bytes
+    let unchanged = [rec(RuleId::SPACE_VARIANTS_V1, 1..3, "\u{00A0}")];
+    assert_eq!(
+        replay(&unchanged, "a\u{00A0}b"),
+        Err(ReplayError::UnchangedReplacement(RuleId::SPACE_VARIANTS_V1))
+    );
+
     // Ensure every variant implements Error cleanly.
     let err_ref: &dyn std::error::Error = &ReplayError::AllocationFailed;
     assert!(!err_ref.to_string().is_empty());
@@ -658,14 +641,11 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     assert_eq!(led1.len(), 1);
     let r1 = led1.get(0).unwrap();
     assert_eq!(r1.rule(), RuleId::CR_V1);
-    assert_eq!(r1.impact(), RepairImpact::Spelling);
-    assert_eq!(r1.pass_input_range(), 0..10_000);
+    assert_eq!(r1.rule().repair_impact(), Some(RepairImpact::Spelling));
+    assert_eq!(r1.before(), 0..10_000);
     assert_eq!(r1.replacement(), expected_adjacent_out);
-    assert_eq!(
-        r1.attribution(),
-        Attribution::Exact(span(ORIGINAL, 0, 10_000))
-    );
-    assert_eq!(r1.final_span(), Some(span(OUTPUT, 0, 10_000)));
+    assert_eq!(r1.source(), Attribution::Exact(0..10_000));
+    assert_eq!(r1.surviving(), Some(0..10_000));
     assert_eq!(led1.replay(&adjacent_in, &profile), Ok(out1));
 
     // 100 separated "a\r" -> 100 coalesced records
@@ -677,16 +657,10 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     for (idx, rec) in led2.iter().enumerate() {
         let pos = idx * 2 + 1;
         assert_eq!(rec.rule(), RuleId::CR_V1);
-        assert_eq!(rec.pass_input_range(), pos..pos + 1);
+        assert_eq!(rec.before(), pos..pos + 1);
         assert_eq!(rec.replacement(), "\n");
-        assert_eq!(
-            rec.attribution(),
-            Attribution::Exact(span(ORIGINAL, pos as Offset, (pos + 1) as Offset))
-        );
-        assert_eq!(
-            rec.final_span(),
-            Some(span(OUTPUT, pos as Offset, (pos + 1) as Offset))
-        );
+        assert_eq!(rec.source(), Attribution::Exact(pos..pos + 1));
+        assert_eq!(rec.surviving(), Some(pos..pos + 1));
     }
     assert_eq!(led2.replay(&separated_in, &profile), Ok(out2));
 }
@@ -788,9 +762,12 @@ fn slice_c_heavy_repair_stress_replay() {
         acc_m.repairs().replay(&multi_in, &prose),
         Ok(acc_m.as_str().to_owned())
     );
-    assert!(acc_m.repairs().iter().any(|r| {
-        matches!(r.attribution(), Attribution::Disjoint(_)) && r.final_span().is_none()
-    }));
+    assert!(
+        acc_m
+            .repairs()
+            .iter()
+            .any(|r| { matches!(r.source(), Attribution::Disjoint(_)) && r.surviving().is_none() })
+    );
 
     // 5. A refusal after the same repairs and NFC keeps the refused output as its diagnostic.
     let refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
@@ -834,7 +811,7 @@ fn slice_c_heavy_repair_stress_replay() {
             actual: 700,
         }
     );
-    assert_eq!(violation.location(), &Location::WholeField);
+    assert_eq!(violation.location(), Location::WholeField);
     let diagnostic = refused.diagnostic().unwrap();
     assert_eq!(diagnostic.at(), CheckPoint::Output);
     assert_eq!(diagnostic.text(), "caf\u{00E9} B\n".repeat(100));
@@ -890,7 +867,7 @@ fn slice_c_storage_monotonicity_multipass_sweep() {
 fn ledger_records_read_alike_by_index_iteration_and_skip() {
     let policy = RuleId::ALL
         .iter()
-        .filter(|rule| rule.descriptor().is_repairable())
+        .filter(|rule| rule.repair_impact().is_some())
         .fold(
             PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
             |builder, &rule| builder.action(rule, Action::Repair),

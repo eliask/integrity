@@ -4,16 +4,12 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{Edition, PackId, PresetId, RuleId};
 
-use crate::codec::{
-    CORE_OPTIONS, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
-    MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS, write_known_str, write_schema, write_str,
-};
+use crate::codec::{CORE_OPTIONS, FallibleString, write_str};
 use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
 use crate::sha256::sha256_hex;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProviderConfig {
-    pub(crate) id: String,
     pub(crate) build_id: String,
     pub(crate) artifact_sha256: Option<String>,
 }
@@ -28,79 +24,30 @@ impl ProviderConfig {
                 ":{}:{}:anatomy={}:scalar-names={}",
                 edition.id(),
                 edition.digest(),
-                edition.has_anatomy(),
-                edition.has_scalar_names()
+                edition.unicode().has_anatomy(),
+                edition.unicode().has_scalar_names()
             );
         }
         Self {
-            id: "text-policy-debugger".to_owned(),
             build_id: sha256_hex(fingerprint.as_bytes()),
             artifact_sha256: None,
         }
     }
 }
 
-/// The provider: its build, the algorithms it runs and every edition it installs. Each result
-/// names the edition it was made with.
-pub(crate) fn write_provider_identity(
-    provider: &ProviderConfig,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    let installed = Edition::installed();
+/// The provider, which the `capabilities` reply alone names: its build, which the page's worker
+/// client holds every later worker to, and every edition it installs.
+fn write_provider_identity(provider: &ProviderConfig, out: &mut FallibleString) -> fmt::Result {
     let artifact_hex = provider
         .artifact_sha256
         .as_deref()
         .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000");
-
     out.write_str("{\"adapter\":{\"artifact_sha256\":")?;
     write_str(out, artifact_hex)?;
     out.write_str(",\"build_id\":")?;
     write_str(out, &provider.build_id)?;
-    out.write_str("},\"algorithms\":[")?;
-    let mut algs: Vec<(&str, Option<&str>)> =
-        vec![("core@1", Some("1")), ("strict-decode", Some("1"))];
-    // The Unicode algorithms run in the version of each installed edition.
-    for alg_id in [
-        "uax29-grapheme",
-        "uax15-nfc",
-        "canonical-construction",
-        "ucd-anatomy",
-    ] {
-        let mut versions: Vec<&str> = installed.iter().map(|e| e.unicode_version()).collect();
-        versions.sort_unstable();
-        versions.dedup();
-        if versions.is_empty() {
-            algs.push((alg_id, None));
-        }
-        algs.extend(versions.into_iter().map(|version| (alg_id, Some(version))));
-    }
-    for (idx, (alg_id, ver)) in algs.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        out.write_str("{\"id\":")?;
-        write_str(out, alg_id)?;
-        out.write_str(",\"version\":")?;
-        write_known_str(out, *ver, "edition disabled in build")?;
-        out.write_char('}')?;
-    }
-    out.write_char(']')?;
-
-    out.write_str(",\"data_sets\":[")?;
-    for (idx, ed) in installed.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        out.write_str("{\"digest\":")?;
-        write_str(out, ed.digest())?;
-        out.write_str(",\"id\":")?;
-        write_str(out, ed.id())?;
-        out.write_str(
-            ",\"purpose\":\"Pinned UCD, Emoji, CLDR, anatomy, and scalar-names tables\"}",
-        )?;
-    }
-    out.write_str("],\"editions\":[")?;
-    for (idx, ed) in installed.iter().enumerate() {
+    out.write_str("},\"editions\":[")?;
+    for (idx, ed) in Edition::installed().iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
         }
@@ -110,21 +57,7 @@ pub(crate) fn write_provider_identity(
         write_str(out, ed.id())?;
         out.write_char('}')?;
     }
-    out.write_char(']')?;
-
-    out.write_str(",\"id\":")?;
-    write_str(out, &provider.id)?;
-    out.write_str(",\"implementation\":{\"artifact_sha256\":")?;
-    write_known_str(
-        out,
-        provider.artifact_sha256.as_deref(),
-        "assigned by outer build manifest",
-    )?;
-    out.write_str(",\"name\":")?;
-    write_known_str(out, Some("text-policy-debugger"), "")?;
-    out.write_str(",\"version\":")?;
-    write_known_str(out, Some(env!("CARGO_PKG_VERSION")), "")?;
-    out.write_str("},\"kind\":\"pinned-engine\"}")
+    out.write_str("]}")
 }
 
 fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt::Result {
@@ -214,8 +147,7 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         if idx > 0 {
             out.write_char(',')?;
         }
-        let desc = rule.descriptor();
-        let Some(doc) = rule_doc(desc.id()) else {
+        let Some(doc) = rule_doc(rule.as_str()) else {
             return Err(fmt::Error);
         };
         out.write_str("{\"description\":")?;
@@ -225,7 +157,7 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         out.write_str(",\"examples\":")?;
         write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
-        write_str(out, desc.id())?;
+        write_str(out, rule.as_str())?;
         if let Some(effect) = doc.repair_effect {
             out.write_str(",\"repair_effect\":")?;
             write_str(out, effect)?;
@@ -233,7 +165,7 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         out.write_str(",\"summary\":")?;
         write_str(out, doc.summary)?;
         out.write_str(",\"supports_repair\":")?;
-        out.write_str(if desc.is_repairable() {
+        out.write_str(if rule.repair_impact().is_some() {
             "true"
         } else {
             "false"
@@ -264,184 +196,23 @@ pub fn demo_catalogue_json() -> Result<String, CatalogueBuildError> {
     Ok(out.into_string())
 }
 
-struct CapSpec<'a> {
-    id: &'a str,
-    available: bool,
-    reason: Option<&'a str>,
-    input_kinds: &'a [&'a str],
-    algorithm_ids: &'a [&'a str],
-    limits: &'a [(&'a str, u64)],
-}
-
-fn write_cap_entry(cap: &CapSpec<'_>, out: &mut FallibleString) -> fmt::Result {
-    out.write_str("{\"algorithm_ids\":[")?;
-    for (i, alg) in cap.algorithm_ids.iter().enumerate() {
-        if i > 0 {
-            out.write_char(',')?;
-        }
-        write_str(out, alg)?;
-    }
-    out.write_str("],\"id\":")?;
-    write_str(out, cap.id)?;
-    out.write_str(",\"input_kinds\":[")?;
-    for (i, ik) in cap.input_kinds.iter().enumerate() {
-        if i > 0 {
-            out.write_char(',')?;
-        }
-        write_str(out, ik)?;
-    }
-    out.write_str("],\"limits\":{")?;
-    for (i, (k, v)) in cap.limits.iter().enumerate() {
-        if i > 0 {
-            out.write_char(',')?;
-        }
-        write_str(out, k)?;
-        write!(out, ":\"{v}\"")?;
-    }
-    out.write_char('}')?;
-    if let Some(reason) = cap.reason {
-        out.write_str(",\"reason\":")?;
-        write_str(out, reason)?;
-    }
-    out.write_str(",\"revision\":\"0.1\",\"status\":")?;
-    write_str(
-        out,
-        if cap.available {
-            "available"
-        } else {
-            "unavailable"
-        },
-    )?;
-    out.write_char('}')
-}
-
+/// What the page needs before it checks text: the catalogue it lists, the caps it passes to every
+/// evaluation (those text-policy gives an entry point whose largest input is the largest
+/// specimen), and the provider.
 pub(crate) fn write_capabilities_json(
     provider: &ProviderConfig,
     out: &mut FallibleString,
 ) -> fmt::Result {
-    let installed = Edition::installed();
-    let has_edition = !installed.is_empty();
-    let has_anatomy = has_edition && installed.iter().all(|e| e.has_anatomy());
-    let has_scalar_names = has_edition && installed.iter().all(|e| e.has_scalar_names());
-
-    let caps = [
-        CapSpec {
-            id: "register-specimen",
-            available: true,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units"],
-            algorithm_ids: &[],
-            limits: &[
-                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
-            ],
-        },
-        CapSpec {
-            id: "release-specimen",
-            available: true,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "anatomy",
-            available: has_edition && has_anatomy,
-            reason: if has_edition && has_anatomy {
-                None
-            } else {
-                Some("anatomy tables disabled in build")
-            },
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[
-                "strict-decode",
-                "ucd-anatomy",
-                "uax29-grapheme",
-                "uax15-nfc",
-            ],
-            limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS as u64),
-                ("max_response_bytes", MAX_PAGE_BYTES as u64),
-                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
-            ],
-        },
-        CapSpec {
-            id: "scalar-names",
-            available: has_edition && has_scalar_names,
-            reason: if has_edition && has_scalar_names {
-                None
-            } else {
-                Some("scalar-names table disabled in build")
-            },
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["ucd-scalar-names"],
-            limits: &[],
-        },
-        CapSpec {
-            id: "compile-policy",
-            available: has_edition,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1"],
-            limits: &[],
-        },
-        CapSpec {
-            id: "evaluate",
-            available: has_edition,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1"],
-            limits: &[
-                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
-                ("max_frame_bytes", MAX_FRAME_BYTES as u64),
-                ("input_bytes", CORE_OPTIONS.input_bytes()),
-                ("output_bytes", CORE_OPTIONS.output_bytes()),
-                ("storage_bytes", CORE_OPTIONS.storage_bytes()),
-            ],
-        },
-        CapSpec {
-            id: "page",
-            available: has_edition,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS as u64),
-                ("max_response_bytes", MAX_PAGE_BYTES as u64),
-            ],
-        },
-        CapSpec {
-            id: "read-value",
-            available: true,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[("max_response_bytes", MAX_PAGE_BYTES as u64)],
-        },
-        CapSpec {
-            id: "release-run",
-            available: true,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-    ];
-
-    out.write_str("{\"capabilities\":[")?;
-    for (idx, cap) in caps.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        write_cap_entry(cap, out)?;
-    }
-    out.write_str("],\"catalogue\":")?;
+    out.write_str("{\"catalogue\":")?;
     write_catalogue_json(out)?;
+    write!(
+        out,
+        ",\"core_options\":{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"storage_bytes\":\"{}\"}}",
+        CORE_OPTIONS.input_bytes(),
+        CORE_OPTIONS.output_bytes(),
+        CORE_OPTIONS.storage_bytes()
+    )?;
     out.write_str(",\"provider\":")?;
     write_provider_identity(provider, out)?;
-    out.write_str(",\"schema\":")?;
-    write_schema(out)?;
     out.write_char('}')
 }

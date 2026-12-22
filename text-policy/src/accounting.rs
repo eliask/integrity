@@ -9,15 +9,13 @@ use crate::execution::{
     StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
 };
 
-/// A `bounded_unicode` meter for traversals that allocate nothing: it charges nothing.
+/// A `bounded_unicode` scratch meter that reserves nothing, for normalization in tests.
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) struct Unmetered;
 
+#[cfg(all(test, feature = "edition-u18"))]
 impl Meter for Unmetered {
     type Error = Exhaustion;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
-        Ok(())
-    }
 }
 
 /// `bounded_unicode::Meter` adapter that reserves scratch storage via `Accounting`.
@@ -25,10 +23,6 @@ pub(crate) struct AccountingMatchMeter<'a, 'b>(pub(crate) &'a mut Accounting<'b>
 
 impl Meter for AccountingMatchMeter<'_, '_> {
     type Error = Exhaustion;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
-        Ok(())
-    }
 
     fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
         self.0.reserve_scratch_bytes(delta_bytes)
@@ -41,10 +35,6 @@ impl Meter for AccountingMatchMeter<'_, '_> {
 
 impl Meter for Accounting<'_> {
     type Error = Exhaustion;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
-        Ok(())
-    }
 
     fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
         self.reserve_scratch_bytes(delta_bytes)

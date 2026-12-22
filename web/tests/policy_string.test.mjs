@@ -154,6 +154,12 @@ test("every invalid vector is refused, suspends checking, and Reset resumes it",
     assert.equal(vm.policyPanel.applied, null, name);
     assert.equal(vm.policyPanel.linkError?.input, input, name);
     assert.match(vm.policyPanel.linkError.message, /^[A-Z].*[^\s]$/, name);
+    // A link naming an edition this build lacks says which editions it has.
+    assert.deepEqual(
+      vm.policyPanel.linkError.editions,
+      name === "edition-unsupported" ? ["u18.0.0-e18.0-cldr49-r1"] : null,
+      name,
+    );
     assert.equal(vm.decision.heading, "Not checked", name);
     assert.equal(session.getState().evaluationVm, null, name);
   }

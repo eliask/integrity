@@ -7,25 +7,21 @@ use std::mem::size_of;
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
-use text_policy::{
-    Accepted, Admission, CheckPoint, Edition, Input, OperationError, Options, Policy,
-};
+use text_policy::{Accepted, Admission, Edition, Input, OperationError, Options, Policy};
 
 use crate::json::JcsValue;
 use crate::records::{self, Style};
 
 use crate::anatomy_bridge::{
-    SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_anatomy_evidence_records,
-    write_inspect_range_frame_json,
+    SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_inspect_range_frame_json,
 };
-use crate::catalogue::{ProviderConfig, write_capabilities_json, write_provider_identity};
+use crate::catalogue::{ProviderConfig, write_capabilities_json};
 use crate::codec::{
-    BufferResidency, ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
-    PageKind, ParsedAnalysisKey, ParsedBufferRef, ParsedCoreOptions, ParsedDebugBudget,
-    ParsedInterpretation, ParsedPageRef, ParsedRequest, ParsedRunKey, ParsedSpan, ParsedSpecimen,
-    PolicySource, RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind, SpecimenRef,
-    finalize_serialized_page_json, parse_request_envelope, serialize_error_response,
-    write_buffer_ref, write_schema, write_span, write_specimen_json, write_str,
+    ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
+    ParsedAnalysisKey, ParsedCoreOptions, ParsedDebugBudget, ParsedInterpretation, ParsedRequest,
+    ParsedRunKey, ParsedSpan, ParsedSpecimen, PolicySource, RequestError, RequestOp, RpcErrorCode,
+    SpecimenKind, page_json, parse_request_envelope, serialize_error_response, write_buffer_ref,
+    write_page_reference, write_schema, write_span, write_str,
 };
 use crate::policy_bridge::{
     PolicyCompileOutcome, compile_policy_draft, compile_policy_string, write_compile_result_json,
@@ -66,46 +62,30 @@ pub(crate) struct RetainedEval {
     pub(crate) worker_epoch: String,
     pub(crate) specimen_id: String,
     pub(crate) specimen_rev: String,
-    pub(crate) snapshot_id: String,
     pub(crate) orig_val_id: String,
     pub(crate) orig_space_id: String,
     pub(crate) orig_payload: SpecimenPayload,
-    pub(crate) orig_unit: &'static str,
-    pub(crate) orig_encoding: Option<&'static str>,
     pub(crate) accepted_val_id: String,
     pub(crate) accepted_space_id: String,
     pub(crate) edition: Edition,
     pub(crate) admission: Admission<'static>,
 }
 
-enum RetainedRun {
-    Evaluate(Box<RetainedEval>),
-    Anatomy(Box<crate::anatomy_bridge::RetainedAnatomy>),
-}
+/// A retained evaluation run, kept so a later `read-value` can read its accepted text.
+type RetainedRun = Box<RetainedEval>;
 
-impl RetainedRun {
-    fn worker_epoch(&self) -> &str {
-        match self {
-            Self::Evaluate(e) => &e.worker_epoch,
-            Self::Anatomy(a) => &a.worker_epoch,
-        }
-    }
-
+impl RetainedEval {
     /// Bytes this run holds, with its entry in the run map under a key of `key_capacity` bytes.
     /// The map allocates B-tree nodes of up to 11 entries whole, so a lone entry can cost a whole
     /// node; counting one per entry bounds the map from above.
-    fn held_bytes(&self, key_capacity: usize) -> u64 {
-        let node = 11 * size_of::<(String, (u64, u64, Self))>() + 2 * size_of::<usize>();
+    fn held_bytes_in_map(&self, key_capacity: usize) -> u64 {
+        let node = 11 * size_of::<(String, (u64, u64, RetainedRun))>() + 2 * size_of::<usize>();
         let entry = node.saturating_add(key_capacity);
-        let run = match self {
-            Self::Evaluate(e) => e.held_bytes(),
-            Self::Anatomy(a) => a.held_bytes(),
-        };
-        u64::try_from(entry).unwrap_or(u64::MAX).saturating_add(run)
+        u64::try_from(entry)
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.held_bytes())
     }
-}
 
-impl RetainedEval {
     /// Bytes this run holds: its own fields, the specimen copy, and what the admission result
     /// holds on the heap, the accepted text and its repair ledger or the refusal's violations.
     pub(crate) fn held_bytes(&self) -> u64 {
@@ -114,7 +94,6 @@ impl RetainedEval {
             &self.worker_epoch,
             &self.specimen_id,
             &self.specimen_rev,
-            &self.snapshot_id,
             &self.orig_val_id,
             &self.orig_space_id,
             &self.accepted_val_id,
@@ -127,10 +106,7 @@ impl RetainedEval {
             SpecimenPayload::Bytes(b) => b.capacity(),
             SpecimenPayload::Utf16Units(u) => u.capacity().saturating_mul(2),
         };
-        let result = match &self.admission {
-            Admission::Pass(accepted) => accepted.heap_bytes(),
-            Admission::Refuse(refused) => refused.heap_bytes(),
-        };
+        let result = self.admission.retained_heap_bytes();
         let total = size_of::<Self>()
             .saturating_add(strings)
             .saturating_add(payload)
@@ -144,12 +120,6 @@ impl RetainedEval {
             Admission::Pass(accepted) => Some(accepted),
             Admission::Refuse(_) => None,
         }
-    }
-
-    /// Whether admission examined all of the original: every stage does but a failed decode,
-    /// which stops at the first malformed sequence.
-    fn whole_text_checked(&self) -> bool {
-        !matches!(&self.admission, Admission::Refuse(refused) if refused.at() == CheckPoint::Ingress)
     }
 }
 
@@ -199,7 +169,7 @@ impl DemoEngine {
         Ok(())
     }
 
-    /// Process a Protocol 0.3 JSON request with an optional binary payload (for `register-specimen`).
+    /// Process a Protocol 0.5 JSON request with an optional binary payload (for `register-specimen`).
     pub fn handle_json(&mut self, req_json: &str, binary_payload: Option<&[u8]>) -> EngineReply {
         let req = match parse_request_envelope(req_json) {
             Ok(req) => req,
@@ -243,7 +213,7 @@ impl DemoEngine {
 
     fn error_reply(&self, err: &RequestError) -> EngineReply {
         let json = serialize_error_response(err).unwrap_or_else(|()| {
-            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":3},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
+            "{\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":5},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
         });
         EngineReply {
             json,
@@ -261,36 +231,28 @@ impl DemoEngine {
             RequestOp::RegisterSpecimen(spec) => {
                 self.op_register_specimen(req, spec, binary_payload)
             }
-            RequestOp::ReleaseSpecimen(spec_ref) => self.op_release_specimen(req, spec_ref),
             RequestOp::CompilePolicy(source) => self.op_compile_policy(req, source),
             RequestOp::Evaluate { key } => self.op_evaluate(req, key),
             RequestOp::InspectRange {
                 key,
+                resume_malformed,
                 edition,
                 range,
-                query,
                 budget,
-            } => self.op_inspect_range(req, key, edition, range, query, budget),
+            } => self.op_inspect_range(req, key, *resume_malformed, edition, range, budget),
             RequestOp::ReadValue {
                 run,
                 value,
                 range,
-                query,
                 budget,
-            } => self.op_read_value(req, run, value, range, query, budget),
-            RequestOp::Page {
-                run,
-                reference,
-                budget,
-            } => self.op_page(req, run, reference, budget),
-            RequestOp::ReleaseRun { run } => self.op_release_run(req, run),
+            } => self.op_read_value(req, run, value, range, budget),
         }
     }
 
     fn op_capabilities(&self, req: &ParsedRequest) -> Result<EngineReply, RequestError> {
         let mut out = FallibleString::new();
         let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &[], "", &mut out)?;
+            write_ok_envelope_prefix(req, &mut out)?;
             out.write_str("{\"capabilities\":")?;
             write_capabilities_json(&self.provider, &mut out)?;
             out.write_str(",\"op\":\"capabilities\"}}")
@@ -347,46 +309,28 @@ impl DemoEngine {
             .fold(0u64, |sum, (_, bytes, _)| sum.saturating_add(*bytes))
     }
 
-    /// The oldest retained run of the kind `anatomy` names, or of either kind when `anatomy` is
-    /// `None`.
-    fn oldest_run(&self, anatomy: Option<bool>) -> Option<String> {
+    /// The least recently used retained run.
+    fn oldest_run(&self) -> Option<String> {
         self.runs
             .iter()
-            .filter(|(_, (_, _, entry))| {
-                anatomy.is_none_or(|a| matches!(entry, RetainedRun::Anatomy(_)) == a)
-            })
             .min_by_key(|(_, (seq, _, _))| *seq)
             .map(|(k, _)| k.clone())
     }
 
-    /// Retain `run` under `run_id`, replacing a run with that ID. Past the count ceiling of its
-    /// kind, or the byte ceiling of all runs, the oldest runs of its kind go first, then the
-    /// oldest of the other kind. `Err` with the bytes the run holds when it alone exceeds the
-    /// byte ceiling; it is then not retained.
+    /// Retain `run` under `run_id`, replacing a run with that ID. Past the count ceiling or the
+    /// byte ceiling of all runs, the least recently used runs go first, so retention stays bounded
+    /// without the page releasing anything. `Err` with the bytes the run holds when it alone
+    /// exceeds the byte ceiling; it is then not retained.
     fn insert_run(&mut self, run_id: String, run: RetainedRun) -> Result<(), u64> {
-        let bytes = run.held_bytes(run_id.capacity());
+        let bytes = run.held_bytes_in_map(run_id.capacity());
         if bytes > MAX_RETAINED_RUN_BYTES {
             return Err(bytes);
         }
         self.runs.remove(&run_id);
-        let is_anatomy = matches!(run, RetainedRun::Anatomy(_));
-        while self
-            .runs
-            .values()
-            .filter(|(_, _, entry)| matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy)
-            .count()
-            >= MAX_RETAINED_RUNS
+        while self.runs.len() >= MAX_RETAINED_RUNS
+            || self.retained_run_bytes().saturating_add(bytes) > MAX_RETAINED_RUN_BYTES
         {
-            let Some(k) = self.oldest_run(Some(is_anatomy)) else {
-                break;
-            };
-            self.runs.remove(&k);
-        }
-        while self.retained_run_bytes().saturating_add(bytes) > MAX_RETAINED_RUN_BYTES {
-            let Some(k) = self
-                .oldest_run(Some(is_anatomy))
-                .or_else(|| self.oldest_run(None))
-            else {
+            let Some(k) = self.oldest_run() else {
                 break;
             };
             self.runs.remove(&k);
@@ -415,30 +359,20 @@ impl DemoEngine {
         spec: &ParsedSpecimen,
         binary_payload: Option<&[u8]>,
     ) -> Result<EngineReply, RequestError> {
-        let raw_bytes: &[u8] = match binary_payload {
-            Some(b) => b,
-            None if spec.buffer.byte_length == 0 => &[],
-            None => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InvalidRequest,
-                    "missing binary payload for non-empty specimen buffer",
-                ));
-            }
+        let raw_bytes: &[u8] = binary_payload.unwrap_or(&[]);
+        let byte_length = match spec.kind {
+            SpecimenKind::Bytes => spec.length,
+            SpecimenKind::Utf16Units => spec.length.saturating_mul(2),
         };
-
-        if raw_bytes.len() != spec.buffer.byte_length {
+        if raw_bytes.len() != byte_length {
             return Err(RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::InvalidRequest,
                 format!(
-                    "binary payload length {} does not match buffer.byte_length {}",
-                    raw_bytes.len(),
-                    spec.buffer.byte_length
+                    "binary payload length {} does not match the specimen's {byte_length} bytes",
+                    raw_bytes.len()
                 ),
             ));
         }
@@ -487,15 +421,6 @@ impl DemoEngine {
                     SpecimenPayload::Bytes(vec)
                 }
                 SpecimenKind::Utf16Units => {
-                    if !raw_bytes.len().is_multiple_of(2) {
-                        return Err(RequestError::new(
-                            &req.request_id,
-                            &req.worker_epoch,
-                            req.op_name,
-                            RpcErrorCode::InvalidRequest,
-                            "utf16-units-le payload must have even byte length",
-                        ));
-                    }
                     let unit_count = raw_bytes.len() / 2;
                     let mut units = Vec::new();
                     units.try_reserve_exact(unit_count).map_err(|_| {
@@ -527,91 +452,14 @@ impl DemoEngine {
             self.specimens.insert(key, retained);
         }
 
-        let val_id = format!("val-{}-r{}-orig", spec.id, spec.revision);
-        let space_id = format!("space-{}-r{}-orig", spec.id, spec.revision);
-        let unit = match spec.kind {
-            SpecimenKind::Bytes => "byte",
-            SpecimenKind::Utf16Units => "utf16-unit",
-        };
-        let worker_buf = ParsedBufferRef {
-            id: spec.buffer.id.clone(),
-            byte_length: spec.buffer.byte_length,
-            residency: BufferResidency::WorkerHandle {
-                worker_epoch: req.worker_epoch.clone(),
-            },
-        };
-
+        // The reply names the specimen, which the client checks against the request.
         let mut out = FallibleString::new();
         let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, std::slice::from_ref(&worker_buf), "", &mut out)?;
-            out.write_str("{\"op\":\"register-specimen\",\"original\":{\"available_ranges\":[")?;
-            write_span(
-                &mut out,
-                &val_id,
-                &space_id,
-                0,
-                u64::try_from(spec.length).unwrap_or(u64::MAX),
-            )?;
-            out.write_str("],\"content\":{\"kind\":\"unavailable\",\"reason\":\"Retained in worker; query via read-value\"},\"extent\":\"complete\",\"id\":")?;
-            write_str(&mut out, &val_id)?;
-            out.write_str(",\"primary_space\":")?;
-            write_str(&mut out, &space_id)?;
-            out.write_str(",\"role\":\"original\",\"specimen\":{\"id\":")?;
+            write_ok_envelope_prefix(req, &mut out)?;
+            out.write_str("{\"op\":\"register-specimen\",\"specimen\":{\"id\":")?;
             write_str(&mut out, &spec.id)?;
             out.write_str(",\"revision\":")?;
             write_str(&mut out, &spec.revision)?;
-            out.write_str("}},\"space\":{\"extent\":{\"kind\":\"complete\",\"length\":")?;
-            write!(out, "{}}},\"id\":", spec.length)?;
-            write_str(&mut out, &space_id)?;
-            out.write_str(",\"unit\":")?;
-            write_str(&mut out, unit)?;
-            out.write_str(",\"value\":")?;
-            write_str(&mut out, &val_id)?;
-            out.write_str("},\"specimen\":")?;
-            write_specimen_json(
-                &mut out,
-                &spec.id,
-                &spec.revision,
-                spec.kind,
-                spec.length,
-                spec.origin,
-                spec.origin_metadata.as_ref(),
-                &worker_buf,
-                spec.serialization,
-            )?;
-            out.write_str("}}")
-        })();
-
-        res.map(|()| EngineReply {
-            json: out.into_string(),
-            buffers: Vec::new(),
-        })
-        .map_err(|_| {
-            RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ResourceLimit,
-                "allocation failed serializing register-specimen response",
-            )
-        })
-    }
-
-    fn op_release_specimen(
-        &mut self,
-        req: &ParsedRequest,
-        spec_ref: &SpecimenRef,
-    ) -> Result<EngineReply, RequestError> {
-        self.specimens
-            .remove(&(spec_ref.id.clone(), spec_ref.revision.clone()));
-
-        let mut out = FallibleString::new();
-        let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &[], "", &mut out)?;
-            out.write_str("{\"op\":\"release-specimen\",\"released\":{\"id\":")?;
-            write_str(&mut out, &spec_ref.id)?;
-            out.write_str(",\"revision\":")?;
-            write_str(&mut out, &spec_ref.revision)?;
             out.write_str("}}}")
         })();
         res.map(|()| EngineReply {
@@ -624,7 +472,7 @@ impl DemoEngine {
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::ResourceLimit,
-                "allocation failed serializing release-specimen response",
+                "allocation failed serializing register-specimen response",
             )
         })
     }
@@ -654,7 +502,7 @@ impl DemoEngine {
 
         let mut out = FallibleString::new();
         let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &[], "", &mut out)?;
+            write_ok_envelope_prefix(req, &mut out)?;
             out.write_str("{\"op\":\"compile-policy\",\"result\":")?;
             write_compile_result_json(&outcome, &mut out)?;
             out.write_str("}}")
@@ -701,19 +549,6 @@ impl DemoEngine {
         req: &ParsedRequest,
         key: &ParsedRunKey,
     ) -> Result<EngineReply, RequestError> {
-        if key.analysis.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                format!(
-                    "RunKey worker_epoch {} does not match request worker_epoch {}",
-                    key.analysis.worker_epoch, req.worker_epoch
-                ),
-            ));
-        }
-
         let spec_key = (
             key.analysis.specimen.id.clone(),
             key.analysis.specimen.revision.clone(),
@@ -763,33 +598,31 @@ impl DemoEngine {
         detail: DetailRequest,
     ) -> Result<EngineReply, RequestError> {
         let temp_utf8: String;
-        let (input, orig_unit, orig_encoding): (Input<'_>, &'static str, Option<&'static str>) =
-            match (&specimen.payload, key.analysis.interpretation) {
-                (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
-                    let inp = match encoding {
-                        ByteEncoding::Utf8 => Input::Utf8Bytes(b),
-                        ByteEncoding::Utf16Le => Input::Utf16LeBytes(b),
-                        ByteEncoding::Utf16Be => Input::Utf16BeBytes(b),
-                    };
-                    (inp, "byte", Some(encoding.as_str()))
+        let input: Input<'_> = match (&specimen.payload, key.analysis.interpretation) {
+            (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
+                match encoding {
+                    ByteEncoding::Utf8 => Input::Utf8Bytes(b),
+                    ByteEncoding::Utf16Le => Input::Utf16LeBytes(b),
+                    ByteEncoding::Utf16Be => Input::Utf16BeBytes(b),
                 }
-                (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
-                    let s = std::str::from_utf8(b).map_err(|_| {
-                        RequestError::new(
-                            &req.request_id,
-                            &req.worker_epoch,
-                            req.op_name,
-                            RpcErrorCode::InvalidValue,
-                            "decoded-text interpretation requires valid UTF-8 bytes",
-                        )
-                    })?;
-                    (Input::Str(s), "byte", Some("utf-8"))
-                }
-                (SpecimenPayload::Utf16Units(u), ParsedInterpretation::NativeUtf16) => {
-                    (Input::Utf16Units(u), "utf16-unit", None)
-                }
-                (SpecimenPayload::Utf16Units(u), ParsedInterpretation::DecodedText) => {
-                    temp_utf8 = String::from_utf16(u).map_err(|_| {
+            }
+            (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
+                let s = std::str::from_utf8(b).map_err(|_| {
+                    RequestError::new(
+                        &req.request_id,
+                        &req.worker_epoch,
+                        req.op_name,
+                        RpcErrorCode::InvalidValue,
+                        "decoded-text interpretation requires valid UTF-8 bytes",
+                    )
+                })?;
+                Input::Str(s)
+            }
+            (SpecimenPayload::Utf16Units(u), ParsedInterpretation::NativeUtf16) => {
+                Input::Utf16Units(u)
+            }
+            (SpecimenPayload::Utf16Units(u), ParsedInterpretation::DecodedText) => {
+                temp_utf8 = String::from_utf16(u).map_err(|_| {
                         RequestError::new(
                             &req.request_id,
                             &req.worker_epoch,
@@ -798,18 +631,18 @@ impl DemoEngine {
                             "decoded-text interpretation requires valid UTF-16 without unpaired surrogates",
                         )
                     })?;
-                    (Input::Str(&temp_utf8), "utf16-unit", None)
-                }
-                _ => {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::InvalidRequest,
-                        "interpretation kind does not match specimen storage kind",
-                    ));
-                }
-            };
+                Input::Str(&temp_utf8)
+            }
+            _ => {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::InvalidRequest,
+                    "interpretation kind does not match specimen storage kind",
+                ));
+            }
+        };
 
         let admission = policy
             .admit(input, options)
@@ -817,11 +650,9 @@ impl DemoEngine {
             .map_err(|err| operation_error(req, err))?;
         // The characters the page marks: what the original contains under the policy's edition,
         // whatever the policy decides. Counting properties runs no rule's matcher.
-        let request = InspectionRequest {
-            edition: policy.edition(),
-            features: FeatureSelection::PROPERTIES,
-            detail,
-        };
+        let request = InspectionRequest::new(policy.edition())
+            .features(FeatureSelection::PROPERTIES)
+            .detail(detail);
         let inspection = match inspect(input, &request, options) {
             Ok(InspectionOutcome::Complete(inspection)) => Some(inspection),
             Ok(InspectionOutcome::InvalidEncoding(_)) => None,
@@ -834,12 +665,9 @@ impl DemoEngine {
             worker_epoch: req.worker_epoch.clone(),
             specimen_id: specimen.id.clone(),
             specimen_rev: specimen.revision.clone(),
-            snapshot_id: format!("snap-{run_id}"),
             orig_val_id: format!("val-{run_id}-orig"),
             orig_space_id: format!("space-{run_id}-orig"),
             orig_payload: specimen.payload.clone(),
-            orig_unit,
-            orig_encoding,
             accepted_val_id: format!("val-{run_id}-accepted"),
             accepted_space_id: format!("space-{run_id}-accepted"),
             edition: policy.edition(),
@@ -847,14 +675,11 @@ impl DemoEngine {
         };
 
         let mut out_buffers: Vec<OutboundBuffer> = Vec::new();
-        let mut env_buf_refs: Vec<ParsedBufferRef> = Vec::new();
-
         let mut frame_buf = FallibleString::new();
-        let frame_res = self.serialize_eval_frame(
+        let frame_res = write_eval_frame(
             key,
             &retained,
             inspection.as_ref(),
-            &mut env_buf_refs,
             &mut out_buffers,
             &mut frame_buf,
         );
@@ -868,12 +693,12 @@ impl DemoEngine {
             ));
         }
 
-        self.insert_run(run_id, RetainedRun::Evaluate(Box::new(retained)))
+        self.insert_run(run_id, Box::new(retained))
             .map_err(|bytes| Self::run_too_large(req, bytes))?;
 
         let mut out = FallibleString::new();
         let env_res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &env_buf_refs, "", &mut out)?;
+            write_ok_envelope_prefix(req, &mut out)?;
             out.write_str("{\"frame\":")?;
             out.write_str(frame_buf.as_str())?;
             out.write_str(",\"op\":")?;
@@ -896,263 +721,17 @@ impl DemoEngine {
             })
     }
 
-    /// The frame of an evaluation. A pass carries the accepted text's counts and the first page
-    /// of its repairs; a refusal carries the refusal record: the stage that failed, the exact
-    /// count per subject, and the first violations in order with their total. The original's
-    /// characters, from inspection, are in `metadata.inspection`.
-    fn serialize_eval_frame(
-        &self,
-        key: &ParsedRunKey,
-        ev: &RetainedEval,
-        inspection: Option<&Inspection>,
-        env_buf_refs: &mut Vec<ParsedBufferRef>,
-        out_buffers: &mut Vec<OutboundBuffer>,
-        out: &mut FallibleString,
-    ) -> Result<(), (RpcErrorCode, String)> {
-        let ev_core_id = "ev-eval-core";
-        let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
-        let style = Style {
-            edition: ev.edition,
-            ascii: false,
-        };
-
-        let ledger_page_json = match ev.accepted() {
-            Some(_) => Some(
-                build_ledger_page_json(
-                    ev,
-                    &self.provider.id,
-                    ev_core_id,
-                    0,
-                    MAX_PAGE_ITEMS,
-                    MAX_PAGE_BYTES,
-                )
-                .map_err(|(_, msg)| (RpcErrorCode::ResourceLimit, msg))?,
-            ),
-            None => None,
-        };
-
-        // Accepted text up to one page travels with the frame; longer text is read by value.
-        let accepted_buf_ref = match ev.accepted() {
-            Some(accepted) if accepted.as_str().len() <= MAX_PAGE_BYTES => {
-                let bytes = accepted.as_str().as_bytes();
-                let mut owned = Vec::new();
-                owned.try_reserve_exact(bytes.len()).map_err(|_| {
-                    (
-                        RpcErrorCode::ResourceLimit,
-                        "allocation failed copying the accepted text".to_owned(),
-                    )
-                })?;
-                owned.extend_from_slice(bytes);
-                let bref = ParsedBufferRef {
-                    id: format!("buf-{}-accepted", ev.run_id),
-                    byte_length: bytes.len(),
-                    residency: BufferResidency::HostCopy,
-                };
-                env_buf_refs.push(bref.clone());
-                out_buffers.push(OutboundBuffer {
-                    id: bref.id.clone(),
-                    bytes: owned,
-                });
-                Some(bref)
-            }
-            _ => None,
-        };
-
-        let fmt_res = (|| -> fmt::Result {
-            out.write_str("{\"analysis_runs\":[{\"analysis_options\":")?;
-            key.analysis.analysis_options.write_canonical(out)?;
-            out.write_str(",\"interpretation\":")?;
-            write_interpretation_json(key.analysis.interpretation, out)?;
-            out.write_str(",\"provider\":")?;
-            write_provider_identity(&self.provider, out)?;
-            out.write_str(",\"run\":")?;
-            write_str(out, &ev.run_id)?;
-            out.write_str(",\"specimen\":{\"id\":")?;
-            write_str(out, &ev.specimen_id)?;
-            out.write_str(",\"revision\":")?;
-            write_str(out, &ev.specimen_rev)?;
-            out.write_str("},\"worker_epoch\":")?;
-            write_str(out, &ev.worker_epoch)?;
-            out.write_str("}],\"buffers\":[")?;
-            for (idx, b) in env_buf_refs.iter().enumerate() {
-                if idx > 0 {
-                    out.write_char(',')?;
-                }
-                write_buffer_ref(out, &b.id, b.byte_length, None)?;
-            }
-
-            // Evaluations
-            out.write_str("],\"evaluations\":[{\"core\":{\"evidence\":")?;
-            write_str(out, ev_core_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":")?;
-            match &ev.admission {
-                Admission::Pass(accepted) => {
-                    out.write_str("{\"accepted\":")?;
-                    write_str(out, &ev.accepted_val_id)?;
-                    out.write_str(",\"counts\":")?;
-                    records::counts(out, accepted.counts())?;
-                    out.write_str(",\"ingress\":")?;
-                    records::ingress(out, accepted.ingress())?;
-                    out.write_str(",\"kind\":\"pass\",\"ledger\":")?;
-                    if let Some((ref_json, _)) = &ledger_page_json {
-                        out.write_str(ref_json)?;
-                    }
-                    out.write_char('}')?;
-                }
-                Admission::Refuse(refused) => {
-                    out.write_str("{\"ingress\":")?;
-                    records::ingress(out, refused.ingress())?;
-                    out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;
-                    records::refusal(out, style, refused)?;
-                    out.write_char('}')?;
-                }
-            }
-            out.write_char('}')?;
-
-            // RunKey
-            out.write_str(",\"key\":{\"analysis_options\":")?;
-            key.analysis.analysis_options.write_canonical(out)?;
-            out.write_str(",\"core_options\":")?;
-            write_core_options_json(key.core_options, out)?;
-            out.write_str(",\"interpretation\":")?;
-            write_interpretation_json(key.analysis.interpretation, out)?;
-            out.write_str(",\"policy\":")?;
-            write_str(out, &key.policy)?;
-            out.write_str(",\"provider\":")?;
-            write_provider_identity(&self.provider, out)?;
-            out.write_str(",\"report_options\":")?;
-            key.report_options.write_canonical(out)?;
-            out.write_str(",\"run\":")?;
-            write_str(out, &ev.run_id)?;
-            out.write_str(",\"specimen\":{\"id\":")?;
-            write_str(out, &ev.specimen_id)?;
-            out.write_str(",\"revision\":")?;
-            write_str(out, &ev.specimen_rev)?;
-            out.write_str("},\"worker_epoch\":")?;
-            write_str(out, &ev.worker_epoch)?;
-
-            out.write_str("}}]")?;
-
-            out.write_str(",\"evidence_records\":[")?;
-            write_eval_core_evidence_record(ev, &self.provider.id, out)?;
-            out.write_str("]")?;
-
-            // Ledgers
-            out.write_str(",\"ledgers\":[")?;
-            if let Some((_, page_json)) = &ledger_page_json {
-                out.write_str(page_json)?;
-            }
-            out.write_str("]")?;
-
-            // The original's characters, or null when it is not valid in its encoding.
-            out.write_str(",\"metadata\":{\"inspection\":")?;
-            match inspection {
-                Some(inspection) => records::inspection(out, style, inspection)?,
-                None => out.write_str("null")?,
-            }
-            out.write_str("}")?;
-
-            out.write_str(",\"providers\":[")?;
-            write_provider_identity(&self.provider, out)?;
-            out.write_str("],\"schema\":")?;
-            write_schema(out)?;
-
-            // Spaces
-            out.write_str(",\"spaces\":[")?;
-            write_space_json(
-                out,
-                &ev.orig_space_id,
-                &ev.orig_val_id,
-                ev.orig_unit,
-                ev.orig_encoding,
-                orig_len,
-            )?;
-            if let Some(acc) = ev.accepted() {
-                out.write_char(',')?;
-                write_space_json(
-                    out,
-                    &ev.accepted_space_id,
-                    &ev.accepted_val_id,
-                    "byte",
-                    Some("utf-8"),
-                    u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX),
-                )?;
-            }
-
-            // Values
-            out.write_str("],\"values\":[{\"available_ranges\":[")?;
-            write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
-            out.write_str("],\"content\":{\"kind\":\"unavailable\",\"reason\":\"Retained in worker; query via read-value\"},\"extent\":\"complete\",\"id\":")?;
-            write_str(out, &ev.orig_val_id)?;
-            out.write_str(",\"primary_space\":")?;
-            write_str(out, &ev.orig_space_id)?;
-            out.write_str(",\"role\":\"original\",\"run\":")?;
-            write_str(out, &ev.run_id)?;
-            out.write_str(",\"specimen\":{\"id\":")?;
-            write_str(out, &ev.specimen_id)?;
-            out.write_str(",\"revision\":")?;
-            write_str(out, &ev.specimen_rev)?;
-            out.write_str("}}")?;
-
-            if let Some(acc) = ev.accepted() {
-                let acc_len = u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX);
-                out.write_str(",{\"available_ranges\":[")?;
-                write_span(out, &ev.accepted_val_id, &ev.accepted_space_id, 0, acc_len)?;
-                out.write_str("],\"content\":")?;
-                if let Some(bref) = &accepted_buf_ref {
-                    out.write_str("{\"chunks\":[{\"buffer\":")?;
-                    write_buffer_ref(out, &bref.id, bref.byte_length, None)?;
-                    out.write_str(",\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"range\":")?;
-                    write_span(out, &ev.accepted_val_id, &ev.accepted_space_id, 0, acc_len)?;
-                    out.write_str(",\"serialization\":\"utf8\"}],\"kind\":\"resident\"}")?;
-                } else {
-                    out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Exceeds inline resident chunk size; query via read-value\"}")?;
-                }
-                out.write_str(",\"extent\":\"complete\",\"id\":")?;
-                write_str(out, &ev.accepted_val_id)?;
-                out.write_str(",\"primary_space\":")?;
-                write_str(out, &ev.accepted_space_id)?;
-                out.write_str(",\"role\":\"accepted\",\"run\":")?;
-                write_str(out, &ev.run_id)?;
-                out.write_str(",\"specimen\":{\"id\":")?;
-                write_str(out, &ev.specimen_id)?;
-                out.write_str(",\"revision\":")?;
-                write_str(out, &ev.specimen_rev)?;
-                out.write_str("}}")?;
-            }
-
-            out.write_str("]}")
-        })();
-
-        fmt_res.map_err(|_| {
-            (
-                RpcErrorCode::ResourceLimit,
-                "allocation failed serializing evaluation frame".to_owned(),
-            )
-        })
-    }
-
+    /// The anatomy of a range of a registered specimen. Nothing is retained: the frame carries
+    /// all of it the request's budget allows.
     fn op_inspect_range(
         &mut self,
         req: &ParsedRequest,
         key: &ParsedAnalysisKey,
+        resume_malformed: bool,
         edition: &str,
         range: &ParsedSpan,
-        query: &str,
         budget: &ParsedDebugBudget,
     ) -> Result<EngineReply, RequestError> {
-        if key.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "AnalysisKey worker_epoch does not match request worker_epoch",
-            ));
-        }
-
         // The range is explained with the data of the edition the caller names: the edition of
         // the result beside it.
         let edition = Edition::from_id(edition).ok_or_else(|| {
@@ -1190,14 +769,13 @@ impl DemoEngine {
             ));
         }
 
-        let snapshot_id = format!("snap-anat-{}", key.run);
         let anat = analyze_anatomy(
             &specimen.payload,
             key,
+            resume_malformed,
             range,
             budget,
             edition,
-            snapshot_id,
             range.value.clone(),
             range.space.clone(),
         )
@@ -1210,48 +788,23 @@ impl DemoEngine {
             RequestError::new(&req.request_id, &req.worker_epoch, req.op_name, rpc, msg)
         })?;
 
-        let page_id = format!("pg-anat-{}-0", key.run);
-        let page = build_anatomy_page_json(
-            &anat,
-            &page_id,
-            query,
-            "anatomy",
-            range,
-            0,
-            budget,
-            &self.provider.id,
-            "ev-anatomy-1",
-            "ev-nfc-1",
-        )
-        .map_err(|(code, msg)| {
-            let rpc = if code == "resource-limit" {
-                RpcErrorCode::ResourceLimit
-            } else {
-                RpcErrorCode::InvalidPage
-            };
-            RequestError::new(&req.request_id, &req.worker_epoch, req.op_name, rpc, msg)
+        let page = build_anatomy_page_json(&anat, range, budget).map_err(|(_, msg)| {
+            RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::ResourceLimit,
+                msg,
+            )
         })?;
 
         let mut frame_buf = FallibleString::new();
         let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &[], "", &mut frame_buf)?;
+            write_ok_envelope_prefix(req, &mut frame_buf)?;
             frame_buf.write_str("{\"frame\":")?;
-            write_inspect_range_frame_json(
-                &anat,
-                key,
-                range,
-                query,
-                budget,
-                &self.provider,
-                &page,
-                &mut frame_buf,
-            )?;
+            write_inspect_range_frame_json(&anat, range, &page, &mut frame_buf)?;
             frame_buf.write_str(",\"op\":\"inspect-range\"}}")
         })();
-
-        self.insert_run(key.run.clone(), RetainedRun::Anatomy(Box::new(anat)))
-            .map_err(|bytes| Self::run_too_large(req, bytes))?;
-
         res.map(|()| EngineReply {
             json: frame_buf.into_string(),
             buffers: Vec::new(),
@@ -1270,25 +823,14 @@ impl DemoEngine {
     fn op_read_value(
         &mut self,
         req: &ParsedRequest,
-        run_ref: &RetainedRunRef,
+        run_id: &str,
         value_id: &str,
         range: &ParsedSpan,
-        query_id: &str,
         budget: &ParsedDebugBudget,
     ) -> Result<EngineReply, RequestError> {
-        if run_ref.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "run worker_epoch does not match request worker_epoch",
-            ));
-        }
-
         let next_seq = self.alloc_seq();
-        if let Some((seq, _, entry)) = self.runs.get_mut(&run_ref.run) {
-            if entry.worker_epoch() != req.worker_epoch {
+        if let Some((seq, _, entry)) = self.runs.get_mut(run_id) {
+            if entry.worker_epoch != req.worker_epoch {
                 return Err(RequestError::new(
                     &req.request_id,
                     &req.worker_epoch,
@@ -1299,23 +841,13 @@ impl DemoEngine {
             }
             *seq = next_seq;
         }
-        let Some((_, _, entry)) = self.runs.get(&run_ref.run) else {
+        let Some((_, _, ev)) = self.runs.get(run_id) else {
             return Err(RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::ReleasedRun,
-                format!("run {} is not retained", run_ref.run),
-            ));
-        };
-
-        let RetainedRun::Evaluate(ev) = entry else {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidValue,
-                "read-value requires an evaluation run",
+                format!("run {run_id} is not retained"),
             ));
         };
 
@@ -1364,7 +896,7 @@ impl DemoEngine {
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::InvalidValue,
-                format!("unknown value {value_id} in run {}", run_ref.run),
+                format!("unknown value {value_id} in run {run_id}"),
             ));
         };
 
@@ -1433,17 +965,6 @@ impl DemoEngine {
             })?;
         chunk_vec.extend_from_slice(chunk_slice);
         let buf_id = format!("buf-{}-val-{value_id}-{start}", ev.run_id);
-        let bref = ParsedBufferRef {
-            id: buf_id.clone(),
-            byte_length: chunk_vec.len(),
-            residency: BufferResidency::HostCopy,
-        };
-        let ev_val_id = "ev-read-value-1";
-        let next_cursor = if chunk_end < end {
-            Some(format!("val:{value_id}:{chunk_end}:{end}"))
-        } else {
-            None
-        };
         let total_chunks = if chunk_end >= end {
             1usize
         } else {
@@ -1453,9 +974,7 @@ impl DemoEngine {
         let mut items_buf = FallibleString::new();
         let items_res = (|| -> fmt::Result {
             items_buf.write_str("{\"buffer\":")?;
-            write_buffer_ref(&mut items_buf, &bref.id, bref.byte_length, None)?;
-            items_buf.write_str(",\"evidence\":")?;
-            write_str(&mut items_buf, ev_val_id)?;
+            write_buffer_ref(&mut items_buf, &buf_id, chunk_vec.len())?;
             items_buf.write_str(",\"range\":")?;
             write_span(
                 &mut items_buf,
@@ -1479,39 +998,13 @@ impl DemoEngine {
         }
 
         let mut ref_buf = FallibleString::new();
-        let ref_res = (|| -> fmt::Result {
-            ref_buf.write_str("{\"id\":")?;
-            write_str(&mut ref_buf, &format!("pg-val-{value_id}-{start}"))?;
-            ref_buf.write_str(",\"kind\":\"value-chunks\"")?;
-            if let Some(nxt) = &next_cursor {
-                ref_buf.write_str(",\"next\":")?;
-                write_str(&mut ref_buf, nxt)?;
-            }
-            ref_buf.write_str(",\"provider\":")?;
-            write_str(&mut ref_buf, &self.provider.id)?;
-            ref_buf.write_str(",\"query\":{\"id\":")?;
-            write_str(&mut ref_buf, query_id)?;
-            ref_buf.write_str(",\"lens\":\"value-chunks\",\"ranges\":[")?;
-            write_span(&mut ref_buf, value_id, &space_id, range.start, range.end)?;
-            ref_buf.write_str("],\"target_value\":")?;
-            write_str(&mut ref_buf, value_id)?;
-            ref_buf.write_str("},\"run\":")?;
-            write_str(&mut ref_buf, &ev.run_id)?;
-            ref_buf.write_str(",\"snapshot\":")?;
-            write_str(&mut ref_buf, &ev.snapshot_id)?;
-            ref_buf.write_str(",\"specimen\":{\"id\":")?;
-            write_str(&mut ref_buf, &ev.specimen_id)?;
-            ref_buf.write_str(",\"revision\":")?;
-            write_str(&mut ref_buf, &ev.specimen_rev)?;
-            ref_buf.write_str("},\"total\":{\"evidence\":")?;
-            write_str(&mut ref_buf, ev_val_id)?;
-            write!(
-                ref_buf,
-                ",\"status\":\"available\",\"value\":\"{total_chunks}\"}},\"worker_epoch\":",
-            )?;
-            write_str(&mut ref_buf, &ev.worker_epoch)?;
-            ref_buf.write_char('}')
-        })();
+        let ref_res = write_page_reference(
+            &mut ref_buf,
+            &ev.run_id,
+            &ev.specimen_id,
+            &ev.specimen_rev,
+            &format!("{{\"status\":\"available\",\"value\":\"{total_chunks}\"}}"),
+        );
         if ref_res.is_err() {
             return Err(RequestError::new(
                 &req.request_id,
@@ -1522,69 +1015,22 @@ impl DemoEngine {
             ));
         }
 
-        let page_json = finalize_serialized_page_json(
-            ev_val_id,
-            items_buf.as_str(),
-            ref_buf.as_str(),
-            max_page_bytes,
-        )
-        .map_err(|(_, msg)| {
-            RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ResourceLimit,
-                msg,
-            )
-        })?;
-
-        let mut ev_buf = FallibleString::new();
-        let ev_res = (|| -> fmt::Result {
-            let domain_scan = if start == 0 && chunk_end == total_axis_len {
-                "complete"
-            } else {
-                "partial"
-            };
-            ev_buf.write_str("{\"assumptions\":[],\"basis\":\"pinned-algorithm\",\"claim_support\":\"established\",\"domain\":[")?;
-            write_span(
-                &mut ev_buf,
-                value_id,
-                &space_id,
-                0,
-                u64::try_from(total_axis_len).unwrap_or(u64::MAX),
-            )?;
-            ev_buf.write_str("],\"domain_scan\":")?;
-            write_str(&mut ev_buf, domain_scan)?;
-            ev_buf.write_str(",\"examined\":[")?;
-            write_span(
-                &mut ev_buf,
-                value_id,
-                &space_id,
-                u64::try_from(start).unwrap_or(u64::MAX),
-                u64::try_from(chunk_end).unwrap_or(u64::MAX),
-            )?;
-            ev_buf.write_str("],\"id\":")?;
-            write_str(&mut ev_buf, ev_val_id)?;
-            ev_buf.write_str(",\"provider\":")?;
-            write_str(&mut ev_buf, &self.provider.id)?;
-            ev_buf.write_str(",\"references\":[\"core@1\"]}")
-        })();
-        if ev_res.is_err() {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ResourceLimit,
-                "allocation failed serializing read-value evidence",
-            ));
-        }
+        let page_json = page_json(items_buf.as_str(), ref_buf.as_str(), max_page_bytes).map_err(
+            |(_, msg)| {
+                RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::ResourceLimit,
+                    msg,
+                )
+            },
+        )?;
 
         let mut out = FallibleString::new();
         let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, std::slice::from_ref(&bref), ev_buf.as_str(), &mut out)?;
-            out.write_str("{\"op\":\"read-value\",\"page\":{\"evidence\":")?;
-            write_str(&mut out, ev_val_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":")?;
+            write_ok_envelope_prefix(req, &mut out)?;
+            out.write_str("{\"op\":\"read-value\",\"page\":{\"status\":\"available\",\"value\":")?;
             out.write_str(&page_json)?;
             out.write_str("}}}")
         })();
@@ -1606,348 +1052,19 @@ impl DemoEngine {
             )
         })
     }
-
-    fn op_page(
-        &mut self,
-        req: &ParsedRequest,
-        run_ref: &RetainedRunRef,
-        reference: &ParsedPageRef,
-        budget: &ParsedDebugBudget,
-    ) -> Result<EngineReply, RequestError> {
-        if run_ref.worker_epoch != req.worker_epoch || reference.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "page worker_epoch does not match request worker_epoch",
-            ));
-        }
-        if reference.run != run_ref.run {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidPage,
-                "page reference run disagrees with operation.run",
-            ));
-        }
-
-        let next_seq = self.alloc_seq();
-        if let Some((seq, _, entry)) = self.runs.get_mut(&run_ref.run) {
-            if entry.worker_epoch() != req.worker_epoch {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::StaleEpoch,
-                    "retained run belongs to another worker_epoch",
-                ));
-            }
-            *seq = next_seq;
-        }
-        let Some((_, _, entry)) = self.runs.get(&run_ref.run) else {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ReleasedRun,
-                format!("run {} is not retained", run_ref.run),
-            ));
-        };
-
-        match (entry, reference.kind) {
-            (RetainedRun::Anatomy(anat), PageKind::Anatomy) => {
-                if reference.snapshot != anat.snapshot_id
-                    || reference.specimen.id != anat.specimen_id
-                    || reference.specimen.revision != anat.specimen_rev
-                    || reference.provider != self.provider.id
-                {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::InvalidPage,
-                        "page snapshot, specimen, or provider mismatch",
-                    ));
-                }
-                let cursor = match reference.next.as_deref() {
-                    Some(s) => s
-                        .strip_prefix("anat:")
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .ok_or_else(|| {
-                            RequestError::new(
-                                &req.request_id,
-                                &req.worker_epoch,
-                                req.op_name,
-                                RpcErrorCode::InvalidPage,
-                                "invalid anatomy continuation cursor",
-                            )
-                        })?,
-                    None => 0,
-                };
-                let range = reference
-                    .query
-                    .ranges
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| ParsedSpan {
-                        value: anat.orig_val_id.clone(),
-                        space: anat.orig_space_id.clone(),
-                        start: 0,
-                        end: u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-                    });
-                let page = build_anatomy_page_json(
-                    anat,
-                    &reference.id,
-                    &reference.query.id,
-                    &reference.query.lens,
-                    &range,
-                    cursor,
-                    budget,
-                    &self.provider.id,
-                    "ev-anatomy-1",
-                    "ev-nfc-1",
-                )
-                .map_err(|(code, msg)| {
-                    let rpc = if code == "resource-limit" {
-                        RpcErrorCode::ResourceLimit
-                    } else {
-                        RpcErrorCode::InvalidPage
-                    };
-                    RequestError::new(&req.request_id, &req.worker_epoch, req.op_name, rpc, msg)
-                })?;
-
-                let mut ev_buf = FallibleString::new();
-                if write_anatomy_evidence_records(
-                    anat,
-                    &self.provider.id,
-                    "ev-anatomy-1",
-                    "ev-nfc-1",
-                    None,
-                    &mut ev_buf,
-                )
-                .is_err()
-                {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::ResourceLimit,
-                        "allocation failed serializing anatomy page evidence",
-                    ));
-                }
-
-                let mut out = FallibleString::new();
-                let res = (|| -> fmt::Result {
-                    write_ok_envelope_prefix(req, &[], ev_buf.as_str(), &mut out)?;
-                    out.write_str("{\"op\":\"page\",\"page\":{\"evidence\":\"ev-anatomy-1\",\"status\":\"available\",\"value\":")?;
-                    out.write_str(&page.page_json)?;
-                    out.write_str("}}}")
-                })();
-                res.map(|()| EngineReply {
-                    json: out.into_string(),
-                    buffers: Vec::new(),
-                })
-                .map_err(|_| {
-                    RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::ResourceLimit,
-                        "allocation failed serializing anatomy page",
-                    )
-                })
-            }
-            (RetainedRun::Evaluate(ev), PageKind::RepairRecords) => {
-                if reference.snapshot != ev.snapshot_id {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::InvalidPage,
-                        "page snapshot mismatch",
-                    ));
-                }
-                let cursor = match reference.next.as_deref() {
-                    Some(s) => s
-                        .strip_prefix("rep:")
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .ok_or_else(|| {
-                            RequestError::new(
-                                &req.request_id,
-                                &req.worker_epoch,
-                                req.op_name,
-                                RpcErrorCode::InvalidPage,
-                                "invalid repair-records continuation cursor",
-                            )
-                        })?,
-                    None => 0,
-                };
-                let max_bytes = usize::try_from(budget.serialized_bytes)
-                    .unwrap_or(MAX_PAGE_BYTES)
-                    .min(MAX_PAGE_BYTES);
-                let max_items = budget.page_items.min(MAX_PAGE_ITEMS);
-                let (_, page_json) = build_ledger_page_json(
-                    ev,
-                    &self.provider.id,
-                    "ev-eval-core",
-                    cursor,
-                    max_items,
-                    max_bytes,
-                )
-                .map_err(|(code, msg)| {
-                    let rpc = if code == "resource-limit" {
-                        RpcErrorCode::ResourceLimit
-                    } else {
-                        RpcErrorCode::InvalidPage
-                    };
-                    RequestError::new(&req.request_id, &req.worker_epoch, req.op_name, rpc, msg)
-                })?;
-
-                let mut ev_buf = FallibleString::new();
-                if write_eval_core_evidence_record(ev, &self.provider.id, &mut ev_buf).is_err() {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::ResourceLimit,
-                        "allocation failed serializing repair ledger page evidence",
-                    ));
-                }
-
-                let mut out = FallibleString::new();
-                let res = (|| -> fmt::Result {
-                    write_ok_envelope_prefix(req, &[], ev_buf.as_str(), &mut out)?;
-                    out.write_str("{\"op\":\"page\",\"page\":{\"evidence\":\"ev-eval-core\",\"status\":\"available\",\"value\":")?;
-                    out.write_str(&page_json)?;
-                    out.write_str("}}}")
-                })();
-                res.map(|()| EngineReply {
-                    json: out.into_string(),
-                    buffers: Vec::new(),
-                })
-                .map_err(|_| {
-                    RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::ResourceLimit,
-                        "allocation failed serializing ledger page",
-                    )
-                })
-            }
-            _ => Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidPage,
-                format!(
-                    "page kind {} is unavailable for this retained run",
-                    reference.kind.as_str()
-                ),
-            )),
-        }
-    }
-
-    fn op_release_run(
-        &mut self,
-        req: &ParsedRequest,
-        run_ref: &RetainedRunRef,
-    ) -> Result<EngineReply, RequestError> {
-        if run_ref.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "release-run worker_epoch does not match request worker_epoch",
-            ));
-        }
-        if self.runs.remove(&run_ref.run).is_none() {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ReleasedRun,
-                format!("run {} is already released or unknown", run_ref.run),
-            ));
-        }
-
-        let mut out = FallibleString::new();
-        let res = (|| -> fmt::Result {
-            write_ok_envelope_prefix(req, &[], "", &mut out)?;
-            out.write_str("{\"op\":\"release-run\",\"released\":{\"run\":")?;
-            write_str(&mut out, &run_ref.run)?;
-            out.write_str(",\"worker_epoch\":")?;
-            write_str(&mut out, &run_ref.worker_epoch)?;
-            out.write_str("}}}")
-        })();
-        res.map(|()| EngineReply {
-            json: out.into_string(),
-            buffers: Vec::new(),
-        })
-        .map_err(|_| {
-            RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ResourceLimit,
-                "allocation failed serializing release-run response",
-            )
-        })
-    }
 }
 
 // ============================================================================
 // Helpers
 // ============================================================================
 
-pub(crate) fn write_eval_core_evidence_record(
-    ev: &RetainedEval,
-    provider_id: &str,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
-    let domain_scan = if ev.whole_text_checked() {
-        "complete"
-    } else {
-        "partial"
-    };
-    out.write_str(
-        "{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":\"established\"",
-    )?;
-    out.write_str(",\"domain\":[")?;
-    write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
-    out.write_str("],\"domain_scan\":")?;
-    write_str(out, domain_scan)?;
-    out.write_str(",\"id\":\"ev-eval-core\",\"provider\":")?;
-    write_str(out, provider_id)?;
-    out.write_str(",\"references\":[\"core@1\",")?;
-    write_str(out, ev.edition.id())?;
-    out.write_str("]}")
-}
-
+/// The start of an `ok` reply, up to its `operation` member. Members follow in their order
+/// after `operation`, so the JSON is canonical but for that member's place.
 pub(crate) fn write_ok_envelope_prefix(
     req: &ParsedRequest,
-    buffers: &[ParsedBufferRef],
-    evidence_records_json: &str,
     out: &mut FallibleString,
 ) -> fmt::Result {
-    out.write_str("{\"buffers\":[")?;
-    for (idx, b) in buffers.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        let epoch = match &b.residency {
-            BufferResidency::HostCopy => None,
-            BufferResidency::WorkerHandle { worker_epoch } => Some(worker_epoch.as_str()),
-        };
-        write_buffer_ref(out, &b.id, b.byte_length, epoch)?;
-    }
-    out.write_str("],\"evidence_records\":[")?;
-    out.write_str(evidence_records_json)?;
-    out.write_str("],\"request\":")?;
+    out.write_str("{\"request\":")?;
     write_str(out, &req.request_id)?;
     out.write_str(",\"schema\":")?;
     write_schema(out)?;
@@ -2010,13 +1127,13 @@ pub(crate) fn parse_report_options(val: &JcsValue) -> Result<DetailRequest, Stri
                         "report_options.characters must be a non-negative integer".to_owned()
                     );
                 };
-                detail.characters = usize::try_from(n).unwrap_or(usize::MAX);
+                detail = detail.characters(usize::try_from(n).unwrap_or(usize::MAX));
             }
             "skip_plain_whitespace" => {
                 let JcsValue::Bool(b) = v else {
                     return Err("report_options.skip_plain_whitespace must be boolean".to_owned());
                 };
-                detail.skip_plain_whitespace = *b;
+                detail = detail.skip_plain_whitespace(*b);
             }
             other => {
                 return Err(format!("unknown report_options field: {other}"));
@@ -2026,50 +1143,20 @@ pub(crate) fn parse_report_options(val: &JcsValue) -> Result<DetailRequest, Stri
     Ok(detail)
 }
 
-/// One page of a passed run's repairs from `cursor_idx`, each in the shared repair record form:
-/// the page reference and the page.
-pub(crate) fn build_ledger_page_json(
-    ev: &RetainedEval,
-    provider_id: &str,
-    ev_id: &str,
-    cursor_idx: usize,
-    max_items: usize,
-    max_bytes: usize,
-) -> Result<(String, String), (&'static str, String)> {
-    let Some(accepted) = ev.accepted() else {
-        return Err((
-            "invalid-page",
-            "a refused text has no repair ledger".to_owned(),
-        ));
-    };
+/// The first page of a passed run's repairs, each in the shared repair record form, and how many
+/// there are in all.
+fn ledger_page_json(ev: &RetainedEval, accepted: &Accepted<'_>) -> Result<String, String> {
     let records = accepted.repairs();
-    if cursor_idx > records.len() {
-        return Err((
-            "invalid-page",
-            "repair ledger cursor out of range".to_owned(),
-        ));
-    }
-    let total = records.len();
     let style = Style {
         edition: ev.edition,
         ascii: false,
     };
-    let items_budget = max_bytes.saturating_sub(1024);
-
+    let items_budget = MAX_PAGE_BYTES.saturating_sub(1024);
     let mut items_json = FallibleString::new();
-    let mut next_cursor: Option<usize> = None;
-    for (count, (idx, rec)) in records.iter().enumerate().skip(cursor_idx).enumerate() {
-        if count >= max_items {
-            next_cursor = Some(idx);
-            break;
-        }
+    for (count, rec) in records.iter().take(MAX_PAGE_ITEMS).enumerate() {
         let mut item = FallibleString::new();
-        records::repair(&mut item, style, rec).map_err(|_| {
-            (
-                "resource-limit",
-                "allocation failed serializing repair record".to_owned(),
-            )
-        })?;
+        records::repair(&mut item, style, rec)
+            .map_err(|_| "allocation failed serializing repair record".to_owned())?;
         let sep = usize::from(count > 0);
         if items_json
             .len()
@@ -2077,68 +1164,168 @@ pub(crate) fn build_ledger_page_json(
             .saturating_add(item.len())
             > items_budget
         {
-            if count == 0 {
-                return Err((
-                    "resource-limit",
-                    "serialized_bytes budget too small for a single repair record".to_owned(),
-                ));
-            }
-            next_cursor = Some(idx);
             break;
         }
         if (count > 0 && items_json.try_push_str(",").is_err())
             || items_json.try_push_str(item.as_str()).is_err()
         {
-            return Err((
-                "resource-limit",
-                "allocation failed building ledger page".to_owned(),
-            ));
+            return Err("allocation failed building ledger page".to_owned());
         }
     }
-
-    let next_str = next_cursor.map(|n| format!("rep:{n}"));
-    let page_id = format!("pg-rep-{}-{cursor_idx}", ev.run_id);
-
     let mut ref_buf = FallibleString::new();
-    let ref_res = (|| -> fmt::Result {
-        ref_buf.write_str("{\"id\":")?;
-        write_str(&mut ref_buf, &page_id)?;
-        ref_buf.write_str(",\"kind\":\"repair-records\"")?;
-        if let Some(nxt) = &next_str {
-            ref_buf.write_str(",\"next\":")?;
-            write_str(&mut ref_buf, nxt)?;
-        }
-        ref_buf.write_str(",\"provider\":")?;
-        write_str(&mut ref_buf, provider_id)?;
-        ref_buf.write_str(
-            ",\"query\":{\"id\":\"q-ledger\",\"lens\":\"repair-records\",\"ranges\":[]},\"run\":",
-        )?;
-        write_str(&mut ref_buf, &ev.run_id)?;
-        ref_buf.write_str(",\"snapshot\":")?;
-        write_str(&mut ref_buf, &ev.snapshot_id)?;
-        ref_buf.write_str(",\"specimen\":{\"id\":")?;
-        write_str(&mut ref_buf, &ev.specimen_id)?;
-        ref_buf.write_str(",\"revision\":")?;
-        write_str(&mut ref_buf, &ev.specimen_rev)?;
-        ref_buf.write_str("},\"total\":{\"evidence\":")?;
-        write_str(&mut ref_buf, ev_id)?;
-        write!(
-            ref_buf,
-            ",\"status\":\"available\",\"value\":\"{total}\"}},\"worker_epoch\":",
-        )?;
-        write_str(&mut ref_buf, &ev.worker_epoch)?;
-        ref_buf.write_char('}')
-    })();
-    if ref_res.is_err() {
-        return Err((
-            "resource-limit",
-            "allocation failed building ledger page ref".to_owned(),
-        ));
-    }
+    write_page_reference(
+        &mut ref_buf,
+        &ev.run_id,
+        &ev.specimen_id,
+        &ev.specimen_rev,
+        &format!(
+            "{{\"status\":\"available\",\"value\":\"{}\"}}",
+            records.len()
+        ),
+    )
+    .map_err(|_| "allocation failed building ledger page reference".to_owned())?;
+    page_json(items_json.as_str(), ref_buf.as_str(), MAX_PAGE_BYTES).map_err(|(_, msg)| msg)
+}
 
-    let page_json =
-        finalize_serialized_page_json(ev_id, items_json.as_str(), ref_buf.as_str(), max_bytes)?;
-    Ok((ref_buf.into_string(), page_json))
+/// The frame of an evaluation: what it evaluated (`key`) and its result, the first page of a
+/// pass's repairs, the original's characters from inspection (`metadata.inspection`, null when the
+/// original is not valid in its encoding) and the values the run holds; the accepted value names
+/// the buffer its text travels in when it fits one page. A pass's accepted text up
+/// to one page travels with the reply in `out_buffers`; longer text is read by value.
+fn write_eval_frame(
+    key: &ParsedRunKey,
+    ev: &RetainedEval,
+    inspection: Option<&Inspection>,
+    out_buffers: &mut Vec<OutboundBuffer>,
+    out: &mut FallibleString,
+) -> Result<(), (RpcErrorCode, String)> {
+    let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
+    let style = Style {
+        edition: ev.edition,
+        ascii: false,
+    };
+
+    let ledger_page_json = match ev.accepted() {
+        Some(accepted) => {
+            Some(ledger_page_json(ev, accepted).map_err(|msg| (RpcErrorCode::ResourceLimit, msg))?)
+        }
+        None => None,
+    };
+
+    let accepted_buf_ref = match ev.accepted() {
+        Some(accepted) if accepted.as_str().len() <= MAX_PAGE_BYTES => {
+            let bytes = accepted.as_str().as_bytes();
+            let mut owned = Vec::new();
+            owned.try_reserve_exact(bytes.len()).map_err(|_| {
+                (
+                    RpcErrorCode::ResourceLimit,
+                    "allocation failed copying the accepted text".to_owned(),
+                )
+            })?;
+            owned.extend_from_slice(bytes);
+            let id = format!("buf-{}-accepted", ev.run_id);
+            let byte_length = owned.len();
+            out_buffers.push(OutboundBuffer {
+                id: id.clone(),
+                bytes: owned,
+            });
+            Some((id, byte_length))
+        }
+        _ => None,
+    };
+
+    let fmt_res = (|| -> fmt::Result {
+        out.write_str("{\"evaluations\":[{\"core\":{\"status\":\"available\",\"value\":")?;
+        match &ev.admission {
+            Admission::Pass(accepted) => {
+                out.write_str("{\"accepted\":")?;
+                write_str(out, &ev.accepted_val_id)?;
+                out.write_str(",\"counts\":")?;
+                records::counts(out, accepted.counts())?;
+                out.write_str(",\"ingress\":")?;
+                records::ingress(out, accepted.ingress())?;
+                out.write_str(",\"kind\":\"pass\"}")?;
+            }
+            Admission::Refuse(refused) => {
+                out.write_str("{\"ingress\":")?;
+                records::ingress(out, refused.ingress())?;
+                out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;
+                records::refusal(out, style, refused)?;
+                out.write_char('}')?;
+            }
+        }
+
+        // What was evaluated, which the client checks against what it asked for.
+        out.write_str("},\"key\":{\"interpretation\":")?;
+        write_interpretation_json(key.analysis.interpretation, out)?;
+        out.write_str(",\"policy\":")?;
+        write_str(out, &key.policy)?;
+        out.write_str(",\"run\":")?;
+        write_str(out, &ev.run_id)?;
+        out.write_str(",\"specimen\":{\"id\":")?;
+        write_str(out, &ev.specimen_id)?;
+        out.write_str(",\"revision\":")?;
+        write_str(out, &ev.specimen_rev)?;
+        out.write_str("}}}],\"ledgers\":[")?;
+        if let Some(page_json) = &ledger_page_json {
+            out.write_str(page_json)?;
+        }
+
+        out.write_str("],\"metadata\":{\"inspection\":")?;
+        match inspection {
+            Some(inspection) => records::inspection(out, style, inspection)?,
+            None => out.write_str("null")?,
+        }
+        out.write_str("},\"values\":[{\"available_ranges\":[")?;
+        write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
+        out.write_str("],\"content\":{\"kind\":\"unavailable\",\"reason\":\"Retained in worker; query via read-value\"},\"extent\":\"complete\",\"id\":")?;
+        write_str(out, &ev.orig_val_id)?;
+        out.write_str(",\"primary_space\":")?;
+        write_str(out, &ev.orig_space_id)?;
+        out.write_str(",\"role\":\"original\",\"run\":")?;
+        write_str(out, &ev.run_id)?;
+        out.write_str(",\"specimen\":{\"id\":")?;
+        write_str(out, &ev.specimen_id)?;
+        out.write_str(",\"revision\":")?;
+        write_str(out, &ev.specimen_rev)?;
+        out.write_str("}}")?;
+
+        if let Some(acc) = ev.accepted() {
+            let acc_len = u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX);
+            out.write_str(",{\"available_ranges\":[")?;
+            write_span(out, &ev.accepted_val_id, &ev.accepted_space_id, 0, acc_len)?;
+            out.write_str("],\"content\":")?;
+            if let Some((id, byte_length)) = &accepted_buf_ref {
+                out.write_str("{\"chunks\":[{\"buffer\":")?;
+                write_buffer_ref(out, id, *byte_length)?;
+                out.write_str(",\"range\":")?;
+                write_span(out, &ev.accepted_val_id, &ev.accepted_space_id, 0, acc_len)?;
+                out.write_str(",\"serialization\":\"utf8\"}],\"kind\":\"resident\"}")?;
+            } else {
+                out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Exceeds inline resident chunk size; query via read-value\"}")?;
+            }
+            out.write_str(",\"extent\":\"complete\",\"id\":")?;
+            write_str(out, &ev.accepted_val_id)?;
+            out.write_str(",\"primary_space\":")?;
+            write_str(out, &ev.accepted_space_id)?;
+            out.write_str(",\"role\":\"accepted\",\"run\":")?;
+            write_str(out, &ev.run_id)?;
+            out.write_str(",\"specimen\":{\"id\":")?;
+            write_str(out, &ev.specimen_id)?;
+            out.write_str(",\"revision\":")?;
+            write_str(out, &ev.specimen_rev)?;
+            out.write_str("}}")?;
+        }
+
+        out.write_str("]}")
+    })();
+
+    fmt_res.map_err(|_| {
+        (
+            RpcErrorCode::ResourceLimit,
+            "allocation failed serializing evaluation frame".to_owned(),
+        )
+    })
 }
 
 pub(crate) fn write_interpretation_json(
@@ -2156,72 +1343,41 @@ pub(crate) fn write_interpretation_json(
     }
 }
 
-pub(crate) fn write_core_options_json(
-    core: ParsedCoreOptions,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    write!(
-        out,
-        "{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"storage_bytes\":\"{}\"}}",
-        core.input_bytes, core.output_bytes, core.storage_bytes
-    )
-}
-
-pub(crate) fn write_space_json(
-    out: &mut FallibleString,
-    id: &str,
-    value: &str,
-    unit: &str,
-    encoding: Option<&str>,
-    length: u64,
-) -> fmt::Result {
-    out.write_str("{\"extent\":{\"kind\":\"complete\",\"length\":")?;
-    write!(out, "{length}}}")?;
-    if let Some(enc) = encoding {
-        out.write_str(",\"encoding\":")?;
-        write_str(out, enc)?;
-    }
-    out.write_str(",\"id\":")?;
-    write_str(out, id)?;
-    out.write_str(",\"unit\":")?;
-    write_str(out, unit)?;
-    out.write_str(",\"value\":")?;
-    write_str(out, value)?;
-    out.write_char('}')
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 mod tests {
+    #![allow(clippy::panic)]
+
     use super::*;
-    use crate::anatomy_bridge::{CompactAnatomyToken, RetainedAnatomy};
+    use crate::codec::CORE_OPTIONS;
 
     #[test]
     fn a_run_larger_than_the_byte_ceiling_is_not_retained() {
         let ceiling = usize::try_from(MAX_RETAINED_RUN_BYTES).unwrap_or(usize::MAX);
-        let anat = RetainedAnatomy {
-            edition: Edition::U18_0_2026,
+        let edition = Edition::U18_0_2026;
+        let Ok(policy) = Policy::parse_or_expand("prose@1:any", edition) else {
+            panic!("the prose preset compiles");
+        };
+        let Ok(admission) = policy
+            .admit(Input::Str("a"), &CORE_OPTIONS)
+            .and_then(Admission::try_into_owned)
+        else {
+            panic!("one letter is admitted");
+        };
+        let run = RetainedEval {
             run_id: "big".to_owned(),
             worker_epoch: "1".to_owned(),
             specimen_id: "s".to_owned(),
             specimen_rev: "1".to_owned(),
-            snapshot_id: "snap".to_owned(),
             orig_val_id: "val".to_owned(),
             orig_space_id: "space".to_owned(),
-            orig_unit: "byte",
-            orig_encoding: Some("utf-8"),
-            orig_length: 0,
-            grapheme_space_id: "graphemes".to_owned(),
-            tokens: Vec::with_capacity(ceiling / size_of::<CompactAnatomyToken>() + 1),
-            graphemes: Vec::new(),
-            decode_complete: true,
-            grapheme_complete: true,
-            nfc_complete: true,
-            valid_prefix_end: 0,
-            stop_reason: None,
-            retained_bytes: 0,
+            orig_payload: SpecimenPayload::Bytes(Vec::with_capacity(ceiling + 1)),
+            accepted_val_id: "acc".to_owned(),
+            accepted_space_id: "acc-space".to_owned(),
+            edition,
+            admission,
         };
         let mut engine = DemoEngine::new();
-        let held = engine.insert_run("big".to_owned(), RetainedRun::Anatomy(Box::new(anat)));
+        let held = engine.insert_run("big".to_owned(), Box::new(run));
         assert!(held.is_err_and(|bytes| bytes > MAX_RETAINED_RUN_BYTES));
         assert_eq!(engine.retained_run_bytes(), 0);
     }

@@ -960,7 +960,7 @@ tests = [
     { test = "text-policy/tests/core_rules.rs::multipass_repairs_and_refusals_attribute_to_original_input", rule = "cr@1" },
 ]
 incidents = []
-gaps = "A short work budget can make a source span unavailable."
+gaps = "A violation inside text that normalization reordered, or one in more than 16 pieces, is located by a covering range rather than its exact bytes."
 
 [[classes]]
 family = "Extraction"

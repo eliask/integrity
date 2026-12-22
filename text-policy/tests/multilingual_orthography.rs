@@ -5,7 +5,7 @@
 
 use text_policy::{
     Admission, CheckPoint, Edition, Location, MatchKind, Options, PackId, PolicyBuilder, PresetId,
-    Reason, Repertoire, SourceId, Span,
+    Reason, Repertoire,
 };
 
 const OPTIONS: Options = Options::for_max_input(4096);
@@ -163,8 +163,8 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
             match restricted.admit(sample, &OPTIONS).unwrap() {
                 Admission::Refuse(refused) => {
                     assert_eq!(refused.at(), CheckPoint::Candidate);
-                    let whole = Span::new(SourceId::new(1), 0, sample.len() as u64).unwrap();
-                    let violations: Vec<(&Reason, &Location)> = refused
+                    let whole = 0..sample.len();
+                    let violations: Vec<(&Reason, Location<'_>)> = refused
                         .violations()
                         .iter()
                         .map(|violation| (violation.reason(), violation.location()))
@@ -175,7 +175,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                             &Reason::OutsideRepertoire {
                                 kind: MatchKind::InvalidMarkSequence
                             },
-                            &Location::Exact(whole)
+                            Location::Exact(whole)
                         )],
                         "`{label}` under `{field_id}`"
                     );

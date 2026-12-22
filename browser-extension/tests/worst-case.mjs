@@ -2,8 +2,10 @@
 // within n log n as the text doubles, the WebAssembly memory stays within n log n and under its
 // ceiling, and every inspection ends as the text implies. The same fourteen input classes and
 // CPU growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test
-// counts heap use exactly, so it also checks memory between neighbouring sizes. One more class
-// gives the inspection more different characters with a script than it lists.
+// counts heap use exactly, so it also checks memory between neighbouring sizes. Four more
+// classes are made of different characters, which the inspection lists with their Unicode
+// facts up to SCALARS_CAP: ideographs, Common symbols and styled letters, every supplementary
+// code point in order, and combining marks.
 //
 // Run after scripts/build-extension.py; scripts/gate.sh --full runs it:
 //
@@ -20,25 +22,36 @@ import { readFile } from "node:fs/promises";
 
 const PACKAGE = new URL("../../target/extension/", import.meta.url);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", PACKAGE));
-const { createInspector, MAX_UNITS, FINDINGS_CAP } = await import(new URL("src/inspect.mjs", PACKAGE));
+const { createInspector, MAX_UNITS } = await import(new URL("src/inspect.mjs", PACKAGE));
 const wasm = await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE));
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", PACKAGE), "utf8"));
 
-/** Every CJK ideograph of the BMP and of Extension B, in code point order: 70,304 characters. */
-const IDEOGRAPHS = [
-  [0x3400, 0x4dbf],
-  [0x4e00, 0x9fff],
-  [0x20000, 0x2a6df],
-]
-  .flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i)))
-  .join("");
-
-/** `IDEOGRAPHS` over and over, cut to at most `units` UTF-16 units without splitting a pair. */
-function ideographs(units) {
-  const whole = IDEOGRAPHS.repeat(Math.ceil(units / IDEOGRAPHS.length));
-  const cut = whole.slice(0, units);
-  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+/** The code points of `ranges`, each [first, last], in order. */
+function codePoints(ranges) {
+  return ranges.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i)));
 }
+
+/** A text of `chars` over and over, cut to at most `units` UTF-16 units without splitting a pair. */
+function filling(chars) {
+  return (units) => {
+    const cut = chars.repeat(Math.ceil(units / chars.length)).slice(0, units);
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+  };
+}
+
+/** Every CJK ideograph of the BMP and of Extension B: 70,304 characters. */
+const IDEOGRAPHS = codePoints([[0x3400, 0x4dbf], [0x4e00, 0x9fff], [0x20000, 0x2a6df]]).join("");
+/**
+ * Common characters: punctuation, spaces, format characters, symbols and arrows, mathematical
+ * styled letters and digits, and emoji. 7,168 code points, some unassigned.
+ */
+const COMMON = codePoints([[0x2000, 0x2bff], [0x1d400, 0x1d7ff], [0x1f000, 0x1fbff]]).join("");
+/** Every code point from U+10000 to U+4FFFF: 262,144, as many as fit at the cap. */
+const SUPPLEMENTARY = codePoints([[0x10000, 0x4ffff]]).join("");
+/** Combining marks of five blocks and the supplementary variation selectors, each after an a. */
+const MARKS = codePoints([[0x0300, 0x036f], [0x1ab0, 0x1aff], [0x1dc0, 0x1dff], [0x20d0, 0x20ff], [0xfe20, 0xfe2f], [0xe0100, 0xe01ef]])
+  .map((mark) => `a${mark}`)
+  .join("");
 
 /**
  * Each class is `prefix`, `unit` repeated to fill the size in UTF-16 units, then `suffix`, or
@@ -59,29 +72,38 @@ const CLASSES = [
   ["hangul-jamo", "", "\u1100\u1161"],
   ["repeated-spaces", "a", " "],
   ["spaces-before-crs", "a", " \r", "a"],
-  ["distinct-ideographs", "", ideographs],
+  ["distinct-ideographs", "", filling(IDEOGRAPHS)],
+  ["distinct-common", "", filling(COMMON)],
+  ["distinct-supplementary", "", filling(SUPPLEMENTARY)],
+  ["distinct-marks", "", filling(MARKS)],
 ];
 
 /**
- * What the inspection reports at the cap: complete with one spot, or stopped at FINDINGS_CAP
- * findings, as the extension does rather than list more.
+ * What the inspection reports at the cap: complete with one spot, or stopped at more than
+ * FINDINGS_CAP rule matches with the rules that matched, as the extension does rather than
+ * keep more.
  */
 const AT_CAP = {
   "mark-run": "complete excessive-marks@1=1",
   "unsorted-marks": "complete excessive-marks@1=1",
-  "zwsp-every-char": `too-many-findings invisibles@1=${FINDINGS_CAP}`,
-  "nbsp-repairs": `too-many-findings space-variants@1=${FINDINGS_CAP}`,
-  "crlf-lines": `too-many-findings controls-except-lf@1=${FINDINGS_CAP}`,
-  "trailing-spaces": `too-many-findings line-end-whitespace@1=${FINDINGS_CAP}`,
+  "zwsp-every-char": "too-many-findings invisibles@1 paste-debris@1 blank@1",
+  "nbsp-repairs": "too-many-findings space-variants@1 line-end-whitespace@1 outer-whitespace@1",
+  "crlf-lines": "too-many-findings controls-except-lf@1 cr@1 outer-whitespace@1",
+  "trailing-spaces": "too-many-findings line-end-whitespace@1 outer-whitespace@1",
   "mixed-script-word": "complete mixed-script-words@1=1",
-  "rlo-runs": `too-many-findings bidi-controls@1=${FINDINGS_CAP}`,
-  "emoji-zwj-chain": `too-many-findings emoji@1=${FINDINGS_CAP}`,
+  "rlo-runs": "too-many-findings bidi-controls@1 invisibles@1",
+  "emoji-zwj-chain": "too-many-findings invisibles@1 emoji@1",
   "tag-run": "complete tag-payloads@1=1",
-  "decomposed-e": `too-many-findings non-nfc@1=${FINDINGS_CAP}`,
-  "hangul-jamo": `too-many-findings non-nfc@1=${FINDINGS_CAP}`,
+  "decomposed-e": "too-many-findings non-nfc@1 line-end-whitespace@1 outer-whitespace@1",
+  "hangul-jamo": "too-many-findings non-nfc@1",
   "repeated-spaces": "complete line-end-whitespace@1=1",
-  "spaces-before-crs": `too-many-findings controls-except-tab-lf@1=${FINDINGS_CAP}`,
+  "spaces-before-crs": "too-many-findings controls-except-tab-lf@1 controls-except-lf@1 cr@1 line-end-whitespace@1",
   "distinct-ideographs": "complete",
+  "distinct-common":
+    "too-many-findings bidi-controls@1 invisibles@1 styled-alphanumerics@1 unassigned@1 paste-debris@1 nonstandard-separators@1 detached-marks@1 excessive-marks@1 emoji@1 non-nfc@1 space-variants@1 hyphen-variants@1 outer-whitespace@1 repeated-spaces@1",
+  "distinct-supplementary":
+    "too-many-findings invisibles@1 styled-alphanumerics@1 unassigned@1 detached-marks@1 excessive-marks@1 mixed-script-words@1 emoji@1 non-nfc@1",
+  "distinct-marks": "too-many-findings invisibles@1 unassigned@1 non-nfc@1",
 };
 
 const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
@@ -90,7 +112,7 @@ const CPU_SLACK = 1.6;
 const MEMORY_SLACK = 1.2;
 /**
  * About four times the CPU time measured at low load, and 1.5 times the largest memory measured,
- * 28.4 MiB for a zero-width space at every position, rounded up to a whole MiB.
+ * 28.3 MiB for a zero-width space at every position, rounded up to a whole MiB.
  */
 const CPU_CEILING_MS = 2800;
 const MEMORY_CEILING = 43 * 2 ** 20;
@@ -103,9 +125,11 @@ function text([, prefix, unit, suffix = ""], units) {
   return prefix + unit.repeat(repeats) + suffix;
 }
 
+/** The status, then each item's rule and count, or only the rule when the check stopped. */
 function describe(result) {
   const status = result.status === "complete" ? "complete" : result.reason;
-  return [status, ...result.items.map((item) => `${item.rule}${item.ordinary ? " ordinary" : ""}=${item.count}`)].join(" ");
+  const item = ({ rule, ordinary, count }) => `${rule}${ordinary ? " ordinary" : ""}${count === null ? "" : `=${count}`}`;
+  return [status, ...result.items.map(item)].join(" ");
 }
 
 async function engine() {

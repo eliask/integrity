@@ -1,14 +1,15 @@
 /**
- * Dedicated module Worker and Protocol 0.3 request router for the text-policy debugger.
+ * Dedicated module Worker and Protocol 0.5 request router for the text-policy debugger.
  *
- * - Exports `createWasmWorkerHandler` routing every Protocol 0.3 request through
- *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `release-specimen`,
- *   `inspect-range`, `page`, `read-value`, `compile-policy`, `evaluate`),
- *   plus `getCatalogue()`.
+ * - Exports `createWasmWorkerHandler` routing every Protocol 0.5 request through
+ *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `compile-policy`, `evaluate`,
+ *   `inspect-range`, `read-value`), plus `getCatalogue()`.
  * - When executing inside a real browser Web Worker (`WorkerGlobalScope`), loads
  *   `./wasm/text_policy_debugger.wasm` (single packaged asset path, zero `target/`
  *   fallback), verifies `./build-meta.json` SHA-256 if present, configures
  *   `build_id` & `artifact_sha256`, and transfers `OutboundBuffer` bytes cleanly.
+ *   A worker whose URL names a `build` (the client's, for every worker after its
+ *   first) starts only if it is that build.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -42,8 +43,6 @@ function sanitizeErrorEnvelope(rawRequest, code, message) {
     schema: createSchema(),
     request: safeRequestId,
     worker_epoch: safeEpoch,
-    buffers: [],
-    evidence_records: [],
     status: "error",
     op: safeOp,
     error: { code, message: safeMessage },
@@ -55,8 +54,6 @@ function sanitizeErrorEnvelope(rawRequest, code, message) {
       schema: createSchema(),
       request: "unknown-invalid-request",
       worker_epoch: safeEpoch,
-      buffers: [],
-      evidence_records: [],
       status: "error",
       op: safeOp,
       error: { code, message: "Malformed request" },
@@ -83,7 +80,7 @@ function extractInboundPayload(rawRequest, explicitBinaryPayload) {
 }
 
 /**
- * Creates a Protocol 0.3 request router backed by a live `WasmDemoBridge`.
+ * Creates a Protocol 0.5 request router backed by a live `WasmDemoBridge`.
  * Validates both inbound requests and outbound WASM responses fail-closed.
  */
 export function createWasmWorkerHandler({ bridge }) {
@@ -155,7 +152,7 @@ export async function loadPackagedBuildMetadata({
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("build-meta.json must be a JSON object");
   }
-  if (parsed.protocol_version !== "0.3" || parsed.format_version !== 1) {
+  if (parsed.protocol_version !== "0.5" || parsed.format_version !== 1) {
     throw new Error(
       `Unsupported build-meta version (${String(parsed.format_version)} / ${String(parsed.protocol_version)})`,
     );
@@ -174,12 +171,25 @@ export async function loadPackagedBuildMetadata({
   return parsed;
 }
 
+/**
+ * Loads the packaged engine and checks it against build-meta.json. With `expectedBuild`, the build
+ * the page's first worker announced, a different build refuses to start, so a page never mixes
+ * results of two builds.
+ */
 export async function bootstrapPackagedWasmWorker({
   fetchFn = globalThis.fetch,
   metaUrl = new URL("./build-meta.json", import.meta.url),
   wasmUrl = new URL("./wasm/text_policy_debugger.wasm", import.meta.url),
+  expectedBuild = null,
 } = {}) {
   const meta = await loadPackagedBuildMetadata({ fetchFn, metaUrl });
+  if (expectedBuild !== null && meta.build_id !== expectedBuild) {
+    const err = new Error(
+      "The debugger was updated after this page opened. Reload the page to check text again.",
+    );
+    err.code = "incompatible-build";
+    throw err;
+  }
   // Single normal assembled asset path — zero target/ fallback in production.
   const bridge = await loadWasmDemoBridgeFromUrl(wasmUrl, {
     buildId: meta.build_id,
@@ -194,7 +204,6 @@ export async function bootstrapPackagedWasmWorker({
       schema: createSchema(),
       request: "req-bootstrap-verify",
       worker_epoch: "1",
-      buffers: [],
       operation: { op: "capabilities" },
     });
     if (capResp.status !== "ok") {
@@ -245,7 +254,7 @@ if (isRealWebWorker) {
     globalThis.self.postMessage(
       sanitizeErrorEnvelope(
         cleanRequest,
-        "internal-error",
+        initError?.code === "incompatible-build" ? "incompatible-build" : "internal-error",
         initError?.message ?? "WASM engine initialization failed",
       ),
     );
@@ -261,7 +270,8 @@ if (isRealWebWorker) {
 
   (async () => {
     try {
-      const { handler } = await bootstrapPackagedWasmWorker();
+      const expectedBuild = new URL(globalThis.self.location.href).searchParams.get("build");
+      const { handler } = await bootstrapPackagedWasmWorker({ expectedBuild });
       wasmHandler = handler;
     } catch (err) {
       initError = err instanceof Error ? err : new Error(String(err));

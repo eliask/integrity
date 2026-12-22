@@ -32,6 +32,9 @@ pack-latin = []
 pack-greek = []
 pack-cyrillic = []
 pack-cjk = []
+# Integration with the co-shipped debugger, outside the compatibility promise:
+# `Admission::retained_heap_bytes`, which follows this release's storage layout.
+unstable-retained-heap = []
 
 [dependencies]
 bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false }
@@ -71,10 +74,6 @@ required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "p
 [[test]]
 name = "core_rules"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
-
-[[test]]
-name = "core1_baseline"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
 name = "evaluation_types"

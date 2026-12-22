@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::Edition;
 use text_policy::inspection::{
-    CountUnit, DetailRequest, FeatureKind, FeatureSelection, Inspection, InspectionOutcome,
-    InspectionRequest, Vocabulary, inspect,
+    CountUnit, DetailRequest, FEATURE_DIGEST_DOMAIN, FeatureKind, FeatureSelection, Inspection,
+    InspectionOutcome, InspectionRequest, Vocabulary, inspect,
 };
 use text_policy::{
     Action, Admission, Location, OperationError, Options, PackId, PackSet, PolicyBuilder, Reason,
@@ -16,13 +16,8 @@ use text_policy::{
 
 /// Every feature, keeping up to `spans` occurrences of each.
 fn plan(spans: usize) -> InspectionRequest {
-    let mut request = InspectionRequest::new(Edition::U18_0_2026);
-    request.detail = DetailRequest {
-        occurrences: usize::MAX,
-        occurrences_per_feature: spans,
-        ..DetailRequest::NONE
-    };
-    request
+    InspectionRequest::new(Edition::U18_0_2026)
+        .detail(DetailRequest::NONE.occurrences(usize::MAX, spans))
 }
 
 const OPTIONS: Options = Options::for_max_input(1 << 16);
@@ -48,13 +43,13 @@ fn count(counts: &BTreeMap<String, u64>, id: &str) -> u64 {
     counts.get(id).copied().unwrap_or(0)
 }
 
-fn spans(inspection: &Inspection, id: &str) -> Vec<(u64, u64)> {
+fn spans(inspection: &Inspection, id: &str) -> Vec<(usize, usize)> {
     inspection
         .occurrences()
         .items()
         .iter()
         .filter(|occurrence| occurrence.feature().to_string() == id)
-        .map(|occurrence| (occurrence.location().start(), occurrence.location().end()))
+        .map(|occurrence| (occurrence.location().start, occurrence.location().end))
         .collect()
 }
 
@@ -258,7 +253,10 @@ const SAMPLES: &[&str] = &[
     "\u{AC00}\u{11A8} \u{1100}\u{1161}",
 ];
 
-fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTreeSet<(u64, u64)>> {
+fn finding_spans(
+    rule_or_pack: Result<RuleId, PackId>,
+    text: &str,
+) -> Option<BTreeSet<(usize, usize)>> {
     let builder = PolicyBuilder::new(Edition::U18_0_2026);
     let builder = match rule_or_pack {
         Ok(rule) => builder
@@ -282,7 +280,7 @@ fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTr
                         )
                     })
                     .map(|violation| match violation.location() {
-                        Location::Exact(span) => (span.start(), span.end()),
+                        Location::Exact(span) => (span.start, span.end),
                         other => panic!("{text:?}: {other:?}"),
                     })
                     .collect(),
@@ -303,7 +301,7 @@ fn incidence_agrees_with_rejection_only_policies() {
                 FeatureKind::Repertoire(pack) => Err(pack),
                 _ => continue,
             };
-            let spans: BTreeSet<(u64, u64)> = spans(&inspection, &id).into_iter().collect();
+            let spans: BTreeSet<(usize, usize)> = spans(&inspection, &id).into_iter().collect();
             assert_eq!(spans.len() as u64, n, "{text:?} {id}: distinct spans");
             match finding_spans(selected, text) {
                 None => assert_eq!(n, 0, "{text:?} {id} passes the policy"),
@@ -343,29 +341,29 @@ fn counts_do_not_depend_on_retained_spans() {
 /// before the rules after it run.
 #[test]
 fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() {
-    let listed = |inspection: &Inspection| -> Vec<(String, u64, u64)> {
+    let listed = |inspection: &Inspection| -> Vec<(String, usize, usize)> {
         inspection
             .occurrences()
             .items()
             .iter()
             .map(|o| {
                 let at = o.location();
-                (o.feature().to_string(), at.start(), at.end())
+                (o.feature().to_string(), at.start, at.end)
             })
             .collect()
     };
     let capped = |occurrences| {
-        let mut request = plan(usize::MAX);
-        request.detail.occurrences = occurrences;
-        request
+        InspectionRequest::new(Edition::U18_0_2026)
+            .detail(DetailRequest::NONE.occurrences(occurrences, usize::MAX))
     };
     // Arabic letters joined across a non-joiner, three times, with a trailing space. The
     // exemptions are reported before outer-whitespace@1 runs.
     let text = "\u{0628}\u{200C}\u{0628} ".repeat(3);
-    let mut two = capped(2);
-    two.features = FeatureSelection::PROPERTIES
-        .with_rule(RuleId::INVISIBLES_V1)
-        .with_rule(RuleId::OUTER_WHITESPACE_V1);
+    let two = capped(2).features(
+        FeatureSelection::PROPERTIES
+            .with_rule(RuleId::INVISIBLES_V1)
+            .with_rule(RuleId::OUTER_WHITESPACE_V1),
+    );
     let two = inspect_text(&two, &text);
     assert_eq!(
         listed(&two)
@@ -447,7 +445,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         ids.iter()
             .all(|id| id.bytes().all(|b| b.is_ascii_graphic()))
     );
-    let scripts = Edition::U18_0_2026.raw_scripts().count();
+    let scripts = Edition::U18_0_2026.unicode().raw_scripts().count();
     let count_kind =
         |pred: fn(FeatureKind) -> bool| plan.features().iter().filter(|f| pred(f.kind())).count();
     assert_eq!(count_kind(|k| matches!(k, FeatureKind::Script(_))), scripts);
@@ -479,5 +477,22 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
             .unwrap()
             .feature_digest(),
         plan.feature_digest()
+    );
+    // The published corpus counts were made with this vocabulary, and the corpus report
+    // recomputes the digest with the library's domain.
+    let root = env!("CARGO_MANIFEST_DIR");
+    let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).unwrap();
+    let evidence = "docs/evidence/corpus";
+    assert_eq!(
+        read(&format!("{evidence}/features.manifest.json")).trim_end(),
+        manifest
+    );
+    let summary_digest = format!("\"feature_digest\":\"{}\"", plan.feature_digest());
+    assert!(read(&format!("{evidence}/incidence.summary.json")).contains(&summary_digest));
+    let domain = std::str::from_utf8(FEATURE_DIGEST_DOMAIN).unwrap();
+    let report_domain = format!("b\"{}\\0\"", domain.trim_end_matches('\0'));
+    assert!(
+        read("tools/corpus/report.py").contains(&report_domain),
+        "report.py must hash with {report_domain}"
     );
 }

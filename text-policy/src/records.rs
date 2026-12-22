@@ -7,13 +7,15 @@
 //! failure.
 
 use std::fmt::{self, Write};
+use std::ops::Range;
 
-use text_policy::inspection::{CharacterInfo, Inspection, Occurrence};
+use text_policy::inspection::{
+    CharacterInfo, Detail, INSPECTION_FORMAT, Inspection, Occurrence, ScalarFacts,
+};
 use text_policy::{
-    Accepted, Affinity, Attribution, CheckPoint, Classes, ConflictCause, Counts, Detail,
-    Diagnostic, Direction, Edition, EncodingErrorKind, IngressInfo, Location, MatchKind,
-    OffsetUnit, Reason, Refused, RepairImpact, RepairRecord, SourceEncoding, Span, Subject,
-    Violation,
+    Accepted, Attribution, CheckPoint, Classes, ConflictCause, Counts, Diagnostic, Direction,
+    Edition, EncodingErrorKind, IngressInfo, Location, MatchKind, OffsetUnit, Reason, Refused,
+    Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation,
 };
 
 /// How strings are written: as JCS does, with non-ASCII text raw, or with every non-ASCII
@@ -47,8 +49,19 @@ pub(crate) fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) 
     out.write_char('"')
 }
 
-fn span_pair(out: &mut (impl Write + ?Sized), span: Span) -> fmt::Result {
-    write!(out, "[{},{}]", span.start(), span.end())
+fn span_pair(out: &mut (impl Write + ?Sized), range: Range<usize>) -> fmt::Result {
+    write!(out, "[{},{}]", range.start, range.end)
+}
+
+fn span_pairs(out: &mut (impl Write + ?Sized), spans: Spans<'_>) -> fmt::Result {
+    out.write_char('[')?;
+    for (i, range) in spans.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        span_pair(out, range)?;
+    }
+    out.write_char(']')
 }
 
 /// `{"bytes":B,"graphemes":G,"scalars":S,"utf16_units":U}`
@@ -96,60 +109,35 @@ pub(crate) fn ingress(out: &mut (impl Write + ?Sized), ingress: &IngressInfo) ->
 
 /// `{"kind":"exact","span":[S,E]}`, `{"kind":"disjoint","spans":[[S,E],...]}`,
 /// `{"kind":"covering","span":[S,E]}` or `{"kind":"whole_field"}`, in original input units.
-pub(crate) fn location(out: &mut (impl Write + ?Sized), location: &Location) -> fmt::Result {
+pub(crate) fn location(out: &mut (impl Write + ?Sized), location: &Location<'_>) -> fmt::Result {
     match location {
-        Location::Exact(span) => {
+        Location::Exact(range) => {
             out.write_str("{\"kind\":\"exact\",\"span\":")?;
-            span_pair(out, *span)?;
+            span_pair(out, range.clone())?;
         }
-        Location::Disjoint(set) => {
-            out.write_str("{\"kind\":\"disjoint\",\"spans\":[")?;
-            for (i, span) in set.spans().iter().enumerate() {
-                if i > 0 {
-                    out.write_char(',')?;
-                }
-                span_pair(out, *span)?;
-            }
-            out.write_char(']')?;
+        Location::Disjoint(spans) => {
+            out.write_str("{\"kind\":\"disjoint\",\"spans\":")?;
+            span_pairs(out, *spans)?;
         }
-        Location::Covering(span) => {
+        Location::Covering(range) => {
             out.write_str("{\"kind\":\"covering\",\"span\":")?;
-            span_pair(out, *span)?;
+            span_pair(out, range.clone())?;
         }
         Location::WholeField => out.write_str("{\"kind\":\"whole_field\"")?,
-        _ => out.write_str("{\"kind\":\"unknown\"")?,
     }
     out.write_char('}')
 }
 
-/// A repair's original source: the location kinds, plus `{"affinity":"left","kind":"inserted",
-/// "offset":O}` for a pure insertion and `{"kind":"unavailable"}`.
-pub(crate) fn attribution(out: &mut (impl Write + ?Sized), source: &Attribution) -> fmt::Result {
+/// A repair's original source: `{"kind":"exact","span":[S,E]}`,
+/// `{"kind":"disjoint","spans":[[S,E],...]}` or `{"kind":"covering","span":[S,E]}`.
+pub(crate) fn attribution(
+    out: &mut (impl Write + ?Sized),
+    source: &Attribution<'_>,
+) -> fmt::Result {
     match source {
-        Attribution::Exact(span) => location(out, &Location::Exact(*span)),
-        Attribution::Covering(span) => location(out, &Location::Covering(*span)),
-        Attribution::Disjoint(set) => {
-            out.write_str("{\"kind\":\"disjoint\",\"spans\":[")?;
-            for (i, span) in set.spans().iter().enumerate() {
-                if i > 0 {
-                    out.write_char(',')?;
-                }
-                span_pair(out, *span)?;
-            }
-            out.write_str("]}")
-        }
-        Attribution::Inserted(anchor) => {
-            let affinity = match anchor.affinity() {
-                Affinity::Left => "left",
-                Affinity::Right => "right",
-            };
-            write!(
-                out,
-                "{{\"affinity\":\"{affinity}\",\"kind\":\"inserted\",\"offset\":{}}}",
-                anchor.offset()
-            )
-        }
-        _ => out.write_str("{\"kind\":\"unavailable\"}"),
+        Attribution::Exact(range) => location(out, &Location::Exact(range.clone())),
+        Attribution::Covering(range) => location(out, &Location::Covering(range.clone())),
+        Attribution::Disjoint(spans) => location(out, &Location::Disjoint(*spans)),
     }
 }
 
@@ -157,10 +145,7 @@ pub(crate) const fn match_kind_id(kind: MatchKind) -> &'static str {
     match kind {
         MatchKind::Scalar { .. } => "scalar",
         MatchKind::StyledCompatibility { .. } => "styled_compatibility",
-        MatchKind::MalformedUtf8 => "malformed_utf8",
         MatchKind::TagPayload => "tag_payload",
-        MatchKind::FlagTagSequence => "flag_tag_sequence",
-        MatchKind::LegacyLanguageTag => "legacy_language_tag",
         MatchKind::Emoji => "emoji",
         MatchKind::NonNfc => "non_nfc",
         MatchKind::CrLf => "crlf",
@@ -187,7 +172,7 @@ pub(crate) fn scalar_name(
 ) -> fmt::Result {
     out.write_char('"')?;
     // Names are uppercase ASCII letters, digits, spaces, hyphens and parentheses.
-    if !edition.write_scalar_display_name(scalar, out)? {
+    if !edition.unicode().write_scalar_display_name(scalar, out)? {
         write!(out, "U+{:04X}", u32::from(scalar))?;
     }
     out.write_char('"')
@@ -336,7 +321,7 @@ pub(crate) fn violation(
     out.write_str("{\"at\":")?;
     checkpoint(out, violation.at())?;
     out.write_str(",\"location\":")?;
-    location(out, violation.location())?;
+    location(out, &violation.location())?;
     out.write_str(",\"reason\":")?;
     reason(out, style, violation.reason())?;
     out.write_char('}')
@@ -411,28 +396,23 @@ pub(crate) fn refusal(
     refusal_kept(out, style, refused, refused.violations().len(), true)
 }
 
-/// `{"before":[S,E],"impact":"layout","replacement":"...","rule":"id","source":{...},
-/// "surviving":[S,E]|null}`. `before` counts UTF-8 bytes of the pass input, `surviving` UTF-8
-/// bytes of the accepted text, and `source` the original input's units.
+/// `{"before":[S,E],"replacement":"...","rule":"id","source":{...},"surviving":[S,E]|null}`.
+/// `before` counts UTF-8 bytes of the pass input, `surviving` UTF-8 bytes of the accepted text,
+/// and `source` the original input's units.
 pub(crate) fn repair(
     out: &mut (impl Write + ?Sized),
     style: Style,
-    record: RepairRecord<'_>,
+    repair: Repair<'_>,
 ) -> fmt::Result {
-    let before = record.pass_input_range();
-    write!(
-        out,
-        "{{\"before\":[{},{}],\"impact\":\"{}\",\"replacement\":",
-        before.start,
-        before.end,
-        impact_id(record.impact())
-    )?;
-    string(out, record.replacement(), style.ascii)?;
-    write!(out, ",\"rule\":\"{}\",\"source\":", record.rule().as_str())?;
-    attribution(out, &record.attribution())?;
+    out.write_str("{\"before\":")?;
+    span_pair(out, repair.before())?;
+    out.write_str(",\"replacement\":")?;
+    string(out, repair.replacement(), style.ascii)?;
+    write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule().as_str())?;
+    attribution(out, &repair.source())?;
     out.write_str(",\"surviving\":")?;
-    match record.final_span() {
-        Some(span) => span_pair(out, span)?,
+    match repair.surviving() {
+        Some(range) => span_pair(out, range)?,
         None => out.write_str("null")?,
     }
     out.write_char('}')
@@ -483,16 +463,42 @@ pub(crate) fn character(
 }
 
 /// `{"characters":{...},"counts":{...},"features":[{"count":N,"feature":"id"},...],
-/// "ingress":{...},"occurrences":{...},
-/// "scripts":[{"characters":{...},"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`.
-/// Features with a zero count are left out, and `characters`, the distinct scalars with that
-/// value as code points, unless the request listed them.
+/// "format":"inspection-experimental-2","ingress":{...},"occurrences":{...},"scalars":{...}|null,
+/// "scripts":[{"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`. Features with
+/// a zero count are left out; `scalars` is null unless the request asked for the table.
 pub(crate) fn inspection(
     out: &mut (impl Write + ?Sized),
     style: Style,
     inspection: &Inspection,
 ) -> fmt::Result {
     inspection_kept(out, style, inspection, usize::MAX)
+}
+
+/// `{"category":"Ll","scalar":97,"script_set":N|null,"white_space":false}`: `script_set` is the
+/// index of the scalar's `Script_Extensions` value in the result's `scripts`, or null for a
+/// scalar that counts under no script.
+fn scalar_facts(
+    out: &mut (impl Write + ?Sized),
+    inspection: &Inspection,
+    facts: &ScalarFacts,
+) -> fmt::Result {
+    write!(
+        out,
+        "{{\"category\":\"{}\",\"scalar\":{},\"script_set\":",
+        facts.category().code(),
+        u32::from(facts.scalar())
+    )?;
+    let entry = facts.scripts().and_then(|scripts| {
+        inspection
+            .scripts()
+            .iter()
+            .position(|entry| entry.scripts() == scripts)
+    });
+    match entry {
+        Some(index) => write!(out, "{index}")?,
+        None => out.write_str("null")?,
+    }
+    write!(out, ",\"white_space\":{}}}", facts.is_white_space())
 }
 
 /// [`refusal`] listing only the first `kept` violations, marked truncated when that leaves some
@@ -552,9 +558,8 @@ pub(crate) fn accepted_kept(
     out.write_str("]}")
 }
 
-/// [`inspection`] keeping only the first `kept` characters, the first `kept` occurrences and the
-/// first `kept` scalars of each script value, each list marked truncated when that leaves some
-/// out.
+/// [`inspection`] keeping only the first `kept` characters, occurrences and scalar facts, each
+/// list marked truncated when that leaves some out.
 pub(crate) fn inspection_kept(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -587,28 +592,29 @@ pub(crate) fn inspection_kept(
             feature.kind()
         )?;
     }
-    out.write_str("],\"ingress\":")?;
+    write!(out, "],\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":")?;
     ingress(out, inspection.ingress())?;
     let (occurrences, total, truncated) = prefix(inspection.occurrences(), kept);
     out.write_str(",\"occurrences\":")?;
     detail(out, occurrences, total, truncated, |out, item| {
         occurrence(out, style, item)
     })?;
+    out.write_str(",\"scalars\":")?;
+    match inspection.scalars() {
+        Some(table) => {
+            let (items, total, truncated) = prefix(table, kept);
+            detail(out, items, total, truncated, |out, item| {
+                scalar_facts(out, inspection, item)
+            })?;
+        }
+        None => out.write_str("null")?,
+    }
     out.write_str(",\"scripts\":[")?;
     for (i, entry) in inspection.scripts().iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;
         }
-        out.write_char('{')?;
-        if let Some(listed) = entry.characters() {
-            let (characters, total, truncated) = prefix(listed, kept);
-            out.write_str("\"characters\":")?;
-            detail(out, characters, total, truncated, |out, scalar| {
-                write!(out, "{}", u32::from(*scalar))
-            })?;
-            out.write_char(',')?;
-        }
-        write!(out, "\"scalars\":{},\"scripts\":[", entry.scalars())?;
+        write!(out, "{{\"scalars\":{},\"scripts\":[", entry.scalars())?;
         for (j, script) in entry.scripts().iter().enumerate() {
             if j > 0 {
                 out.write_char(',')?;

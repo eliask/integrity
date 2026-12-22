@@ -22,20 +22,18 @@ fn fail<T>(msg: &str) -> Result<T, Box<dyn Error>> {
     Err(Box::new(DemoCheckError(msg.to_owned())))
 }
 
-fn format_location(location: &Location) -> String {
+fn format_location(location: Location<'_>) -> String {
     match location {
-        Location::Exact(span) => format!("exact [{}..{})", span.start(), span.end()),
-        Location::Covering(span) => format!("covering [{}..{})", span.start(), span.end()),
-        Location::Disjoint(set) => {
-            let parts: Vec<String> = set
-                .spans()
+        Location::Exact(span) => format!("exact [{}..{})", span.start, span.end),
+        Location::Covering(span) => format!("covering [{}..{})", span.start, span.end),
+        Location::Disjoint(spans) => {
+            let parts: Vec<String> = spans
                 .iter()
-                .map(|s| format!("[{}..{})", s.start(), s.end()))
+                .map(|s| format!("[{}..{})", s.start, s.end))
                 .collect();
             format!("disjoint {}", parts.join(", "))
         }
         Location::WholeField => String::from("the whole field"),
-        _ => String::from("other"),
     }
 }
 

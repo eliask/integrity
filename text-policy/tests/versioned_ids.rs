@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use text_policy::{
     Action, Admission, BuildError, CheckPoint, Edition, Location, MatchKind, Options, PackId,
     PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, Repertoire, RuleId,
-    SourceId, Span, UnknownId,
+    UnknownId,
 };
 
 const OPTIONS: Options = Options::for_max_input(4096);
@@ -25,8 +25,8 @@ fn refused(policy: &Policy, text: &str) -> Refused {
     }
 }
 
-fn exact(start: u64, end: u64) -> Location {
-    Location::Exact(Span::new(SourceId::new(1), start, end).unwrap())
+fn exact(start: usize, end: usize) -> Location<'static> {
+    Location::Exact(start..end)
 }
 
 #[test]
@@ -93,11 +93,7 @@ fn pack_and_preset_ids_round_trip_and_sort_lexically() {
 }
 
 #[test]
-fn rule_descriptors_match_core_1() {
-    for &id in RuleId::ALL {
-        assert_eq!(id.descriptor().id(), id.as_str());
-    }
-
+fn rule_repairs_match_core_1() {
     let expected_repairs = [
         (RuleId::CR_V1, RepairImpact::Spelling),
         (RuleId::SOFT_HYPHENS_V1, RepairImpact::Layout),
@@ -115,21 +111,15 @@ fn rule_descriptors_match_core_1() {
         (RuleId::NON_NFC_V1, RepairImpact::Spelling),
     ];
     for (id, impact) in expected_repairs {
-        let desc = id.descriptor();
-        assert!(desc.is_repairable());
-        assert_eq!(desc.impact(), Some(impact));
         assert_eq!(id.repair_impact(), Some(impact));
     }
 
     for &id in RuleId::ALL {
         let is_repair = expected_repairs.iter().any(|&(r, _)| r == id);
         if !is_repair {
-            let desc = id.descriptor();
-            assert!(!desc.is_repairable(), "{id} must not be repairable");
-            assert_eq!(desc.impact(), None);
+            assert_eq!(id.repair_impact(), None, "{id} must not be repairable");
         }
     }
-    assert!(!RuleId::EMOJI_V1.descriptor().is_repairable());
     assert_eq!(RuleId::EMOJI_V1.repair_impact(), None);
 }
 
@@ -168,20 +158,30 @@ fn pack_set_rejects_empty_deduplicates_and_merges() {
 
     let single = PackSet::single(PackId::CYRILLIC_LIMITED_V1);
     assert_eq!(single.len(), 1);
-    let union = set.union(&single);
-    assert_eq!(union, PackSet::MULTILINGUAL_LIMITED);
+    let mut union = set;
+    for pack in single.iter() {
+        union.insert(pack);
+    }
+    assert_eq!(
+        union,
+        PackSet::new([
+            PackId::LATIN_V1,
+            PackId::GREEK_LIMITED_V1,
+            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CJK_LIMITED_V1,
+        ])
+        .unwrap()
+    );
     assert_eq!(union.len(), 4);
 }
 
 #[test]
 fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     let unrestricted = Repertoire::unrestricted();
-    assert!(unrestricted.is_unrestricted());
     assert_eq!(unrestricted.pack_set(), None);
 
     let packs = PackSet::single(PackId::LATIN_V1);
     let restricted = Repertoire::packs(packs);
-    assert!(!restricted.is_unrestricted());
     assert_eq!(restricted.pack_set(), Some(&packs));
 
     let policy = PolicyBuilder::new(Edition::U18_0_2026)
@@ -189,11 +189,11 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
         .build()
         .unwrap();
-    assert!(policy.repertoire().is_unrestricted());
+    assert_eq!(policy.repertoire().pack_set(), None);
     assert_eq!(accepted(&policy, "こんにちは"), "こんにちは");
     let bidi = refused(&policy, "a\u{202E}b");
     assert_eq!(bidi.at(), CheckPoint::Candidate);
-    let witnesses: Vec<(&Reason, &Location)> = bidi
+    let witnesses: Vec<(&Reason, Location<'_>)> = bidi
         .violations()
         .iter()
         .map(|violation| (violation.reason(), violation.location()))
@@ -209,7 +209,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
                 id: RuleId::BIDI_CONTROLS_V1,
                 kind: bidi_kind,
             },
-            &exact(1, 4)
+            exact(1, 4)
         )]
     );
 
@@ -224,7 +224,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     // The Cyrillic U+0430 is outside latin@1.
     let outside = refused(&latin_policy, "p\u{0430}ypal");
     assert_eq!(outside.at(), CheckPoint::Candidate);
-    let witnesses: Vec<(&Reason, &Location)> = outside
+    let witnesses: Vec<(&Reason, Location<'_>)> = outside
         .violations()
         .iter()
         .map(|violation| (violation.reason(), violation.location()))
@@ -235,7 +235,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
             &Reason::OutsideRepertoire {
                 kind: MatchKind::OutsideRepertoire { scalar: '\u{0430}' }
             },
-            &exact(1, 3)
+            exact(1, 3)
         )]
     );
 

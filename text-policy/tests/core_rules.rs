@@ -3,9 +3,11 @@
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 mod support {
+    pub mod coordinates;
     pub mod replay;
 }
 
+use support::coordinates::Place;
 use support::replay::Replay;
 
 use std::collections::BTreeSet;
@@ -18,13 +20,11 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Accepted, Action, Admission, Attribution, BuildError, CheckPoint, Class, ConflictCause,
-    DecompositionTag, Direction, Input, LimitBounds, Location, MatchKind, Offset, OperationError,
-    Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire,
-    Resource, RuleId, SourceId, Span, SpanSet, Subject, Unit, WITNESSES,
+    DecompositionTag, Direction, Input, LimitBounds, Location, MatchKind, OperationError, Options,
+    PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource,
+    RuleId, Subject, Unit, WITNESSES,
 };
 use unicode_normalization::UnicodeNormalization;
-
-const ORIG: SourceId = SourceId::new(1);
 
 const LINE_BREAKS: &[char] = &[
     '\n', '\x0B', '\x0C', '\r', '\u{0085}', '\u{2028}', '\u{2029}',
@@ -135,15 +135,14 @@ fn witnesses(refused: &Refused) -> Vec<String> {
                 } => format!("{}:{}={bound}:{actual}", unit.id(), direction.id()),
                 other => panic!("unexpected reason: {other:?}"),
             };
-            let span = |span: &Span| format!("[{},{})", span.start(), span.end());
+            let span = |span: Range<usize>| format!("[{},{})", span.start, span.end);
             let location = match violation.location() {
                 Location::Exact(exact) => format!("E{}", span(exact)),
-                Location::Disjoint(set) => {
-                    format!("D{}", set.spans().iter().map(span).collect::<String>())
+                Location::Disjoint(spans) => {
+                    format!("D{}", spans.iter().map(span).collect::<String>())
                 }
                 Location::Covering(covering) => format!("C{}", span(covering)),
                 Location::WholeField => "field".to_owned(),
-                other => panic!("unexpected location: {other:?}"),
             };
             format!("{subject} {location}")
         })
@@ -156,7 +155,7 @@ fn assert_rule_refusal(
     refused: &Refused,
     at: CheckPoint,
     rule: RuleId,
-    location: Location,
+    location: Place,
     kind: MatchKind,
     context: &str,
 ) {
@@ -168,7 +167,7 @@ fn assert_rule_refusal(
         witnesses(refused)
     );
     let first = &refused.violations()[0];
-    assert_eq!(first.location(), &location, "{context}");
+    assert_eq!(Place::location(first.location()), location, "{context}");
     assert_eq!(
         first.reason(),
         &Reason::Rule { id: rule, kind },
@@ -176,12 +175,18 @@ fn assert_rule_refusal(
     );
 }
 
-fn span(start: Offset, end: Offset) -> Span {
-    Span::new(ORIG, start, end).unwrap()
+fn exact(start: usize, end: usize) -> Place {
+    Place::Exact(start..end)
 }
 
-fn exact(start: Offset, end: Offset) -> Location {
-    Location::Exact(span(start, end))
+/// Latin, Greek and Cyrillic.
+fn european() -> PackSet {
+    PackSet::new([
+        PackId::LATIN_V1,
+        PackId::GREEK_LIMITED_V1,
+        PackId::CYRILLIC_LIMITED_V1,
+    ])
+    .unwrap()
 }
 
 fn scalar_kind(scalar: char) -> MatchKind {
@@ -212,16 +217,13 @@ struct NoopMeter;
 
 impl Meter for NoopMeter {
     type Error = MeterErr;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
 }
 
 fn clusters(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     Edition::U18_0_2026
-        .grapheme_clusters(text, true, &mut NoopMeter, |start, cluster, _| {
+        .unicode()
+        .grapheme_clusters(text, true, |start, cluster| {
             out.push(start..start + cluster.len());
             Ok::<(), MeterErr>(())
         })
@@ -318,7 +320,7 @@ fn independent_cr_matches(input: &str) -> Vec<Range<usize>> {
 }
 
 fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18_0_2026.unicode();
     let se_asian = edition
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .unwrap();
@@ -504,6 +506,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         }
         let mut out = Vec::new();
         Edition::U18_0_2026
+            .unicode()
             .normalization_changes(input, true, &mut NoopMeter, |change, _| {
                 let start = change.start();
                 out.push((start..start + change.source().len(), MatchKind::NonNfc));
@@ -521,13 +524,9 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
 
 /// The matches of `rule` on `input` that inspection reports.
 fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
-    let mut request = InspectionRequest::new(Edition::U18_0_2026);
-    request.features = FeatureSelection::PROPERTIES.with_rule(rule);
-    request.detail = DetailRequest {
-        occurrences: usize::MAX,
-        occurrences_per_feature: usize::MAX,
-        ..DetailRequest::NONE
-    };
+    let request = InspectionRequest::new(Edition::U18_0_2026)
+        .features(FeatureSelection::PROPERTIES.with_rule(rule))
+        .detail(DetailRequest::NONE.occurrences(usize::MAX, usize::MAX));
     let InspectionOutcome::Complete(inspection) = inspect(input, &request, &FULL).unwrap() else {
         panic!("{input:?} is valid UTF-8");
     };
@@ -537,12 +536,7 @@ fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)
         .items()
         .iter()
         .filter(|occurrence| occurrence.feature() == FeatureKind::Rule(rule))
-        .map(|occurrence| {
-            let location = occurrence.location();
-            let range = usize::try_from(location.start()).unwrap()
-                ..usize::try_from(location.end()).unwrap();
-            (range, occurrence.kind().unwrap())
-        })
+        .map(|occurrence| (occurrence.location(), occurrence.kind().unwrap()))
         .collect()
 }
 
@@ -836,7 +830,7 @@ fn reference_single_field_matches_compiled_evaluator() {
             .unwrap(),
         PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::LABEL_V1)
-            .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+            .repertoire(Repertoire::packs(european()))
             .limit(
                 Unit::Scalars,
                 LimitBounds {
@@ -1332,13 +1326,10 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         .repairs()
         .iter()
         .map(|rec| {
-            let Attribution::Exact(sp) = rec.attribution() else {
+            let Attribution::Exact(sp) = rec.source() else {
                 panic!("expected Exact attribution");
             };
-            (
-                rec.rule(),
-                &input[usize::try_from(sp.start()).unwrap()..usize::try_from(sp.end()).unwrap()],
-            )
+            (rec.rule(), &input[sp])
         })
         .collect();
     assert_eq!(
@@ -1390,13 +1381,13 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(accept(&invisibles, thai).as_str(), thai);
 
     let thai_punct = "สวัสดี\u{200B}!";
-    let end = "สวัสดี".len() as u64;
+    let end = "สวัสดี".len();
     let acc_thai = accept(&repair, thai_punct);
     assert_eq!(acc_thai.as_str(), "สวัสดี!");
     assert_eq!(acc_thai.repairs().len(), 1);
     assert_eq!(
-        acc_thai.repairs().get(0).unwrap().attribution(),
-        Attribution::Exact(span(end, end + 3))
+        acc_thai.repairs().get(0).unwrap().source(),
+        Attribution::Exact(end..end + 3)
     );
 
     let inv_ref = refuse(&invisibles, thai_punct);
@@ -1428,7 +1419,7 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
     ] {
         let input = format!("a \t\u{3000}{line_break}\u{3000}b ");
         // Both line ends refuse: the run before the break and the space at the end of the field.
-        let end = input.len() as u64;
+        let end = input.len();
         let refused = refuse(&reject, input.as_str());
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
@@ -1441,17 +1432,10 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
 
         let acc = accept(&repair, input.as_str());
         assert_eq!(acc.as_str(), format!("a{line_break}\u{3000}b"));
-        let ranges: Vec<_> = acc
-            .repairs()
-            .iter()
-            .map(|r| r.attribution().clone())
-            .collect();
+        let ranges: Vec<_> = acc.repairs().iter().map(|r| r.source()).collect();
         assert_eq!(
             ranges,
-            [
-                Attribution::Exact(span(1, 6)),
-                Attribution::Exact(span(end - 1, end))
-            ]
+            [Attribution::Exact(1..6), Attribution::Exact(end - 1..end)]
         );
     }
 
@@ -1508,7 +1492,7 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 #[test]
 fn policy_builder_rejects_unsupported_actions() {
     for &rule in RuleId::ALL {
-        if !rule.descriptor().is_repairable() {
+        if rule.repair_impact().is_none() {
             assert_eq!(
                 PolicyBuilder::new(Edition::U18_0_2026)
                     .repertoire(Repertoire::unrestricted())
@@ -1572,7 +1556,7 @@ fn matches_at_one_span_follow_catalogue_order_whatever_the_detail_kept() {
 fn scalar_rules_report_distinct_findings() {
     /// The kept violations of a policy rejecting `rule` alone, each with its location, if it
     /// refuses `text`.
-    fn eval_rule(rule: RuleId, text: &str) -> Result<(), Vec<(Location, Reason)>> {
+    fn eval_rule(rule: RuleId, text: &str) -> Result<(), Vec<(Place, Reason)>> {
         let p = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Reject)
@@ -1585,7 +1569,7 @@ fn scalar_rules_report_distinct_findings() {
                 Err(refused
                     .violations()
                     .iter()
-                    .map(|violation| (violation.location().clone(), *violation.reason()))
+                    .map(|violation| (Place::location(violation.location()), *violation.reason()))
                     .collect())
             }
         }
@@ -1634,11 +1618,11 @@ fn scalar_rules_report_distinct_findings() {
             ),
             "{text:?}"
         );
-        let independent: Vec<(Location, Reason)> = independent_rule_matches(rule, text)
+        let independent: Vec<(Place, Reason)> = independent_rule_matches(rule, text)
             .into_iter()
             .map(|(range, kind)| {
                 (
-                    exact(range.start as u64, range.end as u64),
+                    exact(range.start, range.end),
                     Reason::Rule { id: rule, kind },
                 )
             })
@@ -1681,7 +1665,7 @@ fn scalar_rules_report_distinct_findings() {
         assert_eq!(
             eval_rule(rule, text),
             Err(vec![(
-                exact(2, text.len() as u64),
+                exact(2, text.len()),
                 Reason::Rule {
                     id: rule,
                     kind: MatchKind::Scalar { scalar, classes },
@@ -1719,7 +1703,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
             &refused,
             CheckPoint::Candidate,
             RuleId::STYLED_ALPHANUMERICS_V1,
-            exact(2, draft.len() as u64),
+            exact(2, draft.len()),
             MatchKind::StyledCompatibility { scalar, tag },
             &draft,
         );
@@ -1905,8 +1889,8 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(witnesses(&refused), ["repeated-spaces@1 D[1,2)[5,6)"]);
         assert_eq!(
-            refused.violations()[0].location(),
-            &Location::Disjoint(SpanSet::new(vec![span(1, 2), span(5, 6)]).unwrap())
+            Place::location(refused.violations()[0].location()),
+            Place::Disjoint(vec![1..2, 5..6])
         );
         assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
     }
@@ -1918,14 +1902,14 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
         (
             RuleId::PASTE_DEBRIS_V1,
             "e\u{200B}\u{0301}",
-            Location::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 6)]).unwrap()),
+            Place::Disjoint(vec![0..1, 4..6]),
         ),
         (RuleId::OUTER_WHITESPACE_V1, " \u{0301}a", exact(0, 3)),
         (RuleId::OUTER_WHITESPACE_V1, "a\u{0600} ", exact(1, 4)),
         (
             RuleId::LINE_END_WHITESPACE_V1,
             "a \u{0301}\n",
-            Location::Disjoint(SpanSet::new(vec![span(0, 1), span(2, 4)]).unwrap()),
+            Place::Disjoint(vec![0..1, 2..4]),
         ),
     ] {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
@@ -1945,7 +1929,11 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
                 cause: ConflictCause::ChangesGraphemeSegmentation,
             }
         );
-        assert_eq!(violation.location(), &expected_location, "{input:?}");
+        assert_eq!(
+            Place::location(violation.location()),
+            expected_location,
+            "{input:?}"
+        );
         assert!(refused.diagnostic().is_none());
     }
 }
@@ -1969,17 +1957,14 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
     let attrs: Vec<_> = acc
         .repairs()
         .iter()
-        .map(|r| (r.rule(), r.attribution().clone()))
+        .map(|r| (r.rule(), Place::source(r.source())))
         .collect();
     assert_eq!(
         attrs,
         [
-            (RuleId::CR_V1, Attribution::Exact(span(0, 2))),
-            (RuleId::PASTE_DEBRIS_V1, Attribution::Exact(span(3, 6))),
-            (
-                RuleId::NON_NFC_V1,
-                Attribution::Disjoint(SpanSet::new(vec![span(2, 3), span(6, 12)]).unwrap()),
-            ),
+            (RuleId::CR_V1, Place::Exact(0..2)),
+            (RuleId::PASTE_DEBRIS_V1, Place::Exact(3..6)),
+            (RuleId::NON_NFC_V1, Place::Disjoint(vec![2..3, 6..12])),
         ]
     );
 
@@ -2224,7 +2209,7 @@ fn inclusive_minima_and_maxima_use_configured_units() {
                 },
                 "{unit:?}"
             );
-            assert_eq!(refused.violations()[0].location(), &Location::WholeField);
+            assert_eq!(refused.violations()[0].location(), Location::WholeField);
         }
     }
 }
@@ -2320,8 +2305,8 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
     assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_V1)), 1_000);
     assert!(refused.is_truncated());
     assert_eq!(refused.violations().len(), WITNESSES);
-    for (at, violation) in (0u64..).zip(refused.violations()) {
-        assert_eq!(violation.location(), &exact(at, at + 1));
+    for (at, violation) in (0usize..).zip(refused.violations()) {
+        assert_eq!(Place::location(violation.location()), exact(at, at + 1));
     }
 }
 
@@ -2530,7 +2515,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
             &refused,
             CheckPoint::Candidate,
             RuleId::EXCESSIVE_MARKS_V1,
-            exact(range.start as u64, range.end as u64),
+            exact(range.start, range.end),
             MatchKind::ExcessiveMarks,
             bad,
         );
@@ -2538,8 +2523,8 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
 
         let utf16: Vec<u16> = bad.encode_utf16().collect();
         let ref16 = refuse(&profile, Input::utf16_units(&utf16));
-        let expected_u16_start = bad[..range.start].encode_utf16().count() as u64;
-        let expected_u16_end = bad[..range.end].encode_utf16().count() as u64;
+        let expected_u16_start = bad[..range.start].encode_utf16().count();
+        let expected_u16_end = bad[..range.end].encode_utf16().count();
         assert_rule_refusal(
             &ref16,
             CheckPoint::Candidate,
@@ -2819,7 +2804,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     // space, at the start of a word, after a closing guillemet and at the ends of the text.
     // After a space or punctuation the non-joiner is also a detached mark; the repair removes
     // that match too, so prose@1 accepts the text.
-    type Spans = &'static [(Offset, Offset)];
+    type Spans = &'static [(usize, usize)];
     let cases: [(&str, Spans, bool, &str); 8] = [
         (
             "\u{0628}\u{060C}\u{200C} \u{0645}",
@@ -2868,7 +2853,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
             .violations()
             .iter()
             .map(|violation| match violation.location() {
-                Location::Exact(sp) => (sp.start(), sp.end()),
+                Location::Exact(sp) => (sp.start, sp.end),
                 other => panic!("{input:?}: {other:?}"),
             })
             .collect();
@@ -2933,7 +2918,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
             &refused,
             CheckPoint::Candidate,
             RuleId::BLANK_V1,
-            exact(0, blank.len() as u64),
+            exact(0, blank.len()),
             MatchKind::BlankField,
             blank,
         );
@@ -2945,7 +2930,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
             &ref16,
             CheckPoint::Candidate,
             RuleId::BLANK_V1,
-            exact(0, utf16.len() as u64),
+            exact(0, utf16.len()),
             MatchKind::BlankField,
             blank,
         );

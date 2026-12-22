@@ -162,6 +162,7 @@ pub(crate) fn scalar_inventory(plan: &Plan) -> Result<ScalarInventory, Operation
             }
         }
         let category = edition
+            .unicode()
             .general_category(scalar)
             .ok_or(OperationError::Internal)?;
         for (index, by_category, by_class) in &mut singletons {

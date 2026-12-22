@@ -53,39 +53,6 @@ impl std::str::FromStr for Action {
     }
 }
 
-/// Input decoding mode for ingress.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-#[non_exhaustive]
-pub enum IngressMode {
-    #[default]
-    Strict,
-}
-
-impl IngressMode {
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Strict => "strict",
-        }
-    }
-}
-
-impl fmt::Display for IngressMode {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(self.as_str())
-    }
-}
-
-impl std::str::FromStr for IngressMode {
-    type Err = UnknownId;
-
-    fn from_str(id: &str) -> Result<Self, Self::Err> {
-        match id {
-            "strict" => Ok(Self::Strict),
-            _ => Err(UnknownId),
-        }
-    }
-}
-
 /// Byte-order-mark handling. `Text` treats a leading U+FEFF as text; `StripEncodedSignature`
 /// removes an exact initial signature of a declared raw-byte encoding.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -123,31 +90,10 @@ impl std::str::FromStr for BomMode {
     }
 }
 
-/// Ingress configuration: decoding mode and BOM handling.
+/// Ingress configuration: strict decoding with this byte-order-mark handling.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub struct IngressConfig {
-    pub mode: IngressMode,
-    pub bom: BomMode,
-}
-
-impl IngressConfig {
-    pub const fn new(mode: IngressMode, bom: BomMode) -> Self {
-        Self { mode, bom }
-    }
-
-    pub const fn strict_text() -> Self {
-        Self {
-            mode: IngressMode::Strict,
-            bom: BomMode::Text,
-        }
-    }
-
-    pub const fn strip_encoded_signature() -> Self {
-        Self {
-            mode: IngressMode::Strict,
-            bom: BomMode::StripEncodedSignature,
-        }
-    }
+pub(crate) struct IngressConfig {
+    pub(crate) bom: BomMode,
 }
 
 /// Inclusive minimum and maximum bounds for one length unit. Both empty means no limit.
@@ -169,7 +115,7 @@ impl LimitBounds {
         self.min.is_none() && self.max.is_none()
     }
 
-    pub const fn is_valid(&self) -> bool {
+    pub(crate) const fn is_valid(&self) -> bool {
         self.validate(Unit::Bytes).is_ok()
     }
 
@@ -692,9 +638,7 @@ mod tests {
 
     #[test]
     fn config_enums_round_trip() {
-        assert_eq!(IngressConfig::default(), IngressConfig::strict_text());
-        assert_eq!("strict".parse::<IngressMode>(), Ok(IngressMode::Strict));
-        assert_eq!("lenient".parse::<IngressMode>(), Err(UnknownId));
+        assert_eq!(IngressConfig::default().bom, BomMode::Text);
         assert_eq!(
             "strip-encoded-signature".parse::<BomMode>(),
             Ok(BomMode::StripEncodedSignature)

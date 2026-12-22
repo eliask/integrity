@@ -65,7 +65,7 @@ pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
-                .is_some_and(|id| edition.is_flag_id(id));
+                .is_some_and(|id| edition.unicode().is_flag_id(id));
         if !flag && !legacy {
             emit(Event::complete(at..end, MatchKind::TagPayload))?;
         }

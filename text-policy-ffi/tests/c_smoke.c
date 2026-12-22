@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #include "text_policy.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,13 @@
 #include <sys/mman.h>
 #define SMOKE_HAS_MMAP 1
 #endif
+
+/* The layout the header gives the request of inspection ABI 1: the version first. */
+_Static_assert(offsetof(tp_inspection_request_t, version) == 0, "version first");
+_Static_assert(offsetof(tp_inspection_request_t, scalars) == 16, "scalars");
+_Static_assert(offsetof(tp_inspection_request_t, rules) == 24, "rules after the counts and flags");
+_Static_assert(sizeof(tp_inspection_request_t) == 24 + 2 * sizeof(void *), "request size");
+_Static_assert(sizeof(tp_options_t) == 24, "options size");
 
 static void check(int cond, const char *msg) {
     if (!cond) {
@@ -52,7 +60,15 @@ static char *inspection_json(const TpInspection *inspection) {
 
 int main(void) {
     check(tp_abi_version() == TP_ABI_VERSION, "abi version");
-    check(TP_ABI_VERSION == 3, "abi version 3");
+    check(TP_ABI_VERSION == 4, "abi version 4");
+
+    /* Negotiate inspection before any inspection: the request layout and the result format. */
+    const char *format = "inspection-experimental-2";
+    check(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection abi version");
+    const uint8_t *tag = NULL;
+    size_t tag_len = 0;
+    check(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
+    check(tag_len == strlen(format) && memcmp(tag, format, tag_len) == 0, "inspection format tag");
     check(tp_admission_outcome(NULL) == TP_OUTCOME_INVALID, "null admission invalid");
     check(tp_inspection_outcome(NULL) == TP_INSPECTION_INVALID, "null inspection invalid");
 
@@ -195,6 +211,7 @@ int main(void) {
     /* One byte over the input cap is not read, malformed from its first byte or not. */
     tp_inspection_request_t request;
     memset(&request, 0, sizeof(request));
+    request.version = TP_INSPECTION_ABI_VERSION;
     TpInspection *not_inspected = NULL;
     const uint8_t malformed[] = {0xFF, 'a', 'b'};
     tp_options_t two = options;
@@ -316,8 +333,42 @@ int main(void) {
                         "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]}") != NULL,
         "inspection scripts"
     );
+    check(strstr(scripts, "\"format\":\"inspection-experimental-2\"") != NULL, "result carries the format");
+    check(strstr(scripts, "\"scalars\":null") != NULL, "no scalar table unless asked for");
     free(scripts);
     tp_inspection_free(inspected);
+
+    /* The three lowest of six distinct scalars, with the exact total. */
+    tp_inspection_request_t table = request;
+    table.scalars = 3;
+    check(
+        tp_inspect_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
+            strlen(mixed), &table, &options, &inspected
+        ) == TP_STATUS_OK,
+        "inspect with a scalar table"
+    );
+    char *facts = inspection_json(inspected);
+    check(
+        strstr(facts, "\"scalars\":{\"items\":[{\"category\":\"Zs\",\"scalar\":32,\"script_set\":null,"
+                      "\"white_space\":true},{\"category\":\"Lu\",\"scalar\":67,\"script_set\":0,"
+                      "\"white_space\":false},{\"category\":\"Ll\",\"scalar\":97,\"script_set\":0,"
+                      "\"white_space\":false}],\"total\":6,\"truncated\":true}") != NULL,
+        "scalar table"
+    );
+    free(facts);
+    tp_inspection_free(inspected);
+
+    /* A request of another version is refused without being read further. */
+    tp_inspection_request_t other = request;
+    other.version = TP_INSPECTION_ABI_VERSION + 1;
+    check(
+        tp_inspect_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
+            strlen(mixed), &other, &options, &not_inspected
+        ) == TP_STATUS_UNSUPPORTED && not_inspected == NULL,
+        "another request version"
+    );
 
     /* 9. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);

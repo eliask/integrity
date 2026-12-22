@@ -5,10 +5,12 @@ from __future__ import annotations
 import array
 import ctypes
 import json
+import mmap
 import os
 import re
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -34,6 +36,44 @@ NO_RULES = {"edition": EDITION_ID, "repertoire": "any"}
 def native_units(units: list[int]) -> bytes:
     """Integer UTF-16 code units as native-endian bytes."""
     return array.array("H", units).tobytes()
+
+
+def code_points_of_bytes(text: str) -> dict[int, int]:
+    """The code-point index of each UTF-8 byte offset of `text` that starts or ends a code point."""
+    index, offset = {0: 0}, 0
+    for i, ch in enumerate(text):
+        offset += len(ch.encode("utf-8"))
+        index[offset] = i + 1
+    return index
+
+
+def same(offset: int) -> int:
+    return offset
+
+
+def relocated(
+    record: object, inputs: Callable[[int], int], outputs: Callable[[int], int] = same
+) -> object:
+    """`record` with every range into the input moved through `inputs` and each `surviving`
+    range through `outputs`; `before`, which counts UTF-8 bytes of a repair pass's input, is left
+    as it is."""
+    if isinstance(record, dict):
+        moved = {}
+        for key, value in record.items():
+            if key in ("span", "consumed_signature") and value is not None:
+                moved[key] = [inputs(value[0]), inputs(value[1])]
+            elif key == "spans":
+                moved[key] = [[inputs(a), inputs(b)] for a, b in value]
+            elif key == "surviving" and value is not None:
+                moved[key] = [outputs(value[0]), outputs(value[1])]
+            elif key == "before":
+                moved[key] = value
+            else:
+                moved[key] = relocated(value, inputs, outputs)
+        return moved
+    if isinstance(record, list):
+        return [relocated(item, inputs, outputs) for item in record]
+    return record
 
 
 def accepted_record(result: tp.Accepted) -> dict[str, object]:
@@ -62,9 +102,33 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
-        self.assertEqual(tp.ABI_VERSION, 3)
+        self.assertEqual(
+            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (4, 1, "inspection-experimental-2")
+        )
         self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
-        self.assertEqual(ctypes.sizeof(tp._tp_inspection_request_t), 3 * ctypes.sizeof(ctypes.c_void_p) + 16)
+        pointer = ctypes.sizeof(ctypes.c_void_p)
+        request = tp._tp_inspection_request_t
+        self.assertEqual(ctypes.sizeof(request), 24 + 2 * pointer)
+        self.assertEqual(
+            [(name, getattr(request, name).offset) for name, _ in request._fields_],
+            [
+                ("version", 0),
+                ("occurrences", 4),
+                ("occurrences_per_feature", 8),
+                ("characters", 12),
+                ("scalars", 16),
+                ("every_rule", 20),
+                ("packs", 21),
+                ("skip_plain_whitespace", 22),
+                ("rules", 24),
+                ("rules_len", 24 + pointer),
+            ],
+        )
+        lib = tp._get_library()
+        self.assertEqual(lib.tp_abi_version(), tp.ABI_VERSION)
+        self.assertEqual(lib.tp_inspection_abi_version(), tp.INSPECTION_ABI_VERSION)
+        format_tag = tp._read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format")
+        self.assertEqual(format_tag.decode("ascii"), tp.INSPECTION_FORMAT)
 
         zero = tp.Options()
         self.assertEqual((zero.input_bytes, zero.output_bytes, zero.storage_bytes), (0, 0, 0))
@@ -95,7 +159,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         options = tp.Options.for_max_input(1024)
         self.assertEqual(options.input_bytes, 1024)
         self.assertEqual(options.output_bytes, 4096)
-        self.assertGreater(options.storage_bytes, options.input_bytes)
+        self.assertEqual(options.storage_bytes, 72 * 1024 + 65_536)
 
     def test_a_refusal_lists_its_violations_in_order_and_names_their_characters(self) -> None:
         actions = {"bidi-controls@1": "reject", "space-variants@1": "reject"}
@@ -150,27 +214,21 @@ class TestTextPolicyBindings(unittest.TestCase):
             [script["name"] for script in result.scripts[2]["scripts"]],
             ["Arabic", "Garay", "Nko", "Hanifi_Rohingya", "Syriac", "Thaana", "Yezidi"],
         )
-        self.assertEqual(result.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "utf16_units"})
         self.assertFalse(any(f["feature"].startswith("rule/") for f in result.features))
+        self.assertEqual(
+            result.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"}
+        )
+        self.assertEqual((result.format, result.scalars), (tp.INSPECTION_FORMAT, None))
         from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False)
         self.assertEqual((from_bytes.scripts, from_bytes.counts), (result.scripts, result.counts))
-        # Each value can list its distinct characters, lowest first, up to a count over all values.
-        self.assertFalse(any("characters" in entry for entry in result.scripts))
-        listed = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, script_characters=6)
-        self.assertEqual(
-            [entry["characters"] for entry in listed.scripts],
-            [
-                {"items": [], "total": 6, "truncated": True},
-                {"items": [0x627, 0x628, 0x62D, 0x631, 0x645], "total": 5, "truncated": False},
-                {"items": [0x60C], "total": 1, "truncated": False},
-            ],
-        )
+        self.assertEqual(from_bytes.ingress, {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"})
 
         invalid = tp.inspect(EDITION_ID, "a\udc00", options)
         self.assertIsInstance(invalid, tp.InvalidEncoding)
         self.assertEqual(invalid.outcome, tp.INSPECTION_INVALID_ENCODING)
         self.assertEqual(
-            (invalid.error, invalid.location), ("unpaired_low_surrogate", {"kind": "exact", "span": [1, 2]})
+            (invalid.error, invalid.format, invalid.location),
+            ("unpaired_low_surrogate", tp.INSPECTION_FORMAT, {"kind": "exact", "span": [1, 2]}),
         )
         with self.assertRaises(TypeError):
             tp.inspect(EDITION_ID, text, None)  # type: ignore[arg-type]
@@ -180,6 +238,55 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(tp.TextPolicyError) as negative:
             tp.inspect(EDITION_ID, text, options, occurrences=-1)
         self.assertEqual(negative.exception.status, tp.STATUS_INVALID_ARGUMENT)
+
+    def test_inspect_keeps_the_lowest_distinct_scalars_with_their_facts(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        # Two Latin a's, a digit, a space, VARIATION SELECTOR-1 (Inherited and nothing else),
+        # ROMAN NUMERAL EIGHT (Latin, Nl), SUPERSCRIPT TWO (Common, No), an unassigned scalar,
+        # the Arabic comma (Common, with seven Script_Extensions), a Thai letter and the
+        # combining acute accent (Inherited, with eight Script_Extensions).
+        text = "aa1 \ufe00\u2167\u00b2\u0378\u060c\u0e01\u0301"
+        full = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=64)
+        arabic_comma = ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"]
+        acute = ["Cher", "Cyrl", "Grek", "Latn", "Osge", "Sunu", "Tale", "Todr"]
+
+        def scripts_of(item: dict[str, object]) -> list[str] | None:
+            if item["script_set"] is None:
+                return None
+            return [script["code"] for script in full.scripts[item["script_set"]]["scripts"]]
+
+        self.assertEqual(
+            [(item["scalar"], item["category"], item["white_space"], scripts_of(item)) for item in full.scalars["items"]],
+            [
+                (0x20, "Zs", True, None),
+                (0x31, "Nd", False, None),
+                (0x61, "Ll", False, ["Latn"]),
+                (0xB2, "No", False, None),
+                (0x301, "Mn", False, acute),
+                (0x378, "Cn", False, None),
+                (0x60C, "Po", False, arabic_comma),
+                (0xE01, "Lo", False, ["Thai"]),
+                (0x2167, "Nl", False, ["Latn"]),
+                (0xFE00, "Mn", False, None),
+            ],
+        )
+        self.assertEqual((full.scalars["total"], full.scalars["truncated"]), (10, False))
+        # Script entries count scalars, the two a's twice; the table lists each scalar once.
+        self.assertEqual([entry["scalars"] for entry in full.scripts], [3, 1, 1, 1])
+
+        # Keeping fewer keeps the lowest, with the exact total, and changes no count.
+        four = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=4)
+        self.assertEqual(four.scalars, {"items": full.scalars["items"][:4], "total": 10, "truncated": True})
+        self.assertEqual((four.counts, four.features, four.scripts), (full.counts, full.features, full.scripts))
+        exact = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=10)
+        self.assertEqual(exact.scalars, full.scalars)
+        from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False, scalars=64)
+        self.assertEqual(from_bytes.scalars, full.scalars)
+        empty = tp.inspect(EDITION_ID, "", options, scalars=4)
+        self.assertEqual(empty.scalars, {"items": [], "total": 0, "truncated": False})
+        with self.assertRaises(tp.TextPolicyError) as too_many:
+            tp.inspect(EDITION_ID, text, options, scalars=1 << 32)
+        self.assertEqual(too_many.exception.status, tp.STATUS_INVALID_ARGUMENT)
 
     def test_inspect_counts_only_the_rules_and_packs_it_asks_for(self) -> None:
         options = tp.Options.for_max_input(4096)
@@ -198,12 +305,21 @@ class TestTextPolicyBindings(unittest.TestCase):
 
     def test_inspect_locates_occurrences_and_characters_in_the_input_units(self) -> None:
         options = tp.Options.for_max_input(4096)
-        # U+1F600 takes two UTF-16 units and four UTF-8 bytes before the zero width space.
+        # U+1F600 is one code point, two UTF-16 units and four UTF-8 bytes before the zero width
+        # space, and the code points index the str.
         text = "\U0001f600a\u200bb"
         zwsp = {"classes": ["Cf", "Default_Ignorable_Code_Point"], "kind": "scalar", "name": "ZERO WIDTH SPACE", "scalar": 0x200B}
-        for data, span in ((text, [3, 4]), (text.encode("utf-8"), [5, 8])):
+        self.assertEqual(text[2:3], "\u200b")
+        native = text.encode("utf-16-le" if sys.byteorder == "little" else "utf-16-be")
+        for data, encoding, span in (
+            (text, None, [2, 3]),
+            (text.encode("utf-8"), "utf-8", [5, 8]),
+            (native, "utf-16-native", [3, 4]),
+        ):
             with self.subTest(data=ascii(data)):
-                result = tp.inspect(EDITION_ID, data, options, occurrences=64, occurrences_per_feature=8, characters=8)
+                result = tp.inspect(
+                    EDITION_ID, data, options, encoding=encoding, occurrences=64, occurrences_per_feature=8, characters=8
+                )
                 location = {"kind": "exact", "span": span}
                 self.assertIn(
                     {"feature": "rule/invisibles@1", "location": location, "match": zwsp},
@@ -382,27 +498,123 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual(result.repairs[0]["rule"], "cr@1")
             self.assertEqual(first_rule(prose_policy.admit("a \u0301 \n", options)), "detached-marks@1")
 
-    def test_python_str_lone_surrogates_and_native_utf16_spans(self) -> None:
+    def test_a_str_is_located_in_the_code_points_that_slice_it(self) -> None:
         options = tp.Options.for_max_input(1024)
+        # Two supplementary code points: two code points, four UTF-16 units, eight UTF-8 bytes.
+        astral = "\U0001d400\U0001f600"
+        actions = {"space-variants@1": "reject", "bidi-controls@1": "reject"}
+        with tp.Policy.build(**NO_RULES, actions=actions) as policy:
+            text = astral + "a\u00a0b" + astral + "\u202e"
+            refused = policy.admit(text, options)
+            spans = [item["location"]["span"] for item in refused.violations["items"]]
+            self.assertEqual(spans, [[3, 4], [7, 8]])
+            self.assertEqual([text[start:end] for start, end in spans], ["\u00a0", "\u202e"])
+            from_bytes = policy.admit(text.encode("utf-8"), options)
+            self.assertEqual([item["location"]["span"] for item in from_bytes.violations["items"]], [[9, 11], [20, 23]])
+
+        with tp.Policy.build(**NO_RULES, actions={"space-variants@1": "repair"}) as policy:
+            text = astral + "a\u00a0b"
+            repaired = policy.admit(text, options)
+            self.assertEqual(
+                repaired.repairs,
+                [
+                    {
+                        "before": [9, 11],
+                        "replacement": " ",
+                        "rule": "space-variants@1",
+                        "source": {"kind": "exact", "span": [3, 4]},
+                        "surviving": [3, 4],
+                    }
+                ],
+            )
+            self.assertEqual((text[3:4], repaired.text[3:4]), ("\u00a0", " "))
+            self.assertEqual(repaired.ingress["offset_unit"], "code_points")
+            # From bytes, the source counts bytes and `surviving` still the accepted str's code
+            # points; `before` counts UTF-8 bytes of the pass input either way.
+            from_bytes = policy.admit(text.encode("utf-8"), options).repairs[0]
+            self.assertEqual(
+                (from_bytes["before"], from_bytes["source"]["span"], from_bytes["surviving"]), ([9, 11], [9, 11], [3, 4])
+            )
+
+        # Several repairs, in pass order, each surviving where it says in the accepted text.
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            text = "  \U00020bb7\U00020bb7\u00e9e\u0301 x  "
+            accepted = policy.admit(text, options)
+            self.assertIsInstance(accepted, tp.Accepted)
+            for repair in accepted.repairs:
+                if repair["surviving"] is not None:
+                    start, end = repair["surviving"]
+                    self.assertEqual(accepted.text[start:end], repair["replacement"], repair)
+            self.assertIn([3, 4], [repair["surviving"] for repair in accepted.repairs])
+
+        # A repair conflict located in two disjoint spans.
+        with tp.Policy.build(**NO_RULES, actions={"paste-debris@1": "repair"}) as policy:
+            text = astral + "e\u200b\u0301"
+            conflict = policy.admit(text, options)
+            location = conflict.violations["items"][0]["location"]
+            self.assertEqual(location, {"kind": "disjoint", "spans": [[2, 3], [4, 5]]})
+            self.assertEqual([text[start:end] for start, end in location["spans"]], ["e", "\u0301"])
+
+        # A lone surrogate after supplementary code points.
         with tp.Policy.build(**PROSE_STRIP) as policy:
+            text = "a" + astral + "\udc00"
+            lone = policy.admit(text, options)
+            self.assertEqual(lone.violations["items"][0]["location"], {"kind": "exact", "span": [3, 4]})
+            self.assertEqual(text[3:4], "\udc00")
+            # A str has no encoded signature: a leading U+FEFF is text, here removed by a repair.
+            leading = policy.admit("\ufeff" + astral, options)
+            self.assertEqual((leading.ingress["consumed_signature"], leading.text), (None, astral))
+            self.assertEqual(leading.repairs[0]["source"], {"kind": "exact", "span": [0, 1]})
+        invalid = tp.inspect(EDITION_ID, astral + "\ud800a", options)
+        self.assertEqual(invalid.location, {"kind": "exact", "span": [2, 3]})
+
+        # No range from the library splits a code point; one that did would be refused.
+        for record, text in (
+            ({"location": {"kind": "exact", "span": [1, 2]}}, "\U0001f600"),
+            ({"location": {"kind": "disjoint", "spans": [[0, 1], [2, 3]]}}, "a\U0001f600"),
+        ):
+            with self.subTest(record=record), self.assertRaises(tp.TextPolicyError) as split:
+                tp._locate_input_in_code_points(record, text)
+            self.assertEqual(split.exception.status, tp.STATUS_INTERNAL_ERROR)
+        for surviving in ([1, 2], [0, 3]):
+            with self.subTest(surviving=surviving), self.assertRaises(tp.TextPolicyError) as split:
+                tp._locate_surviving_in_code_points([{"surviving": surviving}], "\u00e9\U0001f600")
+            self.assertEqual(split.exception.status, tp.STATUS_INTERNAL_ERROR)
+
+    def test_python_str_surrogates_are_refused_at_ingress(self) -> None:
+        # Every surrogate code point in a str is unpaired, a high one followed by a low one
+        # included: the first is refused, located in code points of the str.
+        options = tp.Options.for_max_input(1024)
+        with tp.Policy.build(**NO_RULES) as policy:
             for sample, expected_kind, expected_span in [
                 ("\ud800", "unpaired_high_surrogate", [0, 1]),
                 ("a\udc00b", "unpaired_low_surrogate", [1, 2]),
+                ("a\ud83d\ude00", "unpaired_high_surrogate", [1, 2]),
+                ("\udc00\ud800", "unpaired_low_surrogate", [0, 1]),
+                ("\U0001f600\udc00b", "unpaired_low_surrogate", [1, 2]),
+                ("\U0001f600\ud83d\ude00b", "unpaired_high_surrogate", [1, 2]),
             ]:
-                result = policy.admit(sample, options)
-                self.assertIsInstance(result, tp.Refused)
-                self.assertEqual(result.at, {"stage": "ingress"})
-                self.assertEqual(result.counts, [{"count": 1, "subject": {"kind": "encoding"}}])
-                self.assertEqual(
-                    result.violations["items"],
-                    [
-                        {
-                            "at": {"stage": "ingress"},
-                            "location": {"kind": "exact", "span": expected_span},
-                            "reason": {"error": expected_kind, "kind": "invalid_encoding"},
-                        }
-                    ],
-                )
+                with self.subTest(sample=ascii(sample)):
+                    result = policy.admit(sample, options)
+                    self.assertIsInstance(result, tp.Refused)
+                    self.assertEqual(result.at, {"stage": "ingress"})
+                    self.assertEqual(result.counts, [{"count": 1, "subject": {"kind": "encoding"}}])
+                    self.assertEqual(
+                        result.violations["items"],
+                        [
+                            {
+                                "at": {"stage": "ingress"},
+                                "location": {"kind": "exact", "span": expected_span},
+                                "reason": {"error": expected_kind, "kind": "invalid_encoding"},
+                            }
+                        ],
+                    )
+                    inspected = tp.inspect(EDITION_ID, sample, options)
+                    self.assertIsInstance(inspected, tp.InvalidEncoding)
+                    self.assertEqual(
+                        (inspected.error, inspected.location),
+                        (expected_kind, {"kind": "exact", "span": expected_span}),
+                    )
 
     def test_embedded_nul_bytes_and_buffer_independence(self) -> None:
         options = tp.Options.for_max_input(1024)
@@ -455,14 +667,13 @@ class TestTextPolicyBindings(unittest.TestCase):
             if exp["outcome"] == "pass":
                 self.assertIsInstance(result, tp.Accepted, ctx)
                 self.assertEqual(result.text, exp["output"], ctx)
-                self.assertEqual(accepted_record(result), exp["accepted"], ctx)
+                # Locations count the input's bytes or units, and `surviving` the code points of
+                # the accepted str.
+                want = relocated(exp["accepted"], same, code_points_of_bytes(exp["output"]).__getitem__)
+                self.assertEqual(accepted_record(result), want, ctx)
             else:
                 self.assertIsInstance(result, tp.Refused, ctx)
                 self.assertEqual(refusal_record(result), exp["refusal"], ctx)
-
-        def located_elsewhere(record: dict[str, object]) -> dict[str, object]:
-            """`record` without what counts the input: its locations and its ingress."""
-            return {key: value for key, value in record.items() if key not in ("location", "source", "ingress")}
 
         for vec in doc["vectors"]:
             vid, inp, exp = vec["id"], vec["input"], vec["expected"]
@@ -470,30 +681,19 @@ class TestTextPolicyBindings(unittest.TestCase):
                 verify(admit(policy, inp), exp, vid)
                 if inp["kind"] != "str":
                     continue
-                # A Python str passes as native UTF-16: the same decision, text, repairs and
-                # reasons, located in code units.
+                # A Python str passes as UTF-16 and is located in code points: the same record,
+                # with each UTF-8 location moved to the code point it starts or ends.
                 native = policy.admit(inp["text"], options, diagnostic=True)
+                index = code_points_of_bytes(inp["text"]).__getitem__
                 if exp["outcome"] == "pass":
+                    self.assertIsInstance(native, tp.Accepted, vid)
                     self.assertEqual(native.text, exp["output"], vid)
-                    self.assertEqual(native.ingress["encoding"], "utf-16", vid)
-                    self.assertEqual(native.counts, exp["accepted"]["counts"], vid)
-                    self.assertEqual(
-                        [located_elsewhere(r) for r in native.repairs],
-                        [located_elsewhere(r) for r in exp["accepted"]["repairs"]],
-                        vid,
-                    )
+                    want = relocated(exp["accepted"], index, code_points_of_bytes(exp["output"]).__getitem__)
+                    want["ingress"].update(encoding="utf-16", offset_unit="code_points")
+                    self.assertEqual(accepted_record(native), want, vid)
                 else:
-                    want = exp["refusal"]
-                    self.assertEqual(
-                        (native.at, native.counts, native.diagnostic),
-                        (want["at"], want["counts"], want.get("diagnostic")),
-                        vid,
-                    )
-                    self.assertEqual(
-                        [located_elsewhere(v) for v in native.violations["items"]],
-                        [located_elsewhere(v) for v in want["violations"]["items"]],
-                        vid,
-                    )
+                    self.assertIsInstance(native, tp.Refused, vid)
+                    self.assertEqual(refusal_record(native), relocated(exp["refusal"], index), vid)
 
         for pair in doc["equivalence_pairs"]:
             with self.subTest(pair=pair["id"]), tp.Policy.parse(pair["policy"]) as policy:
@@ -505,6 +705,74 @@ class TestTextPolicyBindings(unittest.TestCase):
                 first = admit(policy, case["input"])
                 verify(first, case["first_pass"], f"{case['id']}.first_pass")
                 verify(admit(policy, {"kind": "str", "text": first.text}), case["reentry"], f"{case['id']}.reentry")
+
+
+class _OtherAbiLibrary:
+    """A library whose `tp_abi_version` returns `version` and which fails on any other lookup."""
+
+    def __init__(self, version: int) -> None:
+        self.tp_abi_version = lambda: version
+
+    def __getattr__(self, name: str) -> object:
+        raise AssertionError(f"the binding looked up {name} in a library of another ABI")
+
+
+def _lending(data: bytes) -> object:
+    """A stand-in for `tp_inspection_format` that lends `data`."""
+    buf = ctypes.create_string_buffer(data, len(data))
+
+    def call(out_ptr: object, out_len: object) -> int:
+        slot = ctypes.cast(ctypes.pointer(out_ptr._obj), ctypes.POINTER(ctypes.c_void_p))  # type: ignore[attr-defined]
+        slot[0] = ctypes.addressof(buf)
+        out_len._obj.value = len(data)  # type: ignore[attr-defined]
+        return tp.STATUS_OK
+
+    return call
+
+
+class TestCompatibility(unittest.TestCase):
+    """The binding refuses a library it was not written for before it makes a call it cannot
+    make safely."""
+
+    def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
+        for version in (3, 5, 0):
+            with self.subTest(version=version), self.assertRaises(tp.TextPolicyError) as ctx:
+                tp._configure_library(_OtherAbiLibrary(version))  # type: ignore[arg-type]
+            self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
+            self.assertEqual(
+                str(ctx.exception), f"the library implements text-policy ABI {version}; this binding needs ABI 4"
+            )
+        # Loading goes through the same check, and caches nothing it refused.
+        stand_in = Path(__file__)
+        with mock.patch.object(tp.ctypes, "CDLL", return_value=_OtherAbiLibrary(3)):
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                tp.editions(lib_path=stand_in)
+            self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
+        self.assertNotIn(stand_in.resolve(), tp._LIB_CACHE)
+
+    def test_inspection_of_another_version_or_format_is_refused_before_the_library_inspects(self) -> None:
+        lib = tp._get_library()
+        options = tp.Options.for_max_input(64)
+        never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
+        cases = [
+            ({"tp_inspection_abi_version": lambda: 2}, "the library implements inspection ABI 2; this binding writes 1"),
+            (
+                {"tp_inspection_format": _lending(b"inspection-experimental-3")},
+                "the library writes inspection format 'inspection-experimental-3'; "
+                "this binding reads 'inspection-experimental-2'",
+            ),
+        ]
+        for patches, message in cases:
+            with mock.patch.multiple(lib, tp_inspect_bytes=never, tp_inspect_utf16=never, **patches):
+                for data in ("a", b"a"):
+                    with self.subTest(message, data=data), self.assertRaises(tp.TextPolicyError) as ctx:
+                        tp.inspect(EDITION_ID, data, options, occurrences=1)
+                    self.assertEqual((ctx.exception.status, str(ctx.exception)), (tp.STATUS_UNSUPPORTED, message))
+                # Admission does not depend on inspection.
+                with tp.Policy.build(**NO_RULES) as policy:
+                    self.assertEqual(policy.admit("a", options).text, "a")
+        never.assert_not_called()
+        self.assertEqual(tp.inspect(EDITION_ID, "a", options).format, tp.INSPECTION_FORMAT)
 
 
 class TestCaps(unittest.TestCase):
@@ -578,6 +846,48 @@ class TestCaps(unittest.TestCase):
                     status,
                 )
                 lib.tp_admission_free(out)
+
+    def test_caps_stop_at_the_most_the_library_addresses(self) -> None:
+        ceiling = (1 << 32) - 1
+        for maximum, input_cap, output_cap in [
+            ((1 << 64) - 1, ceiling, ceiling),
+            (1 << 32, ceiling, ceiling),
+            (ceiling, ceiling, ceiling),
+            (1 << 30, 1 << 30, ceiling),
+            ((1 << 30) - 1, (1 << 30) - 1, 4 * ((1 << 30) - 1)),
+            (0, 0, 0),
+        ]:
+            with self.subTest(maximum=maximum):
+                options = tp.Options.for_max_input(maximum)
+                self.assertEqual(
+                    (options.input_bytes, options.output_bytes, options.storage_bytes),
+                    (input_cap, output_cap, 72 * input_cap + 65_536),
+                )
+        with self.assertRaises(tp.TextPolicyError):
+            tp.Options.for_max_input(1 << 64)
+
+        # A cap above the ceiling counts as the ceiling: an input one byte longer is refused
+        # before the binding copies it. The mapping reserves addresses and no memory.
+        unbacked = mmap.mmap(-1, ceiling + 1, prot=0)
+        view = memoryview(unbacked)
+        try:
+            unlimited = tp.Options(input_bytes=(1 << 64) - 1, output_bytes=(1 << 64) - 1, storage_bytes=(1 << 64) - 1)
+            with tp.Policy.build(**PROSE_STRIP) as policy, mock.patch.object(
+                tp, "_copy_input", side_effect=AssertionError("the input was copied")
+            ):
+                for encoding in ("utf-8", "utf-16-le", "utf-16-native"):
+                    with self.subTest(encoding=encoding):
+                        self.assertEqual(
+                            self._status(lambda: policy.admit(view, unlimited, encoding=encoding)),
+                            tp.STATUS_INPUT_TOO_LARGE,
+                        )
+                        self.assertEqual(
+                            self._status(lambda: tp.inspect(EDITION_ID, view, unlimited, encoding=encoding)),
+                            tp.STATUS_INPUT_TOO_LARGE,
+                        )
+        finally:
+            view.release()
+            unbacked.close()
 
     def test_zero_caps_refuse_every_non_empty_input(self) -> None:
         with tp.Policy.build(**PROSE_STRIP) as policy:

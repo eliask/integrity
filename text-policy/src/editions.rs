@@ -9,7 +9,6 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::Deref;
 
 use bounded_unicode::ScriptSet;
 
@@ -272,6 +271,14 @@ impl Edition {
         self.0.unicode.cldr_version()
     }
 
+    /// This edition's Unicode data in bounded-unicode: names, categories, scripts, segmentation
+    /// and normalization, for a caller that reads Unicode properties directly, as the inspector's
+    /// anatomy and the debugger do. bounded-unicode's API is its own and outside text-policy's
+    /// compatibility promise.
+    pub const fn unicode(self) -> bounded_unicode::Edition {
+        self.0.unicode
+    }
+
     /// The inspection classes of `scalar` under this edition.
     pub fn classes(self, scalar: char) -> Classes {
         Classes::for_edition(self.0.unicode, scalar)
@@ -279,17 +286,6 @@ impl Edition {
 
     pub(crate) const fn tables(self) -> &'static PolicyTables {
         &self.0.tables
-    }
-}
-
-/// An installed edition reads its Unicode data (names, categories, scripts, grapheme clusters,
-/// normalization) through bounded-unicode's handle for the same edition, so results are explained
-/// with the data that made them.
-impl Deref for Edition {
-    type Target = bounded_unicode::Edition;
-
-    fn deref(&self) -> &bounded_unicode::Edition {
-        &self.0.unicode
     }
 }
 

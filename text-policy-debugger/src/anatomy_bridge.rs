@@ -9,11 +9,10 @@ use bounded_unicode::{
 };
 use text_policy::Edition;
 
-use crate::catalogue::{ProviderConfig, write_provider_identity};
 use crate::codec::{
     ByteEncoding, FallibleString, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, ParsedAnalysisKey,
-    ParsedDebugBudget, ParsedInterpretation, ParsedSpan, finalize_serialized_page_json,
-    write_schema, write_span, write_str,
+    ParsedDebugBudget, ParsedInterpretation, ParsedSpan, page_json, write_page_reference,
+    write_span, write_str,
 };
 
 #[derive(Clone, Debug)]
@@ -97,94 +96,49 @@ pub(crate) struct GraphemeSpanRecord {
     pub(crate) orig_end: u64,
 }
 
+/// The anatomy of a range of a specimen, which an `inspect-range` reply carries.
 #[derive(Clone, Debug)]
-pub(crate) struct RetainedAnatomy {
+pub(crate) struct Anatomy {
     pub(crate) edition: Edition,
     pub(crate) run_id: String,
-    pub(crate) worker_epoch: String,
     pub(crate) specimen_id: String,
     pub(crate) specimen_rev: String,
-    pub(crate) snapshot_id: String,
     pub(crate) orig_val_id: String,
     pub(crate) orig_space_id: String,
-    pub(crate) orig_unit: &'static str,
-    pub(crate) orig_encoding: Option<&'static str>,
-    pub(crate) orig_length: usize,
     pub(crate) grapheme_space_id: String,
     pub(crate) tokens: Vec<CompactAnatomyToken>,
     pub(crate) graphemes: Vec<GraphemeSpanRecord>,
     pub(crate) decode_complete: bool,
-    pub(crate) grapheme_complete: bool,
     pub(crate) nfc_complete: bool,
-    pub(crate) valid_prefix_end: usize,
     pub(crate) stop_reason: Option<String>,
-    pub(crate) retained_bytes: u64,
 }
 
-impl RetainedAnatomy {
-    /// Bytes this run holds: its own fields, its tokens and its grapheme records.
-    pub(crate) fn held_bytes(&self) -> u64 {
-        let strings = [
-            &self.run_id,
-            &self.worker_epoch,
-            &self.specimen_id,
-            &self.specimen_rev,
-            &self.snapshot_id,
-            &self.orig_val_id,
-            &self.orig_space_id,
-            &self.grapheme_space_id,
-        ]
-        .iter()
-        .map(|s| s.capacity())
-        .sum::<usize>()
-            + self.stop_reason.as_ref().map_or(0, String::capacity);
-        let raw_units = self
-            .tokens
-            .iter()
-            .map(|t| match &t.kind {
-                CompactTokenKind::InvalidUnit { raw_units, .. } => {
-                    raw_units.capacity() * size_of::<u32>()
-                }
-                _ => 0,
-            })
-            .sum::<usize>();
-        let total = size_of::<Self>()
-            + strings
-            + self.tokens.capacity() * size_of::<CompactAnatomyToken>()
-            + raw_units
-            + self.graphemes.capacity() * size_of::<GraphemeSpanRecord>();
-        u64::try_from(total).unwrap_or(u64::MAX)
-    }
-}
-
+/// Why the anatomy pass stopped early.
 #[derive(Clone, Copy, Debug)]
-enum BridgeMeterErr {
+enum AnatomyStop {
     RetainedExhausted,
     InvalidCluster,
     Normalization,
 }
 
-impl From<InvalidCluster> for BridgeMeterErr {
+impl From<InvalidCluster> for AnatomyStop {
     fn from(_: InvalidCluster) -> Self {
         Self::InvalidCluster
     }
 }
 
-impl From<NormalizationError> for BridgeMeterErr {
+impl From<NormalizationError> for AnatomyStop {
     fn from(_: NormalizationError) -> Self {
         Self::Normalization
     }
 }
 
-/// The anatomy has no work limit: the retained-byte budget and the specimen cap bound it.
+/// Normalization scratch that reserves nothing: the specimen cap bounds it, as the retained-byte
+/// budget bounds what the anatomy keeps.
 struct Unmetered;
 
 impl Meter for Unmetered {
-    type Error = BridgeMeterErr;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
+    type Error = AnatomyStop;
 }
 
 #[derive(Clone, Copy)]
@@ -208,35 +162,22 @@ fn map_utf8_range_to_orig(
     Some((first.orig_start, last.orig_end))
 }
 
+/// The anatomy of `req_range` of the specimen: with `resume_malformed`, the scan resumes after each
+/// malformed sequence in the range; otherwise it stops at the first and leaves the rest
+/// unexamined.
 pub(crate) fn analyze_anatomy(
     payload: &SpecimenPayload,
     key: &ParsedAnalysisKey,
+    resume_malformed: bool,
     req_range: &ParsedSpan,
     budget: &ParsedDebugBudget,
     edition: Edition,
-    snapshot_id: String,
     orig_val_id: String,
     orig_space_id: String,
-) -> Result<RetainedAnatomy, (&'static str, String)> {
-    let resume_malformed = match key
-        .analysis_options
-        .as_object()
-        .and_then(|o| o.get("display_scan"))
-    {
-        None => false,
-        Some(v) if v.as_str() == Some("resume-malformed") => true,
-        Some(_) => {
-            return Err((
-                "invalid-request",
-                "unsupported analysis_options.display_scan".to_owned(),
-            ));
-        }
-    };
-
-    let (orig_unit, orig_encoding, check_decoded_utf16_only) = match (payload, key.interpretation) {
-        (SpecimenPayload::Bytes(_), ParsedInterpretation::RawBytes { encoding }) => {
-            ("byte", Some(encoding.as_str()), false)
-        }
+) -> Result<Anatomy, (&'static str, String)> {
+    let check_decoded_utf16_only = match (payload, key.interpretation) {
+        (SpecimenPayload::Bytes(_), ParsedInterpretation::RawBytes { .. })
+        | (SpecimenPayload::Utf16Units(_), ParsedInterpretation::NativeUtf16) => false,
         (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
             if std::str::from_utf8(b).is_err() {
                 return Err((
@@ -244,14 +185,9 @@ pub(crate) fn analyze_anatomy(
                     "decoded-text interpretation requires valid UTF-8 bytes".to_owned(),
                 ));
             }
-            ("byte", Some("utf-8"), false)
+            false
         }
-        (SpecimenPayload::Utf16Units(_), ParsedInterpretation::NativeUtf16) => {
-            ("utf16-unit", None, false)
-        }
-        (SpecimenPayload::Utf16Units(_), ParsedInterpretation::DecodedText) => {
-            ("utf16-unit", None, true)
-        }
+        (SpecimenPayload::Utf16Units(_), ParsedInterpretation::DecodedText) => true,
         _ => {
             return Err((
                 "invalid-request",
@@ -261,9 +197,7 @@ pub(crate) fn analyze_anatomy(
     };
 
     if check_decoded_utf16_only && let SpecimenPayload::Utf16Units(u) = payload {
-        match observe_verified_prefix(RawSource::utf16_units(u), &mut Unmetered, |_, _| {
-            Ok::<(), BridgeMeterErr>(())
-        }) {
+        match observe_verified_prefix(RawSource::utf16_units(u), |_| Ok::<(), AnatomyStop>(())) {
             Ok(DecodePrefixOutcome::Complete { .. }) => {}
             _ => {
                 return Err((
@@ -274,7 +208,6 @@ pub(crate) fn analyze_anatomy(
         }
     }
 
-    let mut meter = Unmetered;
     let mut tokens = Vec::<CompactAnatomyToken>::new();
     let mut scalar_offsets = Vec::<ScalarOffsetMap>::new();
     let mut valid_runs = Vec::<(usize, usize)>::new();
@@ -320,17 +253,17 @@ pub(crate) fn analyze_anatomy(
         };
 
         let run_utf8_start = decoded_utf8.len();
-        let decode_res = observe_verified_prefix(raw_source, &mut meter, |ds, _| {
+        let decode_res = observe_verified_prefix(raw_source, |ds| {
             let next_bytes = retained_bytes
                 .saturating_add(token_stride)
                 .saturating_add(map_stride)
                 .saturating_add(u64::try_from(ds.scalar.len_utf8()).unwrap_or(4));
             if next_bytes > budget.retained_bytes {
-                return Err(BridgeMeterErr::RetainedExhausted);
+                return Err(AnatomyStop::RetainedExhausted);
             }
             let utf8_start = decoded_utf8.len();
             if decoded_utf8.try_reserve(ds.scalar.len_utf8()).is_err() {
-                return Err(BridgeMeterErr::RetainedExhausted);
+                return Err(AnatomyStop::RetainedExhausted);
             }
             decoded_utf8.push(ds.scalar);
             let utf8_end = decoded_utf8.len();
@@ -342,7 +275,7 @@ pub(crate) fn analyze_anatomy(
             let token_index = tokens.len();
 
             if tokens.try_reserve(1).is_err() || scalar_offsets.try_reserve(1).is_err() {
-                return Err(BridgeMeterErr::RetainedExhausted);
+                return Err(AnatomyStop::RetainedExhausted);
             }
             tokens.push(CompactAnatomyToken {
                 start: orig_start,
@@ -467,7 +400,7 @@ pub(crate) fn analyze_anatomy(
                 }
                 cursor = abs_end;
             }
-            Err(BridgeMeterErr::RetainedExhausted) => {
+            Err(AnatomyStop::RetainedExhausted) => {
                 if last_orig_end < scan_limit {
                     tokens.try_reserve(1).map_err(|_| {
                         (
@@ -501,11 +434,9 @@ pub(crate) fn analyze_anatomy(
 
     let decode_complete =
         first_valid_prefix_end.is_none() && !hit_budget && last_orig_end == scan_limit;
-    let valid_prefix_end = first_valid_prefix_end.unwrap_or(last_orig_end);
 
     let mut graphemes = Vec::<GraphemeSpanRecord>::new();
     let grapheme_stride = u64::try_from(size_of::<GraphemeSpanRecord>()).unwrap_or(24);
-    let mut grapheme_complete = decode_complete;
 
     for (idx, &(run_start, run_end)) in valid_runs.iter().enumerate() {
         let Some(run_slice) = decoded_utf8.get(run_start..run_end) else {
@@ -518,36 +449,33 @@ pub(crate) fn analyze_anatomy(
             true
         };
         let mut next_idx = u64::try_from(graphemes.len()).unwrap_or(0);
-        let g_res = edition.grapheme_clusters(
-            run_slice,
-            segment_complete,
-            &mut meter,
-            |offset, cluster, _| {
-                let next_bytes = retained_bytes.saturating_add(grapheme_stride);
-                if next_bytes > budget.retained_bytes {
-                    return Err(BridgeMeterErr::RetainedExhausted);
-                }
-                let u8_start = run_start.saturating_add(offset);
-                let u8_end = u8_start.saturating_add(cluster.len());
-                if let Some((orig_start, orig_end)) =
-                    map_utf8_range_to_orig(&scalar_offsets, u8_start, u8_end)
-                {
-                    if graphemes.try_reserve(1).is_err() {
-                        return Err(BridgeMeterErr::RetainedExhausted);
+        let g_res =
+            edition
+                .unicode()
+                .grapheme_clusters(run_slice, segment_complete, |offset, cluster| {
+                    let next_bytes = retained_bytes.saturating_add(grapheme_stride);
+                    if next_bytes > budget.retained_bytes {
+                        return Err(AnatomyStop::RetainedExhausted);
                     }
-                    graphemes.push(GraphemeSpanRecord {
-                        index: next_idx,
-                        orig_start,
-                        orig_end,
-                    });
-                    next_idx = next_idx.saturating_add(1);
-                    retained_bytes = next_bytes;
-                }
-                Ok(())
-            },
-        );
+                    let u8_start = run_start.saturating_add(offset);
+                    let u8_end = u8_start.saturating_add(cluster.len());
+                    if let Some((orig_start, orig_end)) =
+                        map_utf8_range_to_orig(&scalar_offsets, u8_start, u8_end)
+                    {
+                        if graphemes.try_reserve(1).is_err() {
+                            return Err(AnatomyStop::RetainedExhausted);
+                        }
+                        graphemes.push(GraphemeSpanRecord {
+                            index: next_idx,
+                            orig_start,
+                            orig_end,
+                        });
+                        next_idx = next_idx.saturating_add(1);
+                        retained_bytes = next_bytes;
+                    }
+                    Ok(())
+                });
         if g_res.is_err() {
-            grapheme_complete = false;
             if stop_reason.is_none() {
                 stop_reason = Some("grapheme segmentation interrupted by debug budget".to_owned());
             }
@@ -566,8 +494,11 @@ pub(crate) fn analyze_anatomy(
         } else {
             true
         };
-        let n_res =
-            edition.normalization_changes(run_slice, segment_complete, &mut meter, |chg, _| {
+        let n_res = edition.unicode().normalization_changes(
+            run_slice,
+            segment_complete,
+            &mut Unmetered,
+            |chg, _| {
                 let seg_start = run_start.saturating_add(chg.start());
                 let seg_end = seg_start.saturating_add(chg.source().len());
                 let first = scalar_offsets.partition_point(|e| e.utf8_end <= seg_start);
@@ -584,7 +515,8 @@ pub(crate) fn analyze_anatomy(
                     }
                 }
                 Ok(())
-            });
+            },
+        );
         if n_res.is_err() {
             nfc_complete = false;
             break;
@@ -593,56 +525,39 @@ pub(crate) fn analyze_anatomy(
 
     let grapheme_space_id = format!("space-{}-grapheme", key.run);
 
-    Ok(RetainedAnatomy {
+    Ok(Anatomy {
         edition,
         run_id: key.run.clone(),
-        worker_epoch: key.worker_epoch.clone(),
         specimen_id: key.specimen.id.clone(),
         specimen_rev: key.specimen.revision.clone(),
-        snapshot_id,
         orig_val_id,
         orig_space_id,
-        orig_unit,
-        orig_encoding,
-        orig_length: total_len,
         grapheme_space_id,
         tokens,
         graphemes,
         decode_complete,
-        grapheme_complete,
         nfc_complete,
-        valid_prefix_end,
         stop_reason,
-        retained_bytes,
     })
 }
 
-fn write_scalar_name_prop(
-    edition: Edition,
-    scalar: char,
-    ev_id: &str,
-    out: &mut FallibleString,
-) -> fmt::Result {
+fn write_scalar_name_prop(edition: Edition, scalar: char, out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"id\":\"name\",\"value\":")?;
-    match edition.classify_scalar_name(scalar) {
+    match edition.unicode().classify_scalar_name(scalar) {
         ScalarName::Formal(name) => {
             let kind = if is_algorithmic_name(scalar) {
                 "algorithmic"
             } else {
                 "formal"
             };
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"kind\":")?;
+            out.write_str("{\"status\":\"available\",\"value\":{\"kind\":")?;
             write_str(out, kind)?;
             out.write_str(",\"name\":")?;
             write_str(out, &name)?;
             out.write_str("}}")?;
         }
         ScalarName::Control(u1_name) => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"kind\":\"control\"")?;
+            out.write_str("{\"status\":\"available\",\"value\":{\"kind\":\"control\"")?;
             if let Some(alias) = u1_name {
                 out.write_str(",\"alias\":")?;
                 write_str(out, &alias)?;
@@ -654,19 +569,13 @@ fn write_scalar_name_prop(
             out.write_str("}}")?;
         }
         ScalarName::PrivateUse => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"kind\":\"private-use\"}}")?;
+            out.write_str("{\"status\":\"available\",\"value\":{\"kind\":\"private-use\"}}")?;
         }
         ScalarName::Noncharacter => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"kind\":\"noncharacter\",\"name\":\"<noncharacter>\"}}")?;
+            out.write_str("{\"status\":\"available\",\"value\":{\"kind\":\"noncharacter\",\"name\":\"<noncharacter>\"}}")?;
         }
         ScalarName::Unassigned => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"kind\":\"unassigned\"}}")?;
+            out.write_str("{\"status\":\"available\",\"value\":{\"kind\":\"unassigned\"}}")?;
         }
         ScalarName::Unavailable => {
             out.write_str("{\"reason\":\"scalar-names data unavailable in build\",\"status\":\"unsupported\"}")?;
@@ -731,10 +640,8 @@ fn write_classes_array(classes: ScalarClasses, out: &mut FallibleString) -> fmt:
 }
 
 fn serialize_anatomy_token(
-    anat: &RetainedAnatomy,
+    anat: &Anatomy,
     tok: &CompactAnatomyToken,
-    ev_id: &str,
-    nfc_ev_id: &str,
 ) -> Result<FallibleString, ()> {
     let mut out = FallibleString::new();
     let res = (|| -> fmt::Result {
@@ -746,15 +653,13 @@ fn serialize_anatomy_token(
             } => {
                 let ch = *scalar;
                 // 1. name
-                write_scalar_name_prop(anat.edition, ch, ev_id, &mut out)?;
+                write_scalar_name_prop(anat.edition, ch, &mut out)?;
 
                 // 2. general_category
                 out.write_str(",{\"id\":\"general_category\",\"value\":")?;
-                match anat.edition.general_category(ch) {
+                match anat.edition.unicode().general_category(ch) {
                     Some(gc) => {
-                        out.write_str("{\"evidence\":")?;
-                        write_str(&mut out, ev_id)?;
-                        out.write_str(",\"status\":\"available\",\"value\":")?;
+                        out.write_str("{\"status\":\"available\",\"value\":")?;
                         write_str(&mut out, gc.code())?;
                         out.write_char('}')?;
                     }
@@ -768,11 +673,9 @@ fn serialize_anatomy_token(
 
                 // 3. script (raw Script)
                 out.write_str(",{\"id\":\"script\",\"value\":")?;
-                match anat.edition.raw_script(ch) {
+                match anat.edition.unicode().raw_script(ch) {
                     Some(sc) => {
-                        out.write_str("{\"evidence\":")?;
-                        write_str(&mut out, ev_id)?;
-                        out.write_str(",\"status\":\"available\",\"value\":")?;
+                        out.write_str("{\"status\":\"available\",\"value\":")?;
                         write_str(&mut out, sc.code())?;
                         out.write_char('}')?;
                     }
@@ -786,11 +689,9 @@ fn serialize_anatomy_token(
 
                 // 4. script_extensions (raw Script_Extensions)
                 out.write_str(",{\"id\":\"script_extensions\",\"value\":")?;
-                match anat.edition.script_extensions(ch) {
+                match anat.edition.unicode().script_extensions(ch) {
                     Some(scx) => {
-                        out.write_str("{\"evidence\":")?;
-                        write_str(&mut out, ev_id)?;
-                        out.write_str(",\"status\":\"available\",\"value\":[")?;
+                        out.write_str("{\"status\":\"available\",\"value\":[")?;
                         for (idx, sc) in scx.iter().enumerate() {
                             if idx > 0 {
                                 out.write_char(',')?;
@@ -808,31 +709,33 @@ fn serialize_anatomy_token(
                 out.write_char('}')?;
 
                 // 5. ccc
-                let ccc = anat.edition.combining_class(ch);
-                out.write_str(",{\"id\":\"ccc\",\"value\":{\"evidence\":")?;
-                write_str(&mut out, ev_id)?;
-                write!(out, ",\"status\":\"available\",\"value\":{ccc}}}}}")?;
+                let ccc = anat.edition.unicode().combining_class(ch);
+                write!(
+                    out,
+                    ",{{\"id\":\"ccc\",\"value\":{{\"status\":\"available\",\"value\":{ccc}}}}}"
+                )?;
 
                 // 6. nfc_boundary
-                let decomp = anat.edition.decomposition_values(ch).ok().flatten();
+                let decomp = anat
+                    .edition
+                    .unicode()
+                    .decomposition_values(ch)
+                    .ok()
+                    .flatten();
                 let is_starter = ccc == 0 && !*changes_under_nfc && decomp.is_none();
                 out.write_str(",{\"id\":\"nfc_boundary\",\"value\":")?;
                 if anat.nfc_complete {
-                    out.write_str("{\"evidence\":")?;
-                    write_str(&mut out, nfc_ev_id)?;
                     write!(
                         out,
-                        ",\"status\":\"available\",\"value\":{{\"ccc\":{ccc},\"changes_under_nfc\":{},\"has_decomposition\":{},\"is_nfc_starter\":{}}}}}",
+                        "{{\"status\":\"available\",\"value\":{{\"ccc\":{ccc},\"changes_under_nfc\":{},\"has_decomposition\":{},\"is_nfc_starter\":{}}}}}",
                         if *changes_under_nfc { "true" } else { "false" },
                         if decomp.is_some() { "true" } else { "false" },
                         if is_starter { "true" } else { "false" }
                     )?;
                 } else {
-                    out.write_str("{\"evidence\":")?;
-                    write_str(&mut out, nfc_ev_id)?;
                     write!(
                         out,
-                        ",\"reason\":\"prefix/budget incomplete\",\"status\":\"partial\",\"value\":{{\"ccc\":{ccc},\"changes_under_nfc\":{},\"has_decomposition\":{},\"is_nfc_starter\":{}}}}}",
+                        "{{\"reason\":\"prefix/budget incomplete\",\"status\":\"partial\",\"value\":{{\"ccc\":{ccc},\"changes_under_nfc\":{},\"has_decomposition\":{},\"is_nfc_starter\":{}}}}}",
                         if *changes_under_nfc { "true" } else { "false" },
                         if decomp.is_some() { "true" } else { "false" },
                         if is_starter { "true" } else { "false" }
@@ -841,11 +744,11 @@ fn serialize_anatomy_token(
                 out.write_char('}')?;
 
                 // 7. classes
-                let classes = anat.edition.scalar_classes(ch);
+                let classes = anat.edition.unicode().scalar_classes(ch);
                 if !classes.is_empty() {
-                    out.write_str(",{\"id\":\"unicode.classes\",\"value\":{\"evidence\":")?;
-                    write_str(&mut out, ev_id)?;
-                    out.write_str(",\"status\":\"available\",\"value\":")?;
+                    out.write_str(
+                        ",{\"id\":\"unicode.classes\",\"value\":{\"status\":\"available\",\"value\":",
+                    )?;
                     write_classes_array(classes, &mut out)?;
                     out.write_str("}}")?;
                 }
@@ -913,17 +816,12 @@ pub(crate) struct BuiltAnatomyPage {
     pub(crate) page_orig_end: u64,
 }
 
+/// The first page of the tokens overlapping `range`, within the budget's item and byte caps, and
+/// how many there are when the decode was complete.
 pub(crate) fn build_anatomy_page_json(
-    anat: &RetainedAnatomy,
-    page_id: &str,
-    query_id: &str,
-    lens: &str,
+    anat: &Anatomy,
     range: &ParsedSpan,
-    cursor_idx: usize,
     budget: &ParsedDebugBudget,
-    provider_id: &str,
-    ev_id: &str,
-    nfc_ev_id: &str,
 ) -> Result<BuiltAnatomyPage, (&'static str, String)> {
     let max_items = budget.page_items.min(MAX_PAGE_ITEMS);
     let max_bytes = usize::try_from(budget.serialized_bytes)
@@ -936,27 +834,14 @@ pub(crate) fn build_anatomy_page_json(
         .filter(|t| overlaps(t.start, t.end, range.start, range.end))
         .collect();
 
-    if cursor_idx > matching.len() {
-        return Err((
-            "invalid-page",
-            "anatomy page cursor out of range".to_owned(),
-        ));
-    }
-
     let total_tokens = matching.len();
     let mut items_json = FallibleString::new();
-    let mut next_cursor: Option<usize> = None;
     let mut page_orig_start = range.start;
     let mut page_orig_end = range.start;
     let items_budget = max_bytes.saturating_sub(1024);
 
-    let mut rendered_count = 0usize;
-    for (count, (idx, tok)) in matching.iter().enumerate().skip(cursor_idx).enumerate() {
-        if count >= max_items {
-            next_cursor = Some(idx);
-            break;
-        }
-        let tok_json = serialize_anatomy_token(anat, tok, ev_id, nfc_ev_id).map_err(|()| {
+    for (count, tok) in matching.iter().take(max_items).enumerate() {
+        let tok_json = serialize_anatomy_token(anat, tok).map_err(|()| {
             (
                 "resource-limit",
                 "allocation failed serializing anatomy token".to_owned(),
@@ -976,7 +861,6 @@ pub(crate) fn build_anatomy_page_json(
                     ),
                 ));
             }
-            next_cursor = Some(idx);
             break;
         }
         if count > 0 {
@@ -992,58 +876,21 @@ pub(crate) fn build_anatomy_page_json(
             page_orig_start = tok.start;
         }
         page_orig_end = tok.end;
-        rendered_count = count + 1;
     }
-    let _ = rendered_count;
 
-    let next_str = next_cursor.map(|n| format!("anat:{n}"));
-
+    let total = if anat.decode_complete {
+        format!("{{\"status\":\"available\",\"value\":\"{total_tokens}\"}}")
+    } else {
+        "{\"reason\":\"partial prefix only\",\"status\":\"incomplete\"}".to_owned()
+    };
     let mut ref_buf = FallibleString::new();
-    let ref_res = (|| -> fmt::Result {
-        ref_buf.write_str("{\"id\":")?;
-        write_str(&mut ref_buf, page_id)?;
-        ref_buf.write_str(",\"kind\":\"anatomy\"")?;
-        if let Some(nxt) = &next_str {
-            ref_buf.write_str(",\"next\":")?;
-            write_str(&mut ref_buf, nxt)?;
-        }
-        ref_buf.write_str(",\"provider\":")?;
-        write_str(&mut ref_buf, provider_id)?;
-        ref_buf.write_str(",\"query\":{\"id\":")?;
-        write_str(&mut ref_buf, query_id)?;
-        ref_buf.write_str(",\"lens\":")?;
-        write_str(&mut ref_buf, lens)?;
-        ref_buf.write_str(",\"ranges\":[")?;
-        write_span(
-            &mut ref_buf,
-            &range.value,
-            &range.space,
-            range.start,
-            range.end,
-        )?;
-        ref_buf.write_str("]},\"run\":")?;
-        write_str(&mut ref_buf, &anat.run_id)?;
-        ref_buf.write_str(",\"snapshot\":")?;
-        write_str(&mut ref_buf, &anat.snapshot_id)?;
-        ref_buf.write_str(",\"specimen\":{\"id\":")?;
-        write_str(&mut ref_buf, &anat.specimen_id)?;
-        ref_buf.write_str(",\"revision\":")?;
-        write_str(&mut ref_buf, &anat.specimen_rev)?;
-        ref_buf.write_str("},\"total\":")?;
-        if anat.decode_complete {
-            write!(ref_buf, "{{\"evidence\":",)?;
-            write_str(&mut ref_buf, ev_id)?;
-            write!(
-                ref_buf,
-                ",\"status\":\"available\",\"value\":\"{total_tokens}\"}}",
-            )?;
-        } else {
-            ref_buf.write_str("{\"reason\":\"partial prefix only\",\"status\":\"incomplete\"}")?;
-        }
-        ref_buf.write_str(",\"worker_epoch\":")?;
-        write_str(&mut ref_buf, &anat.worker_epoch)?;
-        ref_buf.write_char('}')
-    })();
+    let ref_res = write_page_reference(
+        &mut ref_buf,
+        &anat.run_id,
+        &anat.specimen_id,
+        &anat.specimen_rev,
+        &total,
+    );
     if ref_res.is_err() {
         return Err((
             "resource-limit",
@@ -1051,8 +898,7 @@ pub(crate) fn build_anatomy_page_json(
         ));
     }
 
-    let page_json =
-        finalize_serialized_page_json(ev_id, items_json.as_str(), ref_buf.as_str(), max_bytes)?;
+    let page_json = page_json(items_json.as_str(), ref_buf.as_str(), max_bytes)?;
 
     Ok(BuiltAnatomyPage {
         page_json,
@@ -1061,202 +907,26 @@ pub(crate) fn build_anatomy_page_json(
     })
 }
 
-pub(crate) fn write_anatomy_evidence_records(
-    anat: &RetainedAnatomy,
-    provider_id: &str,
-    ev_anat_id: &str,
-    ev_nfc_id: &str,
-    ev_egc_id: Option<&str>,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    let claim_support = if anat.decode_complete {
-        "established"
-    } else {
-        "partial"
-    };
-    let domain_scan = if anat.decode_complete {
-        "complete"
-    } else {
-        "partial"
-    };
-
-    // Evidence 1: anatomy + strict decode
-    out.write_str("{\"assumptions\":[],\"basis\":\"pinned-algorithm\",\"claim_support\":")?;
-    write_str(out, claim_support)?;
-    out.write_str(",\"domain\":[")?;
-    write_span(
-        out,
-        &anat.orig_val_id,
-        &anat.orig_space_id,
-        0,
-        u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-    )?;
-    out.write_str("],\"domain_scan\":")?;
-    write_str(out, domain_scan)?;
-    out.write_str(",\"examined\":[")?;
-    write_span(
-        out,
-        &anat.orig_val_id,
-        &anat.orig_space_id,
-        0,
-        u64::try_from(anat.valid_prefix_end).unwrap_or(u64::MAX),
-    )?;
-    out.write_str("],\"id\":")?;
-    write_str(out, ev_anat_id)?;
-    out.write_str(",\"provider\":")?;
-    write_str(out, provider_id)?;
-    out.write_str(",\"references\":[")?;
-    write_str(out, anat.edition.id())?;
-    out.write_str(",\"strict-decode\"]},")?;
-
-    // Evidence 2: NFC boundary
-    out.write_str("{\"assumptions\":[],\"basis\":\"pinned-algorithm\",\"claim_support\":")?;
-    write_str(
-        out,
-        if anat.nfc_complete {
-            "established"
-        } else {
-            "partial"
-        },
-    )?;
-    out.write_str(",\"domain\":[")?;
-    write_span(
-        out,
-        &anat.orig_val_id,
-        &anat.orig_space_id,
-        0,
-        u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-    )?;
-    out.write_str("],\"domain_scan\":")?;
-    write_str(
-        out,
-        if anat.nfc_complete {
-            "complete"
-        } else {
-            "partial"
-        },
-    )?;
-    out.write_str(",\"id\":")?;
-    write_str(out, ev_nfc_id)?;
-    out.write_str(",\"provider\":")?;
-    write_str(out, provider_id)?;
-    out.write_str(",\"references\":[\"UAX #15\",")?;
-    write_str(out, anat.edition.id())?;
-    out.write_str("]}")?;
-
-    if let Some(egc_id) = ev_egc_id {
-        // Evidence 3: UAX #29 grapheme boundaries
-        out.write_str(",{\"assumptions\":[],\"basis\":\"pinned-algorithm\",\"claim_support\":")?;
-        write_str(
-            out,
-            if anat.grapheme_complete {
-                "established"
-            } else {
-                "partial"
-            },
-        )?;
-        out.write_str(",\"domain\":[")?;
-        write_span(
-            out,
-            &anat.orig_val_id,
-            &anat.orig_space_id,
-            0,
-            u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-        )?;
-        out.write_str("],\"domain_scan\":")?;
-        write_str(
-            out,
-            if anat.grapheme_complete {
-                "complete"
-            } else {
-                "partial"
-            },
-        )?;
-        out.write_str(",\"id\":")?;
-        write_str(out, egc_id)?;
-        out.write_str(",\"provider\":")?;
-        write_str(out, provider_id)?;
-        out.write_str(",\"references\":[\"UAX #29\",")?;
-        write_str(out, anat.edition.id())?;
-        out.write_str("]}")?;
-    }
-    Ok(())
-}
-
+/// The frame of an `inspect-range` reply: the first anatomy page of the range and the grapheme
+/// clusters that overlap it, each from its span in the original to its index in the clusters.
 pub(crate) fn write_inspect_range_frame_json(
-    anat: &RetainedAnatomy,
-    key: &ParsedAnalysisKey,
+    anat: &Anatomy,
     range: &ParsedSpan,
-    query_id: &str,
-    budget: &ParsedDebugBudget,
-    provider: &ProviderConfig,
     page: &BuiltAnatomyPage,
     out: &mut FallibleString,
 ) -> fmt::Result {
-    let ev_anat_id = "ev-anatomy-1";
-    let ev_nfc_id = "ev-nfc-1";
-    let ev_egc_id = "ev-grapheme-1";
-
-    out.write_str("{\"analysis_runs\":[{\"analysis_options\":")?;
-    key.analysis_options.write_canonical(out)?;
-    out.write_str(",\"interpretation\":")?;
-    match key.interpretation {
-        ParsedInterpretation::RawBytes { encoding } => {
-            out.write_str("{\"encoding\":")?;
-            write_str(out, encoding.as_str())?;
-            out.write_str(",\"kind\":\"raw-bytes\"}")?;
-        }
-        ParsedInterpretation::NativeUtf16 => {
-            out.write_str("{\"kind\":\"native-utf16\"}")?;
-        }
-        ParsedInterpretation::DecodedText => {
-            out.write_str("{\"kind\":\"decoded-text\"}")?;
-        }
-    }
-    out.write_str(",\"provider\":")?;
-    write_provider_identity(provider, out)?;
-    out.write_str(",\"run\":")?;
-    write_str(out, &anat.run_id)?;
-    out.write_str(",\"specimen\":{\"id\":")?;
-    write_str(out, &anat.specimen_id)?;
-    out.write_str(",\"revision\":")?;
-    write_str(out, &anat.specimen_rev)?;
-    out.write_str("},\"worker_epoch\":")?;
-    write_str(out, &anat.worker_epoch)?;
-    out.write_str("}],\"anatomy\":{\"evidence\":")?;
-    write_str(out, ev_anat_id)?;
+    out.write_str("{\"anatomy\":{")?;
     if let Some(reason) = &anat.stop_reason {
-        out.write_str(",\"reason\":")?;
+        out.write_str("\"reason\":")?;
         write_str(out, reason)?;
         out.write_str(",\"status\":\"partial\",\"value\":")?;
     } else {
-        out.write_str(",\"status\":\"available\",\"value\":")?;
+        out.write_str("\"status\":\"available\",\"value\":")?;
     }
     out.write_str(&page.page_json)?;
-    out.write_str("},\"evidence_records\":[")?;
 
-    write_anatomy_evidence_records(
-        anat,
-        &provider.id,
-        ev_anat_id,
-        ev_nfc_id,
-        Some(ev_egc_id),
-        out,
-    )?;
-    out.write_char(']')?;
-
-    out.write_str(",\"metadata\":{\"query\":")?;
-    write_str(out, query_id)?;
-    write!(
-        out,
-        ",\"usage\":{{\"debugger_retained_bytes\":\"{}\",\"page_items\":{}}}",
-        anat.retained_bytes, budget.page_items
-    )?;
-    out.write_str("},\"providers\":[")?;
-    write_provider_identity(provider, out)?;
-
-    // Relations: grapheme clusters overlapping the current anatomy page (capped at MAX_PAGE_ITEMS)
-    out.write_str("],\"relations\":[")?;
+    // At most a page of the clusters overlapping the anatomy page.
+    out.write_str("},\"relations\":[")?;
     let mut rel_count = 0usize;
     for g in &anat.graphemes {
         if !overlaps(
@@ -1273,11 +943,9 @@ pub(crate) fn write_inspect_range_frame_json(
         if rel_count > 0 {
             out.write_char(',')?;
         }
-        out.write_str("{\"evidence\":")?;
-        write_str(out, ev_egc_id)?;
         write!(
             out,
-            ",\"id\":\"rel-egc-{}\",\"precision\":\"exact-contribution\",\"semantics\":\"grapheme-cluster\",\"sources\":[",
+            "{{\"id\":\"rel-egc-{}\",\"precision\":\"exact-contribution\",\"semantics\":\"grapheme-cluster\",\"sources\":[",
             g.index
         )?;
         write_span(
@@ -1298,72 +966,5 @@ pub(crate) fn write_inspect_range_frame_json(
         out.write_str("]}")?;
         rel_count += 1;
     }
-
-    out.write_str("],\"schema\":")?;
-    write_schema(out)?;
-
-    // CoordinateSpaces: original + grapheme
-    out.write_str(",\"spaces\":[{\"extent\":{\"kind\":\"complete\",\"length\":")?;
-    write!(out, "{}}},\"id\":", anat.orig_length)?;
-    write_str(out, &anat.orig_space_id)?;
-    if let Some(enc) = anat.orig_encoding {
-        out.write_str(",\"encoding\":")?;
-        write_str(out, enc)?;
-    }
-    out.write_str(",\"unit\":")?;
-    write_str(out, anat.orig_unit)?;
-    out.write_str(",\"value\":")?;
-    write_str(out, &anat.orig_val_id)?;
-    out.write_str("},{\"derivation\":{\"algorithm\":\"uax29-grapheme\",\"context\":[")?;
-    if anat.grapheme_complete {
-        write_span(
-            out,
-            &anat.orig_val_id,
-            &anat.orig_space_id,
-            0,
-            u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-        )?;
-    }
-    out.write_str("],\"evidence\":")?;
-    write_str(out, ev_egc_id)?;
-    out.write_str(",\"provider\":")?;
-    write_str(out, &provider.id)?;
-    out.write_str(",\"source_coverage\":[")?;
-    if anat.grapheme_complete {
-        write_span(
-            out,
-            &anat.orig_val_id,
-            &anat.orig_space_id,
-            0,
-            u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-        )?;
-    }
-    out.write_str("],\"source_domain\":[")?;
-    write_span(
-        out,
-        &anat.orig_val_id,
-        &anat.orig_space_id,
-        0,
-        u64::try_from(anat.orig_length).unwrap_or(u64::MAX),
-    )?;
-    out.write_str("]},\"extent\":")?;
-    let egc_len = anat.graphemes.len();
-    if anat.grapheme_complete {
-        write!(out, "{{\"kind\":\"complete\",\"length\":{egc_len}}}")?;
-    } else {
-        out.write_str("{\"kind\":\"partial-prefix\",\"known_prefix_length\":")?;
-        write!(out, "{egc_len},\"reason\":")?;
-        write_str(
-            out,
-            anat.stop_reason
-                .as_deref()
-                .unwrap_or("partial decode or budget cutoff"),
-        )?;
-        out.write_str(",\"total_length\":{\"reason\":\"malformed or incomplete input\",\"status\":\"unknown\"}}")?;
-    }
-    out.write_str(",\"id\":")?;
-    write_str(out, &anat.grapheme_space_id)?;
-    out.write_str(",\"unit\":\"grapheme\",\"value\":")?;
-    write_str(out, &anat.orig_val_id)?;
-    out.write_str("}]}")
+    out.write_str("]}")
 }

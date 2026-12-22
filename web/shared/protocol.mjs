@@ -1,13 +1,12 @@
 /**
  * Bounded fail-closed protocol envelope encoders, decoders, and validators for
- * text-policy debugger Protocol 0.3.
+ * text-policy debugger Protocol 0.5.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
 
 import {
   VALID_BYTE_ENCODINGS,
-  VALID_COORDINATE_UNITS,
   isValidIndex,
   isValidU64,
   validateContractSpan,
@@ -16,8 +15,8 @@ import {
 
 const SCHEMA_FAMILY = "text-policy-debugger";
 const SCHEMA_MAJOR = 0;
-const SCHEMA_MINOR = 3;
-const SUPPORTED_MINORS = Object.freeze([3]);
+const SCHEMA_MINOR = 5;
+const SUPPORTED_MINORS = Object.freeze([5]);
 
 export const PROTOCOL_LIMITS = Object.freeze({
   maxInputBytes: 1048576, // 1 MiB
@@ -25,30 +24,11 @@ export const PROTOCOL_LIMITS = Object.freeze({
   maxPageItems: 256,
   maxResponseBytes: 262144, // 256 KiB per page / standard response cap
   maxFrameBytes: 8388608, // 8 MiB host snapshot / frame cap
-  maxBuffersPerEnvelope: 64,
   maxJsonDepth: 32,
-  maxEvidenceRecords: 4096,
   maxRelations: 4096,
 });
 
-const VALID_PROVIDER_KINDS = Object.freeze(["pinned-engine"]);
-
-const VALID_CAPABILITY_STATUSES = Object.freeze(["available", "unavailable"]);
-const VALID_INPUT_KINDS = Object.freeze([
-  "bytes",
-  "utf16-units",
-  "decoded-text",
-]);
 const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
-const VALID_SPECIMEN_ORIGINS = Object.freeze([
-  "editor-observation",
-  "raw-editor",
-  "file",
-  "preset",
-  "conversion",
-  "case",
-]);
-const VALID_SPECIMEN_SERIALIZATIONS = Object.freeze(["bytes", "utf16-units-le"]);
 const VALID_CONTENT_SERIALIZATIONS = Object.freeze([
   "bytes",
   "utf16-units-le",
@@ -56,18 +36,6 @@ const VALID_CONTENT_SERIALIZATIONS = Object.freeze([
 ]);
 const VALID_VALUE_ROLES = Object.freeze(["original", "accepted"]);
 const VALID_VALUE_EXTENTS = Object.freeze(["complete", "partial"]);
-const VALID_EVIDENCE_BASES = Object.freeze(["engine-result", "pinned-algorithm"]);
-const VALID_CLAIM_SUPPORTS = Object.freeze([
-  "established",
-  "partial",
-  "unestablished",
-]);
-const VALID_DOMAIN_SCANS = Object.freeze([
-  "complete",
-  "partial",
-  "not-applicable",
-  "unknown",
-]);
 const VALID_AVAILABLE_STATUSES = Object.freeze([
   "available",
   "partial",
@@ -79,16 +47,9 @@ const VALID_AVAILABLE_STATUSES = Object.freeze([
   "failed",
 ]);
 // The shared admission records, as text-policy's records.rs writes them.
-const VALID_REPAIR_IMPACTS = Object.freeze(["spelling", "layout", "discarded_whitespace"]);
 const VALID_STAGES = Object.freeze(["ingress", "repair", "candidate", "output"]);
 const VALID_LOCATION_KINDS = Object.freeze(["exact", "covering", "disjoint", "whole_field"]);
-const VALID_REPAIR_SOURCE_KINDS = Object.freeze([
-  "exact",
-  "covering",
-  "disjoint",
-  "inserted",
-  "unavailable",
-]);
+const VALID_REPAIR_SOURCE_KINDS = Object.freeze(["exact", "covering", "disjoint"]);
 const VALID_REASON_KINDS = Object.freeze([
   "rule",
   "repertoire",
@@ -131,7 +92,6 @@ const VALID_LIMIT_DIRECTIONS = Object.freeze(["max", "min"]);
 const VALID_SOURCE_ENCODINGS = Object.freeze(["utf-8", "utf-16le", "utf-16be", "utf-16"]);
 const VALID_OFFSET_UNITS = Object.freeze(["bytes", "utf16_units"]);
 const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse"]);
-const VALID_PAGE_KINDS = Object.freeze(["value-chunks", "repair-records", "anatomy"]);
 export const VALID_OPS = Object.freeze([
   "capabilities",
   "register-specimen",
@@ -139,9 +99,6 @@ export const VALID_OPS = Object.freeze([
   "evaluate",
   "inspect-range",
   "read-value",
-  "page",
-  "release-run",
-  "release-specimen",
 ]);
 const VALID_RPC_ERROR_CODES = Object.freeze([
   "invalid-request",
@@ -149,10 +106,11 @@ const VALID_RPC_ERROR_CODES = Object.freeze([
   "unsupported-capability",
   "stale-epoch",
   "released-run",
-  "invalid-page",
   "invalid-value",
   "resource-limit",
   "internal-error",
+  // From the worker shell: a later worker found a different build than the page started with.
+  "incompatible-build",
 ]);
 
 export class ProtocolError extends Error {
@@ -262,13 +220,6 @@ function assertUnit16(v, label) {
   return v;
 }
 
-function assertFiniteNumber(v, label) {
-  if (typeof v !== "number" || !Number.isFinite(v)) {
-    throw new ProtocolError("invalid-number", `${label} must be a finite number`, { value: v });
-  }
-  return v;
-}
-
 export function validateJson(value, maxDepth = PROTOCOL_LIMITS.maxJsonDepth, depth = 0, seen = new Set()) {
   if (depth > maxDepth) {
     throw new ProtocolError("json-depth-exceeded", `JSON nesting depth exceeds ${maxDepth}`);
@@ -309,23 +260,10 @@ export function validateJson(value, maxDepth = PROTOCOL_LIMITS.maxJsonDepth, dep
   }
 }
 
-function validateKnown(val, innerValidator, label) {
-  assertPlainObject(val, label);
-  if (val.status === "known") {
-    innerValidator(val.value, `${label}.value`);
-    return val;
-  }
-  if (val.status === "unknown") {
-    assertString(val.reason, `${label}.reason`);
-    return val;
-  }
-  throw new ProtocolError("unknown-known-status", `Invalid Known status at ${label}: ${String(val.status)}`);
-}
-
 /**
  * Fail-closed schema validation:
  * - requires family === "text-policy-debugger"
- * - requires major === 0 and explicitly supported minor (3)
+ * - requires major === 0 and explicitly supported minor (5)
  */
 export function validateSchema(schema) {
   assertPlainObject(schema, "schema");
@@ -350,98 +288,32 @@ export function validateSchema(schema) {
   return schema;
 }
 
+/** The worker's provider, which only the capabilities reply names: its build and editions. */
 function validateProviderIdentity(provider, label = "provider") {
   assertPlainObject(provider, label);
-  assertNonEmptyString(provider.id, `${label}.id`);
-  assertEnum(provider.kind, VALID_PROVIDER_KINDS, "unknown-provider-kind", `${label}.kind`);
-
   assertPlainObject(provider.adapter, `${label}.adapter`);
   assertSha256(provider.adapter.build_id, `${label}.adapter.build_id`);
   assertSha256(provider.adapter.artifact_sha256, `${label}.adapter.artifact_sha256`);
-
-  assertPlainObject(provider.implementation, `${label}.implementation`);
-  validateKnown(provider.implementation.name, assertString, `${label}.implementation.name`);
-  validateKnown(provider.implementation.version, assertString, `${label}.implementation.version`);
-  validateKnown(
-    provider.implementation.artifact_sha256,
-    assertSha256,
-    `${label}.implementation.artifact_sha256`,
-  );
-
-  if (provider.editions !== undefined) {
-    if (!Array.isArray(provider.editions)) {
-      throw new ProtocolError("invalid-shape", `${label}.editions must be an array`);
-    }
-    for (let i = 0; i < provider.editions.length; i += 1) {
-      const ed = assertPlainObject(provider.editions[i], `${label}.editions[${i}]`);
-      assertNonEmptyString(ed.id, `${label}.editions[${i}].id`);
-      assertSha256(ed.digest, `${label}.editions[${i}].digest`);
-    }
+  if (!Array.isArray(provider.editions)) {
+    throw new ProtocolError("invalid-shape", `${label}.editions must be an array`);
   }
-  if (provider.data_sets !== undefined) {
-    if (!Array.isArray(provider.data_sets)) {
-      throw new ProtocolError("invalid-shape", `${label}.data_sets must be an array`);
-    }
-    for (let i = 0; i < provider.data_sets.length; i += 1) {
-      const ds = assertPlainObject(provider.data_sets[i], `${label}.data_sets[${i}]`);
-      assertNonEmptyString(ds.id, `${label}.data_sets[${i}].id`);
-      assertSha256(ds.digest, `${label}.data_sets[${i}].digest`);
-      assertString(ds.purpose, `${label}.data_sets[${i}].purpose`);
-    }
-  }
-  if (!Array.isArray(provider.algorithms)) {
-    throw new ProtocolError("invalid-shape", `${label}.algorithms must be an array`);
-  }
-  for (let i = 0; i < provider.algorithms.length; i += 1) {
-    const alg = assertPlainObject(provider.algorithms[i], `${label}.algorithms[${i}]`);
-    assertNonEmptyString(alg.id, `${label}.algorithms[${i}].id`);
-    validateKnown(alg.version, assertString, `${label}.algorithms[${i}].version`);
-  }
-  if (provider.environment !== undefined) {
-    assertPlainObject(provider.environment, `${label}.environment`);
-    validateJson(provider.environment);
+  for (let i = 0; i < provider.editions.length; i += 1) {
+    const ed = assertPlainObject(provider.editions[i], `${label}.editions[${i}]`);
+    assertNonEmptyString(ed.id, `${label}.editions[${i}].id`);
+    assertSha256(ed.digest, `${label}.editions[${i}].digest`);
   }
   return provider;
 }
 
-function validateCapability(cap, label = "capability") {
-  assertPlainObject(cap, label);
-  assertNonEmptyString(cap.id, `${label}.id`);
-  assertString(cap.revision, `${label}.revision`);
-  assertEnum(cap.status, VALID_CAPABILITY_STATUSES, "unknown-capability-status", `${label}.status`);
-  if (cap.reason !== undefined) assertString(cap.reason, `${label}.reason`);
-  if (!Array.isArray(cap.input_kinds)) {
-    throw new ProtocolError("invalid-shape", `${label}.input_kinds must be an array`);
-  }
-  for (const ik of cap.input_kinds) {
-    assertEnum(ik, VALID_INPUT_KINDS, "unknown-input-kind", `${label}.input_kinds`);
-  }
-  if (!Array.isArray(cap.algorithm_ids)) {
-    throw new ProtocolError("invalid-shape", `${label}.algorithm_ids must be an array`);
-  }
-  for (const aid of cap.algorithm_ids) {
-    assertNonEmptyString(aid, `${label}.algorithm_ids[]`);
-  }
-  assertPlainObject(cap.limits, `${label}.limits`);
-  for (const k of Object.keys(cap.limits)) {
-    assertU64(cap.limits[k], `${label}.limits.${k}`);
-  }
-  return cap;
-}
-
+/**
+ * What the page needs before it checks text: the catalogue, the caps it passes to every
+ * evaluation, and the provider.
+ */
 export function validateCapabilities(capabilities) {
   assertPlainObject(capabilities, "capabilities");
-  validateSchema(capabilities.schema);
+  validateCatalogue(capabilities.catalogue);
+  validateCoreOptions(capabilities.core_options, "capabilities.core_options");
   validateProviderIdentity(capabilities.provider, "capabilities.provider");
-  if (!Array.isArray(capabilities.capabilities)) {
-    throw new ProtocolError("invalid-shape", "capabilities.capabilities must be an array");
-  }
-  for (let i = 0; i < capabilities.capabilities.length; i += 1) {
-    validateCapability(capabilities.capabilities[i], `capabilities.capabilities[${i}]`);
-  }
-  if (capabilities.catalogue !== undefined) {
-    validateCatalogue(capabilities.catalogue);
-  }
   return capabilities;
 }
 
@@ -493,71 +365,26 @@ function validateSpecimenRef(ref, label = "specimen") {
   return ref;
 }
 
+/** A buffer that travels with the reply: its ID among the reply's buffers and its length. */
 function validateBufferRef(buf, label = "buffer") {
   assertPlainObject(buf, label);
   assertNonEmptyString(buf.id, `${label}.id`);
   assertIndex(buf.byte_length, `${label}.byte_length`, PROTOCOL_LIMITS.maxFrameBytes);
-  if (buf.residency === "host-copy") {
-    return buf;
-  }
-  if (buf.residency === "worker-handle") {
-    assertU64(buf.worker_epoch, `${label}.worker_epoch`);
-    return buf;
-  }
-  throw new ProtocolError("unknown-buffer-residency", `Unsupported BufferRef residency: ${String(buf.residency)}`);
+  return buf;
 }
 
+/**
+ * A specimen to register: its ID, revision, kind and length. Its bytes, or its UTF-16 units
+ * little-endian, travel as the request's binary payload.
+ */
 function validateSpecimenRecord(specimen, label = "specimen") {
   assertPlainObject(specimen, label);
   assertNonEmptyString(specimen.id, `${label}.id`);
   assertU64(specimen.revision, `${label}.revision`);
   assertEnum(specimen.kind, VALID_SPECIMEN_KINDS, "unknown-specimen-kind", `${label}.kind`);
-  assertEnum(specimen.origin, VALID_SPECIMEN_ORIGINS, "unknown-specimen-origin", `${label}.origin`);
-  if (specimen.origin_metadata !== undefined) {
-    assertPlainObject(specimen.origin_metadata, `${label}.origin_metadata`);
-    validateJson(specimen.origin_metadata);
-  }
   const maxLen =
     specimen.kind === "bytes" ? PROTOCOL_LIMITS.maxInputBytes : PROTOCOL_LIMITS.maxInputUtf16Units;
   assertIndex(specimen.length, `${label}.length`, maxLen);
-
-  assertPlainObject(specimen.payload, `${label}.payload`);
-  validateBufferRef(specimen.payload.buffer, `${label}.payload.buffer`);
-  assertEnum(
-    specimen.payload.serialization,
-    VALID_SPECIMEN_SERIALIZATIONS,
-    "unknown-serialization",
-    `${label}.payload.serialization`,
-  );
-
-  // kind/serialization/length must agree!
-  if (specimen.kind === "bytes") {
-    if (specimen.payload.serialization !== "bytes") {
-      throw new ProtocolError(
-        "specimen-serialization-mismatch",
-        `bytes specimen must use "bytes" serialization (got ${specimen.payload.serialization})`,
-      );
-    }
-    if (specimen.payload.buffer.byte_length !== specimen.length) {
-      throw new ProtocolError(
-        "specimen-length-mismatch",
-        `bytes specimen length ${specimen.length} disagrees with buffer byte_length ${specimen.payload.buffer.byte_length}`,
-      );
-    }
-  } else {
-    if (specimen.payload.serialization !== "utf16-units-le") {
-      throw new ProtocolError(
-        "specimen-serialization-mismatch",
-        `utf16-units specimen must use "utf16-units-le" serialization (got ${specimen.payload.serialization})`,
-      );
-    }
-    if (specimen.payload.buffer.byte_length !== specimen.length * 2) {
-      throw new ProtocolError(
-        "specimen-length-mismatch",
-        `utf16-units specimen length ${specimen.length} disagrees with buffer byte_length ${specimen.payload.buffer.byte_length}`,
-      );
-    }
-  }
   return specimen;
 }
 
@@ -576,111 +403,20 @@ function validateInterpretationRecord(interp, label = "interpretation") {
   );
 }
 
-function validateAxisExtent(extent, label = "extent") {
-  assertPlainObject(extent, label);
-  if (extent.kind === "complete") {
-    assertIndex(extent.length, `${label}.length`);
-    return extent;
-  }
-  if (extent.kind === "partial-prefix") {
-    assertIndex(extent.known_prefix_length, `${label}.known_prefix_length`);
-    validateKnown(extent.total_length, assertIndex, `${label}.total_length`);
-    if (
-      extent.total_length.status === "known" &&
-      extent.total_length.value < extent.known_prefix_length
-    ) {
-      throw new ProtocolError(
-        "invalid-extent",
-        `${label}.total_length.value (${extent.total_length.value}) must be >= known_prefix_length (${extent.known_prefix_length})`,
-      );
-    }
-    assertString(extent.reason, `${label}.reason`);
-    return extent;
-  }
-  if (extent.kind === "unknown") {
-    assertString(extent.reason, `${label}.reason`);
-    return extent;
-  }
-  throw new ProtocolError("unknown-extent-kind", `Unsupported AxisExtent kind: ${String(extent.kind)}`);
-}
-
-function validateCoordinateSpaceRecord(space, label = "space") {
-  assertPlainObject(space, label);
-  assertNonEmptyString(space.id, `${label}.id`);
-  assertNonEmptyString(space.value, `${label}.value`);
-  assertEnum(space.unit, VALID_COORDINATE_UNITS, "unknown-coordinate-unit", `${label}.unit`);
-  validateAxisExtent(space.extent, `${label}.extent`);
-  if (space.encoding !== undefined) {
-    if (space.unit !== "byte") {
-      throw new ProtocolError("invalid-space", `${label}.encoding is only valid when unit === "byte"`);
-    }
-    assertEnum(space.encoding, VALID_BYTE_ENCODINGS, "unknown-encoding", `${label}.encoding`);
-  }
-  if (space.derivation !== undefined) {
-    assertPlainObject(space.derivation, `${label}.derivation`);
-    assertNonEmptyString(space.derivation.provider, `${label}.derivation.provider`);
-    assertNonEmptyString(space.derivation.algorithm, `${label}.derivation.algorithm`);
-    assertNonEmptyString(space.derivation.evidence, `${label}.derivation.evidence`);
-    for (const arrField of ["source_domain", "source_coverage", "context"]) {
-      if (!Array.isArray(space.derivation[arrField])) {
-        throw new ProtocolError("invalid-space", `${label}.derivation.${arrField} must be an array`);
-      }
-      for (const sp of space.derivation[arrField]) {
-        validateContractSpan(sp);
-      }
-    }
-  }
-  return space;
-}
-
 function validateAvailable(avail, valueValidator, label = "available") {
   assertPlainObject(avail, label);
   assertEnum(avail.status, VALID_AVAILABLE_STATUSES, "unknown-available-status", `${label}.status`);
   if (avail.status === "available") {
-    assertNonEmptyString(avail.evidence, `${label}.evidence`);
     if (valueValidator) valueValidator(avail.value, `${label}.value`);
     return avail;
   }
   if (avail.status === "partial") {
-    assertNonEmptyString(avail.evidence, `${label}.evidence`);
     assertString(avail.reason, `${label}.reason`);
     if (valueValidator) valueValidator(avail.value, `${label}.value`);
     return avail;
   }
   assertString(avail.reason, `${label}.reason`);
   return avail;
-}
-
-function validateEvidenceRecord(ev, label = "evidence") {
-  assertPlainObject(ev, label);
-  assertNonEmptyString(ev.id, `${label}.id`);
-  assertNonEmptyString(ev.provider, `${label}.provider`);
-  assertEnum(ev.basis, VALID_EVIDENCE_BASES, "unknown-evidence-basis", `${label}.basis`);
-  assertEnum(
-    ev.claim_support,
-    VALID_CLAIM_SUPPORTS,
-    "unknown-claim-support",
-    `${label}.claim_support`,
-  );
-  assertEnum(ev.domain_scan, VALID_DOMAIN_SCANS, "unknown-domain-scan", `${label}.domain_scan`);
-  if (!Array.isArray(ev.domain)) {
-    throw new ProtocolError("invalid-evidence", `${label}.domain must be an array`);
-  }
-  for (const s of ev.domain) validateContractSpan(s);
-  for (const opt of ["examined", "context"]) {
-    if (ev[opt] !== undefined) {
-      if (!Array.isArray(ev[opt])) {
-        throw new ProtocolError("invalid-evidence", `${label}.${opt} must be an array`);
-      }
-      for (const s of ev[opt]) validateContractSpan(s);
-    }
-  }
-  if (!Array.isArray(ev.references) || !Array.isArray(ev.assumptions)) {
-    throw new ProtocolError("invalid-evidence", `${label}.references and assumptions must be arrays`);
-  }
-  for (const ref of ev.references) assertString(ref, `${label}.references[]`);
-  for (const assumption of ev.assumptions) assertString(assumption, `${label}.assumptions[]`);
-  return ev;
 }
 
 function validateValueRecord(val, label = "value") {
@@ -704,14 +440,6 @@ function validateValueRecord(val, label = "value") {
     for (const chunk of val.content.chunks) {
       validateValueChunk(chunk);
     }
-  } else if (val.content.kind === "paged") {
-    validatePageRef(val.content.reference, `${label}.content.reference`);
-    assertEnum(
-      val.content.serialization,
-      VALID_CONTENT_SERIALIZATIONS,
-      "unknown-content-serialization",
-      `${label}.content.serialization`,
-    );
   } else if (val.content.kind === "unavailable") {
     assertString(val.content.reason, `${label}.content.reason`);
   } else {
@@ -730,7 +458,6 @@ function validateValueChunk(chunk, label = "value_chunk") {
     `${label}.serialization`,
   );
   validateBufferRef(chunk.buffer, `${label}.buffer`);
-  assertNonEmptyString(chunk.evidence, `${label}.evidence`);
   return chunk;
 }
 
@@ -744,7 +471,10 @@ function validateRuleActions(rules, label) {
   return rules;
 }
 
-/** A compiled policy as the engine reports it: its pinned string, label and each part. */
+/**
+ * A compiled policy as the engine reports it: its pinned string, label and each part. Its edition
+ * is the ID of an edition the worker installs.
+ */
 function validateCompiledPolicy(policy, label = "policy") {
   assertPlainObject(policy, label);
   assertNonEmptyString(policy.pinned, `${label}.pinned`);
@@ -765,9 +495,7 @@ function validateCompiledPolicy(policy, label = "policy") {
     if (bounds.max !== undefined) assertIndex(bounds.max, `${label}.limits.${unit}.max`);
   }
   assertEnum(policy.bom, ["text", "strip-encoded-signature"], "unknown-bom-mode", `${label}.bom`);
-  assertPlainObject(policy.edition, `${label}.edition`);
-  assertNonEmptyString(policy.edition.id, `${label}.edition.id`);
-  assertSha256(policy.edition.digest, `${label}.edition.digest`);
+  assertNonEmptyString(policy.edition, `${label}.edition`);
   return policy;
 }
 
@@ -788,57 +516,36 @@ function validateDebugBudget(budget, label = "debug_budget") {
   return budget;
 }
 
+/** The run, worker epoch, specimen and interpretation an analysis is of. */
 function validateAnalysisKey(key, label = "analysis_key") {
   assertPlainObject(key, label);
   assertNonEmptyString(key.run, `${label}.run`);
-  assertU64(key.worker_epoch, `${label}.worker_epoch`);
   validateSpecimenRef(key.specimen, `${label}.specimen`);
   validateInterpretationRecord(key.interpretation, `${label}.interpretation`);
-  validateProviderIdentity(key.provider, `${label}.provider`);
-  validateJson(key.analysis_options);
   return key;
 }
 
-function validateRunKey(key, label = "run_key") {
+/** What an evaluation reply says it evaluated: its analysis key and the pinned tp1: string. */
+function validateEvaluationKey(key, label = "evaluation_key") {
   validateAnalysisKey(key, label);
-  // The pinned tp1: string, which only the engine reads.
   assertNonEmptyString(key.policy, `${label}.policy`);
+  return key;
+}
+
+/** An evaluate request's key: what to evaluate, the caps of the evaluation and the detail kept. */
+function validateRunKey(key, label = "run_key") {
+  validateEvaluationKey(key, label);
   validateCoreOptions(key.core_options, `${label}.core_options`);
   validateJson(key.report_options);
   return key;
 }
 
-function validateRetainedRunRef(ref, label = "run") {
-  assertPlainObject(ref, label);
-  assertNonEmptyString(ref.run, `${label}.run`);
-  assertU64(ref.worker_epoch, `${label}.worker_epoch`);
-  return ref;
-}
-
-function validatePageQuery(query, label = "query") {
-  assertPlainObject(query, label);
-  assertNonEmptyString(query.id, `${label}.id`);
-  assertNonEmptyString(query.lens, `${label}.lens`);
-  if (!Array.isArray(query.ranges)) {
-    throw new ProtocolError("invalid-page-query", `${label}.ranges must be an array`);
-  }
-  for (const r of query.ranges) validateContractSpan(r);
-  if (query.target_value !== undefined) assertNonEmptyString(query.target_value, `${label}.target_value`);
-  return query;
-}
-
+/** What a page is of: the run and its specimen, and how many items there are in all. */
 function validatePageRef(ref, label = "page_ref") {
   assertPlainObject(ref, label);
-  assertNonEmptyString(ref.id, `${label}.id`);
   assertNonEmptyString(ref.run, `${label}.run`);
-  assertEnum(ref.kind, VALID_PAGE_KINDS, "unknown-page-kind", `${label}.kind`);
-  validatePageQuery(ref.query, `${label}.query`);
-  assertNonEmptyString(ref.snapshot, `${label}.snapshot`);
   validateSpecimenRef(ref.specimen, `${label}.specimen`);
-  assertNonEmptyString(ref.provider, `${label}.provider`);
   validateAvailable(ref.total, assertU64, `${label}.total`);
-  if (ref.next !== undefined) assertString(ref.next, `${label}.next`);
-  assertU64(ref.worker_epoch, `${label}.worker_epoch`);
   return ref;
 }
 
@@ -998,17 +705,11 @@ function validateCountsRecord(counts, label = "counts") {
 function validateRepairRecord(rec, label = "repair_record") {
   assertPlainObject(rec, label);
   validateRecordSpan(rec.before, `${label}.before`);
-  assertEnum(rec.impact, VALID_REPAIR_IMPACTS, "unknown-repair-impact", `${label}.impact`);
   assertString(rec.replacement, `${label}.replacement`);
   assertNonEmptyString(rec.rule, `${label}.rule`);
   const source = assertPlainObject(rec.source, `${label}.source`);
   assertEnum(source.kind, VALID_REPAIR_SOURCE_KINDS, "unknown-source-kind", `${label}.source.kind`);
-  if (source.kind === "inserted") {
-    assertEnum(source.affinity, ["left", "right"], "unknown-affinity", `${label}.source.affinity`);
-    assertIndex(source.offset, `${label}.source.offset`);
-  } else if (source.kind !== "unavailable") {
-    validateLocation(source, `${label}.source`);
-  }
+  validateLocation(source, `${label}.source`);
   if (rec.surviving !== null) validateRecordSpan(rec.surviving, `${label}.surviving`);
   return rec;
 }
@@ -1056,23 +757,10 @@ const PAGE_ITEM_VALIDATORS = Object.freeze({
   anatomy: validateAnatomyToken,
 });
 
-export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_LIMITS, label = "page") {
+/** A page of `kind` items (`value-chunks`, `repair-records` or `anatomy`) and what it is of. */
+export function validatePage(page, kind, limits = PROTOCOL_LIMITS, label = "page") {
   assertPlainObject(page, label);
   validatePageRef(page.reference, `${label}.reference`);
-  if (expectedKind !== undefined && page.reference.kind !== expectedKind) {
-    throw new ProtocolError(
-      "page-kind-mismatch",
-      `Expected page kind ${expectedKind}, got ${page.reference.kind}`,
-    );
-  }
-  assertU64(page.serialized_bytes, `${label}.serialized_bytes`);
-  if (BigInt(page.serialized_bytes) > BigInt(limits.maxResponseBytes ?? PROTOCOL_LIMITS.maxResponseBytes)) {
-    throw new ProtocolError(
-      "page-size-limit-exceeded",
-      `Page serialized_bytes ${page.serialized_bytes} exceeds cap ${limits.maxResponseBytes ?? PROTOCOL_LIMITS.maxResponseBytes}`,
-    );
-  }
-  assertNonEmptyString(page.coverage, `${label}.coverage`);
   if (!Array.isArray(page.items)) {
     throw new ProtocolError("invalid-page", `${label}.items must be an array`);
   }
@@ -1083,7 +771,7 @@ export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_L
       `Page item count ${page.items.length} exceeds cap ${maxItems}`,
     );
   }
-  const itemValidator = PAGE_ITEM_VALIDATORS[page.reference.kind];
+  const itemValidator = PAGE_ITEM_VALIDATORS[kind];
   for (let i = 0; i < page.items.length; i += 1) {
     itemValidator(page.items[i], `${label}.items[${i}]`);
   }
@@ -1091,8 +779,8 @@ export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_L
 }
 
 /**
- * A pass names the accepted value and carries its counts, the input's form and the first page of
- * its repairs; a refusal carries the input's form and the refusal record.
+ * A pass names the accepted value and carries its counts and the input's form; its repairs are
+ * the frame's ledger page. A refusal carries the input's form and the refusal record.
  */
 function validateCoreOutcome(outcome, label = "core_outcome") {
   assertPlainObject(outcome, label);
@@ -1101,10 +789,6 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
   if (outcome.kind === "pass") {
     assertNonEmptyString(outcome.accepted, `${label}.accepted`);
     validateCountsRecord(outcome.counts, `${label}.counts`);
-    validatePageRef(outcome.ledger, `${label}.ledger`);
-    if (outcome.ledger.kind !== "repair-records") {
-      throw new ProtocolError("invalid-core-outcome", `${label}.ledger must have kind "repair-records"`);
-    }
     return outcome;
   }
   validateRefusalRecord(outcome.refusal, `${label}.refusal`);
@@ -1113,48 +797,28 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
 
 function validateEvaluationResult(evalRes, label = "evaluation") {
   assertPlainObject(evalRes, label);
-  validateRunKey(evalRes.key, `${label}.key`);
+  validateEvaluationKey(evalRes.key, `${label}.key`);
   validateAvailable(evalRes.core, validateCoreOutcome, `${label}.core`);
   return evalRes;
 }
 
+/**
+ * An evaluate or inspect-range frame: the values a run holds, the grapheme clusters, what each
+ * evaluation was of and its result, the first page of a pass's repairs, and the anatomy page.
+ */
 export function validateFrame(frame, limits = PROTOCOL_LIMITS) {
   assertPlainObject(frame, "frame");
-  validateSchema(frame.schema);
-
-  if (!Array.isArray(frame.providers)) {
-    throw new ProtocolError("invalid-frame", "frame.providers must be an array");
-  }
-  for (let i = 0; i < frame.providers.length; i += 1) {
-    validateProviderIdentity(frame.providers[i], `frame.providers[${i}]`);
-  }
-
-  if (!Array.isArray(frame.evidence_records)) {
-    throw new ProtocolError("invalid-frame", "frame.evidence_records must be an array");
-  }
-  if (frame.evidence_records.length > (limits.maxEvidenceRecords ?? PROTOCOL_LIMITS.maxEvidenceRecords)) {
-    throw new ProtocolError("resource-limit", "frame.evidence_records exceeds limit");
-  }
-  for (let i = 0; i < frame.evidence_records.length; i += 1) {
-    validateEvidenceRecord(frame.evidence_records[i], `frame.evidence_records[${i}]`);
-  }
 
   const list = (key) => {
     if (frame[key] === undefined) return [];
     if (!Array.isArray(frame[key])) throw new ProtocolError("invalid-frame", `frame.${key} must be an array`);
     return frame[key];
   };
-  if (list("buffers").length > (limits.maxBuffersPerEnvelope ?? PROTOCOL_LIMITS.maxBuffersPerEnvelope)) {
-    throw new ProtocolError("invalid-frame", "frame.buffers exceeds limit");
-  }
-  for (const b of list("buffers")) validateBufferRef(b);
   for (const v of list("values")) validateValueRecord(v);
-  for (const sp of list("spaces")) validateCoordinateSpaceRecord(sp);
   if (list("relations").length > (limits.maxRelations ?? PROTOCOL_LIMITS.maxRelations)) {
     throw new ProtocolError("resource-limit", "frame.relations exceeds limit");
   }
   for (const rel of list("relations")) validateRelation(rel);
-  for (const ak of list("analysis_runs")) validateAnalysisKey(ak);
   for (const ev of list("evaluations")) validateEvaluationResult(ev);
   for (const ledger of list("ledgers")) validatePage(ledger, "repair-records", limits);
   if (frame.anatomy !== undefined) {
@@ -1203,28 +867,19 @@ function validateRequestOperation(op) {
       return op;
     case "inspect-range":
       validateAnalysisKey(op.key, "operation.key");
+      // The anatomy pass's options: `display_scan` "resume-malformed" or none.
+      assertPlainObject(op.key.analysis_options, "operation.key.analysis_options");
+      validateJson(op.key.analysis_options);
       assertNonEmptyString(op.edition, "operation.edition");
       validateContractSpan(op.range);
-      assertNonEmptyString(op.query, "operation.query");
       validateDebugBudget(op.budget, "operation.budget");
       return op;
     case "read-value":
-      validateRetainedRunRef(op.run, "operation.run");
+      // A chunk of a value of the retained run the ID names.
+      assertNonEmptyString(op.run, "operation.run");
       assertNonEmptyString(op.value, "operation.value");
       validateContractSpan(op.range);
-      assertNonEmptyString(op.query, "operation.query");
       validateDebugBudget(op.budget, "operation.budget");
-      return op;
-    case "page":
-      validateRetainedRunRef(op.run, "operation.run");
-      validatePageRef(op.reference, "operation.reference");
-      validateDebugBudget(op.budget, "operation.budget");
-      return op;
-    case "release-run":
-      validateRetainedRunRef(op.run, "operation.run");
-      return op;
-    case "release-specimen":
-      validateSpecimenRef(op.specimen, "operation.specimen");
       return op;
   }
 }
@@ -1270,9 +925,8 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
       validateCapabilities(op.capabilities);
       return op;
     case "register-specimen":
-      validateSpecimenRecord(op.specimen, "operation.specimen");
-      validateValueRecord(op.original, "operation.original");
-      validateCoordinateSpaceRecord(op.space, "operation.space");
+      // The specimen it registered, which the client checks against the request.
+      validateSpecimenRef(op.specimen, "operation.specimen");
       return op;
     case "compile-policy":
       validatePolicyCompileResult(op.result);
@@ -1288,19 +942,6 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
         "operation.page",
       );
       return op;
-    case "page":
-      validateAvailable(
-        op.page,
-        (p) => validatePage(p, undefined, limits, "operation.page.value"),
-        "operation.page",
-      );
-      return op;
-    case "release-run":
-      validateRetainedRunRef(op.released, "operation.released");
-      return op;
-    case "release-specimen":
-      validateSpecimenRef(op.released, "operation.released");
-      return op;
   }
 }
 
@@ -1309,18 +950,6 @@ function validateResponseEnvelope(res, limits = PROTOCOL_LIMITS) {
   validateSchema(res.schema);
   assertNonEmptyString(res.request, "response.request");
   assertU64(res.worker_epoch, "response.worker_epoch");
-  if (!Array.isArray(res.buffers) || res.buffers.length > (limits.maxBuffersPerEnvelope ?? PROTOCOL_LIMITS.maxBuffersPerEnvelope)) {
-    throw new ProtocolError("invalid-response", "response.buffers invalid or exceeds cap");
-  }
-  for (const b of res.buffers) validateBufferRef(b);
-
-  if (!Array.isArray(res.evidence_records) || res.evidence_records.length > (limits.maxEvidenceRecords ?? PROTOCOL_LIMITS.maxEvidenceRecords)) {
-    throw new ProtocolError("invalid-response", "response.evidence_records invalid or exceeds cap");
-  }
-  for (let i = 0; i < res.evidence_records.length; i += 1) {
-    validateEvidenceRecord(res.evidence_records[i], `response.evidence_records[${i}]`);
-  }
-
   if (res.status === "ok") {
     validateResponseOperation(res.operation, limits);
     return res;

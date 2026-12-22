@@ -31,12 +31,12 @@ pub(crate) enum NonJoinerContext {
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
     matches!(scalar, '\u{200B}' | '\u{200C}')
         || is_unconditional_paste_debris(scalar)
-        || edition.is_mark(scalar)
+        || edition.unicode().is_mark(scalar)
 }
 
 fn opens_text(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace)
-        || edition.major_category(scalar) == MajorCategory::Punctuation
+        || edition.unicode().major_category(scalar) == MajorCategory::Punctuation
 }
 
 /// Classifies each U+200C of a text read from its start, one scalar at a time.
@@ -60,7 +60,7 @@ impl NonJoinerScan {
 
     /// Records `scalar` as read, after any classification at its position.
     pub(crate) fn advance(&mut self, edition: Edition, scalar: char) {
-        if edition.is_mark(scalar) {
+        if edition.unicode().is_mark(scalar) {
             return;
         }
         self.letter_side = Some(scalar);
@@ -101,13 +101,13 @@ impl NonJoinerScan {
             return Ok(NonJoinerContext::Debris);
         }
         for scalar in rest.chars() {
-            if edition.is_mark(scalar) {
+            if edition.unicode().is_mark(scalar) {
                 continue;
             }
             let shared = self
                 .letter_side
-                .and_then(|before| edition.letter_scripts(before))
-                .zip(edition.letter_scripts(scalar))
+                .and_then(|before| edition.unicode().letter_scripts(before))
+                .zip(edition.unicode().letter_scripts(scalar))
                 .is_some_and(|(before, after)| {
                     before
                         .intersection(after)
@@ -127,7 +127,7 @@ impl NonJoinerScan {
 pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {
     let mut set = ScriptSet::EMPTY;
     for &name in names {
-        if let Some(script) = edition.script_from_name(name) {
+        if let Some(script) = edition.unicode().script_from_name(name) {
             set = set.insert(script);
         }
     }
@@ -145,9 +145,11 @@ pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) ->
     let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
     let prev_ok = prev.is_some_and(|ch| {
         edition
+            .unicode()
             .letter_scripts(ch)
             .is_some_and(|s| s.intersects(se_asian))
             || edition
+                .unicode()
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
@@ -157,6 +159,7 @@ pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) ->
             .find(|&next| !is_unconditional_paste_debris(next))
             .is_some_and(|next| {
                 edition
+                    .unicode()
                     .letter_scripts(next)
                     .is_some_and(|s| s.intersects(se_asian))
             })
@@ -169,7 +172,9 @@ pub(crate) const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？�
 /// sequence.
 pub(crate) fn is_registered_variation(edition: Edition, base: char, selector: char) -> bool {
     matches!(
-        edition.registered_variation_sequence(base, selector),
+        edition
+            .unicode()
+            .registered_variation_sequence(base, selector),
         Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
     )
 }

@@ -6,7 +6,7 @@
  * spot by its most serious finding. Pure ES module.
  */
 
-import { LAYOUT_RULES, LOUD_RULES, QUIET_RULES } from "./inspect.mjs";
+import { CONTROLS_LADDER, LAYOUT_RULES, LOUD_RULES, QUIET_RULES } from "./inspect.mjs";
 
 export { LAYOUT_RULES, LOUD_RULES, QUIET_RULES };
 
@@ -19,10 +19,11 @@ const SELECTION_SHOWN = 80;
 const QUIET_IN_HEADLINE = 2;
 /**
  * Characters never drawn raw: controls, format and direction characters, separators,
- * private-use and unassigned code points, and spaces that look like an ordinary space.
+ * private-use and unassigned code points, and spaces that look like an ordinary space. Unlike
+ * every decision about the text, this uses the browser's own Unicode tables, since it guards how
+ * this browser draws: a character the browser does not know is shown as its code point.
  */
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
-const ONLY_WHITESPACE = /^\p{White_Space}+$/u;
 
 export function codePointLabel(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -177,7 +178,10 @@ function describeItem(item, text, index, names) {
   const entry = index.rule.get(item.rule);
   const view = {
     rule: item.rule,
-    title: entry.content_label,
+    // An item without a count is a rule that matched in a check that stopped. The control
+    // rules' content labels name what the other rules leave of their matches, such as "Tabs",
+    // so there they go by their titles.
+    title: item.count === null && CONTROLS_LADDER.includes(item.rule) ? entry.title : entry.content_label,
     // A rule with its own content label names its characters better than their Unicode names.
     labelled: entry.content_label !== entry.title,
     explanation: entry.summary,
@@ -210,9 +214,9 @@ function describeItem(item, text, index, names) {
   return view;
 }
 
-/** The item as a short name: "Look-alike spaces (3)", "Tabs (2)". */
+/** The item as a short name: "Look-alike spaces (3)", "Tabs (2)", or its title alone without a count. */
 export function itemName(view) {
-  return `${view.title} (${view.atLeast ? "at least " : ""}${view.count.toLocaleString("en")})`;
+  return view.count === null ? view.title : `${view.title} (${view.count.toLocaleString("en")})`;
 }
 
 /**
@@ -250,7 +254,7 @@ function scriptLine(result, text) {
   if (text.length === 0) {
     return "Nothing selected";
   }
-  if (ONLY_WHITESPACE.test(text)) {
+  if (result.whiteSpaceOnly) {
     return "Only spaces and line breaks";
   }
   const entries = result.scripts.map((entry) => entry.scripts.map(scriptName));
@@ -265,8 +269,10 @@ function scriptLine(result, text) {
 }
 
 /**
- * The reader's view of one inspected text: { headline, loud, writing, items, incomplete }.
- * The headline is one line; everything else is detail.
+ * The reader's view of one inspected text: { headline, loud, writing, items, incomplete,
+ * technical }. The headline is one line; everything else is detail. An incomplete check says
+ * why it stopped; when it stopped at rule matches, its items are the rules that matched, without
+ * counts, and `technical` gives the numbers.
  */
 export function presentInspection(result, text, catalogue) {
   const index = catalogueIndex(catalogue);
@@ -275,11 +281,14 @@ export function presentInspection(result, text, catalogue) {
     .map((item) => describeItem(item, text, index, result.names))
     .sort((a, b) => order[a.level] - order[b.level]);
   if (result.status !== "complete") {
-    // Counts from a truncated list of findings are lower bounds.
-    for (const item of items) {
-      item.atLeast = result.reason === "too-many-findings";
-    }
-    return { headline: "Could not finish checking this text", loud: true, incomplete: describeIncomplete(result), writing: null, items };
+    return {
+      headline: "Could not finish checking this text",
+      loud: true,
+      incomplete: describeIncomplete(result),
+      technical: result.reason === "too-many-findings" ? matchesBeyondLimit(result.detail) : null,
+      writing: null,
+      items,
+    };
   }
   const writing = scriptLine(result, text);
   const loudItems = items.filter((item) => item.level === "loud");
@@ -292,9 +301,15 @@ export function presentInspection(result, text, catalogue) {
     headline,
     loud: loudItems.length > 0,
     incomplete: null,
+    technical: null,
     writing,
     items,
   };
+}
+
+/** Why a check stopped at rule matches, in the inspection's own units. */
+function matchesBeyondLimit({ matches, limit }) {
+  return `${plural(matches, "rule match", "rule matches")} exceeded the inspection's detail limit of ${limit.toLocaleString("en")}. Several rules can match the same character.`;
 }
 
 function describeIncomplete(result) {
@@ -302,13 +317,13 @@ function describeIncomplete(result) {
     case "too-long":
       return `It is ${plural(result.units, "character")} long; the check stops at ${result.maxUnits.toLocaleString("en")}.`;
     case "too-many-findings":
-      return `It has more than ${result.detail.shown.toLocaleString("en")} findings. Those found before the check stopped are listed.`;
+      return "There is too much in it to check in full. It contains:";
     case "invalid-encoding":
       return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0].toLocaleString("en")}.`;
     case "capacity":
       return "It needs more memory to check than the extension allows.";
     case "too-many-characters":
-      return `It has more than ${result.detail.shown.toLocaleString("en")} different letters and symbols, too many to look up.`;
+      return `It has more than ${result.detail.listed.toLocaleString("en")} different characters, too many to look up.`;
     default:
       throw new Error(`no description for an inspection stopped by ${result.reason}`);
   }

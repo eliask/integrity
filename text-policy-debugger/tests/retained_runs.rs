@@ -70,7 +70,7 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 
 fn envelope(req_id: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":3}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":5}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"operation\":{op_json}}}"
     )
 }
 
@@ -79,7 +79,7 @@ fn register(engine: &mut DemoEngine, spec_id: &str, bytes: &[u8]) {
     let req = envelope(
         &format!("reg-{spec_id}"),
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{len},\"origin\":\"preset\",\"payload\":{{\"buffer\":{{\"id\":\"buf-{spec_id}\",\"byte_length\":{len},\"residency\":\"host-copy\"}},\"serialization\":\"bytes\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{len}}}}}"
         ),
     );
     let reply = parse_json(&engine.handle_json(&req, Some(bytes)).json);
@@ -106,21 +106,9 @@ fn compile(engine: &mut DemoEngine, policy_string: &str) -> String {
     JcsValue::String(pinned.to_owned()).to_canonical_string()
 }
 
-fn provider(engine: &mut DemoEngine) -> String {
-    let reply =
-        parse_json(&engine.handle_json_only(&envelope("caps", "{\"op\":\"capabilities\"}")));
-    at(&reply, &["operation", "capabilities", "provider"]).to_canonical_string()
-}
-
 /// Evaluate `spec_id` as run `run` with the caps the debugger announces and the report options of
 /// its page; the envelope status.
-fn evaluate(
-    engine: &mut DemoEngine,
-    provider: &str,
-    policy: &str,
-    spec_id: &str,
-    run: &str,
-) -> String {
+fn evaluate(engine: &mut DemoEngine, policy: &str, spec_id: &str, run: &str) -> String {
     let caps = format!(
         "{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"storage_bytes\":\"{}\"}}",
         CORE_OPTIONS.input_bytes(),
@@ -130,7 +118,7 @@ fn evaluate(
     let req = envelope(
         &format!("eval-{run}"),
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{provider},\"analysis_options\":{{}},\"policy\":{policy},\"core_options\":{caps},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy},\"core_options\":{caps},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
     let reply = parse_json(&engine.handle_json(&req, None).json);
@@ -156,20 +144,12 @@ const CLASSES: [(&str, &str); 5] = [
     ("mixed-script-word", "a\u{430}"),
 ];
 
-fn release(engine: &mut DemoEngine, run: &str) {
-    let reply = parse_json(&engine.handle_json_only(&envelope(
-        &format!("release-{run}"),
-        &format!("{{\"op\":\"release-run\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}}}}"),
-    )));
-    assert_eq!(at(&reply, &["status"]).as_str(), Some("ok"));
-}
-
 /// The envelope status of reading the first byte of `run`'s accepted text.
 fn read_accepted(engine: &mut DemoEngine, run: &str) -> String {
     let reply = parse_json(&engine.handle_json_only(&envelope(
         &format!("read-{run}"),
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run}-accepted\",\"range\":{{\"value\":\"val-{run}-accepted\",\"space\":\"space-{run}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{run}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":1}}}}"
+            "{{\"op\":\"read-value\",\"run\":\"{run}\",\"value\":\"val-{run}-accepted\",\"range\":{{\"value\":\"val-{run}-accepted\",\"space\":\"space-{run}-accepted\",\"start\":0,\"end\":1}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":1}}}}"
         ),
     )));
     at(&reply, &["status"]).as_str().unwrap().to_owned()
@@ -181,31 +161,27 @@ fn held_bytes_cover_what_a_run_keeps() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut engine = DemoEngine::new();
-    let provider = provider(&mut engine);
     let policy = compile(&mut engine, POLICY);
     // The first evaluation also grows the engine's own state once; warm it so only the run counts.
     register(&mut engine, "warm", &specimen("a"));
-    assert_eq!(
-        evaluate(&mut engine, &provider, &policy, "warm", "run-warm"),
-        "ok"
-    );
-    release(&mut engine, "run-warm");
+    assert_eq!(evaluate(&mut engine, &policy, "warm", "run-warm"), "ok");
+    // All the runs fit under the ceiling together, so none is evicted and each adds what it holds.
     for (name, unit) in CLASSES {
         register(&mut engine, name, &specimen(unit));
         let run = format!("run-{name}");
+        let held_before = engine.retained_run_bytes();
         let live_before = LIVE.load(Ordering::Relaxed);
-        let status = evaluate(&mut engine, &provider, &policy, name, &run);
+        let status = evaluate(&mut engine, &policy, name, &run);
         let live = LIVE.load(Ordering::Relaxed).saturating_sub(live_before);
-        let held = engine.retained_run_bytes();
+        let held = engine.retained_run_bytes() - held_before;
         println!("{name}: {status}, live {live}, held {held}");
         assert_eq!(status, "ok", "{name}");
         assert!(
             u64::try_from(live).unwrap() <= held,
             "{name}: the run keeps {live} bytes, more than the {held} it counts"
         );
-        release(&mut engine, &run);
-        assert_eq!(engine.retained_run_bytes(), 0);
     }
+    assert!(engine.retained_run_bytes() <= MAX_RETAINED_RUN_BYTES);
 }
 
 #[test]
@@ -214,13 +190,9 @@ fn runs_past_the_byte_ceiling_evict_the_oldest() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut engine = DemoEngine::new();
-    let provider = provider(&mut engine);
     let policy = compile(&mut engine, POLICY);
     register(&mut engine, "nbsp", &specimen("a\u{A0}"));
-    assert_eq!(
-        evaluate(&mut engine, &provider, &policy, "nbsp", "run-0"),
-        "ok"
-    );
+    assert_eq!(evaluate(&mut engine, &policy, "nbsp", "run-0"), "ok");
     let held = engine.retained_run_bytes();
     let fit = MAX_RETAINED_RUN_BYTES / held;
     println!("one run holds {held} bytes; {fit} fit under {MAX_RETAINED_RUN_BYTES}");
@@ -234,7 +206,7 @@ fn runs_past_the_byte_ceiling_evict_the_oldest() {
     );
     for i in 1..=fit {
         assert_eq!(
-            evaluate(&mut engine, &provider, &policy, "nbsp", &format!("run-{i}")),
+            evaluate(&mut engine, &policy, "nbsp", &format!("run-{i}")),
             "ok"
         );
         assert!(engine.retained_run_bytes() <= MAX_RETAINED_RUN_BYTES);

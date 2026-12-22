@@ -951,17 +951,13 @@ fn run_inspection(
     let detail = if operation == "measure" {
         DetailRequest::NONE
     } else {
-        DetailRequest {
-            characters: args.findings_cap,
-            skip_plain_whitespace: true,
-            ..DetailRequest::NONE
-        }
+        DetailRequest::NONE
+            .characters(args.findings_cap)
+            .skip_plain_whitespace(true)
     };
-    let request = InspectionRequest {
-        edition,
-        features: FeatureSelection::PROPERTIES,
-        detail,
-    };
+    let request = InspectionRequest::new(edition)
+        .features(FeatureSelection::PROPERTIES)
+        .detail(detail);
     let status = match inspect(Input::utf8_bytes(&input), &request, &args.caps) {
         Ok(InspectionOutcome::Complete(inspection)) => {
             render::inspection(out, args, head, edition, file, &input, Ok(&inspection))?
@@ -1001,7 +997,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 })
                 .map_err(output_error)?;
             for rule in RuleId::ALL {
-                let mark = if rule.descriptor().is_repairable() {
+                let mark = if rule.repair_impact().is_some() {
                     " *"
                 } else {
                     ""

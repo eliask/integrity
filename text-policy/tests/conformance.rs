@@ -24,13 +24,10 @@ use unicode_normalization::UnicodeNormalization;
 const FULL: Options = Options::for_max_input(10_000_000);
 
 /// Every occurrence and every classed character an inspection finds.
-const ALL_DETAIL: DetailRequest = DetailRequest {
-    occurrences: usize::MAX,
-    occurrences_per_feature: usize::MAX,
-    characters: usize::MAX,
-    skip_plain_whitespace: false,
-    script_characters: 0,
-};
+const ALL_DETAIL: DetailRequest = DetailRequest::NONE
+    .occurrences(usize::MAX, usize::MAX)
+    .characters(usize::MAX)
+    .skip_plain_whitespace(false);
 
 macro_rules! data {
     ($name:literal) => {
@@ -58,9 +55,9 @@ fn tag(text: &str) -> String {
         .collect()
 }
 
-fn exact_range(location: &Location) -> Range<usize> {
+fn exact_range(location: Location<'_>) -> Range<usize> {
     match location {
-        Location::Exact(span) => span.as_usize_range().unwrap(),
+        Location::Exact(span) => span,
         other => panic!("expected Location::Exact, got {other:?}"),
     }
 }
@@ -71,11 +68,9 @@ fn inspected(
     features: FeatureSelection,
     options: Options,
 ) -> Result<InspectionOutcome, OperationError> {
-    let request = InspectionRequest {
-        edition: Edition::U18_0_2026,
-        features,
-        detail: ALL_DETAIL,
-    };
+    let request = InspectionRequest::new(Edition::U18_0_2026)
+        .features(features)
+        .detail(ALL_DETAIL);
     inspect(input, &request, &options)
 }
 
@@ -122,12 +117,7 @@ fn refusals(text: &str, rule: RuleId) -> Vec<(Range<usize>, MatchKind)> {
         .items()
         .iter()
         .filter(|occurrence| occurrence.feature() == FeatureKind::Rule(rule))
-        .map(|occurrence| {
-            (
-                occurrence.location().as_usize_range().unwrap(),
-                occurrence.kind().unwrap(),
-            )
-        })
+        .map(|occurrence| (occurrence.location(), occurrence.kind().unwrap()))
         .collect();
     match checked(text.as_bytes(), rule, FULL).unwrap() {
         Admission::Pass(_) => assert!(matches.is_empty(), "{rule} passed {text:?}"),
@@ -228,7 +218,7 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
         .characters()
         .items()
         .iter()
-        .find(|character| character.location().as_usize_range() == Some(2..5))
+        .find(|character| character.location() == (2..5))
         .unwrap();
     let kind = MatchKind::Scalar {
         scalar: character.scalar(),
@@ -340,7 +330,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             .iter()
             .map(|character| {
                 (
-                    character.location().as_usize_range().unwrap(),
+                    character.location(),
                     character.scalar(),
                     character.classes(),
                 )
@@ -709,7 +699,7 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
             "invisibles refused SV row: {row}"
         );
         let first = s.chars().next().unwrap();
-        if Edition::U18_0_2026.major_category(first) == MajorCategory::Punctuation {
+        if Edition::U18_0_2026.unicode().major_category(first) == MajorCategory::Punctuation {
             assert!(
                 refusals(&s, RuleId::DETACHED_MARKS_V1).is_empty(),
                 "detached-marks refused punctuation SV row: {row}"
@@ -1008,7 +998,7 @@ fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
     let violations: Vec<_> = refused
         .violations()
         .iter()
-        .map(|violation| (*violation.reason(), violation.location().clone()))
+        .map(|violation| (*violation.reason(), violation.location()))
         .collect();
     assert_eq!(
         violations,
@@ -1035,10 +1025,7 @@ fn surrogate_encodings_are_invalid_utf8() {
         assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
         assert_eq!(
             invalid_encoding(bytes, RuleId::CONTROLS_V1),
-            (
-                EncodingErrorKind::InvalidUtf8,
-                failure.span().as_usize_range().unwrap()
-            )
+            (EncodingErrorKind::InvalidUtf8, failure.location())
         );
     }
 }
@@ -1154,7 +1141,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert_eq!(unescape(&escape(raw).to_string()), raw);
     assert!(matches!(
         inspected(Input::utf8_bytes(raw), FeatureSelection::PROPERTIES, FULL),
-        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.span().as_usize_range() == Some(1..4)
+        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.location() == (1..4)
     ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
     let mut split = "🇫".as_bytes().to_vec();
@@ -1192,15 +1179,9 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     let features = FeatureSelection::PROPERTIES.with_rule(RuleId::TAG_PAYLOADS_V1);
     let every = complete(input, features);
     for spans in [0, 1] {
-        let request = InspectionRequest {
-            edition: Edition::U18_0_2026,
-            features,
-            detail: DetailRequest {
-                occurrences: usize::MAX,
-                occurrences_per_feature: spans,
-                ..DetailRequest::NONE
-            },
-        };
+        let request = InspectionRequest::new(Edition::U18_0_2026)
+            .features(features)
+            .detail(DetailRequest::NONE.occurrences(usize::MAX, spans));
         let Ok(InspectionOutcome::Complete(capped)) = inspect(input, &request, &FULL) else {
             panic!("expected a complete inspection keeping {spans} occurrences");
         };

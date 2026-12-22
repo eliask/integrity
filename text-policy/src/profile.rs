@@ -3,9 +3,7 @@ use std::fmt;
 use crate::Edition;
 
 use crate::policy::{Limits, RuleTable};
-use crate::{
-    Action, BomMode, IngressConfig, IngressMode, PolicyMatcher, PresetId, RuleId, UnknownId,
-};
+use crate::{Action, BomMode, IngressConfig, PolicyMatcher, PresetId, RuleId, UnknownId};
 
 pub(crate) mod repertoire;
 pub(crate) mod rewrite;
@@ -38,7 +36,7 @@ impl Unit {
         }
     }
 
-    pub const fn count(self, counts: crate::Counts) -> usize {
+    pub(crate) const fn count(self, counts: crate::Counts) -> usize {
         match self {
             Self::Bytes => counts.bytes,
             Self::Scalars => counts.scalars,
@@ -86,7 +84,7 @@ pub enum BuildError {
 
 impl BuildError {
     /// If this error is [`BuildError::FeatureDisabled`], return `(feature, id)`.
-    pub const fn disabled_feature(&self) -> Option<(&'static str, &'static str)> {
+    pub(crate) const fn disabled_feature(&self) -> Option<(&'static str, &'static str)> {
         match *self {
             Self::FeatureDisabled { feature, id } => Some((feature, id)),
             _ => None,
@@ -295,7 +293,7 @@ impl CompiledPlan {
 
         Self {
             edition,
-            ingress: IngressConfig::new(IngressMode::Strict, bom),
+            ingress: IngressConfig { bom },
             prelim_repairs,
             prelim_repairs_len,
             repair_nfc,
@@ -440,15 +438,11 @@ mod tests {
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
         Edition::U18_0_2026
-            .grapheme_clusters(
-                text,
-                true,
-                &mut crate::accounting::Unmetered,
-                |start, cluster, _| {
-                    ranges.push(start..start + cluster.len());
-                    Ok::<_, Exhaustion>(())
-                },
-            )
+            .unicode()
+            .grapheme_clusters(text, true, |start, cluster| {
+                ranges.push(start..start + cluster.len());
+                Ok::<_, Exhaustion>(())
+            })
             .unwrap();
         ranges
     }
@@ -597,8 +591,8 @@ mod tests {
                         let actual: Vec<Range<usize>> = accepted
                             .repairs()
                             .iter()
-                            .filter_map(|rec| match rec.attribution() {
-                                crate::Attribution::Exact(span) => span.as_usize_range(),
+                            .filter_map(|rec| match rec.source() {
+                                crate::Attribution::Exact(range) => Some(range),
                                 _ => None,
                             })
                             .collect();
@@ -788,10 +782,7 @@ mod tests {
                 cause: ConflictCause::StillMatches,
             }
         );
-        assert_eq!(
-            violation.location(),
-            &crate::Location::Exact(crate::Span::new(crate::SourceId::new(1), 3, 6).unwrap())
-        );
+        assert_eq!(violation.location(), crate::Location::Exact(3..6));
     }
 
     #[cfg(all(
@@ -814,5 +805,15 @@ mod tests {
             .collect();
         assert_eq!(matchers.len(), ALL_MATCHERS.len());
         assert_eq!(matchers.as_slice(), &ALL_MATCHERS);
+    }
+
+    #[test]
+    fn a_disabled_feature_error_names_the_feature_and_the_id() {
+        let disabled = super::BuildError::FeatureDisabled {
+            feature: "emoji-data",
+            id: "emoji@1",
+        };
+        assert_eq!(disabled.disabled_feature(), Some(("emoji-data", "emoji@1")));
+        assert_eq!(super::BuildError::EmptyPacks.disabled_feature(), None);
     }
 }

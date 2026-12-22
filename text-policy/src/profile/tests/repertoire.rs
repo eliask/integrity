@@ -499,7 +499,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
         assert!(
             matches!(
                 violation.location(),
-                Location::Exact(s) if s.start() == 0 && u64::try_from(input.len()).ok() == Some(s.end())
+                Location::Exact(s) if s == (0..input.len())
             ),
             "{pack:?}: {input:?} -> {:?}",
             violation.location()
@@ -511,7 +511,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
 fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
     for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
         assert_eq!(
-            Edition::U18_0_2026.is_mark(scalar),
+            Edition::U18_0_2026.unicode().is_mark(scalar),
             REFERENCE.marks[scalar as usize],
             "{scalar:?}"
         );
@@ -610,16 +610,20 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
+    let multilingual = PackSet::new([
+        PackId::LATIN_V1,
+        PackId::GREEK_LIMITED_V1,
+        PackId::CYRILLIC_LIMITED_V1,
+        PackId::CJK_LIMITED_V1,
+    ])
+    .unwrap();
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+        .repertoire(Repertoire::packs(multilingual))
         .build()
         .unwrap();
     for input in ["〇\u{3000}x", "x\u{3000}〇"] {
-        assert!(
-            matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
-            "{input:?}"
-        );
+        assert!(matches(&multilingual, input).is_empty(), "{input:?}");
         assert_eq!(accept(&profile, input).as_str(), input);
     }
 }
@@ -628,7 +632,8 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
 fn ideographic_space_context_agrees_for_every_admitted_scalar() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         // Enable the contextual rule even when the neighbour comes from another pack.
-        let packs = PackSet::from(pack).union(&PackId::CJK_LIMITED_V1.into());
+        let mut packs = PackSet::from(pack);
+        packs.insert(PackId::CJK_LIMITED_V1);
         let scalars = (0..=0x10FFFF)
             .filter_map(char::from_u32)
             .filter(|&ch| REFERENCE.members[i][ch as usize]);

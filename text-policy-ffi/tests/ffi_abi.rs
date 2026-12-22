@@ -265,17 +265,18 @@ fn admit_text(policy: *const TpPolicy, text: &str, diagnostic: bool) -> (TpOutco
     (outcome, json)
 }
 
-/// Every feature, keeping up to 16 occurrences of each and 16 characters.
+/// Every feature, keeping up to 16 occurrences of each, 16 characters and 16 distinct scalars.
 const DETAILED: tp_inspection_request_t = tp_inspection_request_t {
-    rules: ptr::null(),
-    rules_len: 0,
+    version: TP_INSPECTION_ABI_VERSION,
     occurrences: 64,
     occurrences_per_feature: 16,
     characters: 16,
-    script_characters: 16,
+    scalars: 16,
     every_rule: 1,
     packs: 1,
     skip_plain_whitespace: 1,
+    rules: ptr::null(),
+    rules_len: 0,
 };
 
 /// Inspect `bytes` in `encoding`, or as native units for `None`: the status and the handle.
@@ -315,13 +316,31 @@ fn inspect(
     (status, inspection)
 }
 
+/// The format tag the library reports for its inspection results.
+fn library_format() -> String {
+    let (mut out_ptr, mut out_len): (*const u8, usize) = (ptr::null(), 0);
+    // SAFETY: Both out slots are valid stack locations.
+    let status = unsafe { tp_inspection_format(&raw mut out_ptr, &raw mut out_len) };
+    assert_eq!(status, TP_STATUS_OK);
+    // SAFETY: The library lends `out_len` bytes at `out_ptr` for its lifetime.
+    let tag = unsafe { std::slice::from_raw_parts(out_ptr, out_len) };
+    String::from_utf8_lossy(tag).into_owned()
+}
+
+/// The inspection's JSON, which carries the format tag the library reports.
 fn inspection_json(inspection: *const TpInspection) -> String {
     let json = read_sized_json(|b, c, l| {
         // SAFETY: `inspection` is live; the buffer arguments follow the probe protocol.
         unsafe { tp_inspection_json(inspection, b, c, l) }
     });
     let json = json.unwrap_or_else(|e| e);
-    assert!(parse_json(&json).is_ok(), "{json}");
+    let parsed = parse_json(&json).ok();
+    let format = parsed
+        .as_ref()
+        .and_then(JcsValue::as_object)
+        .and_then(|object| object.get("format"))
+        .and_then(JcsValue::as_str);
+    assert_eq!(format, Some(library_format().as_str()), "{json}");
     json
 }
 
@@ -363,7 +382,25 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    assert_eq!(tp_abi_version(), 3);
+    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (4, 4));
+    assert_eq!(
+        (tp_inspection_abi_version(), TP_INSPECTION_ABI_VERSION),
+        (1, 1)
+    );
+    assert_eq!(library_format(), "inspection-experimental-2");
+    assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
+    let (mut out_ptr, mut out_len): (*const u8, usize) = (ptr::null(), 0);
+    // SAFETY: Null out slots are refused before any write.
+    unsafe {
+        assert_eq!(
+            tp_inspection_format(ptr::null_mut(), &raw mut out_len),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            tp_inspection_format(&raw mut out_ptr, ptr::null_mut()),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+    }
     let mut len = 7usize;
     // SAFETY: Null handles are explicitly valid and fail closed.
     unsafe {
@@ -436,9 +473,11 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!(
         inspection_json(inspection),
         "{\"characters\":{\"items\":[],\"total\":0,\"truncated\":false},\"counts\":{\"bytes\":0,\
-         \"graphemes\":0,\"scalars\":0,\"utf16_units\":0},\"features\":[],\"ingress\":\
+         \"graphemes\":0,\"scalars\":0,\"utf16_units\":0},\"features\":[],\
+         \"format\":\"inspection-experimental-2\",\"ingress\":\
          {\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\
-         \"occurrences\":{\"items\":[],\"total\":0,\"truncated\":false},\"scripts\":[]}"
+         \"occurrences\":{\"items\":[],\"total\":0,\"truncated\":false},\"scalars\":null,\
+         \"scripts\":[]}"
     );
     // SAFETY: Each handle is freed once.
     unsafe {
@@ -701,7 +740,7 @@ fn a_pass_gives_its_text_and_record_and_owns_both() {
         admission_json(admission),
         "{\"counts\":{\"bytes\":8,\"graphemes\":7,\"scalars\":7,\"utf16_units\":7},\
          \"ingress\":{\"consumed_signature\":[0,3],\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\
-         \"repairs\":[{\"before\":[0,3],\"impact\":\"spelling\",\"replacement\":\"\u{e9}\",\
+         \"repairs\":[{\"before\":[0,3],\"replacement\":\"\u{e9}\",\
          \"rule\":\"non-nfc@1\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[0,2]}]}"
     );
 
@@ -1371,7 +1410,8 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
     );
     assert_eq!(
         inspection_json(invalid),
-        "{\"error\":\"unpaired_low_surrogate\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}"
+        "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-2\",\
+         \"location\":{\"kind\":\"exact\",\"span\":[1,2]}}"
     );
     // SAFETY: Freed once.
     unsafe { tp_inspection_free(invalid) };
@@ -1676,14 +1716,11 @@ fn an_input_over_its_cap_is_not_read_and_one_at_its_cap_is() {
     unsafe { tp_policy_free(policy) };
 }
 
-/// The input cap is checked before the input is read: an input over its cap may lie on pages
-/// that fault when touched.
 #[cfg(target_os = "linux")]
-#[test]
-fn an_input_over_its_cap_is_refused_before_any_byte_of_it_is_read() {
-    use std::ffi::{c_int, c_void};
+mod sys {
+    use std::ffi::{c_int, c_long, c_void};
     unsafe extern "C" {
-        fn mmap(
+        pub fn mmap(
             addr: *mut c_void,
             len: usize,
             prot: c_int,
@@ -1691,38 +1728,656 @@ fn an_input_over_its_cap_is_refused_before_any_byte_of_it_is_read() {
             fd: c_int,
             offset: i64,
         ) -> *mut c_void;
-        fn munmap(addr: *mut c_void, len: usize) -> c_int;
+        pub fn munmap(addr: *mut c_void, len: usize) -> c_int;
+        pub fn mprotect(addr: *mut c_void, len: usize, prot: c_int) -> c_int;
+        pub fn sysconf(name: c_int) -> c_long;
     }
-    const PROT_NONE: c_int = 0;
-    const MAP_PRIVATE: c_int = 0x02;
-    const MAP_ANONYMOUS: c_int = 0x20;
-    const LEN: usize = 1 << 16;
+    pub const PROT_NONE: c_int = 0;
+    pub const PROT_READ: c_int = 1;
+    pub const PROT_WRITE: c_int = 2;
+    pub const MAP_PRIVATE: c_int = 0x02;
+    pub const MAP_ANONYMOUS: c_int = 0x20;
+    pub const MAP_NORESERVE: c_int = 0x4000;
+    pub const SC_PAGESIZE: c_int = 30;
+}
 
-    // SAFETY: An anonymous private mapping with no access; checked for failure below.
-    let pages = unsafe {
-        mmap(
-            ptr::null_mut(),
-            LEN,
-            PROT_NONE,
-            MAP_PRIVATE | MAP_ANONYMOUS,
-            -1,
-            0,
-        )
-    };
-    assert_ne!(pages as isize, -1, "mmap failed");
+/// Address space that faults when any byte of it is touched, and reserves no memory.
+#[cfg(target_os = "linux")]
+struct Unreadable {
+    start: *mut std::ffi::c_void,
+    len: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl Unreadable {
+    fn new(len: usize) -> Self {
+        // SAFETY: An anonymous private mapping with no access; checked for failure below.
+        let start = unsafe {
+            sys::mmap(
+                ptr::null_mut(),
+                len,
+                sys::PROT_NONE,
+                sys::MAP_PRIVATE | sys::MAP_ANONYMOUS | sys::MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(start as isize, -1, "mmap failed");
+        Self { start, len }
+    }
+
+    fn as_ptr(&self) -> *const u8 {
+        self.start.cast::<u8>().cast_const()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        // SAFETY: Mapped in `new` and unmapped once.
+        assert_eq!(unsafe { sys::munmap(self.start, self.len) }, 0);
+    }
+}
+
+/// The input cap is checked before the input is read: an input over its cap may lie on pages
+/// that fault when touched.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_input_over_its_cap_is_refused_before_any_byte_of_it_is_read() {
+    const LEN: usize = 1 << 16;
+    let pages = Unreadable::new(LEN);
     let policy = build(PROSE_STRIP);
     let options = options_for(LEN as u64 - 1);
-    let input = pages.cast::<u8>().cast_const();
     for encoding in ENCODINGS {
         assert_eq!(
-            both_statuses(policy, encoding, input, LEN, &options),
+            both_statuses(policy, encoding, pages.as_ptr(), LEN, &options),
             [(TP_STATUS_INPUT_TOO_LARGE, false); 2],
             "{encoding:?}"
         );
     }
-    // SAFETY: Built above and freed once; the mapping is unmapped once.
-    unsafe {
-        tp_policy_free(policy);
-        assert_eq!(munmap(pages, LEN), 0);
+    // SAFETY: Built above and freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// Input and output caps above 4294967295 count as 4294967295.
+const CAP_CEILING: u64 = 4_294_967_295;
+
+#[test]
+fn default_caps_stop_at_the_most_the_library_addresses() {
+    for (maximum, input, output) in [
+        (u64::MAX, CAP_CEILING, CAP_CEILING),
+        (CAP_CEILING + 1, CAP_CEILING, CAP_CEILING),
+        (CAP_CEILING, CAP_CEILING, CAP_CEILING),
+        (1 << 30, 1 << 30, CAP_CEILING),
+        ((1 << 30) - 1, (1 << 30) - 1, 4 * ((1 << 30) - 1)),
+        (0, 0, 0),
+    ] {
+        let options = options_for(maximum);
+        assert_eq!(
+            (
+                options.input_bytes,
+                options.output_bytes,
+                options.storage_bytes
+            ),
+            (input, output, 72 * input + 65_536),
+            "{maximum}"
+        );
     }
+}
+
+/// An input longer than 4294967295 bytes is refused before it is read, whatever its cap. The
+/// input lies on 4 GiB of address space that reserves no memory.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[test]
+fn an_input_over_the_ceiling_is_refused_unread_whatever_the_cap() {
+    let len = usize::try_from(CAP_CEILING + 1).unwrap_or(usize::MAX);
+    let pages = Unreadable::new(len);
+    let policy = build(PROSE_STRIP);
+    let unlimited = tp_options_t {
+        input_bytes: u64::MAX,
+        output_bytes: u64::MAX,
+        storage_bytes: u64::MAX,
+    };
+    for encoding in ENCODINGS {
+        assert_eq!(
+            both_statuses(policy, encoding, pages.as_ptr(), len, &unlimited),
+            [(TP_STATUS_INPUT_TOO_LARGE, false); 2],
+            "{encoding:?}"
+        );
+    }
+    // SAFETY: Built above and freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// Inspect `len` bytes at `input` with the request at `request`, which may be only partly
+/// readable: the status and whether it made a handle.
+fn inspect_raw(
+    encoding: Option<TpEncoding>,
+    input: &[u8],
+    request: *const tp_inspection_request_t,
+) -> (TpStatus, bool) {
+    let options = options_for(64);
+    let mut inspection: *mut TpInspection = ptr::dangling_mut();
+    let units: Vec<u16> = input.iter().map(|&byte| u16::from(byte)).collect();
+    // SAFETY: `input`, `units` and `options` outlive the call; the library reads `request` only
+    // as far as its version says.
+    let status = unsafe {
+        match encoding {
+            Some(encoding) => tp_inspect_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                encoding,
+                input.as_ptr(),
+                input.len(),
+                request,
+                &raw const options,
+                &raw mut inspection,
+            ),
+            None => tp_inspect_utf16(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                units.as_ptr(),
+                units.len(),
+                request,
+                &raw const options,
+                &raw mut inspection,
+            ),
+        }
+    };
+    let made = !inspection.is_null();
+    // SAFETY: Null or a handle this call made.
+    unsafe { tp_inspection_free(inspection) };
+    (status, made)
+}
+
+/// A request of another version is refused with `TP_STATUS_UNSUPPORTED` before the library reads
+/// anything after its version: here the version is the last four bytes of a readable page, and
+/// every later member would lie on a page that faults when read.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_request_of_another_version_is_refused_before_its_other_members_are_read() {
+    // SAFETY: `sysconf` has no preconditions.
+    let page = usize::try_from(unsafe { sys::sysconf(sys::SC_PAGESIZE) }).unwrap_or(4096);
+    let pages = Unreadable::new(2 * page);
+    // SAFETY: The first page of the mapping becomes writable; the second stays unreadable.
+    assert_eq!(
+        unsafe { sys::mprotect(pages.start, page, sys::PROT_READ | sys::PROT_WRITE) },
+        0
+    );
+    // Aligned for its `uint32_t` version, and on 64-bit targets not for the whole request.
+    let version_only = pages.start.cast::<u8>().wrapping_add(page - 4);
+    for version in [0, TP_INSPECTION_ABI_VERSION + 1, u32::MAX] {
+        // SAFETY: `version_only` is writable for 4 bytes and aligned for a `u32`.
+        unsafe { version_only.cast::<u32>().write(version) };
+        for encoding in [Some(TP_ENCODING_UTF8), Some(TP_ENCODING_UTF16_LE), None] {
+            assert_eq!(
+                inspect_raw(encoding, b"ab", version_only.cast()),
+                (TP_STATUS_UNSUPPORTED, false),
+                "version {version}, {encoding:?}"
+            );
+        }
+    }
+    // This version's layout needs the request's own alignment, which the library checks before
+    // reading past the version.
+    #[cfg(target_pointer_width = "64")]
+    {
+        // SAFETY: As above.
+        unsafe { version_only.cast::<u32>().write(TP_INSPECTION_ABI_VERSION) };
+        assert_eq!(
+            inspect_raw(Some(TP_ENCODING_UTF8), b"ab", version_only.cast()),
+            (TP_STATUS_INVALID_ARGUMENT, false)
+        );
+    }
+    // A whole request of another version, with a rule list that faults when read.
+    let poisoned = tp_inspection_request_t {
+        version: TP_INSPECTION_ABI_VERSION + 1,
+        every_rule: 0,
+        rules: pages.as_ptr().wrapping_add(page),
+        rules_len: page,
+        ..tp_inspection_request_t::default()
+    };
+    assert_eq!(
+        inspect_raw(Some(TP_ENCODING_UTF8), b"ab", &raw const poisoned),
+        (TP_STATUS_UNSUPPORTED, false)
+    );
+    // This version's request is read and inspects; a null or misaligned one is refused.
+    let request = tp_inspection_request_t::default();
+    assert_eq!(
+        inspect_raw(Some(TP_ENCODING_UTF8), b"ab", &raw const request),
+        (TP_STATUS_OK, true)
+    );
+    let mut buffer = [0u64; 6];
+    let misaligned = buffer.as_mut_ptr().cast::<u8>().wrapping_add(1);
+    // SAFETY: `misaligned` points into `buffer` with room for a request after it.
+    unsafe {
+        misaligned
+            .cast::<tp_inspection_request_t>()
+            .write_unaligned(request);
+    }
+    for at in [misaligned.cast_const().cast(), ptr::null()] {
+        assert_eq!(
+            inspect_raw(Some(TP_ENCODING_UTF8), b"ab", at),
+            (TP_STATUS_INVALID_ARGUMENT, false)
+        );
+    }
+}
+
+/// `(scalar, category, White_Space, the codes of its script_set entry)` of each kept scalar, and
+/// the table's total and truncation.
+type ScalarRow = (u64, String, bool, Option<Vec<String>>);
+
+fn scalar_table(json: &str) -> (Vec<ScalarRow>, Option<u64>, Option<bool>) {
+    let parsed = parse_json(json).ok();
+    let object = parsed.as_ref().and_then(JcsValue::as_object);
+    let scripts = object
+        .and_then(|o| o.get("scripts"))
+        .and_then(JcsValue::as_array)
+        .unwrap_or_default();
+    let codes = |index: u64| {
+        let entry = usize::try_from(index).ok().and_then(|i| scripts.get(i));
+        let listed = entry
+            .and_then(JcsValue::as_object)
+            .and_then(|o| o.get("scripts"))
+            .and_then(JcsValue::as_array)
+            .unwrap_or_default();
+        listed
+            .iter()
+            .filter_map(|script| script.as_object()?.get("code")?.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let table = object
+        .and_then(|o| o.get("scalars"))
+        .and_then(JcsValue::as_object);
+    let rows = table
+        .and_then(|t| t.get("items"))
+        .and_then(JcsValue::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| {
+            let item = item.as_object()?;
+            let script_set = match item.get("script_set")? {
+                JcsValue::Null => None,
+                index => Some(codes(index.as_u64()?)),
+            };
+            let white_space = matches!(item.get("white_space")?, JcsValue::Bool(true));
+            Some((
+                item.get("scalar")?.as_u64()?,
+                item.get("category")?.as_str()?.to_owned(),
+                white_space,
+                script_set,
+            ))
+        })
+        .collect();
+    let truncated = table
+        .and_then(|t| t.get("truncated"))
+        .and_then(|value| match value {
+            JcsValue::Bool(flag) => Some(*flag),
+            _ => None,
+        });
+    (
+        rows,
+        table
+            .and_then(|t| t.get("total"))
+            .and_then(JcsValue::as_u64),
+        truncated,
+    )
+}
+
+#[test]
+fn inspection_keeps_the_lowest_distinct_scalars_with_their_facts() {
+    // Two Latin a's, a digit, a space, VARIATION SELECTOR-1 (Inherited and nothing else), ROMAN
+    // NUMERAL EIGHT (Latin, Nl), SUPERSCRIPT TWO (Common, No), an unassigned scalar, the Arabic
+    // comma (Common, with seven Script_Extensions), a Thai letter and the combining acute accent
+    // (Inherited, with eight Script_Extensions).
+    let text = "aa1 \u{FE00}\u{2167}\u{B2}\u{378}\u{60C}\u{E01}\u{301}";
+    let codes = |list: &[&str]| Some(list.iter().map(|&code| code.to_owned()).collect());
+    let row = |scalar, category: &str, white_space, scripts| {
+        (scalar, category.to_owned(), white_space, scripts)
+    };
+    let all = vec![
+        row(0x20, "Zs", true, None),
+        row(0x31, "Nd", false, None),
+        row(0x61, "Ll", false, codes(&["Latn"])),
+        row(0xB2, "No", false, None),
+        row(
+            0x301,
+            "Mn",
+            false,
+            codes(&[
+                "Cher", "Cyrl", "Grek", "Latn", "Osge", "Sunu", "Tale", "Todr",
+            ]),
+        ),
+        row(0x378, "Cn", false, None),
+        row(
+            0x60C,
+            "Po",
+            false,
+            codes(&["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"]),
+        ),
+        row(0xE01, "Lo", false, codes(&["Thai"])),
+        row(0x2167, "Nl", false, codes(&["Latn"])),
+        row(0xFE00, "Mn", false, None),
+    ];
+    let kept = |scalars| tp_inspection_request_t {
+        scalars,
+        ..tp_inspection_request_t::default()
+    };
+    let [(_, units), (_, bytes)] = inspect_both(text, &kept(64));
+    assert_eq!(
+        scalar_table(&units),
+        (all.clone(), Some(10), Some(false)),
+        "{units}"
+    );
+    assert_eq!(scalar_table(&bytes), scalar_table(&units));
+    assert_eq!(
+        scalar_table(&inspect_both(text, &kept(10))[0].1),
+        scalar_table(&units)
+    );
+    // Fewer kept: the lowest, the exact total, truncated, and the same counts.
+    let [(_, four), _] = inspect_both(text, &kept(4));
+    assert_eq!(
+        scalar_table(&four),
+        (
+            all.get(..4).unwrap_or_default().to_vec(),
+            Some(10),
+            Some(true)
+        )
+    );
+    let without = |json: &str| {
+        json.split("\"scalars\":{\"items\"")
+            .next()
+            .map(str::to_owned)
+    };
+    assert_eq!(without(&four), without(&units));
+    // No table unless asked for, and an empty text has an empty one.
+    let [(_, none), _] = inspect_both(text, &kept(0));
+    assert!(none.contains("\"scalars\":null"), "{none}");
+    let [(_, empty), _] = inspect_both("", &kept(4));
+    assert!(
+        empty.contains("\"scalars\":{\"items\":[],\"total\":0,\"truncated\":false}"),
+        "{empty}"
+    );
+}
+
+/// The C type spellings of the header in Rust: `const uint8_t **` is `*mut *const u8`.
+fn rust_spelling(c_type: &str, aliases: &[(String, String)]) -> String {
+    let depth = c_type.matches('*').count();
+    let words: Vec<String> = c_type
+        .replace('*', " ")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let constant = words.first().is_some_and(|word| word == "const");
+    let base = words
+        .iter()
+        .rfind(|word| *word != "const")
+        .cloned()
+        .unwrap_or_default();
+    let base = aliases
+        .iter()
+        .find(|(alias, _)| *alias == base)
+        .map_or(base.clone(), |(_, target)| target.clone());
+    let mut spelled = match base.as_str() {
+        "uint8_t" => "u8".to_owned(),
+        "uint16_t" => "u16".to_owned(),
+        "uint32_t" => "u32".to_owned(),
+        "uint64_t" => "u64".to_owned(),
+        "size_t" => "usize".to_owned(),
+        "void" => "()".to_owned(),
+        _ => base,
+    };
+    for level in 0..depth {
+        let pointer = if level == 0 && constant {
+            "*const"
+        } else {
+            "*mut"
+        };
+        spelled = format!("{pointer} {spelled}");
+    }
+    spelled
+}
+
+/// A function, or a struct's members: the name and each `(name, Rust type)`, with a function's
+/// return type.
+type Declared = (String, Vec<(String, String)>, String);
+
+/// The header's statements without comments or preprocessor lines, split at top-level `;`.
+fn header_statements(header: &str) -> Vec<String> {
+    let mut code = String::new();
+    let mut rest = header;
+    while let Some((before, after)) = rest.split_once("/*") {
+        code.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, tail)| tail);
+    }
+    code.push_str(rest);
+    let code: Vec<&str> = code
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && *line != "extern \"C\" {" && *line != "}")
+        .collect();
+    let mut statements = Vec::new();
+    let (mut current, mut depth) = (String::new(), 0usize);
+    for ch in code.join(" ").chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => {
+                statements.push(current.split_whitespace().collect::<Vec<_>>().join(" "));
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    statements
+}
+
+/// `const uint8_t *str_ptr` as `("str_ptr", "*const u8")`.
+fn c_member(declaration: &str, aliases: &[(String, String)]) -> (String, String) {
+    let split = declaration.rfind([' ', '*']).map_or(0, |at| at + 1);
+    let (c_type, name) = (
+        declaration.get(..split).unwrap_or_default(),
+        declaration.get(split..).unwrap_or_default(),
+    );
+    (name.to_owned(), rust_spelling(c_type, aliases))
+}
+
+/// What the header declares: its `uint32_t` aliases, structs and functions.
+fn header_declarations() -> (Vec<(String, String)>, Vec<Declared>, Vec<Declared>) {
+    let statements = header_statements(include_str!("../include/text_policy.h"));
+    let mut aliases = Vec::new();
+    for statement in &statements {
+        if let Some(rest) = statement.strip_prefix("typedef uint32_t ") {
+            aliases.push((rest.to_owned(), "uint32_t".to_owned()));
+        }
+    }
+    let (mut structs, mut functions) = (Vec::new(), Vec::new());
+    for statement in &statements {
+        if let Some(rest) = statement.strip_prefix("typedef struct ") {
+            if let Some((name, body)) = rest.split_once('{') {
+                let members = body.split_once('}').map_or("", |(members, _)| members);
+                let members = members
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|member| !member.is_empty())
+                    .map(|member| c_member(member, &aliases))
+                    .collect();
+                structs.push((name.trim().to_owned(), members, String::new()));
+            }
+        } else if let Some((head, params)) = statement.split_once('(') {
+            let (name, ret) = c_member(head, &aliases);
+            let params = params.trim_end_matches(')');
+            let params = params
+                .split(',')
+                .map(str::trim)
+                .filter(|param| !param.is_empty() && *param != "void")
+                .map(|param| c_member(param, &aliases))
+                .collect();
+            functions.push((name, params, ret));
+        }
+    }
+    (aliases, structs, functions)
+}
+
+/// `name: *const u8` as `("name", "*const u8")`, with `u32` aliases resolved.
+fn rust_member(declaration: &str, aliases: &[(String, String)]) -> (String, String) {
+    let (name, rust_type) = declaration.split_once(':').unwrap_or((declaration, ""));
+    let words: Vec<&str> = rust_type.split_whitespace().collect();
+    let resolved: Vec<&str> = words
+        .iter()
+        .map(|word| {
+            aliases
+                .iter()
+                .find(|(alias, _)| alias == word)
+                .map_or(*word, |(_, target)| target.as_str())
+        })
+        .collect();
+    (
+        name.trim().trim_start_matches("pub ").to_owned(),
+        resolved.join(" "),
+    )
+}
+
+/// What the Rust source exports: its `#[repr(C)]` structs and `extern "C"` functions.
+fn rust_declarations() -> (Vec<Declared>, Vec<Declared>) {
+    let source = include_str!("../src/lib.rs");
+    let aliases: Vec<(String, String)> = source
+        .lines()
+        .filter_map(|line| {
+            let (alias, target) = line.strip_prefix("pub type ")?.split_once(" = ")?;
+            Some((alias.to_owned(), target.trim_end_matches(';').to_owned()))
+        })
+        .collect();
+    let structs = source
+        .split("#[repr(C)]")
+        .skip(1)
+        .filter_map(|rest| {
+            let (_, rest) = rest.split_once("pub struct ")?;
+            let (name, rest) = rest.split_once('{')?;
+            let (body, _) = rest.split_once('}')?;
+            let members = body
+                .split(',')
+                .map(str::trim)
+                .filter(|member| !member.is_empty())
+                .map(|member| rust_member(member, &aliases))
+                .collect();
+            Some((name.trim().to_owned(), members, String::new()))
+        })
+        .collect();
+    let functions = source
+        .split("extern \"C\" fn ")
+        .skip(1)
+        .filter_map(|rest| {
+            let (name, rest) = rest.split_once('(')?;
+            let (params, rest) = rest.split_once(')')?;
+            let (ret, _) = rest.split_once('{')?;
+            let ret = ret
+                .trim()
+                .strip_prefix("->")
+                .map_or("()".to_owned(), |ret| {
+                    rust_member(&format!(":{ret}"), &aliases).1
+                });
+            let params = params
+                .split(',')
+                .map(str::trim)
+                .filter(|param| !param.is_empty())
+                .map(|param| rust_member(param, &aliases))
+                .collect();
+            Some((name.to_owned(), params, ret))
+        })
+        .collect();
+    (structs, functions)
+}
+
+/// The published header declares exactly what the library exports: every constant with its
+/// value, every struct member in order with its type, and every function with its parameters.
+#[test]
+fn the_header_declares_what_the_library_exports() {
+    let header = include_str!("../include/text_policy.h");
+    let mut defined: Vec<(String, u64)> = header
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.strip_prefix("#define ")?.split_once(' ')?;
+            let value = value.trim().strip_prefix("UINT32_C(")?.strip_suffix(')')?;
+            Some((name.to_owned(), value.parse().ok()?))
+        })
+        .collect();
+    let defines = header
+        .lines()
+        .filter(|line| line.starts_with("#define TP_"))
+        .count();
+    assert_eq!(
+        defined.len(),
+        defines,
+        "a TP_ constant not spelled UINT32_C(N)"
+    );
+    let source = include_str!("../src/lib.rs");
+    let mut exported: Vec<(String, u64)> = source
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.strip_prefix("pub const ")?.split_once(':')?;
+            let value = rest.split_once('=')?.1.trim().strip_suffix(';')?;
+            Some((name.to_owned(), value.parse().ok()?))
+        })
+        .collect();
+    assert_eq!(
+        exported.len(),
+        source
+            .lines()
+            .filter(|line| line.starts_with("pub const TP_"))
+            .count()
+    );
+    defined.sort();
+    exported.sort();
+    assert_eq!(defined, exported);
+    assert!(defined.contains(&("TP_ABI_VERSION".to_owned(), u64::from(TP_ABI_VERSION))));
+    assert!(defined.contains(&(
+        "TP_INSPECTION_ABI_VERSION".to_owned(),
+        u64::from(TP_INSPECTION_ABI_VERSION)
+    )));
+
+    let (aliases, mut c_structs, mut c_functions) = header_declarations();
+    assert!(aliases.iter().any(|(alias, _)| alias == "tp_status_t"));
+    let (mut rust_structs, mut rust_functions) = rust_declarations();
+    c_structs.sort();
+    rust_structs.sort();
+    c_functions.sort();
+    rust_functions.sort();
+    assert_eq!(c_structs, rust_structs);
+    assert_eq!(c_functions, rust_functions);
+    // Every export was read, and a signature with a double pointer reads as Rust spells it.
+    assert_eq!(
+        c_functions.len(),
+        source.matches("#[unsafe(no_mangle)]").count()
+    );
+    let borrowed = |name: &str, first: &str| {
+        let param = |name: &str, rust_type: &str| (name.to_owned(), rust_type.to_owned());
+        (
+            name.to_owned(),
+            vec![
+                param(first, "*const TpPolicy"),
+                param("out_ptr", "*mut *const u8"),
+                param("out_len", "*mut usize"),
+            ],
+            "u32".to_owned(),
+        )
+    };
+    assert!(c_functions.contains(&borrowed("tp_policy_string", "policy")));
+    let request = c_structs
+        .iter()
+        .find(|(name, _, _)| name == "tp_inspection_request_t");
+    assert_eq!(
+        request.and_then(|(_, members, _)| members.first()),
+        Some(&("version".to_owned(), "u32".to_owned()))
+    );
+    assert_eq!(c_structs.len(), source.matches("#[repr(C)]\n").count());
+
+    // The request layout every version shares: the version first.
+    assert_eq!(std::mem::offset_of!(tp_inspection_request_t, version), 0);
+    assert_eq!(std::mem::offset_of!(tp_inspection_request_t, rules), 24);
+    assert_eq!(
+        std::mem::size_of::<tp_inspection_request_t>(),
+        24 + 2 * std::mem::size_of::<usize>()
+    );
 }

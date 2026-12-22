@@ -8,21 +8,16 @@ use crate::ledger::{Entry, LedgerPass, RepairLedger, SourceKind};
 use crate::{Exhaustion, RuleId};
 
 /// Monotonic coordinate offset within a text value (bytes or UTF-16 code units).
-pub type Offset = u64;
+pub(crate) type Offset = u64;
 
 /// Opaque identifier for a distinct text value (original, decoded, candidate, or output).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SourceId(u64);
+pub(crate) struct SourceId(u64);
 
 impl SourceId {
     /// Construct a `SourceId` from a raw numeric identifier.
     pub const fn new(raw: u64) -> Self {
         Self(raw)
-    }
-
-    /// Return the underlying raw numeric identifier.
-    pub const fn raw(&self) -> u64 {
-        self.0
     }
 }
 
@@ -44,66 +39,43 @@ pub enum SourceEncoding {
     Utf16Native,
 }
 
-/// Pipeline stage represented by a source coordinate space.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum SourceStage {
-    Original,
-    Decoded,
-    Candidate,
-    Output,
-    RefusedCandidate,
-}
-
-/// Metadata describing the encoding, offset unit, and pipeline stage of a [`SourceId`].
+/// The encoding and offset unit of a [`SourceId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceInfo {
+pub(crate) struct SourceInfo {
     id: SourceId,
     encoding: SourceEncoding,
     offset_unit: OffsetUnit,
-    stage: SourceStage,
 }
 
 impl SourceInfo {
-    /// Construct metadata for a source coordinate space.
-    pub const fn new(
+    pub(crate) const fn new(
         id: SourceId,
         encoding: SourceEncoding,
         offset_unit: OffsetUnit,
-        stage: SourceStage,
     ) -> Self {
         Self {
             id,
             encoding,
             offset_unit,
-            stage,
         }
     }
 
-    /// The opaque identifier for this source.
-    pub const fn id(&self) -> SourceId {
+    pub(crate) const fn id(&self) -> SourceId {
         self.id
     }
 
-    /// The character encoding of this source.
-    pub const fn encoding(&self) -> SourceEncoding {
+    pub(crate) const fn encoding(&self) -> SourceEncoding {
         self.encoding
     }
 
-    /// The unit counted by offsets and spans in this source.
-    pub const fn offset_unit(&self) -> OffsetUnit {
+    pub(crate) const fn offset_unit(&self) -> OffsetUnit {
         self.offset_unit
-    }
-
-    /// The pipeline stage of this source.
-    pub const fn stage(&self) -> SourceStage {
-        self.stage
     }
 }
 
 /// Half-open coordinate interval `[start, end)` within one [`SourceId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Span {
+pub(crate) struct Span {
     source: SourceId,
     start: Offset,
     end: Offset,
@@ -133,28 +105,11 @@ impl Span {
     pub const fn end(&self) -> Offset {
         self.end
     }
-
-    /// Whether `start == end`.
-    pub const fn is_empty(&self) -> bool {
-        self.start == self.end
-    }
-
-    /// Length in the source's [`OffsetUnit`].
-    pub const fn len(&self) -> Offset {
-        self.end - self.start
-    }
-
-    /// Convert to a `Range<usize>` if both bounds fit in `usize`.
-    pub fn as_usize_range(&self) -> Option<Range<usize>> {
-        let start = usize::try_from(self.start).ok()?;
-        let end = usize::try_from(self.end).ok()?;
-        Some(start..end)
-    }
 }
 
 /// Ordered, non-empty collection of strictly disjoint and non-adjacent [`Span`]s in one source.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpanSet {
+pub(crate) struct SpanSet {
     spans: Vec<Span>,
 }
 
@@ -182,14 +137,9 @@ impl SpanSet {
     }
 
     /// Bytes the set holds on the heap.
+    #[cfg(feature = "unstable-retained-heap")]
     pub(crate) fn heap_bytes(&self) -> usize {
         self.spans.capacity().saturating_mul(size_of::<Span>())
-    }
-
-    /// The common [`SourceId`] shared by all spans in this set.
-    pub fn source(&self) -> SourceId {
-        // Non-empty invariant enforced by `SpanSet::new`.
-        self.spans.first().map_or(SourceId::new(0), Span::source)
     }
 
     /// The smallest single [`Span`] covering all spans in this set.
@@ -211,52 +161,10 @@ impl SpanSet {
     }
 }
 
-/// Cursor affinity at an empty boundary or deletion point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Affinity {
-    Left,
-    Right,
-}
-
-/// Point location in a source with explicit left/right affinity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Anchor {
-    source: SourceId,
-    offset: Offset,
-    affinity: Affinity,
-}
-
-impl Anchor {
-    /// Construct an anchor at `offset` in `source` with `affinity`.
-    pub const fn new(source: SourceId, offset: Offset, affinity: Affinity) -> Self {
-        Self {
-            source,
-            offset,
-            affinity,
-        }
-    }
-
-    /// The source coordinate space containing this anchor.
-    pub const fn source(&self) -> SourceId {
-        self.source
-    }
-
-    /// Offset in the source's [`OffsetUnit`].
-    pub const fn offset(&self) -> Offset {
-        self.offset
-    }
-
-    /// Left or right boundary affinity.
-    pub const fn affinity(&self) -> Affinity {
-        self.affinity
-    }
-}
-
 /// Where in the original input a violation comes from, in the input's units: bytes, or UTF-16
 /// code units for native UTF-16 input.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Location {
+pub(crate) enum Loc {
     /// One contiguous span established by exact correspondence.
     Exact(Span),
     /// Two or more exact, ordered, strictly disjoint and non-adjacent spans.
@@ -269,16 +177,13 @@ pub enum Location {
 
 /// Backward provenance attribution from an internal or output range to an original source.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Attribution {
+pub(crate) enum Attr {
     /// One contiguous source span established by exact correspondence.
     Exact(Span),
     /// Two or more exact, ordered, strictly disjoint and non-adjacent source spans.
     Disjoint(SpanSet),
     /// Conservative interval covering all possible contributors when correspondence was approximate.
     Covering(Span),
-    /// Source anchor for text with no original predecessor.
-    Inserted(Anchor),
     /// Attribution unavailable (e.g., out-of-bounds or optional reporting resource exhaustion).
     Unavailable,
 }
@@ -523,14 +428,6 @@ impl IngressMap {
         let (orig_end, approx_end) = self.map_decoded_offset_backward(end, true)?;
         let span = Span::new(self.original.id(), orig_start, orig_end)?;
         Some((span, approx_start || approx_end))
-    }
-
-    fn map_decoded_anchor_backward(&self, offset: Offset, affinity: Affinity) -> Option<Anchor> {
-        let (orig_offset, approx) = self.map_decoded_offset_backward(offset, false)?;
-        if approx {
-            return None;
-        }
-        Some(Anchor::new(self.original.id(), orig_offset, affinity))
     }
 }
 
@@ -974,12 +871,6 @@ impl Edits<'_> {
             rep: a,
         }
     }
-
-    /// The edit containing `offset` of the pass output strictly inside it.
-    fn containing_output(&self, offset: Offset) -> Option<EditBlock> {
-        self.get(self.partition_point(|b| b.after.end <= offset))
-            .filter(|b| b.after.start < offset && offset < b.after.end)
-    }
 }
 
 /// The repair passes that changed the text, with the ingress correspondence before them.
@@ -1054,25 +945,24 @@ impl EditMap {
         start: Offset,
         end: Offset,
         mut storage: Option<&mut StorageAccount>,
-    ) -> Result<Attribution, Exhaustion> {
+    ) -> Result<Attr, Exhaustion> {
         match self.try_attribute_pass_range_raw_tracked(
             pass_index,
             start,
             end,
             storage.as_deref_mut(),
         )? {
-            AttributedOutcome::Exact(span) => Ok(Attribution::Exact(span)),
-            AttributedOutcome::Covering(span) => Ok(Attribution::Covering(span)),
+            AttributedOutcome::Exact(span) => Ok(Attr::Exact(span)),
+            AttributedOutcome::Covering(span) => Ok(Attr::Covering(span)),
             AttributedOutcome::Disjoint(mut spans) => {
                 if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
-                    Ok(Attribution::Disjoint(set))
+                    Ok(Attr::Disjoint(set))
                 } else {
                     spans.release(storage);
-                    Ok(Attribution::Unavailable)
+                    Ok(Attr::Unavailable)
                 }
             }
-            AttributedOutcome::Inserted(anchor) => Ok(Attribution::Inserted(anchor)),
-            AttributedOutcome::Unavailable => Ok(Attribution::Unavailable),
+            AttributedOutcome::Unavailable => Ok(Attr::Unavailable),
         }
     }
 
@@ -1113,17 +1003,10 @@ impl EditMap {
             return Ok(AttributedOutcome::Unavailable);
         };
 
+        // Every repair replaces a nonempty range and every match has an extent, so nothing asks
+        // where an empty range came from.
         if start == end {
-            return Ok(
-                match self.try_attribute_empty_range(earlier_passes, start)? {
-                    Attribution::Exact(span) => AttributedOutcome::Exact(span),
-                    Attribution::Covering(span) => AttributedOutcome::Covering(span),
-                    Attribution::Inserted(anchor) => AttributedOutcome::Inserted(anchor),
-                    Attribution::Unavailable | Attribution::Disjoint(_) => {
-                        AttributedOutcome::Unavailable
-                    }
-                },
-            );
+            return Err(Exhaustion::Internal);
         }
 
         if earlier_passes.is_empty() {
@@ -1141,18 +1024,15 @@ impl EditMap {
             storage.as_deref_mut(),
         )?;
         let mut approximate = false;
-        let mut inserted_anchor: Option<(usize, Offset)> = None;
 
-        for (idx, pass) in earlier_passes.iter().enumerate().rev() {
+        for pass in earlier_passes.iter().rev() {
             scratch.next_ranges.inner.clear();
             for q in scratch.ranges.as_slice().iter().copied() {
                 try_walk_range_backward_tracked(
                     pass.edits(),
                     q,
-                    idx,
                     &mut scratch.next_ranges,
                     &mut approximate,
-                    &mut inserted_anchor,
                     storage.as_deref_mut(),
                 )?;
             }
@@ -1161,13 +1041,9 @@ impl EditMap {
         }
 
         if scratch.ranges.as_slice().is_empty() {
-            if let Some((pass_idx, offset)) = inserted_anchor
-                && let Some(anchor) = self.attribute_pass_anchor(pass_idx, offset, Affinity::Left)
-            {
-                Ok(AttributedOutcome::Inserted(anchor))
-            } else {
-                Ok(AttributedOutcome::Unavailable)
-            }
+            // Every byte of a pass's input comes from the original: no repair inserts text from
+            // nothing.
+            Err(Exhaustion::Internal)
         } else {
             self.try_finalize_attribution(
                 scratch.ranges.as_slice(),
@@ -1176,31 +1052,6 @@ impl EditMap {
                 &mut scratch.spans,
             )
         }
-    }
-
-    /// Attribute an empty point at `offset` with `affinity` in the input to `pass_index`
-    /// (`0` = decoded input, `pass_count()` = final output) back to the original source.
-    ///
-    /// At a deletion boundary, `Affinity::Left` maps to the start of the deleted text and
-    /// `Affinity::Right` maps to its end; collapsed adjacent deletions use the outermost edges.
-    /// Returns `None` if out of bounds or strictly inside a changed interior block.
-    fn attribute_pass_anchor(
-        &self,
-        pass_index: usize,
-        offset: Offset,
-        affinity: Affinity,
-    ) -> Option<Anchor> {
-        let stage_len = self.stage_len(pass_index)?;
-        if offset > stage_len {
-            return None;
-        }
-        let earlier_passes = self.passes.get(..pass_index)?;
-        let mut cur_offset = offset;
-        for pass in earlier_passes.iter().rev() {
-            cur_offset = map_anchor_backward_step(pass.edits(), cur_offset, affinity)?;
-        }
-        self.ingress
-            .map_decoded_anchor_backward(cur_offset, affinity)
     }
 
     /// Fill in the source and surviving span of every record and hand the records over as the
@@ -1280,7 +1131,8 @@ impl EditMap {
                             }
                             filled.set_source(SourceKind::Disjoint, first, count);
                         } else {
-                            filled.set_source(SourceKind::Unavailable, 0, 0);
+                            found.release(acct.storage.as_deref_mut());
+                            return Err(Exhaustion::Internal);
                         }
                         // Keep the buffer for the next disjoint source.
                         found.inner.clear();
@@ -1295,17 +1147,11 @@ impl EditMap {
                         let (a, b) = span32(span)?;
                         filled.set_source(SourceKind::Covering, a, b);
                     }
-                    AttributedOutcome::Inserted(anchor) => {
-                        let offset =
-                            u32::try_from(anchor.offset()).map_err(|_| Exhaustion::Internal)?;
-                        let kind = match anchor.affinity() {
-                            Affinity::Left => SourceKind::InsertedLeft,
-                            Affinity::Right => SourceKind::InsertedRight,
-                        };
-                        filled.set_source(kind, offset, 0);
-                    }
+                    // Every repair replaces a nonempty range of its pass's input, and every byte
+                    // of a pass's input comes from the original, so a repair's source is always
+                    // one of the three kinds above.
                     AttributedOutcome::Unavailable => {
-                        filled.set_source(SourceKind::Unavailable, 0, 0);
+                        return Err(Exhaustion::Internal);
                     }
                 }
                 if let Some(span) = surviving {
@@ -1383,82 +1229,6 @@ impl EditMap {
                 .get(pass_index.checked_sub(1)?)
                 .map(|pass| Offset::from(pass.output_len))
         }
-    }
-
-    fn try_attribute_empty_range(
-        &self,
-        earlier_passes: &[Pass],
-        offset: Offset,
-    ) -> Result<Attribution, Exhaustion> {
-        let mut cur_start = offset;
-        let mut cur_end = offset;
-        let mut approximate = false;
-
-        for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            let edits = pass.edits();
-            if cur_start != cur_end {
-                let Some(next_start) = map_widened_bound(edits, cur_start, Affinity::Left) else {
-                    return Ok(Attribution::Unavailable);
-                };
-                let Some(next_end) = map_widened_bound(edits, cur_end, Affinity::Right) else {
-                    return Ok(Attribution::Unavailable);
-                };
-                if next_start == next_end {
-                    return Ok(self
-                        .attribute_pass_anchor(idx, next_start, Affinity::Left)
-                        .map_or(Attribution::Unavailable, Attribution::Inserted));
-                }
-                cur_start = next_start;
-                cur_end = next_end;
-                continue;
-            }
-
-            let Some(inside) = edits.containing_output(cur_start) else {
-                // Check if `cur_start` sits at one or more collapsed deletions in this pass.
-                let left = edits.partition_point(|b| {
-                    b.after.end < cur_start || (b.after.end == cur_start && !b.after.is_empty())
-                });
-                let right = edits.partition_point(|b| {
-                    b.after.start < cur_start || (b.after.start == cur_start && b.after.is_empty())
-                });
-                if left < right
-                    && let (Some(first), Some(last)) = (
-                        edits.get(left),
-                        edits.prev(right).and_then(|at| edits.get(at)),
-                    )
-                {
-                    cur_start = first.before.start;
-                    cur_end = last.before.end;
-                    approximate = true;
-                    continue;
-                }
-                let prev = edits.prev(left).and_then(|at| edits.get(at));
-                let mapped = prev.map_or(cur_start, |b| b.before.end + (cur_start - b.after.end));
-                cur_start = mapped;
-                cur_end = mapped;
-                continue;
-            };
-
-            if inside.before.is_empty() {
-                return Ok(self
-                    .attribute_pass_anchor(idx, inside.before.start, Affinity::Left)
-                    .map_or(Attribution::Unavailable, Attribution::Inserted));
-            }
-            cur_start = inside.before.start;
-            cur_end = inside.before.end;
-            approximate = true;
-        }
-
-        let Some((span, ingress_approx)) =
-            self.ingress.map_decoded_range_backward(cur_start, cur_end)
-        else {
-            return Ok(Attribution::Unavailable);
-        };
-        Ok(if approximate || ingress_approx {
-            Attribution::Covering(span)
-        } else {
-            Attribution::Exact(span)
-        })
     }
 
     fn try_finalize_attribution(
@@ -1591,7 +1361,6 @@ pub(crate) enum AttributedOutcome {
     Exact(Span),
     Covering(Span),
     Disjoint(TrackedVec<Span>),
-    Inserted(Anchor),
     Unavailable,
 }
 
@@ -1639,10 +1408,8 @@ impl Interval {
 fn try_walk_range_backward_tracked(
     edits: Edits<'_>,
     q: Interval,
-    pass_idx: usize,
     out: &mut TrackedVec<Interval>,
     approximate: &mut bool,
-    inserted_anchor: &mut Option<(usize, Offset)>,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<(), Exhaustion> {
     let mut i = edits.partition_point(|b| b.after.end <= q.start);
@@ -1666,17 +1433,15 @@ fn try_walk_range_backward_tracked(
             if !full_block {
                 *approximate = true;
             }
+            // No repair inserts text from nothing: every edit replaces a nonempty range.
             if b.before.is_empty() {
-                if inserted_anchor.is_none() {
-                    *inserted_anchor = Some((pass_idx, b.before.start));
-                }
-            } else {
-                push_interval(
-                    out,
-                    Interval::new(b.before.start, b.before.end),
-                    storage.as_deref_mut(),
-                )?;
+                return Err(Exhaustion::Internal);
             }
+            push_interval(
+                out,
+                Interval::new(b.before.start, b.before.end),
+                storage.as_deref_mut(),
+            )?;
             cursor_out = b.after.end.min(q.end);
         }
         prev_before_end = b.before.end;
@@ -1690,54 +1455,6 @@ fn try_walk_range_backward_tracked(
         push_interval(out, Interval::new(in_start, in_end), storage)?;
     }
     Ok(())
-}
-
-fn map_anchor_backward_step(
-    edits: Edits<'_>,
-    offset: Offset,
-    affinity: Affinity,
-) -> Option<Offset> {
-    match affinity {
-        Affinity::Left => {
-            let idx = edits.partition_point(|b| {
-                b.after.end < offset || (b.after.end == offset && !b.after.is_empty())
-            });
-            if let Some(next) = edits.get(idx) {
-                if next.after.start < offset {
-                    return None;
-                }
-                if next.after.start == offset {
-                    return Some(next.before.start);
-                }
-            }
-            let prev = edits.prev(idx).and_then(|at| edits.get(at));
-            Some(prev.map_or(offset, |b| b.before.end + (offset - b.after.end)))
-        }
-        Affinity::Right => {
-            let idx = edits.partition_point(|b| {
-                b.after.start < offset || (b.after.start == offset && b.after.is_empty())
-            });
-            let prev = edits.prev(idx).and_then(|at| edits.get(at));
-            if let Some(prev) = prev {
-                if prev.after.end > offset {
-                    return None;
-                }
-                return Some(prev.before.end + (offset - prev.after.end));
-            }
-            Some(offset)
-        }
-    }
-}
-
-fn map_widened_bound(edits: Edits<'_>, offset: Offset, affinity: Affinity) -> Option<Offset> {
-    if let Some(mapped) = map_anchor_backward_step(edits, offset, affinity) {
-        return Some(mapped);
-    }
-    let block = edits.containing_output(offset)?;
-    Some(match affinity {
-        Affinity::Left => block.before.start,
-        Affinity::Right => block.before.end,
-    })
 }
 
 fn try_propagate_mark_forward_tracked(
@@ -1810,6 +1527,50 @@ mod tests {
     #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
     use super::*;
+
+    fn span(source: SourceId, start: Offset, end: Offset) -> Span {
+        Span::new(source, start, end).unwrap()
+    }
+
+    #[test]
+    fn location_type_invariants() {
+        let s0 = SourceId::new(10);
+        let s1 = SourceId::new(20);
+        assert_eq!(s0.0, 10);
+        assert!(s0 < s1);
+        let ids: std::collections::HashSet<SourceId> = [s0, s1, s0].into_iter().collect();
+        assert_eq!(ids.len(), 2);
+
+        let info = SourceInfo::new(s0, SourceEncoding::Utf16Le, OffsetUnit::Bytes);
+        assert_eq!(info.id(), s0);
+        assert_eq!(info.encoding(), SourceEncoding::Utf16Le);
+        assert_eq!(info.offset_unit(), OffsetUnit::Bytes);
+
+        assert!(Span::new(s0, 5, 4).is_none());
+        let empty = Span::new(s0, 3, 3).unwrap();
+        assert_eq!(empty.start(), empty.end());
+        assert_eq!(crate::coordinates::range_of(empty), 3..3);
+
+        let sp = Span::new(s0, 2, 7).unwrap();
+        assert_eq!(sp.source(), s0);
+        assert_eq!(sp.end() - sp.start(), 5);
+        assert_eq!(crate::coordinates::range_of(sp), 2..7);
+
+        // SpanSet invariants: non-empty, uniform source, sorted, strictly disjoint & non-adjacent.
+        assert!(SpanSet::new(vec![]).is_none());
+        assert!(SpanSet::new(vec![span(s0, 0, 2), span(s1, 3, 5)]).is_none());
+        assert!(SpanSet::new(vec![span(s0, 3, 5), span(s0, 0, 2)]).is_none());
+        assert!(SpanSet::new(vec![span(s0, 0, 3), span(s0, 2, 5)]).is_none());
+        assert!(SpanSet::new(vec![span(s0, 0, 2), span(s0, 2, 5)]).is_none());
+
+        let set = SpanSet::new(vec![span(s0, 0, 2), span(s0, 4, 7)]).unwrap();
+        assert!(set.spans().iter().all(|span| span.source() == s0));
+        assert_eq!(set.spans().len(), 2);
+        assert_eq!(set.covering_span(), span(s0, 0, 7));
+        let view = crate::Spans::from_spans(set.spans());
+        assert_eq!(view.iter().collect::<Vec<_>>(), [0..2, 4..7]);
+        assert_eq!(view.covering(), 0..7);
+    }
 
     /// Push pseudo-random edits into a pass, some joining the record before them and some with
     /// NFC edges, and check that every way of reading the edits back gives what was pushed.

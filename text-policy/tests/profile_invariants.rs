@@ -349,27 +349,23 @@ fn repair_ranges_slice_the_original_input() {
             for input in &inputs {
                 if let Admission::Pass(acc) = admit(&profile, input, &OPTIONS) {
                     for record in acc.repairs() {
-                        match record.attribution() {
-                            Attribution::Exact(sp) | Attribution::Covering(sp) => {
-                                let start = usize::try_from(sp.start()).unwrap();
-                                let end = usize::try_from(sp.end()).unwrap();
+                        // Every repair's source is one of these: a repair replaces a
+                        // nonempty range, all of which comes from the original.
+                        match record.source() {
+                            Attribution::Exact(range) | Attribution::Covering(range) => {
                                 assert!(
-                                    input.get(start..end).is_some(),
+                                    input.get(range).is_some(),
                                     "{profile:?} reported {record:?} on {input:?}"
                                 );
                             }
-                            Attribution::Disjoint(set) => {
-                                for sp in set.spans() {
-                                    let start = usize::try_from(sp.start()).unwrap();
-                                    let end = usize::try_from(sp.end()).unwrap();
+                            Attribution::Disjoint(spans) => {
+                                for range in spans {
                                     assert!(
-                                        input.get(start..end).is_some(),
+                                        input.get(range).is_some(),
                                         "{profile:?} reported {record:?} on {input:?}"
                                     );
                                 }
                             }
-                            Attribution::Unavailable => {}
-                            other => panic!("unexpected attribution: {other:?}"),
                         }
                         repairs += 1;
                     }

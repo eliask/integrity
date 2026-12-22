@@ -12,7 +12,7 @@
  */
 
 async function compile(client, operation) {
-  const settled = await client.runPrimary({ op: "compile-policy", ...operation });
+  const settled = await client.run({ op: "compile-policy", ...operation });
   if (settled.host.kind !== "finished" || settled.response?.status !== "ok") {
     return Object.freeze({
       ok: false,

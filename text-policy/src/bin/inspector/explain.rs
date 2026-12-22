@@ -5,7 +5,9 @@
 use std::ffi::OsStr;
 use std::fmt::{self, Write};
 
-use text_policy::{Admission, Attribution, Location, Policy, RepairRecord, Span, escape};
+use std::ops::Range;
+
+use text_policy::{Admission, Attribution, Location, Policy, Repair, escape};
 
 use super::anatomy::{format_hex, write_hex};
 use super::records;
@@ -17,10 +19,8 @@ use super::render::{
 use super::{Args, ByteSpan, InputEncoding, Status};
 
 /// Whether `span` overlaps `range`. An empty span is in the range when it sits inside it.
-fn overlaps(span: &Span, range: &ByteSpan) -> bool {
-    let (Ok(start), Ok(end)) = (usize::try_from(span.start()), usize::try_from(span.end())) else {
-        return false;
-    };
+fn overlaps(span: &Range<usize>, range: &ByteSpan) -> bool {
+    let (start, end) = (span.start, span.end);
     if range.start == range.end {
         false
     } else if start == end {
@@ -30,89 +30,65 @@ fn overlaps(span: &Span, range: &ByteSpan) -> bool {
     }
 }
 
-/// Whether a violation is in `range`; `None` for one that covers the whole text.
-fn location_in_range(location: &Location, range: &ByteSpan) -> Option<bool> {
+/// The ranges of a location or source, in order; none for one that covers the whole text.
+fn location_ranges(location: &Location<'_>) -> Option<Vec<Range<usize>>> {
     match location {
-        Location::Exact(span) | Location::Covering(span) => Some(overlaps(span, range)),
-        Location::Disjoint(set) => Some(set.spans().iter().any(|span| overlaps(span, range))),
-        _ => None,
+        Location::Exact(span) | Location::Covering(span) => Some(vec![span.clone()]),
+        Location::Disjoint(spans) => Some(spans.iter().collect()),
+        Location::WholeField => None,
     }
 }
 
-/// Whether a repair's original source is in `range`.
-fn attribution_in_range(source: &Attribution, range: &ByteSpan) -> Option<bool> {
+fn attribution_ranges(source: &Attribution<'_>) -> Vec<Range<usize>> {
     match source {
-        Attribution::Exact(span) | Attribution::Covering(span) => Some(overlaps(span, range)),
-        Attribution::Disjoint(set) => Some(set.spans().iter().any(|span| overlaps(span, range))),
-        Attribution::Inserted(anchor) => {
-            let offset = usize::try_from(anchor.offset()).ok()?;
-            Some(range.start < range.end && offset >= range.start && offset <= range.end)
-        }
-        _ => None,
+        Attribution::Exact(span) | Attribution::Covering(span) => vec![span.clone()],
+        Attribution::Disjoint(spans) => spans.iter().collect(),
     }
+}
+
+/// Whether any of `ranges` is in `range`; `None` for a location that covers the whole text.
+fn ranges_in_range(ranges: Option<Vec<Range<usize>>>, range: &ByteSpan) -> Option<bool> {
+    ranges.map(|ranges| ranges.iter().any(|span| overlaps(span, range)))
 }
 
 /// The original bytes of `spans` in hex, spans separated by ` | `.
-fn spans_hex(spans: &[Span], input: &[u8]) -> Option<String> {
+fn spans_hex(spans: &[Range<usize>], input: &[u8]) -> Option<String> {
     let mut joined = String::new();
     for (i, span) in spans.iter().enumerate() {
         if i > 0 {
             joined.push_str(" | ");
         }
-        joined.push_str(&format_hex(input.get(span.as_usize_range()?)?));
+        joined.push_str(&format_hex(input.get(span.clone())?));
     }
     Some(joined)
 }
 
-fn location_hex(location: &Location, input: &[u8]) -> Option<String> {
-    match location {
-        Location::Exact(span) | Location::Covering(span) => spans_hex(&[*span], input),
-        Location::Disjoint(set) => spans_hex(set.spans(), input),
-        _ => None,
-    }
-}
-
-fn attribution_hex(source: &Attribution, input: &[u8]) -> Option<String> {
-    match source {
-        Attribution::Exact(span) | Attribution::Covering(span) => spans_hex(&[*span], input),
-        Attribution::Disjoint(set) => spans_hex(set.spans(), input),
-        _ => None,
-    }
-}
-
-fn write_spans(out: &mut impl Write, spans: &[Span]) -> fmt::Result {
+fn write_spans(out: &mut impl Write, spans: &[Range<usize>]) -> fmt::Result {
     for (i, span) in spans.iter().enumerate() {
         if i > 0 {
             out.write_str(", ")?;
         }
-        write!(out, "[{}..{})", span.start(), span.end())?;
+        write!(out, "[{}..{})", span.start, span.end)?;
     }
     Ok(())
 }
 
-fn write_location(out: &mut impl Write, location: &Location) -> fmt::Result {
-    match location {
-        Location::Exact(span) => write_spans(out, &[*span]),
-        Location::Covering(span) => {
+fn write_location(out: &mut impl Write, location: &Location<'_>) -> fmt::Result {
+    match (location, location_ranges(location)) {
+        (Location::Covering(_), Some(ranges)) => {
             out.write_str("covering ")?;
-            write_spans(out, &[*span])
+            write_spans(out, &ranges)
         }
-        Location::Disjoint(set) => write_spans(out, set.spans()),
-        _ => out.write_str("whole text"),
+        (_, Some(ranges)) => write_spans(out, &ranges),
+        (_, None) => out.write_str("whole text"),
     }
 }
 
-fn write_attribution(out: &mut impl Write, source: &Attribution) -> fmt::Result {
-    match source {
-        Attribution::Exact(span) => write_spans(out, &[*span]),
-        Attribution::Covering(span) => {
-            out.write_str("covering ")?;
-            write_spans(out, &[*span])
-        }
-        Attribution::Disjoint(set) => write_spans(out, set.spans()),
-        Attribution::Inserted(anchor) => write!(out, "inserted@{}", anchor.offset()),
-        _ => out.write_str("unavailable"),
+fn write_attribution(out: &mut impl Write, source: &Attribution<'_>) -> fmt::Result {
+    if let Attribution::Covering(_) = source {
+        out.write_str("covering ")?;
     }
+    write_spans(out, &attribution_ranges(source))
 }
 
 fn range_mark(out: &mut impl Write, in_range: Option<bool>) -> fmt::Result {
@@ -133,34 +109,34 @@ fn write_hex_or_empty(out: &mut impl Write, hex: Option<String>) -> fmt::Result 
 
 fn write_repair(
     out: &mut impl Write,
-    record: RepairRecord<'_>,
+    record: Repair<'_>,
     input: &[u8],
     accepted: &[u8],
     range: Option<&ByteSpan>,
 ) -> fmt::Result {
-    let pass = record.pass_input_range();
-    let source = record.attribution();
-    write!(
-        out,
-        "  repair   {} ({}) | orig ",
-        record.rule().as_str(),
-        records::impact_id(record.impact())
-    )?;
+    let pass = record.before();
+    let source = record.source();
+    write!(out, "  repair   {} (", record.rule().as_str())?;
+    if let Some(impact) = record.rule().repair_impact() {
+        out.write_str(records::impact_id(impact))?;
+    }
+    out.write_str(") | orig ")?;
     write_attribution(out, &source)?;
     write!(out, " -> pass [{}..{})", pass.start, pass.end)?;
-    match record.final_span() {
-        Some(span) => write!(out, " -> output [{}..{})", span.start(), span.end())?,
+    match record.surviving() {
+        Some(span) => write!(out, " -> output [{}..{})", span.start, span.end)?,
         None => out.write_str(" -> output no-single-interval")?,
     }
     if let Some(range) = range {
-        range_mark(out, attribution_in_range(&source, range))?;
+        range_mark(
+            out,
+            ranges_in_range(Some(attribution_ranges(&source)), range),
+        )?;
     }
     out.write_str("\n           original hex: ")?;
-    write_hex_or_empty(out, attribution_hex(&source, input))?;
+    write_hex_or_empty(out, spans_hex(&attribution_ranges(&source), input))?;
     out.write_str(" -> ")?;
-    let surviving = record
-        .final_span()
-        .and_then(|span| accepted.get(span.as_usize_range()?));
+    let surviving = record.surviving().and_then(|span| accepted.get(span));
     if let Some(slice) = surviving {
         out.write_str("accepted hex: ")?;
         if slice.is_empty() {
@@ -322,9 +298,12 @@ impl Explained<'_> {
                 let kept = cut.keep(records.len(), self.args.findings_cap, 0);
                 let mut skipped = 0usize;
                 for record in records.iter().take(kept) {
-                    if range
-                        .is_some_and(|r| outside(attribution_in_range(&record.attribution(), r)))
-                    {
+                    if range.is_some_and(|r| {
+                        outside(ranges_in_range(
+                            Some(attribution_ranges(&record.source())),
+                            r,
+                        ))
+                    }) {
                         skipped += 1;
                         continue;
                     }
@@ -341,17 +320,21 @@ impl Explained<'_> {
                 let kept = cut.keep(violations.len(), self.args.findings_cap, 0);
                 let mut skipped = 0usize;
                 for violation in violations.iter().take(kept) {
-                    let in_range = range.and_then(|r| location_in_range(violation.location(), r));
+                    let location = violation.location();
+                    let in_range =
+                        range.and_then(|r| ranges_in_range(location_ranges(&location), r));
                     if outside(in_range) {
                         skipped += 1;
                         continue;
                     }
                     out.write_str("  violation ")?;
-                    write_location(out, violation.location())?;
+                    write_location(out, &location)?;
                     write!(out, "  {}", ReasonText(violation.reason(), edition))?;
                     range_mark(out, in_range)?;
                     out.write_char('\n')?;
-                    if let Some(hex) = location_hex(violation.location(), self.input) {
+                    if let Some(hex) =
+                        location_ranges(&location).and_then(|ranges| spans_hex(&ranges, self.input))
+                    {
                         out.write_str("           original hex: ")?;
                         write_hex_or_empty(out, Some(hex))?;
                         out.write_char('\n')?;

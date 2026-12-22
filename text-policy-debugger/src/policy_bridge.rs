@@ -298,16 +298,14 @@ fn write_repertoire_json(repertoire: &Repertoire, out: &mut FallibleString) -> f
 }
 
 /// A compiled policy as the debugger shows it: the pinned string, the label (the preset whose
-/// rules it has exactly, or `Custom`), and each part of the policy.
+/// rules it has exactly, or `Custom`), and each part of the policy. The edition is its ID, an
+/// edition this build installs; the `capabilities` reply gives each installed edition's digest.
 pub(crate) fn write_policy_json(policy: &Policy, out: &mut FallibleString) -> fmt::Result {
-    let edition = policy.edition();
     out.write_str("{\"bom\":")?;
     write_str(out, policy.bom().as_str())?;
-    out.write_str(",\"edition\":{\"digest\":")?;
-    write_str(out, edition.digest())?;
-    out.write_str(",\"id\":")?;
-    write_str(out, edition.id())?;
-    out.write_str("},\"label\":")?;
+    out.write_str(",\"edition\":")?;
+    write_str(out, policy.edition().id())?;
+    out.write_str(",\"label\":")?;
     write_str(
         out,
         policy.preset().map_or("Custom", |preset| preset.as_str()),
