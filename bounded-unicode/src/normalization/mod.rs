@@ -358,28 +358,6 @@ impl NormalizationScratch {
 type VisitChange<'a, M> =
     dyn FnMut(NormalizationChange<'_>, &mut M) -> Result<(), <M as Meter>::Error> + 'a;
 
-fn next_char_index<M: Meter + ?Sized>(
-    meter: &mut M,
-    chars: &mut std::str::CharIndices<'_>,
-) -> Result<Option<(usize, char)>, M::Error> {
-    if chars.as_str().is_empty() {
-        return Ok(None);
-    }
-    meter.charge(1)?;
-    Ok(chars.next())
-}
-
-fn next_entry<'a, T, M: Meter + ?Sized>(
-    meter: &mut M,
-    entries: &mut std::slice::Iter<'a, T>,
-) -> Result<Option<&'a T>, M::Error> {
-    if entries.as_slice().is_empty() {
-        return Ok(None);
-    }
-    meter.charge(1)?;
-    Ok(entries.next())
-}
-
 pub(crate) fn changes_for_edition<M: Meter + ?Sized>(
     edition: Edition,
     text: &str,
@@ -411,10 +389,10 @@ where
 {
     let backend = edition.backend;
     let mut chars = text.char_indices();
-    let Some((mut start, mut first)) = next_char_index(meter, &mut chars)? else {
+    let Some((mut start, mut first)) = chars.next() else {
         return Ok(());
     };
-    while let Some((offset, c)) = next_char_index(meter, &mut chars)? {
+    for (offset, c) in chars {
         if tables::combining_class_in(backend, c) == 0 && !backend.is_nfc_not_yes(c) {
             visit_segment(
                 backend,
@@ -461,26 +439,9 @@ where
     }
     // Keep normalization state as scalars until the caller can check the UTF-8 cap.
     nfc_scalars_in_with_scratch(backend, segment, meter, scratch)?;
-    let mut bytes = 0;
-    let mut scalars = scratch.composed.iter();
-    while let Some(c) = next_entry(meter, &mut scalars)? {
-        let extra = u64::try_from(c.len_utf8() - 1).map_err(|_| {
-            NormalizationError::ArithmeticOverflow {
-                operation: "normalization utf8 length",
-            }
-        })?;
-        meter.charge(extra)?;
-        bytes += c.len_utf8();
-    }
-    if bytes == segment.len() {
-        let bytes_u64 =
-            u64::try_from(bytes).map_err(|_| NormalizationError::ArithmeticOverflow {
-                operation: "normalization segment length",
-            })?;
-        meter.charge(bytes_u64)?;
-        if segment.chars().eq(scratch.composed.iter().copied()) {
-            return Ok(());
-        }
+    let bytes = scratch.composed.iter().map(|c| c.len_utf8()).sum();
+    if bytes == segment.len() && segment.chars().eq(scratch.composed.iter().copied()) {
+        return Ok(());
     }
     visit(
         NormalizationChange {
@@ -502,8 +463,7 @@ fn ordered_decomposition_with_scratch<M: Meter + ?Sized>(
 where
     M::Error: From<NormalizationError>,
 {
-    let mut chars = input.char_indices();
-    while let Some((_, c)) = next_char_index(meter, &mut chars)? {
+    for c in input.chars() {
         decompose(backend, c, meter, scratch, 0)?;
     }
 
@@ -511,20 +471,12 @@ where
     // stable and permits an in-place sort without temporary allocations.
     let mut start = 0;
     for end in 0..=scratch.decomposed.len() {
-        meter.charge(1)?;
         if scratch
             .decomposed
             .get(end)
             .is_none_or(|&(class, _, _)| class == 0)
         {
-            let count = end - start;
-            if count > 1 {
-                let steps = 1 + u64::from(count.ilog2());
-                let count_u64 =
-                    u64::try_from(count).map_err(|_| NormalizationError::ArithmeticOverflow {
-                        operation: "normalization sort count",
-                    })?;
-                meter.charge(count_u64.saturating_mul(steps))?;
+            if end - start > 1 {
                 scratch
                     .decomposed
                     .get_mut(start..end)
@@ -593,7 +545,6 @@ where
     let mut last_class = 0;
     let mut idx = 0;
     while let Some(&(class, _, ch)) = scratch.decomposed.get(idx) {
-        meter.charge(1)?;
         idx += 1;
         if let Some(index) = starter
             && (last_class == 0 || last_class < class)
@@ -632,18 +583,13 @@ where
     }
 
     if let Some((values, len)) = (backend.decompose_hangul)(ch) {
-        let len_u64 = u64::try_from(len).map_err(|_| NormalizationError::ArithmeticOverflow {
-            operation: "hangul decomposition length",
-        })?;
-        meter.charge(len_u64)?;
         for &value in values.get(..len).ok_or(NormalizationError::Invariant)? {
             let scalar = char::from_u32(value).ok_or(NormalizationError::Invariant)?;
             let order = scratch.decomposed.len();
             scratch.push_decomposed((0, order, scalar), meter)?;
         }
     } else if let Some((start, len)) = tables::decomposition_in(backend, ch)? {
-        let mut values = tables::decomposition_values_in(backend, start, len)?.iter();
-        while let Some(&value) = next_entry(meter, &mut values)? {
+        for &value in tables::decomposition_values_in(backend, start, len)? {
             decompose(
                 backend,
                 char::from_u32(value).ok_or(NormalizationError::Invariant)?,

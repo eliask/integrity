@@ -1,7 +1,7 @@
 //! Default extended grapheme boundaries (UAX #29), from each edition's tables.
 #[cfg(test)]
 use crate::generated_properties;
-use crate::{Edition, EditionBackend, Meter};
+use crate::{Edition, EditionBackend};
 
 pub(crate) fn is_extender_in(backend: &EditionBackend, c: char) -> bool {
     let class = (backend.common_props.lookup(c) >> 20) & 0x1F;
@@ -68,41 +68,22 @@ impl std::fmt::Display for InvalidCluster {
 
 impl std::error::Error for InvalidCluster {}
 
-pub(crate) fn clusters_for_edition<M: Meter + ?Sized, E: From<M::Error>>(
+pub(crate) fn clusters_for_edition<E: From<InvalidCluster>>(
     edition: Edition,
     text: &str,
     closed: bool,
-    meter: &mut M,
-    mut visit: impl FnMut(usize, &str, &mut M) -> Result<(), E>,
-) -> Result<(), E>
-where
-    M::Error: From<InvalidCluster>,
-{
+    mut visit: impl FnMut(usize, &str) -> Result<(), E>,
+) -> Result<(), E> {
     let mut boundaries = Boundaries::for_edition(edition);
     let mut start = 0;
-    let mut chars = text.char_indices();
-    while !chars.as_str().is_empty() {
-        meter.charge(1)?;
-        let Some((offset, c)) = chars.next() else {
-            break;
-        };
+    for (offset, c) in text.char_indices() {
         if boundaries.starts_cluster(c) && offset > start {
-            visit(
-                start,
-                text.get(start..offset)
-                    .ok_or_else(|| M::Error::from(InvalidCluster))?,
-                meter,
-            )?;
+            visit(start, text.get(start..offset).ok_or(InvalidCluster)?)?;
             start = offset;
         }
     }
     if closed && start < text.len() {
-        visit(
-            start,
-            text.get(start..)
-                .ok_or_else(|| M::Error::from(InvalidCluster))?,
-            meter,
-        )?;
+        visit(start, text.get(start..).ok_or(InvalidCluster)?)?;
     }
     Ok(())
 }

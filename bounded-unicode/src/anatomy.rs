@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use crate::{Edition, EditionBackend, MajorCategory, Meter};
+use crate::{Edition, EditionBackend, MajorCategory};
 
 /// All 30 Unicode `General_Category` two-letter values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -774,49 +774,39 @@ pub enum DecodePrefixOutcome {
     },
 }
 
-/// Observe the strict verified scalar prefix of `input` under `meter`.
+/// Observe the strict verified scalar prefix of `input`.
 ///
 /// Emits each strictly decoded scalar with its exact half-open native source span `[start, end)`
 /// and stops cleanly at the first malformed sequence, returning its exact offending span
 /// `[failure.start, failure.end)` and [`DecodeFailureReason`] without guessing past the error.
 /// Byte-order marks (`U+FEFF`) are emitted as ordinary scalars at their native source spans so
 /// callers retain exact coordinates.
-pub fn observe_verified_prefix<M: Meter + ?Sized, E: From<M::Error>>(
+pub fn observe_verified_prefix<E>(
     input: RawSource<'_>,
-    meter: &mut M,
-    mut visit: impl FnMut(DecodedScalar, &mut M) -> Result<(), E>,
+    mut visit: impl FnMut(DecodedScalar) -> Result<(), E>,
 ) -> Result<DecodePrefixOutcome, E> {
     match input {
-        RawSource::Utf8(bytes) => observe_utf8(bytes, meter, &mut visit),
-        RawSource::Utf16Le(bytes) => {
-            observe_utf16_bytes(bytes, Utf16Endian::Little, meter, &mut visit)
-        }
-        RawSource::Utf16Be(bytes) => {
-            observe_utf16_bytes(bytes, Utf16Endian::Big, meter, &mut visit)
-        }
-        RawSource::Utf16Units(units) => observe_utf16_units(units, meter, &mut visit),
+        RawSource::Utf8(bytes) => observe_utf8(bytes, &mut visit),
+        RawSource::Utf16Le(bytes) => observe_utf16_bytes(bytes, Utf16Endian::Little, &mut visit),
+        RawSource::Utf16Be(bytes) => observe_utf16_bytes(bytes, Utf16Endian::Big, &mut visit),
+        RawSource::Utf16Units(units) => observe_utf16_units(units, &mut visit),
     }
 }
 
-fn observe_utf8<M: Meter + ?Sized, E: From<M::Error>>(
+fn observe_utf8<E>(
     bytes: &[u8],
-    meter: &mut M,
-    visit: &mut impl FnMut(DecodedScalar, &mut M) -> Result<(), E>,
+    visit: &mut impl FnMut(DecodedScalar) -> Result<(), E>,
 ) -> Result<DecodePrefixOutcome, E> {
     let mut pos = 0usize;
     while let Some(&b0) = bytes.get(pos) {
-        meter.charge(1).map_err(E::from)?;
         let (expected_cont, second_range) = match b0 {
             0x00..=0x7F => {
                 let next = pos.saturating_add(1);
-                visit(
-                    DecodedScalar {
-                        scalar: char::from(b0),
-                        start: pos,
-                        end: next,
-                    },
-                    meter,
-                )?;
+                visit(DecodedScalar {
+                    scalar: char::from(b0),
+                    start: pos,
+                    end: next,
+                })?;
                 pos = next;
                 continue;
             }
@@ -857,7 +847,6 @@ fn observe_utf8<M: Meter + ?Sized, E: From<M::Error>>(
                     },
                 });
             };
-            meter.charge(1).map_err(E::from)?;
             let valid = if k == 1 {
                 second_range.contains(&bk)
             } else {
@@ -887,14 +876,11 @@ fn observe_utf8<M: Meter + ?Sized, E: From<M::Error>>(
                 },
             });
         };
-        visit(
-            DecodedScalar {
-                scalar,
-                start: pos,
-                end: next,
-            },
-            meter,
-        )?;
+        visit(DecodedScalar {
+            scalar,
+            start: pos,
+            end: next,
+        })?;
         pos = next;
     }
     Ok(DecodePrefixOutcome::Complete { consumed: pos })
@@ -924,16 +910,14 @@ fn decode_surrogate_pair(hi: u16, lo: u16) -> Option<char> {
     char::from_u32(0x10000 + ((hi_bits << 10) | lo_bits))
 }
 
-fn observe_utf16_bytes<M: Meter + ?Sized, E: From<M::Error>>(
+fn observe_utf16_bytes<E>(
     bytes: &[u8],
     endian: Utf16Endian,
-    meter: &mut M,
-    visit: &mut impl FnMut(DecodedScalar, &mut M) -> Result<(), E>,
+    visit: &mut impl FnMut(DecodedScalar) -> Result<(), E>,
 ) -> Result<DecodePrefixOutcome, E> {
     let mut pos = 0usize;
     while let Some(b0) = bytes.get(pos).copied() {
         let Some(b1) = bytes.get(pos.saturating_add(1)).copied() else {
-            meter.charge(1).map_err(E::from)?;
             return Ok(DecodePrefixOutcome::Invalid {
                 valid_prefix_end: pos,
                 failure: DecodeFailure {
@@ -943,7 +927,6 @@ fn observe_utf16_bytes<M: Meter + ?Sized, E: From<M::Error>>(
                 },
             });
         };
-        meter.charge(1).map_err(E::from)?;
         let unit = endian.decode_unit([b0, b1]);
         let unit_end = pos.saturating_add(2);
 
@@ -970,7 +953,6 @@ fn observe_utf16_bytes<M: Meter + ?Sized, E: From<M::Error>>(
                 });
             };
             let Some(lo_b1) = bytes.get(unit_end.saturating_add(1)).copied() else {
-                meter.charge(1).map_err(E::from)?;
                 return Ok(DecodePrefixOutcome::Invalid {
                     valid_prefix_end: pos,
                     failure: DecodeFailure {
@@ -980,7 +962,6 @@ fn observe_utf16_bytes<M: Meter + ?Sized, E: From<M::Error>>(
                     },
                 });
             };
-            meter.charge(1).map_err(E::from)?;
             let lo = endian.decode_unit([lo_b0, lo_b1]);
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
                 return Ok(DecodePrefixOutcome::Invalid {
@@ -1007,27 +988,22 @@ fn observe_utf16_bytes<M: Meter + ?Sized, E: From<M::Error>>(
             (ch, unit_end)
         };
 
-        visit(
-            DecodedScalar {
-                scalar,
-                start: pos,
-                end: next,
-            },
-            meter,
-        )?;
+        visit(DecodedScalar {
+            scalar,
+            start: pos,
+            end: next,
+        })?;
         pos = next;
     }
     Ok(DecodePrefixOutcome::Complete { consumed: pos })
 }
 
-fn observe_utf16_units<M: Meter + ?Sized, E: From<M::Error>>(
+fn observe_utf16_units<E>(
     units: &[u16],
-    meter: &mut M,
-    visit: &mut impl FnMut(DecodedScalar, &mut M) -> Result<(), E>,
+    visit: &mut impl FnMut(DecodedScalar) -> Result<(), E>,
 ) -> Result<DecodePrefixOutcome, E> {
     let mut pos = 0usize;
     while let Some(&unit) = units.get(pos) {
-        meter.charge(1).map_err(E::from)?;
         let unit_end = pos.saturating_add(1);
 
         if (0xDC00..=0xDFFF).contains(&unit) {
@@ -1052,7 +1028,6 @@ fn observe_utf16_units<M: Meter + ?Sized, E: From<M::Error>>(
                     },
                 });
             };
-            meter.charge(1).map_err(E::from)?;
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
                 return Ok(DecodePrefixOutcome::Invalid {
                     valid_prefix_end: pos,
@@ -1078,14 +1053,11 @@ fn observe_utf16_units<M: Meter + ?Sized, E: From<M::Error>>(
             (ch, unit_end)
         };
 
-        visit(
-            DecodedScalar {
-                scalar,
-                start: pos,
-                end: next,
-            },
-            meter,
-        )?;
+        visit(DecodedScalar {
+            scalar,
+            start: pos,
+            end: next,
+        })?;
         pos = next;
     }
     Ok(DecodePrefixOutcome::Complete { consumed: pos })
@@ -1098,7 +1070,6 @@ mod tests {
     use super::*;
     #[cfg(feature = "edition-u18")]
     use crate::Edition;
-    use crate::{WorkBudget, WorkExhausted};
 
     #[test]
     fn general_category_metadata_round_trips() {
@@ -1368,11 +1339,10 @@ mod tests {
     #[test]
     fn verified_prefix_decoder_handles_all_encodings_and_failures() {
         let run = |src: RawSource<'_>| -> (Vec<(char, usize, usize)>, DecodePrefixOutcome) {
-            let mut budget = WorkBudget::new(10_000);
             let mut scalars = Vec::new();
-            let outcome = observe_verified_prefix(src, &mut budget, |item, _| {
+            let outcome = observe_verified_prefix(src, |item| {
                 scalars.push((item.scalar, item.start, item.end));
-                Ok::<(), WorkExhausted>(())
+                Ok::<(), ()>(())
             })
             .unwrap();
             (scalars, outcome)
@@ -1531,15 +1501,14 @@ mod tests {
             }
         );
 
-        // 8. Budget exhaustion stops boundedly without panic.
-        let mut tiny = WorkBudget::new(2);
+        // 8. A visit that stops ends the scan at that scalar, with the visit's error.
         let mut seen = Vec::new();
-        let err = observe_verified_prefix(RawSource::utf8(b"abcd"), &mut tiny, |item, _| {
+        let err = observe_verified_prefix(RawSource::utf8(b"abcd"), |item| {
             seen.push(item.scalar);
-            Ok::<(), WorkExhausted>(())
+            if seen.len() == 2 { Err("stop") } else { Ok(()) }
         })
         .unwrap_err();
-        assert_eq!(err, WorkExhausted);
+        assert_eq!(err, "stop");
         assert_eq!(seen, vec!['a', 'b']);
     }
 }

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Metered Unicode normalization, grapheme segmentation and property lookups.
+//! Unicode normalization with metered scratch storage, grapheme segmentation and property lookups.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -582,18 +582,15 @@ impl Edition {
         grapheme::Boundaries::for_edition(*self)
     }
 
-    /// Visit extended grapheme clusters in `text` under this edition.
-    pub fn grapheme_clusters<M: Meter + ?Sized, E: From<M::Error>>(
+    /// Visit extended grapheme clusters in `text` under this edition, each with its byte offset.
+    /// The first error `visit` returns ends the visit and is returned.
+    pub fn grapheme_clusters<E: From<grapheme::InvalidCluster>>(
         &self,
         text: &str,
         closed: bool,
-        meter: &mut M,
-        visit: impl FnMut(usize, &str, &mut M) -> Result<(), E>,
-    ) -> Result<(), E>
-    where
-        M::Error: From<grapheme::InvalidCluster>,
-    {
-        grapheme::clusters_for_edition(*self, text, closed, meter, visit)
+        visit: impl FnMut(usize, &str) -> Result<(), E>,
+    ) -> Result<(), E> {
+        grapheme::clusters_for_edition(*self, text, closed, visit)
     }
 
     /// Visit segments of `text` that change under NFC normalization in this edition.
@@ -849,11 +846,10 @@ impl Edition {
     }
 }
 
-/// Dyn-compatible work meter: decides whether Unicode processing continues.
+/// Dyn-compatible scratch-storage meter for normalization: decides whether its scratch buffers
+/// may grow. The provided methods reserve nothing, for callers that bound storage otherwise.
 pub trait Meter {
     type Error;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error>;
 
     /// Request `delta_bytes` of additional scratch heap capacity prior to allocation.
     fn reserve_scratch_bytes(&mut self, _delta_bytes: usize) -> Result<(), Self::Error> {
@@ -867,67 +863,12 @@ pub trait Meter {
 impl<M: Meter + ?Sized> Meter for &mut M {
     type Error = M::Error;
 
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        (**self).charge(units)
-    }
-
     fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Self::Error> {
         (**self).reserve_scratch_bytes(delta_bytes)
     }
 
     fn release_scratch_bytes(&mut self, delta_bytes: usize) {
         (**self).release_scratch_bytes(delta_bytes);
-    }
-}
-
-/// Error returned by [`WorkBudget`] when an operation would exceed its work allowance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct WorkExhausted;
-
-impl fmt::Display for WorkExhausted {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("work budget exhausted")
-    }
-}
-
-impl std::error::Error for WorkExhausted {}
-
-/// Standalone [`Meter`] backed by a `u64` work allowance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WorkBudget {
-    remaining: u64,
-    consumed: u64,
-}
-
-impl WorkBudget {
-    /// Create a new work budget with `limit` available units.
-    pub const fn new(limit: u64) -> Self {
-        Self {
-            remaining: limit,
-            consumed: 0,
-        }
-    }
-
-    /// Remaining unspent work units.
-    pub const fn remaining(&self) -> u64 {
-        self.remaining
-    }
-
-    /// Cumulative charged work units.
-    pub const fn consumed(&self) -> u64 {
-        self.consumed
-    }
-}
-
-impl Meter for WorkBudget {
-    type Error = WorkExhausted;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        let next = self.remaining.checked_sub(units).ok_or(WorkExhausted)?;
-        self.remaining = next;
-        self.consumed = self.consumed.saturating_add(units);
-        Ok(())
     }
 }
 
@@ -980,15 +921,12 @@ mod tests {
 
     #[derive(Debug, PartialEq, Eq)]
     enum TestError {
+        /// The meter refused scratch storage.
         Exhausted,
         Normalization(NormalizationError),
         Cluster,
-    }
-
-    impl From<WorkExhausted> for TestError {
-        fn from(_: WorkExhausted) -> Self {
-            Self::Exhausted
-        }
+        /// A visit asked to stop.
+        Stopped,
     }
 
     impl From<NormalizationError> for TestError {
@@ -1003,29 +941,36 @@ mod tests {
         }
     }
 
+    /// A scratch meter that grants up to `limit` bytes and counts what is held.
     struct TestMeter {
-        budget: WorkBudget,
+        limit: usize,
+        held: usize,
     }
 
     impl TestMeter {
         fn unlimited() -> Self {
-            Self {
-                budget: WorkBudget::new(u64::MAX),
-            }
+            Self::with_limit(usize::MAX)
         }
 
-        fn with_limit(limit: u64) -> Self {
-            Self {
-                budget: WorkBudget::new(limit),
-            }
+        fn with_limit(limit: usize) -> Self {
+            Self { limit, held: 0 }
         }
     }
 
     impl Meter for TestMeter {
         type Error = TestError;
 
-        fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-            self.budget.charge(units).map_err(TestError::from)
+        fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Self::Error> {
+            let held = self.held.saturating_add(delta_bytes);
+            if held > self.limit {
+                return Err(TestError::Exhausted);
+            }
+            self.held = held;
+            Ok(())
+        }
+
+        fn release_scratch_bytes(&mut self, delta_bytes: usize) {
+            self.held = self.held.saturating_sub(delta_bytes);
         }
     }
 
@@ -1329,9 +1274,8 @@ mod tests {
         };
         let collect_clusters = |edition: Edition, text: &str| -> Vec<String> {
             let mut out = Vec::new();
-            let mut meter = TestMeter::unlimited();
             edition
-                .grapheme_clusters(text, true, &mut meter, |_, cluster, _| {
+                .grapheme_clusters(text, true, |_, cluster| {
                     out.push(cluster.to_owned());
                     Ok::<(), TestError>(())
                 })
@@ -1722,76 +1666,69 @@ mod tests {
 
     #[cfg(feature = "edition-u18")]
     #[test]
-    fn work_budget_and_dyn_meter_dispatch() {
-        let mut budget = WorkBudget::new(10);
-        assert_eq!(budget.remaining(), 10);
-        assert_eq!(budget.consumed(), 0);
-        {
-            let dyn_budget: &mut dyn Meter<Error = WorkExhausted> = &mut budget;
-            assert_eq!(dyn_budget.charge(4), Ok(()));
-            assert_eq!(dyn_budget.charge(6), Ok(()));
-            assert_eq!(dyn_budget.charge(1), Err(WorkExhausted));
-        }
-        assert_eq!(budget.remaining(), 0);
-        assert_eq!(budget.consumed(), 10);
-        assert_eq!(format!("{WorkExhausted}"), "work budget exhausted");
-
-        let mut meter = TestMeter::with_limit(50);
-        let dyn_meter: &mut dyn Meter<Error = TestError> = &mut meter;
+    fn a_visit_ends_early_and_a_dyn_meter_holds_only_what_the_scratch_does() {
+        // The first error a visit returns ends grapheme segmentation there.
         let mut clusters = Vec::new();
-        Edition::U18_0_2026
-            .grapheme_clusters("e\u{0301}x", true, dyn_meter, |start, cluster, m| {
-                m.charge(1)?;
+        let stopped =
+            Edition::U18_0_2026.grapheme_clusters("e\u{0301}xy", true, |start, cluster| {
                 clusters.push((start, cluster.to_owned()));
-                Ok::<(), TestError>(())
-            })
-            .unwrap();
+                if clusters.len() == 2 {
+                    Err(TestError::Stopped)
+                } else {
+                    Ok(())
+                }
+            });
+        assert_eq!(stopped, Err(TestError::Stopped));
         assert_eq!(
             clusters,
             vec![(0, "e\u{0301}".to_owned()), (3, "x".to_owned())]
         );
 
-        let mut scratch = NormalizationScratch::new();
+        // Through a `dyn Meter`, normalization with its own scratch releases all it reserved.
+        let mut meter = TestMeter::unlimited();
+        let dyn_meter: &mut dyn Meter<Error = TestError> = &mut meter;
         let mut changes = Vec::new();
         Edition::U18_0_2026
-            .normalization_changes_with_scratch(
-                "ae\u{0301}",
-                true,
-                dyn_meter,
-                &mut scratch,
-                |change, m| {
-                    m.charge(1)?;
-                    changes.push((
-                        change.start(),
-                        change.source().to_owned(),
-                        change.normalized_scalars().iter().collect::<String>(),
-                        change.normalized_utf8_len(),
-                    ));
-                    Ok(())
-                },
-            )
+            .normalization_changes("ae\u{0301}", true, dyn_meter, |change, _| {
+                changes.push((
+                    change.start(),
+                    change.source().to_owned(),
+                    change.normalized_scalars().iter().collect::<String>(),
+                    change.normalized_utf8_len(),
+                ));
+                Ok(())
+            })
             .unwrap();
         assert_eq!(
             changes,
             vec![(1, "e\u{0301}".to_owned(), "é".to_owned(), 2)]
         );
-
-        let mut nfc_out = Vec::new();
-        Edition::U18_0_2026
-            .nfc_scalars_into("e\u{0301}", dyn_meter, &mut scratch, &mut nfc_out)
-            .unwrap();
-        assert_eq!(nfc_out, vec!['é']);
-
         let nfc_vec = Edition::U18_0_2026
             .nfc_scalars("e\u{0301}", dyn_meter)
             .unwrap();
         assert_eq!(nfc_vec, vec!['é']);
+        assert_eq!(
+            meter.held, 0,
+            "owned scratch is released when the call returns"
+        );
 
+        // A caller-owned scratch keeps its reservation until the caller drops it.
+        let mut scratch = NormalizationScratch::new();
+        let mut nfc_out = Vec::new();
+        Edition::U18_0_2026
+            .nfc_scalars_into("e\u{0301}", &mut meter, &mut scratch, &mut nfc_out)
+            .unwrap();
+        assert_eq!(nfc_out, vec!['é']);
+        assert!(meter.held > 0);
+        assert!(meter.held <= scratch.reserved_bytes());
+
+        // A meter that grants too little scratch stops normalization with its error.
         let mut tiny = TestMeter::with_limit(1);
         let err = Edition::U18_0_2026
             .nfc_scalars("e\u{0301}", &mut tiny)
             .unwrap_err();
         assert_eq!(err, TestError::Exhausted);
+        assert_eq!(tiny.held, 0);
     }
 
     #[cfg(feature = "edition-u18")]
