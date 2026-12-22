@@ -765,9 +765,9 @@ pub(super) fn human_diagnostic(out: &mut impl Write, refused: &Refused) -> fmt::
     Ok(())
 }
 
-fn human_repair(out: &mut impl Write, unit: OffsetUnit, record: &RepairRecord) -> fmt::Result {
+fn human_repair(out: &mut impl Write, unit: OffsetUnit, record: RepairRecord<'_>) -> fmt::Result {
     out.write_str("  ")?;
-    human_attribution(out, unit, record.attribution())?;
+    human_attribution(out, unit, &record.attribution())?;
     writeln!(
         out,
         "  {} -> \"{}\" ({})",
@@ -795,7 +795,7 @@ pub(super) fn json_admission(
     json_policy(out, policy, cut)?;
     match admission {
         Admission::Pass(accepted) => {
-            let repairs = accepted.repairs().records().len();
+            let repairs = accepted.repairs().len();
             write!(out, ",\"repair_count\":{repairs},\"accepted\":")?;
             let kept = cut.keep(repairs, args.findings_cap, 0);
             records::accepted_kept(out, style, accepted, kept)?;
@@ -873,7 +873,7 @@ fn human_pass(
     edition: Edition,
     accepted: &Accepted<'_>,
 ) -> fmt::Result {
-    let repairs = accepted.repairs().records();
+    let repairs = accepted.repairs();
     out.write_str(" | ")?;
     human_counts(out, accepted.counts())?;
     match repairs.len() {

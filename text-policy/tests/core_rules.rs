@@ -1320,7 +1320,6 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(acc.as_str(), "hyphenation: 10 000, call 555-0123");
     let ledger_pairs: Vec<_> = acc
         .repairs()
-        .records()
         .iter()
         .map(|rec| {
             let Attribution::Exact(sp) = rec.attribution() else {
@@ -1386,8 +1385,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(acc_thai.as_str(), "สวัสดี!");
     assert_eq!(acc_thai.repairs().len(), 1);
     assert_eq!(
-        acc_thai.repairs().records()[0].attribution(),
-        &Attribution::Exact(span(end, end + 3))
+        acc_thai.repairs().get(0).unwrap().attribution(),
+        Attribution::Exact(span(end, end + 3))
     );
 
     let inv_ref = refuse(&invisibles, thai_punct);
@@ -1434,7 +1433,6 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         assert_eq!(acc.as_str(), format!("a{line_break}\u{3000}b"));
         let ranges: Vec<_> = acc
             .repairs()
-            .records()
             .iter()
             .map(|r| r.attribution().clone())
             .collect();
@@ -1482,7 +1480,7 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
         "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
     );
     assert_eq!(acc.as_str(), "55-12\n\u{3000}Start");
-    let ledger_rules: Vec<RuleId> = acc.repairs().records().iter().map(|r| r.rule()).collect();
+    let ledger_rules: Vec<RuleId> = acc.repairs().iter().map(|r| r.rule()).collect();
     assert_eq!(
         ledger_rules,
         [
@@ -1960,7 +1958,6 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
     );
     let attrs: Vec<_> = acc
         .repairs()
-        .records()
         .iter()
         .map(|r| (r.rule(), r.attribution().clone()))
         .collect();

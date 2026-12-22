@@ -30,7 +30,7 @@ const PROSE_STRIP = { edition: EDITION_ID, preset: "prose@1", repertoire: "any",
 const LABEL_ANY = { edition: EDITION_ID, preset: "label@1", repertoire: "any" };
 const NO_RULES = { edition: EDITION_ID, repertoire: "any" };
 /** Working storage the default options allow per input byte, above a fixed 64 KiB. */
-const STORAGE_PER_INPUT_BYTE = 160;
+const STORAGE_PER_INPUT_BYTE = 72;
 
 const tp = await loadTextPolicy(await readFile(WASM_URL));
 

@@ -157,7 +157,6 @@ fn snapshot(admission: &Admission<'_>) -> AdmissionSnapshot {
         Admission::Pass(acc) => {
             let ledger = acc
                 .repairs()
-                .records()
                 .iter()
                 .map(|rec| {
                     let range = rec.pass_input_range();
@@ -711,7 +710,7 @@ fn verify_ledger_splice_invariants(
         .map_err(|err| format!("ledger.replay failed on {decoded_x:?}: {err:?}"))?;
     assert_eq!(replayed, accepted_y);
 
-    let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
+    let raw_records: Vec<RawReplayRecord> = ledger.iter().map(Into::into).collect();
     let raw_replayed = replay_raw(&raw_records, decoded_x, policy)
         .map_err(|err| format!("replay_raw failed on {decoded_x:?}: {err:?}"))?;
     assert_eq!(raw_replayed, accepted_y);
@@ -724,7 +723,7 @@ fn verify_ledger_splice_invariants(
 
     let mut idx = 0usize;
     let mut last_prio = None;
-    while let Some(first_rec) = ledger.records().get(idx) {
+    while let Some(first_rec) = ledger.get(idx) {
         let rule = first_rec.rule();
         let prio = REPAIR_ORDER
             .iter()
@@ -741,7 +740,7 @@ fn verify_ledger_splice_invariants(
         let mut cursor = 0usize;
         let mut first_in_group = true;
 
-        while let Some(rec) = ledger.records().get(idx) {
+        while let Some(rec) = ledger.get(idx) {
             if rec.rule() != rule {
                 break;
             }
@@ -837,7 +836,7 @@ fn verify_ledger_splice_invariants(
     }
 
     // Every surviving final_span on a RepairRecord points to valid UTF-8 boundaries in accepted_y.
-    for rec in ledger.records() {
+    for rec in ledger {
         if let Some(span) = rec.final_span() {
             let range = span
                 .as_usize_range()
@@ -1083,9 +1082,9 @@ fn mandatory_attribution_contracts() -> TestResult {
                         "{label}/{text:?}"
                     );
                     assert_eq!(acc.ingress().encoding(), enc, "{label}/{text:?}");
-                    for rec in acc.repairs().records() {
+                    for rec in acc.repairs() {
                         assert_native_char_attribution(
-                            rec.attribution(),
+                            &rec.attribution(),
                             orig,
                             &bounds,
                             expected_sig_span,
@@ -2389,9 +2388,9 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                     Admission::Pass(acc) => {
                         assert_eq!(acc.ingress().consumed_signature(), expected_sig_span);
                         assert_eq!(acc.ingress().encoding(), enc);
-                        for rec in acc.repairs().records() {
+                        for rec in acc.repairs() {
                             assert_native_char_attribution(
-                                rec.attribution(),
+                                &rec.attribution(),
                                 orig,
                                 &bounds,
                                 expected_sig_span,
@@ -2438,12 +2437,12 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     assert_eq!(acc.as_str(), "abc");
     assert_eq!(acc.repairs().len(), 1);
     assert_eq!(
-        acc.repairs().records().first().map(|r| r.rule()),
+        acc.repairs().get(0).map(|r| r.rule()),
         Some(RuleId::PASTE_DEBRIS_V1)
     );
     assert_eq!(
-        acc.repairs().records().first().map(|r| r.attribution()),
-        Some(&Attribution::Exact(
+        acc.repairs().get(0).map(|r| r.attribution()),
+        Some(Attribution::Exact(
             Span::new(SourceId::new(1), 0, 2).ok_or_else(|| "bad span".to_owned())?
         ))
     );

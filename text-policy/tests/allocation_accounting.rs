@@ -7,10 +7,9 @@ use std::sync::Mutex;
 
 use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
-    Action, Admission, Attribution, BuildError, CheckPoint, Direction, Edition, Input, LimitBounds,
-    Location, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError,
-    PolicyStringErrorKind, PresetId, Reason, RepairRecord, Repertoire, Resource, RuleId, SourceId,
-    Span, Unit, Violation,
+    Action, Admission, BuildError, CheckPoint, Direction, Edition, Input, LimitBounds, Location,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError,
+    PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId, Span, Unit, Violation,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -754,8 +753,7 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
         .build()
         .unwrap();
 
-    // 1. PassReplacements::Arena + CompactReplacement::Owned (>20 bytes coalesced NFC replacement)
-    //    and PassReplacements::RepeatedByte { buf } (>64 bytes coalesced CR replacement).
+    // 1. Coalesced replacements of 22 NFC bytes and of 70 newlines, kept in their pass's text.
     let nfc_22_in = "e\u{0301}".repeat(11);
     let nfc_22_out = "\u{00E9}".repeat(11);
     assert_eq!(nfc_22_out.len(), 22);
@@ -764,13 +762,13 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
 
     for (label, profile, input_str, expected_out) in [
         (
-            "nfc_arena_owned",
+            "nfc_coalesced",
             &nfc_profile,
             nfc_22_in.as_str(),
             nfc_22_out.as_str(),
         ),
         (
-            "cr_repeated_buf",
+            "cr_coalesced",
             &cr_profile,
             cr_70_in.as_str(),
             cr_70_out.as_str(),
@@ -783,7 +781,7 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
         assert_eq!(acc.as_str(), expected_out, "{label}");
         assert_eq!(acc.repairs().len(), 1, "{label}");
         assert_eq!(
-            acc.repairs().records().first().unwrap().replacement(),
+            acc.repairs().get(0).unwrap().replacement(),
             expected_out,
             "{label}"
         );
@@ -800,31 +798,4 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
             |admission| matches!(admission, Admission::Pass(acc) if acc.as_str() == expected_out),
         );
     }
-
-    // 2. RepairRangeState::Overflow under TrackingAllocator OOM sweep (String::new() makes 0 prior allocs).
-    let zero_span = Span::new(SourceId::new(0), 1, 2);
-    let (rec_ok, ov_stats) = run_with_probe(None, || {
-        RepairRecord::new(
-            RuleId::PASTE_DEBRIS_V1,
-            0..3,
-            String::new(),
-            Attribution::Unavailable,
-            zero_span,
-        )
-    });
-    assert!(rec_ok.is_some());
-    assert_eq!(ov_stats.alloc_calls, 1);
-    let (res_oom, _) = run_with_probe(Some(0), || {
-        RepairRecord::new(
-            RuleId::PASTE_DEBRIS_V1,
-            0..3,
-            String::new(),
-            Attribution::Unavailable,
-            zero_span,
-        )
-    });
-    assert!(
-        res_oom.is_none(),
-        "RepairRecord::new Overflow should return None on OOM"
-    );
 }

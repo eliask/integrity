@@ -447,11 +447,7 @@ fn worked_ledgers() {
         );
         assert_eq!(
             replay_raw(
-                &acc.repairs()
-                    .records()
-                    .iter()
-                    .map(Into::into)
-                    .collect::<Vec<_>>(),
+                &acc.repairs().iter().map(Into::into).collect::<Vec<_>>(),
                 decoded,
                 &built,
             ),
@@ -491,11 +487,9 @@ fn worked_ledgers() {
                         .map(|(r, sp)| (*r, Attribution::Exact(span(sp.start, sp.end))))
                         .collect()
                 };
-                for (rec, (exp_rule, exp_attr)) in
-                    acc.repairs().records().iter().zip(&expected_attrs)
-                {
+                for (rec, (exp_rule, exp_attr)) in acc.repairs().iter().zip(&expected_attrs) {
                     assert_eq!(rec.rule(), *exp_rule, "{id}");
-                    assert_eq!(rec.attribution(), exp_attr, "{id}");
+                    assert_eq!(&rec.attribution(), exp_attr, "{id}");
                 }
             }
             LedgerProjection::Coalesced => {
@@ -509,34 +503,36 @@ fn worked_ledgers() {
                         (RuleId::LINE_END_WHITESPACE_V1, disjoint_3),
                     ];
                     assert_eq!(acc.repairs().len(), 4, "{id}");
-                    for (rec, (exp_rule, exp_attr)) in
-                        acc.repairs().records().iter().zip(&expected_l3_ledger)
+                    for (rec, (exp_rule, exp_attr)) in acc.repairs().iter().zip(&expected_l3_ledger)
                     {
                         assert_eq!(rec.rule(), *exp_rule, "{id}");
-                        assert_eq!(rec.attribution(), exp_attr, "{id}");
+                        assert_eq!(&rec.attribution(), exp_attr, "{id}");
                     }
                 } else if id == "l6-space-variants-and-outer-all-ws" {
                     assert_eq!(acc.repairs().len(), 2, "{id}");
-                    assert_eq!(acc.repairs().records()[0].rule(), RuleId::SPACE_VARIANTS_V1);
                     assert_eq!(
-                        acc.repairs().records()[0].attribution(),
-                        &Attribution::Exact(span(0, 5))
+                        acc.repairs().get(0).unwrap().rule(),
+                        RuleId::SPACE_VARIANTS_V1
                     );
                     assert_eq!(
-                        acc.repairs().records()[1].rule(),
+                        acc.repairs().get(0).unwrap().attribution(),
+                        Attribution::Exact(span(0, 5))
+                    );
+                    assert_eq!(
+                        acc.repairs().get(1).unwrap().rule(),
                         RuleId::OUTER_WHITESPACE_V1
                     );
                     assert_eq!(
-                        acc.repairs().records()[1].attribution(),
-                        &Attribution::Exact(span(0, 5))
+                        acc.repairs().get(1).unwrap().attribution(),
+                        Attribution::Exact(span(0, 5))
                     );
                 } else {
                     assert_eq!(id, "l8-prose-adjacent-nfc-segments");
                     assert_eq!(acc.repairs().len(), 1, "{id}");
-                    assert_eq!(acc.repairs().records()[0].rule(), RuleId::NON_NFC_V1);
+                    assert_eq!(acc.repairs().get(0).unwrap().rule(), RuleId::NON_NFC_V1);
                     assert_eq!(
-                        acc.repairs().records()[0].attribution(),
-                        &Attribution::Exact(span(0, 6))
+                        acc.repairs().get(0).unwrap().attribution(),
+                        Attribution::Exact(span(0, 6))
                     );
                 }
             }

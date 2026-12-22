@@ -101,7 +101,7 @@ function makeTestRunKey({
     core_options: {
       input_bytes: "1048576",
       output_bytes: "4194304",
-      storage_bytes: "167837696",
+      storage_bytes: "75563008",
     },
     report_options: {},
   };

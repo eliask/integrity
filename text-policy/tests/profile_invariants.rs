@@ -348,7 +348,7 @@ fn repair_ranges_slice_the_original_input() {
         for profile in configurations(field) {
             for input in &inputs {
                 if let Admission::Pass(acc) = admit(&profile, input, &OPTIONS) {
-                    for record in acc.repairs().records() {
+                    for record in acc.repairs() {
                         match record.attribution() {
                             Attribution::Exact(sp) | Attribution::Covering(sp) => {
                                 let start = usize::try_from(sp.start()).unwrap();

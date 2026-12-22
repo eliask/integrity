@@ -904,7 +904,7 @@ fn frozen_profile_boundaries_and_refusals() {
     ] {
         let acc = accepted(profile, input);
         assert_eq!(acc.as_str(), output);
-        assert!(acc.repairs().records().iter().any(|r| r.rule() == rule));
+        assert!(acc.repairs().iter().any(|r| r.rule() == rule));
 
         let again_acc = accepted(profile, output);
         assert_eq!(again_acc.as_str(), output);

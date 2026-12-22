@@ -121,9 +121,9 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_str.ingress().consumed_signature(), None);
     assert_eq!(acc_str.ingress().encoding(), SourceEncoding::Utf8);
     assert_eq!(acc_str.repairs().len(), 1);
-    assert_eq!(acc_str.repairs().records()[0].rule(), RuleId::NON_NFC_V1);
+    assert_eq!(acc_str.repairs().get(0).unwrap().rule(), RuleId::NON_NFC_V1);
     assert_eq!(
-        acc_str.repairs().records()[0].impact(),
+        acc_str.repairs().get(0).unwrap().impact(),
         RepairImpact::Spelling
     );
     assert_eq!(acc_str.counts().bytes, 8);
@@ -150,8 +150,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_utf8.as_str(), "é @name");
     assert_eq!(acc_utf8.ingress().consumed_signature(), Some(span(0, 3)));
     assert_eq!(
-        acc_utf8.repairs().records()[0].attribution(),
-        &Attribution::Exact(span(3, 6))
+        acc_utf8.repairs().get(0).unwrap().attribution(),
+        Attribution::Exact(span(3, 6))
     );
 
     // 3. UTF-16LE + BOM: FF FE + "e\u{0301} @name"
@@ -163,8 +163,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_le.as_str(), "é @name");
     assert_eq!(acc_le.ingress().consumed_signature(), Some(span(0, 2)));
     assert_eq!(
-        acc_le.repairs().records()[0].attribution(),
-        &Attribution::Exact(span(2, 6))
+        acc_le.repairs().get(0).unwrap().attribution(),
+        Attribution::Exact(span(2, 6))
     );
 
     // 4. UTF-16BE (no BOM): "e\u{0301} @name"
@@ -176,8 +176,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_be.as_str(), "é @name");
     assert_eq!(acc_be.ingress().consumed_signature(), None);
     assert_eq!(
-        acc_be.repairs().records()[0].attribution(),
-        &Attribution::Exact(span(0, 4))
+        acc_be.repairs().get(0).unwrap().attribution(),
+        Attribution::Exact(span(0, 4))
     );
 
     // 5. Native UTF-16 units: "e\u{0301} @name"
@@ -186,8 +186,8 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_units.as_str(), "é @name");
     assert_eq!(acc_units.ingress().consumed_signature(), None);
     assert_eq!(
-        acc_units.repairs().records()[0].attribution(),
-        &Attribution::Exact(span(0, 2))
+        acc_units.repairs().get(0).unwrap().attribution(),
+        Attribution::Exact(span(0, 2))
     );
     assert_eq!(acc_units.ingress().offset_unit(), OffsetUnit::Utf16Units);
 
@@ -761,6 +761,20 @@ fn budget_zero_fails_closed() {
         profile.admit(Input::str("a"), &zero),
         Err(OperationError::InputTooLarge { limit: 0 })
     );
+}
+
+/// Text offsets are 32-bit, so a larger input or output cap stands for 4 GiB less one byte.
+#[test]
+fn caps_above_four_gib_stand_for_the_largest_text() {
+    let largest = u64::from(u32::MAX);
+    let huge = Options::for_max_input(u64::MAX);
+    assert_eq!(huge.input_bytes(), largest);
+    assert_eq!(huge.output_bytes(), largest);
+    assert_eq!(huge.with_input_bytes(largest + 1).input_bytes(), largest);
+    assert_eq!(huge.with_output_bytes(largest + 1).output_bytes(), largest);
+    let below = Options::for_max_input(1 << 30);
+    assert_eq!(below.input_bytes(), 1 << 30);
+    assert_eq!(below.output_bytes(), largest);
 }
 
 #[test]

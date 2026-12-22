@@ -17,11 +17,21 @@ pub(crate) enum Exhaustion {
 }
 
 /// Mandatory storage bytes [`Options::for_max_input`] allows per input byte, on top of
-/// [`BASE_STORAGE_BYTES`]. The densest repairs measured, a space before every CR, need about
-/// 147 bytes per input byte, mostly for one ledger record per byte.
-const STORAGE_PER_INPUT_BYTE: u64 = 160;
+/// [`BASE_STORAGE_BYTES`]: 1.5 times the 46.8 that the densest repairs measured need, a space
+/// before every CR, mostly for one 36-byte ledger record per byte.
+const STORAGE_PER_INPUT_BYTE: u64 = 72;
 /// Mandatory storage bytes [`Options::for_max_input`] allows whatever the input size.
 const BASE_STORAGE_BYTES: u64 = 65_536;
+/// The largest input and output caps: the engine addresses text with 32-bit offsets.
+const MAX_TEXT_BYTES: u64 = u32::MAX as u64;
+
+const fn text_cap(bytes: u64) -> u64 {
+    if bytes > MAX_TEXT_BYTES {
+        MAX_TEXT_BYTES
+    } else {
+        bytes
+    }
+}
 
 /// Operational caps for one call: the input it takes, the longest text it may produce and the
 /// mandatory working storage it may hold at once.
@@ -35,6 +45,9 @@ const BASE_STORAGE_BYTES: u64 = 65_536;
 ///
 /// Storage is counted as the engine requests it, before each allocation: the capacity of every
 /// buffer it grows, times the element size. Allocator rounding and metadata are not counted.
+///
+/// The input and output caps are at most 4 GiB less one byte, the most the engine's 32-bit
+/// offsets address; a larger value stands for that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     input_bytes: u64,
@@ -45,15 +58,16 @@ pub struct Options {
 
 impl Options {
     /// Caps for an entry point whose inputs are at most `max_input_bytes` long: that many input
-    /// bytes, four times as many output bytes, and 160 bytes of storage per input byte plus
-    /// 64 KiB, which every input class measured needs no more than.
+    /// bytes, four times as many output bytes, and 72 bytes of storage per input byte plus
+    /// 64 KiB, at least 1.5 times what any input class measured needs.
     ///
     /// Pass the largest input the entry point accepts, never the length of the input at hand.
     pub const fn for_max_input(max_input_bytes: u64) -> Self {
+        let input_bytes = text_cap(max_input_bytes);
         Self {
-            input_bytes: max_input_bytes,
-            output_bytes: max_input_bytes.saturating_mul(4),
-            storage_bytes: max_input_bytes
+            input_bytes,
+            output_bytes: text_cap(input_bytes.saturating_mul(4)),
+            storage_bytes: input_bytes
                 .saturating_mul(STORAGE_PER_INPUT_BYTE)
                 .saturating_add(BASE_STORAGE_BYTES),
             diagnostic: false,
@@ -62,7 +76,7 @@ impl Options {
 
     /// Set the input cap: supplied bytes, two per native UTF-16 code unit.
     pub const fn with_input_bytes(mut self, bytes: u64) -> Self {
-        self.input_bytes = bytes;
+        self.input_bytes = text_cap(bytes);
         self
     }
 
@@ -70,7 +84,7 @@ impl Options {
     /// a time. That is the accepted text, whether or not it is a copy of the input, the decoded
     /// text of a UTF-16 input, and each repaired text.
     pub const fn with_output_bytes(mut self, bytes: u64) -> Self {
-        self.output_bytes = bytes;
+        self.output_bytes = text_cap(bytes);
         self
     }
 
@@ -151,11 +165,6 @@ impl StorageAccount {
             limit,
             live_bytes: 0,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn live_bytes(&self) -> u64 {
-        self.live_bytes
     }
 
     pub(crate) fn reserve(&mut self, bytes: u64) -> Result<(), ()> {
@@ -245,54 +254,6 @@ fn grow_tracked_vec_inner<T>(
 
     *requested_cap = target_cap;
     Ok(())
-}
-
-pub(crate) fn shrink_tracked_vec_exact<T>(
-    vec: &mut Vec<T>,
-    requested_cap: &mut usize,
-    storage: Option<&mut StorageAccount>,
-) {
-    let len = vec.len();
-    if len >= *requested_cap {
-        return;
-    }
-    let Ok(elem_size) = u64::try_from(size_of::<T>()) else {
-        return;
-    };
-    let Some(new_bytes) = u64::try_from(len)
-        .ok()
-        .and_then(|n| n.checked_mul(elem_size))
-    else {
-        return;
-    };
-    let old_cap = *requested_cap;
-    let Some(old_bytes) = u64::try_from(old_cap)
-        .ok()
-        .and_then(|n| n.checked_mul(elem_size))
-    else {
-        return;
-    };
-    if let Some(acc) = storage {
-        if acc.reserve(new_bytes).is_err() {
-            return;
-        }
-        let mut exact = Vec::new();
-        if exact.try_reserve_exact(len).is_err() {
-            acc.release(new_bytes);
-            return;
-        }
-        exact.append(vec);
-        *vec = exact;
-        *requested_cap = len;
-        acc.release(old_bytes);
-    } else {
-        let mut exact = Vec::new();
-        if exact.try_reserve_exact(len).is_ok() {
-            exact.append(vec);
-            *vec = exact;
-            *requested_cap = len;
-        }
-    }
 }
 
 pub(crate) fn grow_tracked_string(
@@ -447,10 +408,6 @@ impl TrackedString {
         if let Some(acc) = storage {
             acc.release(bytes);
         }
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.inner
     }
 }
 
