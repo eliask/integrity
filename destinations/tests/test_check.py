@@ -152,10 +152,14 @@ class ReviewFindings(Evidence):
 
     # 1. Observations bound to the value they observed.
     def test_1_a_browser_observation_of_another_value_is_invalid(self):
-        key = ("quantity-no-break-space", "narrow-prose", "prose")
+        # The repair folds the no-break space and the quantity splits; the donor keeps it and the
+        # quantity holds. Taken alone, the donor's lines would turn the fail into a pass.
+        key = ("quantity-no-break-space", "narrow-prose", "prose-repair-typography")
+        donor = ("quantity-no-break-space", "narrow-prose", "prose")
         self.assertEqual(self.verdict(key), "fail")
-        swap = self.take(key, ("quantity-no-break-space", "narrow-prose", "prose-keep-nonbreaking"), ["chromium"])
-        self.assertEqual(self.verdict(key, swap), "invalid")
+        self.assertEqual(self.verdict(donor), "pass")
+        self.assertNotEqual(self.attempts[key]["run"]["output"], self.attempts[donor]["run"]["output"])
+        self.assertEqual(self.verdict(key, self.take(key, donor, ["chromium"])), "invalid")
 
     def test_1_parser_and_browser_observations_of_another_value_are_invalid(self):
         key = ("markdown-two-space-break", "markdown", "prose")
