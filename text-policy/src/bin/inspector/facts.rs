@@ -72,15 +72,9 @@ impl Plan {
         input: impl Into<Input<'a>>,
         caps: Options,
     ) -> Result<InspectionOutcome, OperationError> {
-        let request = InspectionRequest {
-            edition: self.edition(),
-            features: FeatureSelection::ALL,
-            detail: DetailRequest {
-                occurrences: usize::MAX,
-                occurrences_per_feature: self.spans,
-                ..DetailRequest::NONE
-            },
-        };
+        let request = InspectionRequest::new(self.edition())
+            .features(FeatureSelection::ALL)
+            .detail(DetailRequest::NONE.occurrences(usize::MAX, self.spans));
         inspect(input, &request, &caps)
     }
 }
@@ -605,7 +599,7 @@ fn write_result(
                 write!(out, "[")?;
                 json_string(out, &occurrence.feature().to_string())?;
                 let location = occurrence.location();
-                write!(out, ",{},{}]", location.start(), location.end())?;
+                write!(out, ",{},{}]", location.start, location.end)?;
             }
             write!(
                 out,
@@ -805,7 +799,7 @@ impl Summary {
                 .filter(|occurrence| occurrence.feature() == feature.kind())
                 .map(|occurrence| {
                     let location = occurrence.location();
-                    Witness::new(id, feature.id(), location.start(), location.end())
+                    Witness::new(id, feature.id(), location.start as u64, location.end as u64)
                 });
             stat.add_witnesses(witnesses, keep);
         }

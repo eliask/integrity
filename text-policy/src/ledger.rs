@@ -3,41 +3,37 @@
 //! The engine streams each repair pass's records into the ledger as it writes the pass, and the
 //! records are also the pass's correspondence until the ledger is finished. A record is stored in
 //! 36 bytes; its replacement lives in its pass's text and the spans of a disjoint source in the
-//! ledger's span list, and [`RepairRecord`] reads them back.
+//! ledger's span list, and [`Repair`] reads them back without copying.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::admission::{ORIGINAL_SOURCE, OUTPUT_SOURCE};
-use crate::{Affinity, Anchor, Attribution, RepairImpact, RuleId, Span, SpanSet};
+use crate::{Attribution, RuleId, Spans};
 
 /// What a record's source is, in the low bits of [`Entry::kind`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceKind {
-    Unavailable = 0,
     Exact = 1,
     Covering = 2,
     Disjoint = 3,
-    InsertedLeft = 4,
-    InsertedRight = 5,
 }
 
-const SOURCE_KIND: u8 = 0b111;
+const SOURCE_KIND: u8 = 0b11;
 
 impl SourceKind {
+    /// The source kind of a record's `kind` byte. Every record of a ledger has one: the ledger
+    /// is made only after every record's source is filled in.
     const fn of(kind: u8) -> Self {
         match kind & SOURCE_KIND {
             1 => Self::Exact,
-            2 => Self::Covering,
             3 => Self::Disjoint,
-            4 => Self::InsertedLeft,
-            5 => Self::InsertedRight,
-            _ => Self::Unavailable,
+            _ => Self::Covering,
         }
     }
 }
+
 /// Set in [`Entry::kind`] when the record's replacement survives as one span.
-const SURVIVES: u8 = 0b1000;
+const SURVIVES: u8 = 0b100;
 
 /// One coalesced repair record as the ledger stores it. Offsets are bytes of the pass input and
 /// output, and the original's units for the source.
@@ -50,8 +46,7 @@ pub(crate) struct Entry {
     pub(crate) after: u32,
     /// Start of the replacement in the pass's text; the next record's start ends it.
     pub(crate) text: u32,
-    /// The source span, the offset of an insertion point, or the first of a disjoint source's
-    /// spans and their number.
+    /// The source span, or the first of a disjoint source's spans and their number.
     source: [u32; 2],
     /// The surviving span in the accepted text, when [`SURVIVES`] is set.
     surviving: [u32; 2],
@@ -90,7 +85,6 @@ impl Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LedgerPass {
     rule: RuleId,
-    impact: RepairImpact,
     records: Vec<Entry>,
     text: String,
 }
@@ -98,23 +92,22 @@ pub(crate) struct LedgerPass {
 impl LedgerPass {
     /// The pass of `rule`, which must have a repair.
     pub(crate) fn new(rule: RuleId, records: Vec<Entry>, text: String) -> Option<Self> {
+        rule.repair_impact()?;
         Some(Self {
             rule,
-            impact: rule.repair_impact()?,
             records,
             text,
         })
     }
 
-    fn record<'a>(&'a self, index: usize, spans: &'a [(u32, u32)]) -> Option<RepairRecord<'a>> {
+    fn record<'a>(&'a self, index: usize, spans: &'a [(u32, u32)]) -> Option<Repair<'a>> {
         let entry = self.records.get(index)?;
         let end = self
             .records
             .get(index + 1)
             .map_or(self.text.len(), |next| next.text as usize);
-        Some(RepairRecord {
+        Some(Repair {
             rule: self.rule,
-            impact: self.impact,
             entry,
             replacement: self.text.get(entry.text as usize..end)?,
             spans,
@@ -122,8 +115,9 @@ impl LedgerPass {
     }
 }
 
-/// Ordered log of coalesced repair records over decoded UTF-8 text: replaying them on the
-/// decoded input gives the accepted text.
+/// Every repair of an accepted text, in repair order: the passes in the order the catalogue runs
+/// them, and each pass's records by position. Replaying each pass's records on that pass's input,
+/// starting from the decoded input, gives the accepted text.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RepairLedger {
     passes: Vec<LedgerPass>,
@@ -138,8 +132,8 @@ impl RepairLedger {
         Self { passes, spans, len }
     }
 
-    /// The record at `index`, in repair order.
-    pub fn get(&self, index: usize) -> Option<RepairRecord<'_>> {
+    /// The repair at `index`, in repair order.
+    pub fn get(&self, index: usize) -> Option<Repair<'_>> {
         let mut index = index;
         for pass in &self.passes {
             if index < pass.records.len() {
@@ -150,9 +144,9 @@ impl RepairLedger {
         None
     }
 
-    /// The records in repair order.
-    pub fn iter(&self) -> Records<'_> {
-        Records {
+    /// The repairs in repair order.
+    pub fn iter(&self) -> Repairs<'_> {
+        Repairs {
             ledger: self,
             pass: 0,
             record: 0,
@@ -160,18 +154,19 @@ impl RepairLedger {
         }
     }
 
-    /// Whether the ledger contains zero repair records.
+    /// Whether no repair changed the text.
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    /// Number of coalesced repair records in this ledger.
+    /// The number of repairs.
     pub const fn len(&self) -> usize {
         self.len
     }
 
     /// Bytes the ledger holds on the heap: its passes, their records and replacement text, and
     /// the spans of disjoint sources.
+    #[cfg(feature = "unstable-retained-heap")]
     pub(crate) fn heap_bytes(&self) -> usize {
         let passes = self.passes.iter().fold(
             self.passes
@@ -197,27 +192,27 @@ impl fmt::Debug for RepairLedger {
 }
 
 impl<'a> IntoIterator for &'a RepairLedger {
-    type Item = RepairRecord<'a>;
-    type IntoIter = Records<'a>;
+    type Item = Repair<'a>;
+    type IntoIter = Repairs<'a>;
 
-    fn into_iter(self) -> Records<'a> {
+    fn into_iter(self) -> Repairs<'a> {
         self.iter()
     }
 }
 
-/// The records of a [`RepairLedger`] in repair order.
+/// The repairs of a [`RepairLedger`] in repair order.
 #[derive(Clone, Debug)]
-pub struct Records<'a> {
+pub struct Repairs<'a> {
     ledger: &'a RepairLedger,
     pass: usize,
     record: usize,
     left: usize,
 }
 
-impl<'a> Iterator for Records<'a> {
-    type Item = RepairRecord<'a>;
+impl<'a> Iterator for Repairs<'a> {
+    type Item = Repair<'a>;
 
-    fn next(&mut self) -> Option<RepairRecord<'a>> {
+    fn next(&mut self) -> Option<Repair<'a>> {
         loop {
             let pass = self.ledger.passes.get(self.pass)?;
             if let Some(record) = pass.record(self.record, &self.ledger.spans) {
@@ -235,7 +230,7 @@ impl<'a> Iterator for Records<'a> {
     }
 
     /// Skips whole passes, so paging through a ledger costs no more per page.
-    fn nth(&mut self, n: usize) -> Option<RepairRecord<'a>> {
+    fn nth(&mut self, n: usize) -> Option<Repair<'a>> {
         let mut n = n;
         while let Some(pass) = self.ledger.passes.get(self.pass) {
             let rest = pass.records.len().saturating_sub(self.record);
@@ -253,101 +248,88 @@ impl<'a> Iterator for Records<'a> {
     }
 }
 
-impl ExactSizeIterator for Records<'_> {}
+impl ExactSizeIterator for Repairs<'_> {}
 
-/// A single coalesced repair record in a `core@1` repair ledger.
+/// One repair: a rule's replacement of one range of its pass's input, with where that range came
+/// from in the original input and where the replacement survives in the accepted text.
+///
+/// Adjacent edits of the same pass are one repair, so a run of CRs is one repair. The view
+/// borrows the ledger; nothing is copied when it is read.
 #[derive(Clone, Copy)]
-pub struct RepairRecord<'a> {
+pub struct Repair<'a> {
     rule: RuleId,
-    impact: RepairImpact,
     entry: &'a Entry,
     replacement: &'a str,
     spans: &'a [(u32, u32)],
 }
 
-impl PartialEq for RepairRecord<'_> {
+impl PartialEq for Repair<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.rule == other.rule
-            && self.pass_input_range() == other.pass_input_range()
+            && self.before() == other.before()
             && self.replacement == other.replacement
-            && self.attribution() == other.attribution()
-            && self.final_span() == other.final_span()
+            && self.source() == other.source()
+            && self.surviving() == other.surviving()
     }
 }
 
-impl Eq for RepairRecord<'_> {}
+impl Eq for Repair<'_> {}
 
-impl fmt::Debug for RepairRecord<'_> {
+impl fmt::Debug for Repair<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("RepairRecord")
+        out.debug_struct("Repair")
             .field("rule", &self.rule())
-            .field("impact", &self.impact())
-            .field("pass_input_range", &self.pass_input_range())
+            .field("before", &self.before())
             .field("replacement", &self.replacement())
-            .field("attribution", &self.attribution())
-            .field("final_span", &self.final_span())
+            .field("source", &self.source())
+            .field("surviving", &self.surviving())
             .finish()
     }
 }
 
-impl<'a> RepairRecord<'a> {
-    /// Rule identifying this repair pass.
+impl<'a> Repair<'a> {
+    /// The rule whose repair pass made this repair.
     pub const fn rule(&self) -> RuleId {
         self.rule
     }
 
-    /// Classification of what this repair changes.
-    pub const fn impact(&self) -> RepairImpact {
-        self.impact
-    }
-
-    /// Half-open UTF-8 byte range in this pass's input.
-    pub fn pass_input_range(&self) -> Range<usize> {
+    /// The replaced range: UTF-8 bytes of this pass's input, which is the decoded input for the
+    /// first pass and the previous pass's output after it.
+    pub fn before(&self) -> Range<usize> {
         self.entry.before as usize..self.entry.before_end as usize
     }
 
-    /// Exact UTF-8 replacement text emitted by this coalesced record.
+    /// The exact replacement text; empty for a deletion.
     pub const fn replacement(&self) -> &'a str {
         self.replacement
     }
 
-    /// Backward attribution to the original source. The spans of a disjoint source are copied
-    /// out of the ledger.
-    pub fn attribution(&self) -> Attribution {
+    /// Where the replaced range came from in the original input, in its units: bytes, or UTF-16
+    /// code units for native UTF-16 input. A disjoint source borrows its ranges from the ledger.
+    pub fn source(&self) -> Attribution<'a> {
         let [a, b] = self.entry.source;
-        let span =
-            |start: u32, end: u32| Span::new(ORIGINAL_SOURCE, u64::from(start), u64::from(end));
-        let inserted =
-            |affinity| Attribution::Inserted(Anchor::new(ORIGINAL_SOURCE, u64::from(a), affinity));
         match SourceKind::of(self.entry.kind) {
-            SourceKind::Exact => span(a, b).map_or(Attribution::Unavailable, Attribution::Exact),
-            SourceKind::Covering => {
-                span(a, b).map_or(Attribution::Unavailable, Attribution::Covering)
-            }
+            SourceKind::Exact => Attribution::Exact(a as usize..b as usize),
+            SourceKind::Covering => Attribution::Covering(a as usize..b as usize),
             SourceKind::Disjoint => {
                 let first = a as usize;
                 let spans = self
                     .spans
                     .get(first..first.saturating_add(b as usize))
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|&(start, end)| span(start, end))
-                    .collect();
-                SpanSet::new(spans).map_or(Attribution::Unavailable, Attribution::Disjoint)
+                    .unwrap_or_default();
+                Attribution::Disjoint(Spans::from_pairs(spans))
             }
-            SourceKind::InsertedLeft => inserted(Affinity::Left),
-            SourceKind::InsertedRight => inserted(Affinity::Right),
-            SourceKind::Unavailable => Attribution::Unavailable,
         }
     }
 
-    /// Surviving UTF-8 byte span in final output `y`, if one nonempty contiguous interval
-    /// survives.
-    pub fn final_span(&self) -> Option<Span> {
+    /// Where the replacement survives in the accepted text, in UTF-8 bytes, when the bytes that
+    /// survive from it form one nonempty range. A deletion never has one; a replacement that a
+    /// later pass changed in part can. `None` does not by itself mean that nothing survived.
+    pub fn surviving(&self) -> Option<Range<usize>> {
         if self.entry.kind & SURVIVES == 0 {
             return None;
         }
         let [start, end] = self.entry.surviving;
-        Span::new(OUTPUT_SOURCE, u64::from(start), u64::from(end))
+        Some(start as usize..end as usize)
     }
 }

@@ -16,11 +16,12 @@ mod support {
 }
 
 use std::fmt;
+use std::ops::Range;
 
 use json::{JcsObject, JcsValue, ParseLimits};
 use records::Style;
 use support::replay::{RawReplayRecord, Replay, replay_raw};
-use text_policy::{Accepted, Admission, Edition, Input, Options, Policy, Refused, Span};
+use text_policy::{Accepted, Admission, Edition, Input, Options, Policy, Refused};
 
 fn ensure_eq<T: PartialEq + fmt::Debug>(actual: &T, expected: &T, ctx: &str) -> Result<(), String> {
     if actual == expected {
@@ -111,9 +112,8 @@ impl OwnedInput {
 
     /// The text a pass's repairs start from: the well-formed input without the signature that
     /// ingress consumed.
-    fn decoded(&self, signature: Option<Span>, ctx: &str) -> Result<String, String> {
-        let skip = signature.map_or(0, |span| span.end());
-        let skip = usize::try_from(skip).map_err(|_| format!("{ctx}: signature end"))?;
+    fn decoded(&self, signature: Option<Range<usize>>, ctx: &str) -> Result<String, String> {
+        let skip = signature.map_or(0, |span| span.end);
         let rest = |len: usize| (skip <= len).then_some(skip);
         let malformed = || format!("{ctx}: a passing input is malformed");
         match self {

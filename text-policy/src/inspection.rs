@@ -14,12 +14,14 @@
 
 use std::collections::BinaryHeap;
 use std::fmt;
+use std::ops::Range;
 
 use crate::Edition;
 use bounded_unicode::{GeneralCategory, RawScript, ScriptExtensions};
 
 use crate::accounting::Accounting;
-use crate::admission::{DECODED_SOURCE, Detail, IngressInfo, ORIGINAL_SOURCE, measure};
+use crate::admission::{DECODED_SOURCE, IngressInfo, ORIGINAL_SOURCE, measure};
+use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, grow_tracked_vec};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::json::{JcsObject, JcsValue};
@@ -33,13 +35,19 @@ use crate::{
     MatchKind, OperationError, Options, PackId, PackSet, RuleId, Span,
 };
 
+pub use crate::admission::Detail;
 pub use crate::matchers::InvisibleExemption;
 
-/// Format tag for the experimental vocabulary, manifest and result conventions.
-pub const INSPECTION_FORMAT: &str = "inspection-experimental-1";
+/// The inspection format: the feature vocabulary, counting units and ordering, match payloads,
+/// exemptions and locations, script grouping and the scalar table, the result's members, types
+/// and absences, detail selection, ordering, totals and truncation, and the invalid-encoding
+/// result, all versioned together. Any change to one of them changes this tag. A consumer checks
+/// it before reading a result. It is independent of the C ABI version (how to make a call), the
+/// edition (which Unicode data) and a policy (admission semantics).
+pub const INSPECTION_FORMAT: &str = "inspection-experimental-2";
 
 /// Domain separator hashed before the canonical feature manifest.
-pub const FEATURE_DIGEST_DOMAIN: &[u8] = b"text-policy-inspection-features-experimental-1\0";
+pub const FEATURE_DIGEST_DOMAIN: &[u8] = b"text-policy-inspection-features-experimental-2\0";
 
 /// What one feature counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,41 +371,71 @@ impl FeatureSelection {
     }
 }
 
-/// The detail an inspection keeps besides its counts. Counts never depend on it.
+/// The detail an inspection keeps besides its counts. Counts never depend on it, and every list
+/// it bounds keeps its exact total. Build one from [`DetailRequest::NONE`]:
+///
+/// ```
+/// use text_policy::inspection::DetailRequest;
+///
+/// let detail = DetailRequest::NONE.occurrences(1_000, 100).scalars(4_096);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DetailRequest {
-    /// Occurrences kept in all: the first by feature in vocabulary order, then by location.
-    pub occurrences: usize,
-    /// Occurrences kept per feature.
-    pub occurrences_per_feature: usize,
-    /// Characters with an inspection [`Class`] kept, in text order.
-    pub characters: usize,
-    /// Leave U+0020 SPACE and U+000A LINE FEED out of the characters.
-    pub skip_plain_whitespace: bool,
-    /// Distinct scalars listed under their `Script_Extensions` value in [`Inspection::scripts`],
-    /// in all, lowest code point first. Zero lists none, and [`ScriptCount::characters`] is then
-    /// `None`.
-    pub script_characters: usize,
+    occurrences: usize,
+    occurrences_per_feature: usize,
+    characters: usize,
+    skip_plain_whitespace: bool,
+    scalars: usize,
 }
 
 impl DetailRequest {
-    /// Counts only.
+    /// Counts only: no occurrences, no characters and no scalar table.
     pub const NONE: Self = Self {
         occurrences: 0,
         occurrences_per_feature: 0,
         characters: 0,
         skip_plain_whitespace: false,
-        script_characters: 0,
+        scalars: 0,
     };
+
+    /// Keep at most `all` occurrences in all and `per_feature` of each feature: the first by
+    /// feature in vocabulary order, then by location.
+    #[must_use]
+    pub const fn occurrences(mut self, all: usize, per_feature: usize) -> Self {
+        self.occurrences = all;
+        self.occurrences_per_feature = per_feature;
+        self
+    }
+
+    /// Keep the first `limit` characters with an inspection [`Class`], in text order.
+    #[must_use]
+    pub const fn characters(mut self, limit: usize) -> Self {
+        self.characters = limit;
+        self
+    }
+
+    /// Leave U+0020 SPACE and U+000A LINE FEED out of the characters, or not.
+    #[must_use]
+    pub const fn skip_plain_whitespace(mut self, skip: bool) -> Self {
+        self.skip_plain_whitespace = skip;
+        self
+    }
+
+    /// Keep the facts of the text's distinct scalars, the lowest `limit` code points:
+    /// [`Inspection::scalars`]. Zero, the default, asks for no table.
+    #[must_use]
+    pub const fn scalars(mut self, limit: usize) -> Self {
+        self.scalars = limit;
+        self
+    }
 }
 
 /// What [`inspect`] counts and keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InspectionRequest {
-    /// The edition whose data defines every feature.
-    pub edition: Edition,
-    pub features: FeatureSelection,
-    pub detail: DetailRequest,
+    edition: Edition,
+    features: FeatureSelection,
+    detail: DetailRequest,
 }
 
 impl InspectionRequest {
@@ -408,6 +446,25 @@ impl InspectionRequest {
             features: FeatureSelection::ALL,
             detail: DetailRequest::NONE,
         }
+    }
+
+    /// Count `features` instead of every feature.
+    #[must_use]
+    pub const fn features(mut self, features: FeatureSelection) -> Self {
+        self.features = features;
+        self
+    }
+
+    /// Keep `detail` besides the counts.
+    #[must_use]
+    pub const fn detail(mut self, detail: DetailRequest) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    /// The edition whose data defines every feature.
+    pub const fn edition(&self) -> Edition {
+        self.edition
     }
 }
 
@@ -429,7 +486,7 @@ impl FeatureCount {
 }
 
 /// One occurrence of a rule, a pack or an exemption, located in the original input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Occurrence {
     feature: FeatureKind,
     kind: Option<MatchKind>,
@@ -448,13 +505,23 @@ impl Occurrence {
     }
 
     /// Where in the original input, in its units: bytes, or UTF-16 code units for native UTF-16.
-    pub const fn location(&self) -> Span {
-        self.location
+    pub fn location(&self) -> Range<usize> {
+        range_of(self.location)
+    }
+}
+
+impl fmt::Debug for Occurrence {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Occurrence")
+            .field("feature", &self.feature)
+            .field("kind", &self.kind)
+            .field("location", &self.location())
+            .finish()
     }
 }
 
 /// A character with an inspection [`Class`], located in the original input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CharacterInfo {
     scalar: char,
     classes: Classes,
@@ -471,17 +538,26 @@ impl CharacterInfo {
     }
 
     /// Where in the original input, in its units.
-    pub const fn location(&self) -> Span {
-        self.location
+    pub fn location(&self) -> Range<usize> {
+        range_of(self.location)
+    }
+}
+
+impl fmt::Debug for CharacterInfo {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("CharacterInfo")
+            .field("scalar", &self.scalar)
+            .field("classes", &self.classes)
+            .field("location", &self.location())
+            .finish()
     }
 }
 
 /// The scalars of a text that have one `Script_Extensions` value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptCount {
     scripts: ScriptExtensions,
     scalars: u64,
-    characters: Option<Detail<char>>,
 }
 
 impl ScriptCount {
@@ -495,13 +571,39 @@ impl ScriptCount {
     pub const fn scalars(&self) -> u64 {
         self.scalars
     }
+}
 
-    /// The distinct scalars with this value, lowest first, when the request listed them
-    /// ([`DetailRequest::script_characters`]). The total counts every distinct scalar with this
-    /// value; the items kept are those among the lowest `script_characters` distinct scalars of
-    /// the whole text.
-    pub const fn characters(&self) -> Option<&Detail<char>> {
-        self.characters.as_ref()
+/// The edition's facts about one distinct scalar of the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarFacts {
+    scalar: char,
+    category: GeneralCategory,
+    white_space: bool,
+    scripts: Option<ScriptExtensions>,
+}
+
+impl ScalarFacts {
+    pub const fn scalar(&self) -> char {
+        self.scalar
+    }
+
+    /// The scalar's `General_Category` under the inspection's edition; `Cn` for an unassigned
+    /// code point.
+    pub const fn category(&self) -> GeneralCategory {
+        self.category
+    }
+
+    /// Whether the scalar has the Unicode `White_Space` property, which `General_Category`
+    /// alone does not give: U+0009 and U+0085 are `Cc`, for example.
+    pub const fn is_white_space(&self) -> bool {
+        self.white_space
+    }
+
+    /// The scalar's `Script_Extensions` value, the one it counts under in
+    /// [`Inspection::scripts`]; `None` for a scalar that is only Common (`Zyyy`), Inherited
+    /// (`Zinh`) or Unknown (`Zzzz`), which counts under no script.
+    pub const fn scripts(&self) -> Option<ScriptExtensions> {
+        self.scripts
     }
 }
 
@@ -513,6 +615,7 @@ pub struct Inspection {
     counts: Counts,
     features: Vec<FeatureCount>,
     scripts: Vec<ScriptCount>,
+    scalars: Option<Detail<ScalarFacts>>,
     occurrences: Detail<Occurrence>,
     characters: Detail<CharacterInfo>,
 }
@@ -545,6 +648,14 @@ impl Inspection {
     /// Inherited: the acute accent counts under the eight scripts that use it.
     pub fn scripts(&self) -> &[ScriptCount] {
         &self.scripts
+    }
+
+    /// The facts of the text's distinct scalars, when the request asked for them
+    /// ([`DetailRequest::scalars`]): every distinct scalar of the text, Common, Inherited and
+    /// unassigned ones included, lowest code point first. The total counts every distinct scalar;
+    /// a scalar missing from a truncated table is unknown, not absent from the text.
+    pub const fn scalars(&self) -> Option<&Detail<ScalarFacts>> {
+        self.scalars.as_ref()
     }
 
     /// Occurrences of the selected rules, packs and exemptions, by feature in vocabulary order
@@ -634,7 +745,7 @@ struct Layout {
 
 impl Layout {
     fn new(edition: Edition) -> Result<Self, BuildError> {
-        if !edition.has_anatomy() {
+        if !edition.unicode().has_anatomy() {
             return Err(BuildError::FeatureDisabled {
                 feature: "anatomy",
                 id: edition.id(),
@@ -660,7 +771,7 @@ impl Layout {
                 len += 1;
             }
         }
-        let scripts = edition.raw_scripts().count();
+        let scripts = edition.unicode().raw_scripts().count();
         let script_base = len;
         len += scripts;
         let extension_base = len;
@@ -712,8 +823,16 @@ impl Layout {
             .iter()
             .flatten()
             .map(|&(class, _)| FeatureKind::Class(class));
-        let scripts = self.edition.raw_scripts().map(FeatureKind::Script);
-        let extensions = self.edition.raw_scripts().map(FeatureKind::ScriptExtension);
+        let scripts = self
+            .edition
+            .unicode()
+            .raw_scripts()
+            .map(FeatureKind::Script);
+        let extensions = self
+            .edition
+            .unicode()
+            .raw_scripts()
+            .map(FeatureKind::ScriptExtension);
         let rules = self
             .rules
             .iter()
@@ -849,13 +968,14 @@ impl Run<'_> {
                 feature_counts.push(FeatureCount { kind, count });
             }
         }
-        let scripts = count_scripts(edition, text, detail.script_characters, acct)?;
+        let (scripts, scalars) = count_scripts(edition, text, detail.scalars, acct)?;
         Ok(Inspection {
             edition,
             ingress,
             counts: measure(edition, text),
             features: feature_counts,
             scripts,
+            scalars,
             occurrences,
             characters: characters.finish(),
         })
@@ -878,6 +998,7 @@ impl Run<'_> {
         let layout = self.layout;
         let edition = layout.edition;
         let gc = edition
+            .unicode()
             .general_category(scalar)
             .ok_or(Exhaustion::Internal)?;
         let category = layout
@@ -893,9 +1014,13 @@ impl Run<'_> {
                 bump(counts, index)?;
             }
         }
-        let script = edition.raw_script(scalar).ok_or(Exhaustion::Internal)?;
+        let script = edition
+            .unicode()
+            .raw_script(scalar)
+            .ok_or(Exhaustion::Internal)?;
         bump(counts, script.index() + layout.script_base)?;
         let extensions = edition
+            .unicode()
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
         for extension in extensions.iter() {
@@ -1083,31 +1208,50 @@ impl<T> Collected<T> {
     }
 }
 
-/// One entry per distinct `Script_Extensions` value of `text`, most scalars first. With `listed`
-/// above zero, each entry also lists its distinct scalars, keeping the lowest `listed` of the
-/// whole text.
+/// Whether `scripts` is only Common, Inherited or Unknown, which counts under no script.
+fn no_script_of_its_own(scripts: ScriptExtensions) -> bool {
+    let mut values = scripts.iter();
+    matches!(
+        (values.next(), values.next()),
+        (Some(only), None) if only.is_common() || only.is_inherited() || only.is_unknown()
+    )
+}
+
+/// Words of a set of every Unicode code point, one bit each.
+const CODE_POINT_WORDS: usize = (char::MAX as usize + 1).div_ceil(64);
+
+/// One entry per distinct `Script_Extensions` value of `text`, most scalars first, and with
+/// `listed` above zero the facts of the lowest `listed` distinct scalars of the text.
+///
+/// The distinct scalars are collected in a set of every code point, 139,264 bytes whatever the
+/// text, so asking for the table never needs storage that grows with the text and never turns an
+/// inspection that completes into a capacity error.
 pub(crate) fn count_scripts(
     edition: Edition,
     text: &str,
     listed: usize,
     acct: &mut Accounting<'_>,
-) -> Result<Vec<ScriptCount>, Exhaustion> {
+) -> Result<(Vec<ScriptCount>, Option<Detail<ScalarFacts>>), Exhaustion> {
     // Kept sorted by value while counting, so each scalar costs one binary search.
     let mut counts: Vec<ScriptCount> = Vec::new();
     let mut requested_cap = 0usize;
-    // Every scalar with a script, sorted and deduplicated each time the list fills. It grows only
-    // when that leaves it at least half full, so it holds at most four times the distinct
-    // scalars and each scalar costs O(log n) on average.
-    let mut distinct: Vec<char> = Vec::new();
-    let mut distinct_cap = 0usize;
+    let mut seen: Vec<u64> = Vec::new();
+    if listed > 0 {
+        seen.try_reserve_exact(CODE_POINT_WORDS)
+            .map_err(|_| Exhaustion::AllocationFailed)?;
+        seen.resize(CODE_POINT_WORDS, 0);
+    }
     for scalar in text.chars() {
+        if listed > 0 {
+            let code = u32::from(scalar) as usize;
+            let word = seen.get_mut(code / 64).ok_or(Exhaustion::Internal)?;
+            *word |= 1 << (code % 64);
+        }
         let scripts = edition
+            .unicode()
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
-        let mut values = scripts.iter();
-        if let (Some(only), None) = (values.next(), values.next())
-            && (only.is_common() || only.is_inherited() || only.is_unknown())
-        {
+        if no_script_of_its_own(scripts) {
             continue;
         }
         match counts.binary_search_by(|entry| entry.scripts.cmp(&scripts)) {
@@ -1122,52 +1266,52 @@ pub(crate) fn count_scripts(
                     ScriptCount {
                         scripts,
                         scalars: 1,
-                        characters: None,
                     },
                 );
             }
         }
-        if listed > 0 {
-            if distinct.len() == distinct_cap {
-                distinct.sort_unstable();
-                distinct.dedup();
-                if distinct.len().saturating_mul(2) >= distinct_cap {
-                    let room = distinct_cap - distinct.len() + 1;
-                    acct.reserve_tracked_vec(&mut distinct, &mut distinct_cap, room, true)?;
-                }
-            }
-            distinct.push(scalar);
-        }
     }
+    let mut table = None;
     if listed > 0 {
-        distinct.sort_unstable();
-        distinct.dedup();
-        // The lists are detail: the request's count bounds them, not the storage cap.
-        let mut lists: Vec<(Vec<char>, u64)> = Vec::new();
-        lists
-            .try_reserve_exact(counts.len())
+        let total: u64 = seen.iter().map(|word| u64::from(word.count_ones())).sum();
+        // The table is detail: the request's count bounds it, not the storage cap.
+        let kept = usize::try_from(total).map_or(listed, |total| total.min(listed));
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(kept)
             .map_err(|_| Exhaustion::AllocationFailed)?;
-        lists.resize_with(counts.len(), || (Vec::new(), 0));
-        for (kept, &scalar) in distinct.iter().enumerate() {
+        let lowest = seen
+            .iter()
+            .enumerate()
+            .filter(|&(_, &word)| word != 0)
+            .flat_map(|(index, &word)| {
+                let mut rest = word;
+                std::iter::from_fn(move || {
+                    let bit = rest.trailing_zeros();
+                    if bit == u64::BITS {
+                        return None;
+                    }
+                    rest &= rest - 1;
+                    u32::try_from(index * 64).ok()?.checked_add(bit)
+                })
+            })
+            .filter_map(char::from_u32);
+        for scalar in lowest.take(kept) {
             let scripts = edition
+                .unicode()
                 .script_extensions(scalar)
                 .ok_or(Exhaustion::Internal)?;
-            let index = counts
-                .binary_search_by(|entry| entry.scripts.cmp(&scripts))
-                .map_err(|_| Exhaustion::Internal)?;
-            let (items, total) = lists.get_mut(index).ok_or(Exhaustion::Internal)?;
-            *total = total.saturating_add(1);
-            if kept < listed {
-                items
-                    .try_reserve(1)
-                    .map_err(|_| Exhaustion::AllocationFailed)?;
-                items.push(scalar);
-            }
+            items.push(ScalarFacts {
+                scalar,
+                category: edition
+                    .unicode()
+                    .general_category(scalar)
+                    .ok_or(Exhaustion::Internal)?,
+                white_space: edition.classes(scalar).contains(Class::WhiteSpace),
+                scripts: (!no_script_of_its_own(scripts)).then_some(scripts),
+            });
         }
-        acct.release_tracked_vec(&mut distinct, &mut distinct_cap);
-        for (entry, (items, total)) in counts.iter_mut().zip(lists) {
-            entry.characters = Some(Detail::new(items, total));
-        }
+        table = Some(Detail::new(items, total));
     }
     // Values are distinct, so this order is total.
     counts.sort_unstable_by(|a, b| {
@@ -1175,7 +1319,7 @@ pub(crate) fn count_scripts(
             .cmp(&a.scalars)
             .then_with(|| a.scripts.cmp(&b.scripts))
     });
-    Ok(counts)
+    Ok((counts, table))
 }
 
 fn manifest_json(

@@ -19,6 +19,7 @@ fn visit_nfd_leaves(
         return Err(Exhaustion::Internal);
     }
     let values = edition
+        .unicode()
         .decomposition_values(scalar)
         .map_err(|_| Exhaustion::Internal)?;
     if let Some(values) = values {
@@ -43,7 +44,7 @@ pub(super) fn excessive_marks(
     let mut run_start: Option<usize> = None;
     for (at, scalar) in text.char_indices() {
         visit_nfd_leaves(edition, scalar, 0, &mut |leaf| {
-            if edition.is_mark(leaf) {
+            if edition.unicode().is_mark(leaf) {
                 run_start.get_or_insert(at);
                 mark_count += 1;
             } else {
@@ -81,8 +82,8 @@ enum MarkAttachState {
 /// itself a mark or a grapheme extender.
 fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scalar: char) -> bool {
     prev_scalar.is_some_and(|base| {
-        !edition.is_mark(base)
-            && !edition.is_grapheme_extender(base)
+        !edition.unicode().is_mark(base)
+            && !edition.unicode().is_grapheme_extender(base)
             && is_registered_variation(edition, base, scalar)
     })
 }
@@ -98,7 +99,7 @@ pub(super) fn detached_marks(
     let mut prev_scalar: Option<char> = None;
     let mut bad_start: Option<usize> = None;
     for (at, scalar) in text.char_indices() {
-        if edition.is_mark(scalar) || edition.is_grapheme_extender(scalar) {
+        if edition.unicode().is_mark(scalar) || edition.unicode().is_grapheme_extender(scalar) {
             let mut is_detached = false;
             match state {
                 MarkAttachState::Attached => {}
@@ -177,10 +178,10 @@ pub(super) fn detached_marks(
             }
             _ => {
                 let classes = edition.classes(scalar);
-                let cat = edition.major_category(scalar);
+                let cat = edition.unicode().major_category(scalar);
                 if cat == MajorCategory::Punctuation
-                    && edition.has_emoji_data()
-                    && edition.text_presentation_base(scalar)
+                    && edition.unicode().has_emoji_data()
+                    && edition.unicode().text_presentation_base(scalar)
                 {
                     MarkAttachState::EmojiVariationBase
                 } else if !classes.contains(Class::WhiteSpace)

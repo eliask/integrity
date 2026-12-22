@@ -403,14 +403,8 @@ impl Engine {
                 PresetId::LABEL_V1,
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
-            facts: InspectionRequest {
-                detail: DetailRequest {
-                    occurrences: usize::MAX,
-                    occurrences_per_feature: 4,
-                    ..DetailRequest::NONE
-                },
-                ..InspectionRequest::new(edition)
-            },
+            facts: InspectionRequest::new(edition)
+                .detail(DetailRequest::NONE.occurrences(usize::MAX, 4)),
         }
     }
 

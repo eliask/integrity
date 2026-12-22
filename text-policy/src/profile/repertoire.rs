@@ -370,14 +370,6 @@ impl From<PackId> for PackSet {
 }
 
 impl PackSet {
-    /// Latin, Greek and Cyrillic.
-    pub const EUROPEAN_LIMITED: Self = Self::single(PackId::CYRILLIC_LIMITED_V1)
-        .with(PackId::GREEK_LIMITED_V1)
-        .with(PackId::LATIN_V1);
-
-    /// Latin, Greek, Cyrillic and CJK.
-    pub const MULTILINGUAL_LIMITED: Self = Self::EUROPEAN_LIMITED.with(PackId::CJK_LIMITED_V1);
-
     /// Construct a non-empty pack set, sorting and deduplicating IDs.
     pub fn new(packs: impl IntoIterator<Item = PackId>) -> Result<Self, BuildError> {
         let mut mask = IndexSet::EMPTY;
@@ -396,19 +388,8 @@ impl PackSet {
         }
     }
 
-    const fn with(mut self, pack: PackId) -> Self {
-        self.insert(pack);
-        self
-    }
-
     pub const fn insert(&mut self, pack: PackId) {
         self.mask.insert(pack.index());
-    }
-
-    pub const fn union(&self, other: &Self) -> Self {
-        Self {
-            mask: self.mask.union(&other.mask),
-        }
     }
 
     pub const fn contains(&self, pack: PackId) -> bool {
@@ -455,7 +436,7 @@ impl Repertoire {
         Self(RepertoireInner::Packs(packs))
     }
 
-    pub const fn is_unrestricted(&self) -> bool {
+    pub(crate) const fn is_unrestricted(&self) -> bool {
         matches!(self.0, RepertoireInner::Unrestricted)
     }
 
@@ -550,6 +531,7 @@ fn admitted_hangul_pair(
             return Ok(None);
         };
         Ok(edition
+            .unicode()
             .compose_hangul(first, second)?
             .filter(|&ch| cjk_letter_contains(edition.tables(), ch)))
     }
@@ -569,7 +551,7 @@ fn cjk_on_right(
         return Ok(false);
     };
     Ok(cjk_neighbor(edition.tables(), scalar)
-        || (edition.modern_hangul_lead(scalar)
+        || (edition.unicode().modern_hangul_lead(scalar)
             && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
 }
 
@@ -594,9 +576,9 @@ pub(crate) fn matches(
                 MatchKind::OutsideRepertoire { scalar },
             )
         };
-        let detached = edition.is_mark(scalar);
+        let detached = edition.unicode().is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
-        let hangul_lead = cjk && edition.modern_hangul_lead(scalar);
+        let hangul_lead = cjk && edition.unicode().modern_hangul_lead(scalar);
         if !detached
             && !space
             && !hangul_lead
@@ -632,7 +614,7 @@ pub(crate) fn matches(
             previous_cjk = false;
             continue;
         }
-        if !detached && !next.is_some_and(|(_, ch)| edition.is_mark(ch)) {
+        if !detached && !next.is_some_and(|(_, ch)| edition.unicode().is_mark(ch)) {
             previous_cjk = current_cjk;
             continue;
         }
@@ -640,11 +622,11 @@ pub(crate) fn matches(
         let mut base_key =
             (last_base == scalar && u32::from(scalar) < (1 << 14)).then(|| u32::from(scalar) << 15);
         let mut mark_count = 0u32;
-        let mut boundaries = edition.grapheme_boundaries();
+        let mut boundaries = edition.unicode().grapheme_boundaries();
         boundaries.starts_cluster(last_base);
         let mut accepted = !detached;
         while let Some((_, mark)) =
-            next.filter(|&(_, ch)| edition.is_mark(ch) && !boundaries.starts_cluster(ch))
+            next.filter(|&(_, ch)| edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch))
         {
             if !invalid {
                 mark_count += 1;
@@ -700,17 +682,27 @@ mod tests {
             packs.iter().collect::<Vec<_>>(),
             vec![PackId::CJK_LIMITED_V1, PackId::LATIN_V1]
         );
+        let mut european = PackSet::single(PackId::CYRILLIC_LIMITED_V1);
+        european.insert(PackId::GREEK_LIMITED_V1);
+        european.insert(PackId::LATIN_V1);
         assert_eq!(
             PackSet::new([
                 PackId::LATIN_V1,
                 PackId::GREEK_LIMITED_V1,
                 PackId::CYRILLIC_LIMITED_V1
             ]),
-            Ok(PackSet::EUROPEAN_LIMITED)
+            Ok(european)
         );
+        let mut multilingual = european;
+        multilingual.insert(PackId::CJK_LIMITED_V1);
         assert_eq!(
-            PackSet::EUROPEAN_LIMITED.union(&PackSet::single(PackId::CJK_LIMITED_V1)),
-            PackSet::MULTILINGUAL_LIMITED
+            PackSet::new([
+                PackId::CJK_LIMITED_V1,
+                PackId::LATIN_V1,
+                PackId::CYRILLIC_LIMITED_V1,
+                PackId::GREEK_LIMITED_V1
+            ]),
+            Ok(multilingual)
         );
     }
 }

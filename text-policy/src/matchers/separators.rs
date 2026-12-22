@@ -10,6 +10,7 @@ use crate::{Edition, Exhaustion, MatchKind};
 fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
     ogam.is_some_and(|ogam| {
         edition
+            .unicode()
             .letter_scripts(scalar)
             .is_some_and(|scripts| scripts.contains(ogam))
     })
@@ -19,6 +20,7 @@ fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char)
     scalar == '\u{3007}'
         || CJK_PUNCTUATION.contains(scalar)
         || edition
+            .unicode()
             .letter_scripts(scalar)
             .is_some_and(|scripts| scripts.intersects(cjk_scripts))
 }
@@ -30,7 +32,7 @@ pub(super) fn nonstandard_separators(
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
-    let ogam = edition.script_from_name("Ogam");
+    let ogam = edition.unicode().script_from_name("Ogam");
     let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
     let mut prev_ogam = false;
     let mut prev_cjk = false;
@@ -83,7 +85,7 @@ pub(super) fn nonstandard_separators(
                     emit(Event::complete(span, MatchKind::IdeographicSpaceContext))?;
                 }
             }
-            _ if edition.is_mark(scalar) => {}
+            _ if edition.unicode().is_mark(scalar) => {}
             _ => {
                 prev_ogam = is_ogham_letter(edition, ogam, scalar);
                 prev_cjk = is_cjk_context_scalar(edition, cjk_scripts, scalar);

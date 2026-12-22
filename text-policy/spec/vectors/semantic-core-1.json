@@ -33,7 +33,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -84,7 +83,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -147,7 +145,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -199,7 +196,6 @@
                 0,
                 3
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -247,7 +243,6 @@
                 3,
                 6
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -297,7 +292,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -354,7 +348,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -406,7 +399,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -470,7 +462,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -527,7 +518,6 @@
                 0,
                 3
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -899,6 +889,106 @@
       }
     },
     {
+      "id": "enc-utf8-invalid-byte-before-rule-and-limit",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..0,controls@1=reject:fb85d2c556f3542b",
+      "input": {
+        "bytes": [
+          3,
+          255,
+          254
+        ],
+        "kind": "utf8_bytes"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    2
+                  ]
+                },
+                "reason": {
+                  "error": "invalid_utf8",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "enc-utf8-truncated-sequence-at-end",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls@1=reject:b167f5764a3d6207",
+      "input": {
+        "bytes": [
+          97,
+          226,
+          130
+        ],
+        "kind": "utf8_bytes"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "ingress"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "encoding"
+              }
+            }
+          ],
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "ingress"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    3
+                  ]
+                },
+                "reason": {
+                  "error": "invalid_utf8",
+                  "kind": "invalid_encoding"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "ledger-1-prose-zwsp-cr-space-lf",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
       "input": {
@@ -926,7 +1016,6 @@
                 4,
                 5
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -946,7 +1035,6 @@
                 1,
                 4
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -963,7 +1051,6 @@
                 2,
                 3
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -1007,7 +1094,6 @@
                 11,
                 13
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -1024,7 +1110,6 @@
                 1,
                 3
               ],
-              "impact": "layout",
               "replacement": " ",
               "rule": "space-variants@1",
               "source": {
@@ -1041,7 +1126,6 @@
                 3,
                 6
               ],
-              "impact": "layout",
               "replacement": "-",
               "rule": "hyphen-variants@1",
               "source": {
@@ -1061,7 +1145,6 @@
                 0,
                 2
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "outer-whitespace@1",
               "source": {
@@ -1078,7 +1161,6 @@
                 7,
                 9
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "outer-whitespace@1",
               "source": {
@@ -1095,7 +1177,6 @@
                 2,
                 5
               ],
-              "impact": "spelling",
               "replacement": "\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -1142,7 +1223,6 @@
                 9,
                 10
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -1162,7 +1242,6 @@
                 3,
                 6
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -1179,7 +1258,6 @@
                 1,
                 6
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -1229,7 +1307,6 @@
                 0,
                 1
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -1246,7 +1323,6 @@
                 1,
                 4
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -1263,7 +1339,6 @@
                 4,
                 6
               ],
-              "impact": "layout",
               "replacement": " ",
               "rule": "space-variants@1",
               "source": {
@@ -1280,7 +1355,6 @@
                 0,
                 3
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "outer-whitespace@1",
               "source": {
@@ -1303,7 +1377,6 @@
                 4,
                 5
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "outer-whitespace@1",
               "source": {
@@ -1347,7 +1420,6 @@
                 3,
                 4
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -1367,7 +1439,6 @@
                 8,
                 10
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -1387,7 +1458,6 @@
                 1,
                 3
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -1404,7 +1474,6 @@
                 4,
                 8
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -1448,7 +1517,6 @@
                 0,
                 5
               ],
-              "impact": "layout",
               "replacement": "  ",
               "rule": "space-variants@1",
               "source": {
@@ -1465,7 +1533,6 @@
                 0,
                 2
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "outer-whitespace@1",
               "source": {
@@ -1509,7 +1576,6 @@
                 0,
                 7
               ],
-              "impact": "spelling",
               "replacement": "q\u0300\u0315\u0345",
               "rule": "non-nfc@1",
               "source": {
@@ -1556,7 +1622,6 @@
                 0,
                 6
               ],
-              "impact": "spelling",
               "replacement": "\u00e9\u00e9",
               "rule": "non-nfc@1",
               "source": {
@@ -1603,7 +1668,6 @@
                 0,
                 2
               ],
-              "impact": "layout",
               "replacement": " ",
               "rule": "space-variants@1",
               "source": {
@@ -1623,7 +1687,6 @@
                 0,
                 5
               ],
-              "impact": "spelling",
               "replacement": " \u0300\u0315",
               "rule": "non-nfc@1",
               "source": {
@@ -2352,6 +2415,590 @@
       }
     },
     {
+      "id": "tiebreak-bidi-controls-first-of-two",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject:f9db789caf828c29",
+      "input": {
+        "kind": "str",
+        "text": "x\u202e\u2066"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 2,
+              "subject": {
+                "kind": "rule",
+                "rule": "bidi-controls@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "x\u202e\u2066"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    4
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT OVERRIDE",
+                    "scalar": 8238
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    7
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "LEFT-TO-RIGHT ISOLATE",
+                    "scalar": 8294
+                  },
+                  "rule": "bidi-controls@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-cr-over-earlier-paste-debris",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=reject,paste-debris@1=reject:2423f63488e31781",
+      "input": {
+        "kind": "str",
+        "text": "\u200ba\r"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "cr@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "paste-debris@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u200ba\r"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "ZERO WIDTH SPACE",
+                    "scalar": 8203
+                  },
+                  "rule": "paste-debris@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    5
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "cr",
+                    "name": "CARRIAGE RETURN (CR)",
+                    "scalar": 13
+                  },
+                  "rule": "cr@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-styled-alphanumerics-over-private-use",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:private-use@1=reject,styled-alphanumerics@1=reject:23c01bc72f7c4771",
+      "input": {
+        "kind": "str",
+        "text": "\ue000a\ud835\udc00"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "styled-alphanumerics@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "private-use@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\ue000a\ud835\udc00"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Co"
+                    ],
+                    "kind": "scalar",
+                    "name": "PRIVATE USE",
+                    "scalar": 57344
+                  },
+                  "rule": "private-use@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    8
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "styled_compatibility",
+                    "name": "MATHEMATICAL BOLD CAPITAL A",
+                    "scalar": 119808,
+                    "tag": "<font>"
+                  },
+                  "rule": "styled-alphanumerics@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-private-use-over-earlier-unassigned",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:private-use@1=reject,unassigned@1=reject:d66bcb8d60ffa41a",
+      "input": {
+        "kind": "str",
+        "text": "\ufdd0a\ue000"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "private-use@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "unassigned@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\ufdd0a\ue000"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Noncharacter_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "NONCHARACTER",
+                    "scalar": 64976
+                  },
+                  "rule": "unassigned@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    7
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Co"
+                    ],
+                    "kind": "scalar",
+                    "name": "PRIVATE USE",
+                    "scalar": 57344
+                  },
+                  "rule": "private-use@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "repertoire-prose-latin-cyrillic-letter",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "input": {
+        "kind": "str",
+        "text": "p\u0430ypal"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "repertoire"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "p\u0430ypal"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "repertoire",
+                  "match": {
+                    "kind": "outside_repertoire",
+                    "name": "CYRILLIC SMALL LETTER A",
+                    "scalar": 1072
+                  }
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "repertoire-prose-latin-leading-mark",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "input": {
+        "kind": "str",
+        "text": "\u0301a"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "detached-marks@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "repertoire"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u0301a"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    2
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "invalid_mark_sequence",
+                    "name": "invalid combining mark sequence"
+                  },
+                  "rule": "detached-marks@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    2
+                  ]
+                },
+                "reason": {
+                  "kind": "repertoire",
+                  "match": {
+                    "kind": "invalid_mark_sequence",
+                    "name": "invalid combining mark sequence"
+                  }
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-label-line-breaks-over-repeated-spaces",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "input": {
+        "kind": "str",
+        "text": "a  b\nc"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "line-breaks@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "repeated-spaces@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "a  b\nc"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "repeated_spaces",
+                    "name": "repeated spaces"
+                  },
+                  "rule": "repeated-spaces@1"
+                }
+              },
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    4,
+                    5
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "hard_break",
+                    "name": "LINE FEED (LF)",
+                    "scalar": 10
+                  },
+                  "rule": "line-breaks@1"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "paste-debris-non-joiner-after-comma-shortens-cluster",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject,invisibles@1=reject,paste-debris@1=repair:4f8f7401f699babb",
       "input": {
@@ -2379,7 +3026,6 @@
                 4,
                 7
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -2505,7 +3151,6 @@
                 4,
                 6
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "soft-hyphens@1",
               "source": {
@@ -2559,7 +3204,6 @@
                 4,
                 6
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "soft-hyphens@1",
               "source": {
@@ -2759,7 +3403,6 @@
                 5,
                 8
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "paste-debris@1",
               "source": {
@@ -2803,7 +3446,6 @@
                 3,
                 5
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "soft-hyphens@1",
               "source": {
@@ -2873,7 +3515,6 @@
                 43,
                 45
               ],
-              "impact": "layout",
               "replacement": "",
               "rule": "soft-hyphens@1",
               "source": {
@@ -2890,7 +3531,6 @@
                 2,
                 4
               ],
-              "impact": "layout",
               "replacement": " ",
               "rule": "space-variants@1",
               "source": {
@@ -2910,7 +3550,6 @@
                 7,
                 10
               ],
-              "impact": "layout",
               "replacement": " ",
               "rule": "space-variants@1",
               "source": {
@@ -2930,7 +3569,6 @@
                 16,
                 19
               ],
-              "impact": "layout",
               "replacement": "-",
               "rule": "hyphen-variants@1",
               "source": {
@@ -2950,7 +3588,6 @@
                 29,
                 32
               ],
-              "impact": "layout",
               "replacement": "-",
               "rule": "hyphen-variants@1",
               "source": {
@@ -2966,6 +3603,89 @@
               ]
             }
           ]
+        }
+      }
+    },
+    {
+      "id": "label-repeated-spaces-refuse",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "input": {
+        "kind": "str",
+        "text": "a  b"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "repeated-spaces@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "a  b"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    1,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "repeated_spaces",
+                    "name": "repeated spaces"
+                  },
+                  "rule": "repeated-spaces@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "label-single-space-pass",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "input": {
+        "kind": "str",
+        "text": "a b"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a b",
+        "accepted": {
+          "counts": {
+            "bytes": 3,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
         }
       }
     },
@@ -3439,6 +4159,310 @@
       }
     },
     {
+      "id": "tiebreak-multi-limit-repaired-cr-before-last-letter",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
+      "input": {
+        "kind": "str",
+        "text": "ab\rc"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab\nc"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 4,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 4,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-unchanged-scalars-before-utf16",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
+      "input": {
+        "kind": "str",
+        "text": "ab\n"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab\n"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-repaired-both-zero",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..0,utf16=..0:5b8dc95b1479ac1e",
+      "input": {
+        "kind": "str",
+        "text": "ab\r"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab\n"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-repaired-bytes-before-utf16",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..2,cr@1=repair,utf16=..0:8217b55027b18524",
+      "input": {
+        "kind": "str",
+        "text": "ab\r"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab\n"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 2,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              },
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 3,
+                  "bound": 0,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 2,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "limit-max-nofit-multibyte",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..2:8319383d66f93d56",
       "input": {
@@ -3482,6 +4506,218 @@
                   "direction": "max",
                   "kind": "limit",
                   "unit": "bytes"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "limit-max-bytes-one-precomposed",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..1:b019ae60d84f031b",
+      "input": {
+        "kind": "str",
+        "text": "\u00e9"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "bytes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "\u00e9"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 1,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "bytes"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "limit-max-utf16-one-supplementary",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:utf16=..1:3302d85cb05766c2",
+      "input": {
+        "kind": "str",
+        "text": "\ud83d\ude00"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "utf16"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "\ud83d\ude00"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 1,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "utf16"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "limit-max-scalars-one-decomposed",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:scalars=..1:1833f5db3ecdf8dd",
+      "input": {
+        "kind": "str",
+        "text": "e\u0301"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "scalars"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "e\u0301"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 1,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "scalars"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "limit-max-graphemes-one",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=..1:833226c0f61d00a1",
+      "input": {
+        "kind": "str",
+        "text": "ab"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "output"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "direction": "max",
+                "kind": "limit",
+                "unit": "graphemes"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "output"
+            },
+            "text": "ab"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "output"
+                },
+                "location": {
+                  "kind": "whole_field"
+                },
+                "reason": {
+                  "actual": 2,
+                  "bound": 1,
+                  "direction": "max",
+                  "kind": "limit",
+                  "unit": "graphemes"
                 }
               }
             ],
@@ -3766,8 +5002,34 @@
       "relation": "same"
     },
     {
+      "id": "equiv-paste-debris-zwsp-label",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "first": {
+        "kind": "str",
+        "text": "a\u200bb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "ab"
+      },
+      "relation": "same"
+    },
+    {
       "id": "equiv-nfc-label",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "first": {
+        "kind": "str",
+        "text": "caf\u00e9"
+      },
+      "second": {
+        "kind": "str",
+        "text": "cafe\u0301"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-nfc-prose",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -3805,6 +5067,19 @@
       "relation": "different"
     },
     {
+      "id": "distinct-hyphen-variants-prose-latin",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "first": {
+        "kind": "str",
+        "text": "a\u2011b"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a-b"
+      },
+      "relation": "different"
+    },
+    {
       "id": "equiv-label-edge-ws-and-space-variants",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
       "first": {
@@ -3816,6 +5091,19 @@
         "text": "a b"
       },
       "relation": "same"
+    },
+    {
+      "id": "distinct-label-interior-space",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "first": {
+        "kind": "str",
+        "text": "a b"
+      },
+      "second": {
+        "kind": "str",
+        "text": "ab"
+      },
+      "relation": "different"
     },
     {
       "id": "equiv-prose-crlf-vs-lf",
@@ -3881,6 +5169,32 @@
         "text": "a\r\nb"
       },
       "relation": "different"
+    },
+    {
+      "id": "distinct-prose-leading-space",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "first": {
+        "kind": "str",
+        "text": " a"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a"
+      },
+      "relation": "different"
+    },
+    {
+      "id": "distinct-prose-double-space",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "first": {
+        "kind": "str",
+        "text": "a  b"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a b"
+      },
+      "relation": "different"
     }
   ],
   "reentry_cases": [
@@ -3912,7 +5226,6 @@
                 4,
                 5
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -4004,7 +5317,6 @@
                 3,
                 4
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -4024,7 +5336,6 @@
                 8,
                 10
               ],
-              "impact": "spelling",
               "replacement": "\n",
               "rule": "cr@1",
               "source": {
@@ -4044,7 +5355,6 @@
                 1,
                 3
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {
@@ -4061,7 +5371,6 @@
                 4,
                 8
               ],
-              "impact": "discarded_whitespace",
               "replacement": "",
               "rule": "line-end-whitespace@1",
               "source": {

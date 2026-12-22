@@ -139,15 +139,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     print_measurement(&m1, Options::for_max_input(ascii_len), ascii_len);
     println!();
 
-    // 2. Multilingual NFD + CJK input under prose@1 + MULTILINGUAL_LIMITED
+    // 2. Multilingual NFD + CJK input under prose@1 with the Latin, Greek, Cyrillic and CJK packs
     let prose_multi = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+        .repertoire(Repertoire::packs(PackSet::new([
+            PackId::LATIN_V1,
+            PackId::GREEK_LIMITED_V1,
+            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CJK_LIMITED_V1,
+        ])?))
         .build()?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
     let m2 = measure_single(
-        "2. Multilingual NFD + CJK (prose@1 + MULTILINGUAL_LIMITED)",
+        "2. Multilingual NFD + CJK (prose@1 + latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1)",
         &prose_multi,
         Input::str(multi_input),
         Options::for_max_input(multi_len),

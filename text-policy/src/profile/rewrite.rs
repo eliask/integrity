@@ -240,7 +240,7 @@ fn check_line_end_marks(
 ) -> Result<(), Failure> {
     // A final cluster can contain whitespace followed by attached marks.
     // Check whether trimming its whitespace would move a boundary.
-    let mut boundaries = edition.grapheme_boundaries();
+    let mut boundaries = edition.unicode().grapheme_boundaries();
     let mut cluster_start = 0;
     let mut whitespace = None;
     let mut conflict = None;
@@ -325,7 +325,7 @@ impl<'a> BoundaryCursor<'a> {
     fn new(edition: Edition, text: &'a str) -> Self {
         Self {
             chars: text.char_indices(),
-            boundaries: edition.grapheme_boundaries(),
+            boundaries: edition.unicode().grapheme_boundaries(),
             cluster_start: 0,
         }
     }
@@ -388,7 +388,7 @@ fn check_segmentation(
             Some(b) if b.after().is_empty() => input
                 .get(end..)
                 .and_then(|rest| rest.chars().next())
-                .is_some_and(|first| edition.is_grapheme_extender(first)),
+                .is_some_and(|first| edition.unicode().is_grapheme_extender(first)),
             _ => false,
         };
         if start < end {

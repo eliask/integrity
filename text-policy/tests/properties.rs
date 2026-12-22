@@ -10,21 +10,24 @@ mod sha256;
 use sha256::{Sha256, hex_digest};
 
 mod support {
+    pub mod coordinates;
     pub mod replay;
 }
 
+use support::coordinates::Place;
 use support::replay::{RawReplayRecord, Replay, replay_raw};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use bounded_unicode::{MajorCategory, ScalarClasses};
 use text_policy::Edition;
 use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, CheckPoint, ConflictCause, Direction,
-    EncodingErrorKind, Input, LimitBounds, Location, Offset, OperationError, Options, PackId,
-    PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, RepairLedger,
-    Repertoire, Resource, RuleId, SourceEncoding, SourceId, Span, Subject, Unit,
+    EncodingErrorKind, Input, LimitBounds, Location, OperationError, Options, PackId, PackSet,
+    Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, RepairLedger, Repertoire,
+    Resource, RuleId, SourceEncoding, Subject, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -97,15 +100,14 @@ fn witnesses(refused: &Refused) -> Vec<String> {
                 Reason::RepairConflict { .. } => " conflict",
                 _ => "",
             };
-            let span = |span: &Span| format!("[{},{})", span.start(), span.end());
+            let span = |span: Range<usize>| format!("[{},{})", span.start, span.end);
             let location = match violation.location() {
                 Location::Exact(exact) => format!("E{}", span(exact)),
-                Location::Disjoint(set) => {
-                    format!("D{}", set.spans().iter().map(span).collect::<String>())
+                Location::Disjoint(spans) => {
+                    format!("D{}", spans.iter().map(span).collect::<String>())
                 }
                 Location::Covering(covering) => format!("C{}", span(covering)),
                 Location::WholeField => "field".to_owned(),
-                other => format!("{other:?}"),
             };
             format!("{subject}{conflict} {location}")
         })
@@ -115,11 +117,11 @@ fn witnesses(refused: &Refused) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LedgerEntrySnapshot {
     rule: RuleId,
-    impact: RepairImpact,
+    impact: Option<RepairImpact>,
     start: usize,
     end: usize,
     replacement: String,
-    final_span: Option<(Offset, Offset)>,
+    final_span: Option<Range<usize>>,
 }
 
 /// An admission without its original locations, which depend on the input's encoding: a pass's
@@ -142,14 +144,14 @@ type IngressForm<'a> = (
     &'static str,
     Input<'a>,
     SourceEncoding,
-    Option<(Offset, Offset)>,
+    Option<Range<usize>>,
 );
 type MalformedIngressCase<'a> = (
     &'static str,
     Input<'a>,
     EncodingErrorKind,
-    (Offset, Offset),
-    Option<(Offset, Offset)>,
+    Range<usize>,
+    Option<Range<usize>>,
 );
 
 fn snapshot(admission: &Admission<'_>) -> AdmissionSnapshot {
@@ -159,14 +161,14 @@ fn snapshot(admission: &Admission<'_>) -> AdmissionSnapshot {
                 .repairs()
                 .iter()
                 .map(|rec| {
-                    let range = rec.pass_input_range();
+                    let range = rec.before();
                     LedgerEntrySnapshot {
                         rule: rec.rule(),
-                        impact: rec.impact(),
+                        impact: rec.rule().repair_impact(),
                         start: range.start,
                         end: range.end,
                         replacement: rec.replacement().to_owned(),
-                        final_span: rec.final_span().map(|s| (s.start(), s.end())),
+                        final_span: rec.surviving(),
                     }
                 })
                 .collect();
@@ -449,8 +451,8 @@ fn same_apart_from_diagnostic(a: &Admission<'_>, b: &Admission<'_>) -> bool {
     }
 }
 
-// 3. The detail a call keeps, a refusal's refused text or an inspection's occurrences and
-// characters, never changes its result and never causes a capacity error.
+// 3. The detail a call keeps, a refusal's refused text or an inspection's occurrences,
+// characters and scalar table, never changes its result and never causes a capacity error.
 #[test]
 fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResult {
     let profile_a = PolicyBuilder::new(Edition::U18_0_2026)
@@ -466,14 +468,13 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let counts_only = InspectionRequest::new(Edition::U18_0_2026);
-    let mut detailed = counts_only;
-    detailed.detail = DetailRequest {
-        occurrences: usize::MAX,
-        occurrences_per_feature: usize::MAX,
-        characters: usize::MAX,
-        skip_plain_whitespace: false,
-        script_characters: 0,
-    };
+    let detailed = counts_only.detail(
+        DetailRequest::NONE
+            .occurrences(usize::MAX, usize::MAX)
+            .characters(usize::MAX)
+            .skip_plain_whitespace(false)
+            .scalars(usize::MAX),
+    );
 
     // Under each storage cap, a call with detail finishes exactly when the call without it does,
     // and both match the result under generous caps.
@@ -543,6 +544,10 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
                     assert_eq!(kept.features(), plain.features(), "{input:?}");
                     assert_eq!(kept.scripts(), plain.scripts(), "{input:?}");
                     assert_eq!(kept.ingress(), plain.ingress(), "{input:?}");
+                    assert!(
+                        kept.scalars().is_some_and(|table| !table.is_truncated()),
+                        "{input:?}"
+                    );
                 }
                 (Err(plain), Err(kept)) => {
                     assert!(storage < 65_536, "{input:?}: {plain}");
@@ -746,11 +751,11 @@ fn verify_ledger_splice_invariants(
             if rec.rule() != rule {
                 break;
             }
-            let range = rec.pass_input_range();
-            assert!(!range.is_empty(), "empty pass_input_range for {rule}");
+            let range = rec.before();
+            assert!(!range.is_empty(), "empty before range for {rule}");
             assert!(
                 range.end <= current.len(),
-                "pass_input_range {range:?} out of bounds {}",
+                "before range {range:?} out of bounds {}",
                 current.len()
             );
             assert!(current.is_char_boundary(range.start));
@@ -837,15 +842,12 @@ fn verify_ledger_splice_invariants(
         );
     }
 
-    // Every surviving final_span on a RepairRecord points to valid UTF-8 boundaries in accepted_y.
+    // Every surviving range of a repair points to valid UTF-8 boundaries in accepted_y.
     for rec in ledger {
-        if let Some(span) = rec.final_span() {
-            let range = span
-                .as_usize_range()
-                .ok_or_else(|| "span range out of usize bounds".to_owned())?;
+        if let Some(range) = rec.surviving() {
             assert!(
-                accepted_y.get(range).is_some(),
-                "final_span {span:?} invalid on {accepted_y:?}"
+                accepted_y.get(range.clone()).is_some(),
+                "surviving range {range:?} invalid on {accepted_y:?}"
             );
         }
     }
@@ -919,19 +921,17 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
 fn native_scalar_boundaries(
     decoded: &str,
     encoding: SourceEncoding,
-    consumed_sig: Option<Span>,
-) -> BTreeSet<Offset> {
-    let base: Offset = consumed_sig.map_or(0, |s| s.end());
+    consumed_sig: Option<Range<usize>>,
+) -> BTreeSet<usize> {
+    let base = consumed_sig.map_or(0, |s| s.end);
     let mut bounds = BTreeSet::new();
     let mut pos = base;
     bounds.insert(pos);
     for ch in decoded.chars() {
         let step = match encoding {
-            SourceEncoding::Utf8 => u64::try_from(ch.len_utf8()).unwrap_or(0),
-            SourceEncoding::Utf16Native => u64::try_from(ch.len_utf16()).unwrap_or(0),
-            SourceEncoding::Utf16Le | SourceEncoding::Utf16Be => {
-                u64::try_from(ch.len_utf16() * 2).unwrap_or(0)
-            }
+            SourceEncoding::Utf8 => ch.len_utf8(),
+            SourceEncoding::Utf16Native => ch.len_utf16(),
+            SourceEncoding::Utf16Le | SourceEncoding::Utf16Be => ch.len_utf16() * 2,
             _ => 0,
         };
         pos = pos.saturating_add(step);
@@ -940,58 +940,32 @@ fn native_scalar_boundaries(
     bounds
 }
 
+/// Check a repair's source or a violation's location in the original input: one or more
+/// nonempty ranges after the consumed signature, on the native scalar boundaries.
 fn assert_native_char_attribution(
-    attr: &Attribution,
-    expected_source: SourceId,
-    bounds: &BTreeSet<Offset>,
-    consumed_sig: Option<Span>,
+    place: &Place,
+    bounds: &BTreeSet<usize>,
+    consumed_sig: Option<Range<usize>>,
     context: &str,
 ) -> TestResult {
-    let min_start = consumed_sig.map_or(0, |s| s.end());
-    let check_span = |span: Span| -> TestResult {
-        assert_eq!(span.source(), expected_source, "{context}: wrong source");
-        assert!(span.start() < span.end(), "{context}: empty span {span:?}");
+    let min_start = consumed_sig.map_or(0, |s| s.end);
+    let spans = match place {
+        Place::Exact(span) | Place::Covering(span) => std::slice::from_ref(span),
+        Place::Disjoint(spans) => spans.as_slice(),
+        Place::WholeField => return Err(format!("{context}: unexpected location {place:?}")),
+    };
+    for span in spans {
+        assert!(span.start < span.end, "{context}: empty span {span:?}");
         assert!(
-            span.start() >= min_start,
+            span.start >= min_start,
             "{context}: span {span:?} overlaps consumed signature"
         );
         assert!(
-            bounds.contains(&span.start()) && bounds.contains(&span.end()),
+            bounds.contains(&span.start) && bounds.contains(&span.end),
             "{context}: span {span:?} does not respect decoded scalar boundaries {bounds:?}"
         );
-        Ok(())
-    };
-    match attr {
-        Attribution::Exact(span) | Attribution::Covering(span) => check_span(*span)?,
-        Attribution::Disjoint(set) => {
-            for &span in set.spans() {
-                check_span(span)?;
-            }
-        }
-        Attribution::Inserted(_) | Attribution::Unavailable => {
-            return Err(format!("{context}: unexpected attribution {attr:?}"));
-        }
-        _ => return Err(format!("{context}: unknown attribution variant")),
     }
     Ok(())
-}
-
-/// Check a refusal's violation location against the native scalar boundaries, as
-/// [`assert_native_char_attribution`] does for a repair.
-fn assert_native_char_location(
-    location: &Location,
-    expected_source: SourceId,
-    bounds: &BTreeSet<Offset>,
-    consumed_sig: Option<Span>,
-    context: &str,
-) -> TestResult {
-    let attribution = match location {
-        Location::Exact(span) => Attribution::Exact(*span),
-        Location::Covering(span) => Attribution::Covering(*span),
-        Location::Disjoint(set) => Attribution::Disjoint(set.clone()),
-        other => return Err(format!("{context}: unexpected location {other:?}")),
-    };
-    assert_native_char_attribution(&attribution, expected_source, bounds, consumed_sig, context)
 }
 
 // 7. Mandatory attribution contracts.
@@ -1034,7 +1008,7 @@ fn mandatory_attribution_contracts() -> TestResult {
                 "utf8_bom",
                 Input::utf8_bytes(&u8_bom),
                 SourceEncoding::Utf8,
-                Some((0, 3)),
+                Some(0..3),
             ),
             (
                 "utf16le",
@@ -1046,7 +1020,7 @@ fn mandatory_attribution_contracts() -> TestResult {
                 "utf16le_bom",
                 Input::utf16_le_bytes(&le_bom),
                 SourceEncoding::Utf16Le,
-                Some((0, 2)),
+                Some(0..2),
             ),
             (
                 "utf16be",
@@ -1058,7 +1032,7 @@ fn mandatory_attribution_contracts() -> TestResult {
                 "utf16be_bom",
                 Input::utf16_be_bytes(&be_bom),
                 SourceEncoding::Utf16Be,
-                Some((0, 2)),
+                Some(0..2),
             ),
             (
                 "utf16units",
@@ -1070,11 +1044,8 @@ fn mandatory_attribution_contracts() -> TestResult {
 
         for (label, input, enc, expected_sig) in cases {
             let admission = admit(&prose, input)?;
-            let orig = SourceId::new(1);
-            let expected_sig_span = expected_sig
-                .map(|(s, e)| Span::new(orig, s, e).ok_or_else(|| "bad sig span".to_owned()))
-                .transpose()?;
-            let bounds = native_scalar_boundaries(text, enc, expected_sig_span);
+            let expected_sig_span = expected_sig;
+            let bounds = native_scalar_boundaries(text, enc, expected_sig_span.clone());
 
             match &admission {
                 Admission::Pass(acc) => {
@@ -1086,10 +1057,9 @@ fn mandatory_attribution_contracts() -> TestResult {
                     assert_eq!(acc.ingress().encoding(), enc, "{label}/{text:?}");
                     for rec in acc.repairs() {
                         assert_native_char_attribution(
-                            &rec.attribution(),
-                            orig,
+                            &Place::source(rec.source()),
                             &bounds,
-                            expected_sig_span,
+                            expected_sig_span.clone(),
                             &format!("{label}/{text:?}/{}", rec.rule()),
                         )?;
                     }
@@ -1111,11 +1081,10 @@ fn mandatory_attribution_contracts() -> TestResult {
                             ),
                             "{label}/{text:?}: {violation:?}"
                         );
-                        assert_native_char_location(
-                            violation.location(),
-                            orig,
+                        assert_native_char_attribution(
+                            &Place::location(violation.location()),
                             &bounds,
-                            expected_sig_span,
+                            expected_sig_span.clone(),
                             &format!("{label}/{text:?}/refusal"),
                         )?;
                     }
@@ -1125,11 +1094,6 @@ fn mandatory_attribution_contracts() -> TestResult {
     }
 
     // InvalidEncoding: exact native malformed byte/unit spans (including odd trailing UTF-16 byte [n-1, n)).
-    let orig = SourceId::new(1);
-    let make_span = |s: Offset, e: Offset| -> Result<Span, String> {
-        Span::new(orig, s, e).ok_or_else(|| format!("invalid span {s}..{e}"))
-    };
-
     let odd_le_no_bom = [0x61u8, 0x00, 0x62]; // len=3 -> [2, 3)
     let odd_le_bom = [0xFFu8, 0xFE, 0x61, 0x00, 0x62]; // len=5 -> sig [0, 2), err [4, 5)
     let odd_be_bom = [0xFEu8, 0xFF, 0x00, 0x61, 0x62]; // len=5 -> sig [0, 2), err [4, 5)
@@ -1141,50 +1105,47 @@ fn mandatory_attribution_contracts() -> TestResult {
             "utf8_invalid",
             Input::utf8_bytes(b"\x03\xFF\xFE"),
             EncodingErrorKind::InvalidUtf8,
-            (1, 2),
+            1..2,
             None,
         ),
         (
             "utf16le_odd_no_bom",
             Input::utf16_le_bytes(&odd_le_no_bom),
             EncodingErrorKind::OddUtf16ByteLength,
-            (2, 3),
+            2..3,
             None,
         ),
         (
             "utf16le_odd_bom",
             Input::utf16_le_bytes(&odd_le_bom),
             EncodingErrorKind::OddUtf16ByteLength,
-            (4, 5),
-            Some((0, 2)),
+            4..5,
+            Some(0..2),
         ),
         (
             "utf16be_odd_bom",
             Input::utf16_be_bytes(&odd_be_bom),
             EncodingErrorKind::OddUtf16ByteLength,
-            (4, 5),
-            Some((0, 2)),
+            4..5,
+            Some(0..2),
         ),
         (
             "utf16be_high_surrogate_plus_one",
             Input::utf16_be_bytes(&high_surr_plus_one_be),
             EncodingErrorKind::UnpairedHighSurrogate,
-            (2, 4),
-            Some((0, 2)),
+            2..4,
+            Some(0..2),
         ),
         (
             "utf16_native_unpaired_high",
             Input::utf16_units(&bad_units),
             EncodingErrorKind::UnpairedHighSurrogate,
-            (1, 2),
+            1..2,
             None,
         ),
     ];
 
-    for (name, input, expected_kind, (es, ee), expected_sig) in malformed_cases {
-        let expected_span = make_span(es, ee)?;
-        let expected_sig_span = expected_sig.map(|(s, e)| make_span(s, e)).transpose()?;
-
+    for (name, input, expected_kind, expected_span, expected_sig_span) in malformed_cases {
         match admit(&prose, input)? {
             Admission::Refuse(refused) => {
                 assert_eq!(refused.at(), CheckPoint::Ingress, "{name}");
@@ -1199,7 +1160,7 @@ fn mandatory_attribution_contracts() -> TestResult {
                 );
                 assert_eq!(
                     violation.location(),
-                    &Location::Exact(expected_span),
+                    Location::Exact(expected_span),
                     "{name}"
                 );
                 assert_eq!(
@@ -1262,7 +1223,7 @@ fn mandatory_attribution_contracts() -> TestResult {
                     return Err(format!("{input:?}: {:?}", refused.violations()));
                 };
                 assert_eq!(violation.reason(), &expected, "{input:?}");
-                assert_eq!(violation.location(), &Location::WholeField, "{input:?}");
+                assert_eq!(violation.location(), Location::WholeField, "{input:?}");
             }
             other @ Admission::Pass(_) => {
                 return Err(format!(
@@ -1624,6 +1585,7 @@ enum RefSegment {
 
 fn is_edition_ws(ch: char) -> bool {
     Edition::U18_0_2026
+        .unicode()
         .scalar_classes(ch)
         .contains(ScalarClasses::WHITE_SPACE)
 }
@@ -1644,13 +1606,16 @@ fn declared_empty(preset: PresetId, ch: char) -> bool {
 
 fn is_se_asian_zwsp(preset: PresetId, prev: Option<char>, rest: &str) -> Result<bool, String> {
     let se_asian = Edition::U18_0_2026
+        .unicode()
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts in Edition::U18_0_2026".to_owned())?;
     let prev_ok = prev.is_some_and(|ch| {
         Edition::U18_0_2026
+            .unicode()
             .letter_scripts(ch)
             .is_some_and(|s| s.intersects(se_asian))
             || Edition::U18_0_2026
+                .unicode()
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
@@ -1662,6 +1627,7 @@ fn is_se_asian_zwsp(preset: PresetId, prev: Option<char>, rest: &str) -> Result<
         .find(|&ch| !declared_empty(preset, ch))
         .is_some_and(|next| {
             Edition::U18_0_2026
+                .unicode()
                 .letter_scripts(next)
                 .is_some_and(|s| s.intersects(se_asian))
         }))
@@ -1674,12 +1640,12 @@ fn is_declared_empty_zwnj(preset: PresetId, before: &str, after: &str) -> bool {
     let skipped = |ch: char| {
         declared_empty(preset, ch)
             || matches!(ch, '\u{200B}' | '\u{200C}')
-            || Edition::U18_0_2026.major_category(ch) == MajorCategory::Mark
+            || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Mark
     };
     let separates = |nearest: Option<char>| {
         nearest.is_none_or(|ch| {
             is_edition_ws(ch)
-                || Edition::U18_0_2026.major_category(ch) == MajorCategory::Punctuation
+                || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Punctuation
         })
     };
     separates(before.chars().rev().find(|&ch| !skipped(ch)))
@@ -2087,7 +2053,9 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         let latin_profile = preset_policy_for_mask(preset, 1)?;
         let multi_profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
-            .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+            .repertoire(Repertoire::packs(
+                PackSet::new(PACKS).map_err(|e| format!("{e:?}"))?,
+            ))
             .build()
             .map_err(|e| format!("{e:?}"))?;
 
@@ -2374,19 +2342,19 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                     "utf8_bom",
                     Input::utf8_bytes(&u8_bom),
                     SourceEncoding::Utf8,
-                    Some((0, 3)),
+                    Some(0..3),
                 ));
                 inputs.push((
                     "utf16le_bom",
                     Input::utf16_le_bytes(&le_bom),
                     SourceEncoding::Utf16Le,
-                    Some((0, 2)),
+                    Some(0..2),
                 ));
                 inputs.push((
                     "utf16be_bom",
                     Input::utf16_be_bytes(&be_bom),
                     SourceEncoding::Utf16Be,
-                    Some((0, 2)),
+                    Some(0..2),
                 ));
             }
 
@@ -2396,11 +2364,8 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                 let admission = admit(profile, input)?;
                 assert_eq!(snapshot(&admission), baseline, "{bom_mode}/{name}/{text:?}");
 
-                let orig = SourceId::new(1);
-                let expected_sig_span = expected_sig
-                    .map(|(s, e)| Span::new(orig, s, e).ok_or_else(|| "bad sig".to_owned()))
-                    .transpose()?;
-                let bounds = native_scalar_boundaries(text, enc, expected_sig_span);
+                let expected_sig_span = expected_sig;
+                let bounds = native_scalar_boundaries(text, enc, expected_sig_span.clone());
 
                 match &admission {
                     Admission::Pass(acc) => {
@@ -2408,10 +2373,9 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                         assert_eq!(acc.ingress().encoding(), enc);
                         for rec in acc.repairs() {
                             assert_native_char_attribution(
-                                &rec.attribution(),
-                                orig,
+                                &Place::source(rec.source()),
                                 &bounds,
-                                expected_sig_span,
+                                expected_sig_span.clone(),
                                 &format!("{bom_mode}/{name}/{text:?}"),
                             )?;
                         }
@@ -2421,14 +2385,13 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                         assert_eq!(refused.ingress().encoding(), enc);
                         for violation in refused.violations() {
                             if matches!(violation.reason(), Reason::Limit { .. }) {
-                                assert_eq!(violation.location(), &Location::WholeField);
+                                assert_eq!(violation.location(), Location::WholeField);
                                 continue;
                             }
-                            assert_native_char_location(
-                                violation.location(),
-                                orig,
+                            assert_native_char_attribution(
+                                &Place::location(violation.location()),
                                 &bounds,
-                                expected_sig_span,
+                                expected_sig_span.clone(),
                                 &format!("{bom_mode}/{name}/{text:?}"),
                             )?;
                         }
@@ -2459,10 +2422,8 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
         Some(RuleId::PASTE_DEBRIS_V1)
     );
     assert_eq!(
-        acc.repairs().get(0).map(|r| r.attribution()),
-        Some(Attribution::Exact(
-            Span::new(SourceId::new(1), 0, 2).ok_or_else(|| "bad span".to_owned())?
-        ))
+        acc.repairs().get(0).map(|r| r.source()),
+        Some(Attribution::Exact(0..2))
     );
 
     Ok(())
@@ -2797,6 +2758,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     assert_eq!(all_strings.len(), 19_608);
 
     let se_asian = Edition::U18_0_2026
+        .unicode()
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts".to_owned())?;
     // Strip what the selected passes delete unconditionally, then keep each U+200B that stands
@@ -2818,14 +2780,17 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             if ch == '\u{200B}' {
                 let prev_ok = prev.is_some_and(|p| {
                     Edition::U18_0_2026
+                        .unicode()
                         .letter_scripts(p)
                         .is_some_and(|s| s.intersects(se_asian))
                         || Edition::U18_0_2026
+                            .unicode()
                             .mark_scripts(p)
                             .is_some_and(|s| s.intersects(se_asian))
                 });
                 let next_ok = chars.as_str().chars().next().is_some_and(|n| {
                     Edition::U18_0_2026
+                        .unicode()
                         .letter_scripts(n)
                         .is_some_and(|s| s.intersects(se_asian))
                 });

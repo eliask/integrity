@@ -159,15 +159,17 @@ fn non_nfc(
     sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
     let mut meter = AccountingMatchMeter(acct);
-    edition.normalization_changes(text, true, &mut meter, |change, meter| {
-        let event = Event::Complete {
-            span: change.start()..change.start() + change.source().len(),
-            kind: MatchKind::NonNfc,
-            replacement: Some(Replacement::Normalized {
-                scalars: change.normalized_scalars(),
-                utf8_len: change.normalized_utf8_len(),
-            }),
-        };
-        sink(event, meter.0)
-    })
+    edition
+        .unicode()
+        .normalization_changes(text, true, &mut meter, |change, meter| {
+            let event = Event::Complete {
+                span: change.start()..change.start() + change.source().len(),
+                kind: MatchKind::NonNfc,
+                replacement: Some(Replacement::Normalized {
+                    scalars: change.normalized_scalars(),
+                    utf8_len: change.normalized_utf8_len(),
+                }),
+            };
+            sink(event, meter.0)
+        })
 }

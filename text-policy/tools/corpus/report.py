@@ -286,7 +286,7 @@ def main():
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if summary["format"] != "inspection-summary-experimental-1":
         raise SystemExit("not an inspection summary")
-    domain = b"text-policy-inspection-features-experimental-1\0"
+    domain = b"text-policy-inspection-features-experimental-2\0"
     digest = hashlib.sha256(domain + args.manifest.read_bytes().rstrip(b"\n")).hexdigest()
     if digest != summary["feature_digest"]:
         raise SystemExit(f"{args.manifest} is not the vocabulary the summary was counted with")

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::fmt::{self, Write};
 
@@ -7,7 +6,7 @@ use bounded_unicode::anatomy::{
     DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, ScriptExtensions,
     observe_verified_prefix,
 };
-use bounded_unicode::{Edition, Meter, ScalarName};
+use bounded_unicode::{Edition, ScalarName};
 use text_policy::{OperationError, escape};
 
 use super::records;
@@ -133,23 +132,6 @@ pub(super) struct AnatomyReport {
 /// An allocation for the retained scalars or clusters failed.
 struct AllocationFailed;
 
-impl From<Infallible> for AllocationFailed {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
-}
-
-/// Anatomy decodes the whole input, which the input cap bounds, so it charges no work.
-struct Unmetered;
-
-impl Meter for Unmetered {
-    type Error = Infallible;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Infallible> {
-        Ok(())
-    }
-}
-
 fn overlaps_byte_range(span: ByteSpan, range: &ByteSpan) -> bool {
     range.start < range.end && span.start < range.end && span.end > range.start
 }
@@ -242,7 +224,7 @@ pub(super) fn run_anatomy(
             error,
         );
     }
-    let edition = *edition;
+    let edition = edition.unicode();
 
     if let Some(ref span) = range
         && span.end > input.len()
@@ -269,8 +251,7 @@ pub(super) fn run_anatomy(
     let mut omitted_graphemes = 0usize;
     let mut current_grapheme: Option<AnatomyGrapheme> = None;
 
-    let mut meter = Unmetered;
-    let outcome = observe_verified_prefix(encoding.to_raw_source(&input), &mut meter, |item, _| {
+    let outcome = observe_verified_prefix(encoding.to_raw_source(&input), |item| {
         let scalar = item.scalar;
         let utf16_len = scalar.len_utf16();
         let utf16_start = total_utf16_units;

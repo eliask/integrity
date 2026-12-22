@@ -10,7 +10,7 @@ use text_policy::inspection::{CharacterInfo, Inspection};
 use text_policy::{
     Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
-    Refused, RepairRecord, Resource, RuleId, Subject, Unit, Violation, escape,
+    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, escape,
 };
 
 use super::records::{self, Style};
@@ -632,17 +632,15 @@ pub(super) const fn unit_words(unit: OffsetUnit) -> &'static str {
 pub(super) fn human_location(
     out: &mut impl Write,
     unit: OffsetUnit,
-    location: &Location,
+    location: &Location<'_>,
 ) -> fmt::Result {
     match location {
-        Location::Exact(span) => {
-            write!(out, "{} {}..{}", unit_words(unit), span.start(), span.end())
-        }
-        Location::Disjoint(set) => {
+        Location::Exact(span) => write!(out, "{} {}..{}", unit_words(unit), span.start, span.end),
+        Location::Disjoint(spans) => {
             out.write_str(unit_words(unit))?;
-            for (i, span) in set.spans().iter().enumerate() {
+            for (i, span) in spans.iter().enumerate() {
                 let sep = if i == 0 { " " } else { ", " };
-                write!(out, "{sep}{}..{}", span.start(), span.end())?;
+                write!(out, "{sep}{}..{}", span.start, span.end)?;
             }
             Ok(())
         }
@@ -650,26 +648,23 @@ pub(super) fn human_location(
             out,
             "{} {}..{} (covering)",
             unit_words(unit),
-            span.start(),
-            span.end()
+            span.start,
+            span.end
         ),
-        _ => out.write_str("the whole text"),
+        Location::WholeField => out.write_str("the whole text"),
     }
 }
 
 /// Where a repair's original source is.
-fn human_attribution(out: &mut impl Write, unit: OffsetUnit, source: &Attribution) -> fmt::Result {
+fn human_attribution(
+    out: &mut impl Write,
+    unit: OffsetUnit,
+    source: &Attribution<'_>,
+) -> fmt::Result {
     match source {
-        Attribution::Exact(span) => human_location(out, unit, &Location::Exact(*span)),
-        Attribution::Covering(span) => human_location(out, unit, &Location::Covering(*span)),
-        Attribution::Disjoint(set) => human_location(out, unit, &Location::Disjoint(set.clone())),
-        Attribution::Inserted(anchor) => write!(
-            out,
-            "inserted at {} offset {}",
-            unit_words(unit),
-            anchor.offset()
-        ),
-        _ => out.write_str("unknown source"),
+        Attribution::Exact(span) => human_location(out, unit, &Location::Exact(span.clone())),
+        Attribution::Covering(span) => human_location(out, unit, &Location::Covering(span.clone())),
+        Attribution::Disjoint(spans) => human_location(out, unit, &Location::Disjoint(*spans)),
     }
 }
 
@@ -730,7 +725,7 @@ pub(super) fn human_first_violation(
     write!(out, " ({}", ReasonText(first.reason(), edition))?;
     if !matches!(first.location(), Location::WholeField) {
         out.write_str(" at ")?;
-        human_location(out, refused.ingress().offset_unit(), first.location())?;
+        human_location(out, refused.ingress().offset_unit(), &first.location())?;
     }
     out.write_char(')')
 }
@@ -742,7 +737,7 @@ fn human_violation(
     violation: &Violation,
 ) -> fmt::Result {
     out.write_str("  ")?;
-    human_location(out, unit, violation.location())?;
+    human_location(out, unit, &violation.location())?;
     writeln!(out, "  {}", ReasonText(violation.reason(), edition))
 }
 
@@ -765,16 +760,19 @@ pub(super) fn human_diagnostic(out: &mut impl Write, refused: &Refused) -> fmt::
     Ok(())
 }
 
-fn human_repair(out: &mut impl Write, unit: OffsetUnit, record: RepairRecord<'_>) -> fmt::Result {
+fn human_repair(out: &mut impl Write, unit: OffsetUnit, record: Repair<'_>) -> fmt::Result {
     out.write_str("  ")?;
-    human_attribution(out, unit, &record.attribution())?;
-    writeln!(
+    human_attribution(out, unit, &record.source())?;
+    write!(
         out,
-        "  {} -> \"{}\" ({})",
+        "  {} -> \"{}\"",
         record.rule().as_str(),
         escape(record.replacement().as_bytes()),
-        records::impact_id(record.impact())
-    )
+    )?;
+    if let Some(impact) = record.rule().repair_impact() {
+        write!(out, " ({})", records::impact_id(impact))?;
+    }
+    out.write_char('\n')
 }
 
 /// The JSON fields of an admission: the policy, then the number of repairs and the accepted
@@ -924,7 +922,7 @@ pub(super) fn inspection(
                 }
                 Err(failure) => {
                     out.write_str(",\"failure\":{\"location\":")?;
-                    records::location(out, &Location::Exact(failure.span()))?;
+                    records::location(out, &Location::Exact(failure.location()))?;
                     out.write_str(",\"reason\":")?;
                     records::reason(out, style, &Reason::InvalidEncoding(failure.kind()))?;
                     out.write_char('}')?;
@@ -952,13 +950,13 @@ pub(super) fn inspection(
                 }
             }
             Err(failure) => {
-                let span = failure.span();
+                let span = failure.location();
                 writeln!(
                     out,
                     " ({} at bytes {}..{}) | edition {}",
                     failure.kind(),
-                    span.start(),
-                    span.end(),
+                    span.start,
+                    span.end,
                     edition.id()
                 )?;
             }
@@ -983,8 +981,8 @@ fn human_character(
         out,
         "  {} {}..{}  {} (U+{:04X}",
         unit_words(unit),
-        span.start(),
-        span.end(),
+        span.start,
+        span.end,
         names::name(edition, scalar),
         u32::from(scalar)
     )?;

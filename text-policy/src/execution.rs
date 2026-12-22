@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use crate::ingress::Input;
-use crate::location::{Attribution, Span, SpanSet};
+use crate::location::{Attr, Span, SpanSet};
 
 /// Why an internal step stopped; [`Options::error`] turns it into the public
 /// [`OperationError`](crate::OperationError).
@@ -426,19 +426,19 @@ enum ChainState {
 }
 
 impl ChainState {
-    fn into_attribution(self, storage: Option<&mut StorageAccount>) -> Attribution {
+    fn into_attribution(self, storage: Option<&mut StorageAccount>) -> Attr {
         match self {
-            Self::Exact(s) => Attribution::Exact(s),
-            Self::Covering(s) => Attribution::Covering(s),
+            Self::Exact(s) => Attr::Exact(s),
+            Self::Covering(s) => Attr::Covering(s),
             Self::Disjoint(mut v) => {
                 if let Some(set) = SpanSet::new(std::mem::take(&mut v.inner)) {
-                    Attribution::Disjoint(set)
+                    Attr::Disjoint(set)
                 } else {
                     v.release(storage);
-                    Attribution::Unavailable
+                    Attr::Unavailable
                 }
             }
-            Self::Unavailable => Attribution::Unavailable,
+            Self::Unavailable => Attr::Unavailable,
         }
     }
 }
@@ -447,7 +447,7 @@ pub(crate) fn merge_spans_to_attribution(
     spans: &mut TrackedVec<Span>,
     approximate: bool,
     mut storage: Option<&mut StorageAccount>,
-) -> Result<Attribution, Exhaustion> {
+) -> Result<Attr, Exhaustion> {
     Ok(
         merge_attributed_spans(spans, approximate, storage.as_deref_mut())?
             .into_attribution(storage),
@@ -507,5 +507,59 @@ pub(crate) fn input_byte_len(input: Input<'_>) -> Option<u64> {
             u64::try_from(b.len()).ok()
         }
         Input::Utf16Units(u) => u64::try_from(u.len()).ok()?.checked_mul(2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OperationError;
+
+    /// The input and output caps stop at the most a 32-bit offset addresses; anything larger
+    /// stands for that, and the error for an input over the cap reports the clamped cap. An
+    /// input longer than 4 GiB cannot be made here without its bytes, so the comparison is
+    /// checked at small caps: it is the same `len <= cap` at any size.
+    #[test]
+    fn text_caps_clamp_to_the_32_bit_ceiling_and_bound_the_input_length() {
+        let ceiling = u64::from(u32::MAX);
+        assert_eq!(MAX_TEXT_BYTES, ceiling);
+        for (bytes, capped) in [
+            (0, 0),
+            (ceiling - 1, ceiling - 1),
+            (ceiling, ceiling),
+            (ceiling + 1, ceiling),
+            (u64::MAX, ceiling),
+        ] {
+            assert_eq!(text_cap(bytes), capped, "{bytes}");
+        }
+
+        let largest = Options::for_max_input(u64::MAX);
+        assert_eq!(
+            largest.error(Exhaustion::InputBytes),
+            OperationError::InputTooLarge { limit: ceiling }
+        );
+        assert_eq!(
+            largest.error(Exhaustion::OutputBytes),
+            OperationError::Capacity {
+                resource: crate::Resource::Output,
+                limit: ceiling,
+            }
+        );
+
+        let caps = Options::for_max_input(u64::MAX).with_input_bytes(4);
+        let too_large = Err(OperationError::InputTooLarge { limit: 4 });
+        for (input, admitted) in [
+            (Input::Str("abcd"), true),
+            (Input::Str("abcde"), false),
+            (Input::Utf8Bytes(b"abcd"), true),
+            (Input::Utf8Bytes(b"abcde"), false),
+            (Input::Utf16LeBytes(b"a\0b\0"), true),
+            (Input::Utf16BeBytes(b"\0a\0b\0"), false),
+            (Input::Utf16Units(&[0x61, 0x62]), true),
+            (Input::Utf16Units(&[0x61, 0x62, 0x63]), false),
+        ] {
+            let expected = if admitted { Ok(()) } else { too_large };
+            assert_eq!(caps.admit_input(input), expected, "{input:?}");
+        }
     }
 }

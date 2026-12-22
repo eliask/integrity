@@ -14,16 +14,16 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::accounting::{Accounting, require_output_bytes};
+use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
 use crate::ingress::{IngressDecode, decode_ingress};
-use crate::location::{AttributedOutcome, EditMap, Location};
+use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
 use crate::matchers::{self, Event, Matcher};
 use crate::profile::rewrite;
 use crate::{
-    Attribution, BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure,
-    Exhaustion, IngressConfig, Input, MatchKind, Offset, OffsetUnit, OperationError, Options,
-    Policy, PolicyMatcher, RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage,
-    Span, Unit,
+    BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion,
+    IngressConfig, Input, Location, MatchKind, Offset, OffsetUnit, OperationError, Options, Policy,
+    PolicyMatcher, RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -82,10 +82,8 @@ impl<'a> Accepted<'a> {
         &self.ingress
     }
 
-    /// Bytes this result holds on the heap beyond its own size: the accepted text when it is
-    /// owned rather than borrowed from the input, and the repair ledger. A caller that keeps
-    /// results within a byte budget counts these.
-    pub fn heap_bytes(&self) -> usize {
+    #[cfg(feature = "unstable-retained-heap")]
+    fn retained_heap_bytes(&self) -> usize {
         let text = match &self.text {
             Cow::Owned(text) => text.capacity(),
             Cow::Borrowed(_) => 0,
@@ -106,6 +104,23 @@ impl<'a> Accepted<'a> {
 }
 
 impl Admission<'_> {
+    /// The capacity of the heap allocations this result owns, in bytes: an owned accepted text,
+    /// the repair ledger's records, replacement texts and disjoint spans, or a refusal's kept
+    /// violations, their disjoint spans and its diagnostic text. Borrowed input, allocator
+    /// rounding and metadata, transient peaks while the result was made, and the caller's own
+    /// containers are not counted.
+    ///
+    /// This is for the co-shipped debugger, which keeps results within a byte budget. It exists
+    /// only with the `unstable-retained-heap` feature, which carries no compatibility promise:
+    /// what it counts follows this release's storage layout.
+    #[cfg(feature = "unstable-retained-heap")]
+    pub fn retained_heap_bytes(&self) -> usize {
+        match self {
+            Self::Pass(accepted) => accepted.retained_heap_bytes(),
+            Self::Refuse(refused) => refused.retained_heap_bytes(),
+        }
+    }
+
     /// Copy any borrowed input into owned storage.
     pub fn try_into_owned(self) -> Result<Admission<'static>, OperationError> {
         Ok(match self {
@@ -131,7 +146,7 @@ fn try_cow_into_owned(cow: Cow<'_, str>) -> Result<Cow<'static, str>, OperationE
 
 /// Where the input came from: its encoding, the unit of its original locations and any
 /// byte-order mark ingress consumed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IngressInfo {
     encoding: SourceEncoding,
     offset_unit: OffsetUnit,
@@ -157,9 +172,20 @@ impl IngressInfo {
         self.offset_unit
     }
 
-    /// The original span of a consumed leading byte-order mark, if any.
-    pub const fn consumed_signature(&self) -> Option<Span> {
-        self.consumed_signature
+    /// Where a leading byte-order mark that ingress consumed was, in the original input's
+    /// units, if one was.
+    pub fn consumed_signature(&self) -> Option<Range<usize>> {
+        self.consumed_signature.map(range_of)
+    }
+}
+
+impl fmt::Debug for IngressInfo {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("IngressInfo")
+            .field("encoding", &self.encoding)
+            .field("offset_unit", &self.offset_unit)
+            .field("consumed_signature", &self.consumed_signature())
+            .finish()
     }
 }
 
@@ -298,7 +324,7 @@ impl fmt::Display for DescribedReason<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let matched = |out: &mut fmt::Formatter<'_>, name: &str, kind: MatchKind| {
             if let MatchKind::Scalar { scalar, .. } = kind
-                && !self.edition.has_scalar_names()
+                && !self.edition.unicode().has_scalar_names()
             {
                 return write!(out, "{name} matched U+{:04X}", u32::from(scalar));
             }
@@ -427,11 +453,11 @@ impl Subject {
 }
 
 /// One violation: the stage it fails, why, and where in the original input.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Violation {
     at: CheckPoint,
     reason: Reason,
-    location: Location,
+    location: Loc,
 }
 
 impl Violation {
@@ -444,8 +470,23 @@ impl Violation {
     }
 
     /// Where in the original input, in its units. A length limit covers the whole field.
-    pub const fn location(&self) -> &Location {
-        &self.location
+    pub fn location(&self) -> Location<'_> {
+        match &self.location {
+            Loc::Exact(span) => Location::Exact(range_of(*span)),
+            Loc::Covering(span) => Location::Covering(range_of(*span)),
+            Loc::Disjoint(set) => Location::Disjoint(Spans::from_spans(set.spans())),
+            Loc::WholeField => Location::WholeField,
+        }
+    }
+}
+
+impl fmt::Debug for Violation {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Violation")
+            .field("at", &self.at)
+            .field("reason", &self.reason)
+            .field("location", &self.location())
+            .finish()
     }
 }
 
@@ -526,17 +567,15 @@ impl Refused {
         self.diagnostic.as_ref()
     }
 
-    /// Bytes this refusal holds on the heap beyond its own size: the violations kept, the spans
-    /// of disjoint locations and the diagnostic text. A caller that keeps results within a byte
-    /// budget counts these.
-    pub fn heap_bytes(&self) -> usize {
+    #[cfg(feature = "unstable-retained-heap")]
+    fn retained_heap_bytes(&self) -> usize {
         let violations = self.violations.items.iter().fold(
             self.violations
                 .items
                 .capacity()
                 .saturating_mul(size_of::<Violation>()),
             |sum, violation| match &violation.location {
-                Location::Disjoint(set) => sum.saturating_add(set.heap_bytes()),
+                Loc::Disjoint(set) => sum.saturating_add(set.heap_bytes()),
                 _ => sum,
             },
         );
@@ -557,8 +596,17 @@ pub(crate) fn admit<'a>(
     run(policy, input, options, Modes::ALL, WITNESSES).map(|(admission, _)| admission)
 }
 
-/// Every violation of a refusal, in the order found, with the production result.
-#[cfg(test)]
+/// Every violation of a refusal, in the order found, with the production result. Only the
+/// tests below use it.
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
 pub(crate) fn admit_unbounded<'a>(
     policy: &Policy,
     input: Input<'a>,
@@ -581,7 +629,15 @@ impl Modes {
     };
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
     input: Input<'a>,
@@ -624,7 +680,7 @@ fn run<'a>(
             violations
                 .push(
                     Reason::InvalidEncoding(failure.kind()),
-                    Location::Exact(failure.span()),
+                    Loc::Exact(failure.span()),
                 )
                 .map_err(|ex| options.error(ex))?;
             let (refused, all) = violations
@@ -894,7 +950,7 @@ impl Stages<'_> {
                         bound: max,
                         actual,
                     },
-                    Location::WholeField,
+                    Loc::WholeField,
                 )?;
             }
             if let Some(min) = bounds.min
@@ -907,7 +963,7 @@ impl Stages<'_> {
                         bound: min,
                         actual,
                     },
-                    Location::WholeField,
+                    Loc::WholeField,
                 )?;
             }
         }
@@ -995,7 +1051,7 @@ pub(crate) const fn is_contextual_trigger(scalar: char) -> bool {
 
 /// The lengths of `text` in the four units, with `edition`'s grapheme clusters.
 pub(crate) fn measure(edition: Edition, text: &str) -> Counts {
-    let mut boundaries = edition.grapheme_boundaries();
+    let mut boundaries = edition.unicode().grapheme_boundaries();
     let mut graphemes = 0usize;
     let mut utf16_units = 0usize;
     let mut scalars = 0usize;
@@ -1084,7 +1140,7 @@ impl Violations {
         self.found > 0
     }
 
-    fn push(&mut self, reason: Reason, location: Location) -> Result<(), Exhaustion> {
+    fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {
         let subject = reason.subject();
         let count = self
             .counts
@@ -1092,12 +1148,12 @@ impl Violations {
             .ok_or(Exhaustion::Internal)?;
         *count = count.saturating_add(1);
         let (whole_field, start, end) = match &location {
-            Location::Exact(span) | Location::Covering(span) => (false, span.start(), span.end()),
-            Location::Disjoint(set) => {
+            Loc::Exact(span) | Loc::Covering(span) => (false, span.start(), span.end()),
+            Loc::Disjoint(set) => {
                 let span = set.covering_span();
                 (false, span.start(), span.end())
             }
-            Location::WholeField => (true, 0, 0),
+            Loc::WholeField => (true, 0, 0),
         };
         let key = Key {
             whole_field,
@@ -1162,12 +1218,7 @@ impl Violations {
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) const fn output_info() -> SourceInfo {
-    SourceInfo::new(
-        OUTPUT_SOURCE,
-        SourceEncoding::Utf8,
-        OffsetUnit::Bytes,
-        SourceStage::Output,
-    )
+    SourceInfo::new(OUTPUT_SOURCE, SourceEncoding::Utf8, OffsetUnit::Bytes)
 }
 
 /// The original location of `span` in the input to pass `pass_idx`.
@@ -1175,7 +1226,7 @@ fn attribute_pass_span(
     edit_map: &EditMap,
     pass_idx: usize,
     span: &Range<usize>,
-) -> Result<Location, Exhaustion> {
+) -> Result<Loc, Exhaustion> {
     let (Ok(start), Ok(end)) = (Offset::try_from(span.start), Offset::try_from(span.end)) else {
         return Err(Exhaustion::Internal);
     };
@@ -1189,32 +1240,28 @@ fn attribute_pass_ranges(
     pass_idx: usize,
     ranges: &[Range<Offset>],
     acct: &mut Accounting<'_>,
-) -> Result<Location, Exhaustion> {
+) -> Result<Loc, Exhaustion> {
     let attribution = attribute_ranges(edit_map, pass_idx, ranges, acct)?;
     Ok(violation_location(edit_map, attribution))
 }
 
 /// A violation's location from its attribution. A location with more than
-/// [`MAX_LOCATION_SPANS`] spans becomes its covering span, an empty one at a deletion point is
-/// the empty span there, and one the correspondence cannot establish covers the whole input.
-fn violation_location(edit_map: &EditMap, attribution: Attribution) -> Location {
+/// [`MAX_LOCATION_SPANS`] spans becomes its covering span, and one the correspondence cannot
+/// establish covers the whole input.
+fn violation_location(edit_map: &EditMap, attribution: Attr) -> Loc {
     match attribution {
-        Attribution::Exact(span) => Location::Exact(span),
-        Attribution::Covering(span) => Location::Covering(span),
-        Attribution::Disjoint(set) if set.spans().len() > MAX_LOCATION_SPANS => {
-            Location::Covering(set.covering_span())
+        Attr::Exact(span) => Loc::Exact(span),
+        Attr::Covering(span) => Loc::Covering(span),
+        Attr::Disjoint(set) if set.spans().len() > MAX_LOCATION_SPANS => {
+            Loc::Covering(set.covering_span())
         }
-        Attribution::Disjoint(set) => Location::Disjoint(set),
-        Attribution::Inserted(anchor) => {
-            Span::new(anchor.source(), anchor.offset(), anchor.offset())
-                .map_or(Location::WholeField, Location::Exact)
-        }
-        Attribution::Unavailable => Span::new(
+        Attr::Disjoint(set) => Loc::Disjoint(set),
+        Attr::Unavailable => Span::new(
             edit_map.original_source().id(),
             0,
             edit_map.ingress().original_len(),
         )
-        .map_or(Location::WholeField, Location::Covering),
+        .map_or(Loc::WholeField, Loc::Covering),
     }
 }
 
@@ -1223,9 +1270,9 @@ pub(crate) fn attribute_ranges(
     pass_idx: usize,
     ranges: &[Range<Offset>],
     acct: &mut Accounting<'_>,
-) -> Result<Attribution, Exhaustion> {
+) -> Result<Attr, Exhaustion> {
     if ranges.is_empty() {
-        return Ok(Attribution::Unavailable);
+        return Ok(Attr::Unavailable);
     }
     let mut exact_spans = TrackedVec::<Span>::new();
     let mut approximate = false;
@@ -1266,15 +1313,15 @@ pub(crate) fn attribute_ranges(
                 }
                 inner.release(acct.storage.as_deref_mut());
             }
-            AttributedOutcome::Inserted(_) | AttributedOutcome::Unavailable => {
+            AttributedOutcome::Unavailable => {
                 exact_spans.release(acct.storage.as_deref_mut());
-                return Ok(Attribution::Unavailable);
+                return Ok(Attr::Unavailable);
             }
         }
     }
     if exact_spans.as_slice().is_empty() {
         exact_spans.release(acct.storage.as_deref_mut());
-        return Ok(Attribution::Unavailable);
+        return Ok(Attr::Unavailable);
     }
     merge_spans_to_attribution(&mut exact_spans, approximate, acct.storage.as_deref_mut())
 }
@@ -1335,6 +1382,23 @@ mod tests {
             .unwrap()
     }
 
+    /// Latin, Greek and Cyrillic.
+    fn european() -> PackSet {
+        PackSet::new([
+            PackId::LATIN_V1,
+            PackId::GREEK_LIMITED_V1,
+            PackId::CYRILLIC_LIMITED_V1,
+        ])
+        .unwrap()
+    }
+
+    /// Latin, Greek, Cyrillic and CJK.
+    fn multilingual() -> PackSet {
+        let mut packs = european();
+        packs.insert(PackId::CJK_LIMITED_V1);
+        packs
+    }
+
     fn field(preset: PresetId, packs: PackSet) -> Policy {
         PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
@@ -1366,11 +1430,11 @@ mod tests {
             Reason::RepairConflict { .. } => " conflict",
             _ => "",
         };
-        let span = |span: &Span| format!("[{},{})", span.start(), span.end());
+        let span = |span: Range<usize>| format!("[{},{})", span.start, span.end);
         let location = match violation.location() {
             Location::Exact(exact) => format!("E{}", span(exact)),
-            Location::Disjoint(set) => {
-                format!("D{}", set.spans().iter().map(span).collect::<String>())
+            Location::Disjoint(spans) => {
+                format!("D{}", spans.iter().map(span).collect::<String>())
             }
             Location::Covering(covering) => format!("C{}", span(covering)),
             Location::WholeField => "field".to_owned(),
@@ -1590,12 +1654,12 @@ mod tests {
         let mut sorted: Vec<&Violation> = every.iter().collect();
         sorted.sort_by_key(|violation| {
             let (start, end) = match violation.location() {
-                Location::Exact(span) | Location::Covering(span) => (span.start(), span.end()),
-                Location::Disjoint(set) => {
-                    let span = set.covering_span();
-                    (span.start(), span.end())
+                Location::Exact(span) | Location::Covering(span) => (span.start, span.end),
+                Location::Disjoint(spans) => {
+                    let span = spans.covering();
+                    (span.start, span.end)
                 }
-                Location::WholeField => (Offset::MAX, Offset::MAX),
+                Location::WholeField => (usize::MAX, usize::MAX),
             };
             (start, end, violation.reason().subject().position())
         });
@@ -1612,8 +1676,8 @@ mod tests {
         let repair = policy(&[(RuleId::PASTE_DEBRIS_V1, Action::Repair)]);
         let refused = refuse(&repair, text.as_str(), &OPTIONS);
         for violation in refused.violations() {
-            if let Location::Disjoint(set) = violation.location() {
-                assert!(set.spans().len() <= MAX_LOCATION_SPANS, "{violation:?}");
+            if let Location::Disjoint(spans) = violation.location() {
+                assert!(spans.iter().len() <= MAX_LOCATION_SPANS, "{violation:?}");
             }
         }
         assert!(
@@ -1658,8 +1722,8 @@ mod tests {
             ("greek", PackSet::single(PackId::GREEK_LIMITED_V1)),
             ("cyrillic", PackSet::single(PackId::CYRILLIC_LIMITED_V1)),
             ("cjk", PackSet::single(PackId::CJK_LIMITED_V1)),
-            ("euro", PackSet::EUROPEAN_LIMITED),
-            ("multi", PackSet::MULTILINGUAL_LIMITED),
+            ("euro", european()),
+            ("multi", multilingual()),
         ];
         let mut samples: Vec<String> = [
             "",
@@ -1754,7 +1818,7 @@ mod tests {
         for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
             for repertoire in [
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-                Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
+                Repertoire::packs(multilingual()),
                 Repertoire::unrestricted(),
             ] {
                 let policy = limits
@@ -1817,7 +1881,7 @@ mod tests {
             for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
                 let policy = PolicyBuilder::new(edition)
                     .preset(preset)
-                    .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+                    .repertoire(Repertoire::packs(multilingual()))
                     .build()
                     .unwrap();
                 for text in [
@@ -1855,7 +1919,7 @@ mod tests {
             witnesses(&refused),
             ["invisibles@1 E[3,6)", "paste-debris@1 conflict E[3,6)"]
         );
-        let multi = field(PresetId::PROSE_V1, PackSet::MULTILINGUAL_LIMITED);
+        let multi = field(PresetId::PROSE_V1, multilingual());
         refuse(&multi, witness, &options);
     }
 
@@ -1864,7 +1928,7 @@ mod tests {
     #[test]
     fn storage_caps_give_the_complete_result_or_the_capacity_error() {
         let prose_latin = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_V1));
-        let label_multi = field(PresetId::LABEL_V1, PackSet::MULTILINGUAL_LIMITED);
+        let label_multi = field(PresetId::LABEL_V1, multilingual());
         let prose_open = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
             .repertoire(Repertoire::unrestricted())

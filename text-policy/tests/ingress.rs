@@ -2,20 +2,18 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use text_policy::{
-    Action, Admission, BomMode, CheckPoint, Edition, EncodingErrorKind, EncodingFailure, Input,
-    Location, Offset, OffsetUnit, OperationError, Options, Policy, PolicyBuilder, Reason,
-    Repertoire, RuleId, SourceEncoding, SourceId, Span,
+    Action, Admission, BomMode, CheckPoint, Edition, EncodingErrorKind, Input, Location,
+    OffsetUnit, OperationError, Options, Policy, PolicyBuilder, Reason, Repertoire, RuleId,
+    SourceEncoding,
 };
-
-const ORIG: SourceId = SourceId::new(1);
 
 const OPTIONS: Options = Options::for_max_input(1_000_000);
 
-fn span(source: SourceId, start: Offset, end: Offset) -> Span {
-    Span::new(source, start, end).unwrap()
-}
+/// Where an encoding failure is in the original input, and its kind.
+type Failure = (Range<usize>, EncodingErrorKind);
 
 /// A policy that accepts any valid text unchanged, handling a leading byte-order mark as `bom`.
 fn accept_all(bom: BomMode) -> Policy {
@@ -27,7 +25,11 @@ fn accept_all(bom: BomMode) -> Policy {
 }
 
 /// The decoded text and the consumed signature of an input that ingress accepts.
-fn decoded(input: Input<'_>, bom: BomMode, options: Options) -> (Cow<'_, str>, Option<Span>) {
+fn decoded(
+    input: Input<'_>,
+    bom: BomMode,
+    options: Options,
+) -> (Cow<'_, str>, Option<Range<usize>>) {
     match accept_all(bom).admit(input, &options).unwrap() {
         Admission::Pass(accepted) => {
             assert!(accepted.repairs().is_empty(), "{input:?}");
@@ -39,7 +41,7 @@ fn decoded(input: Input<'_>, bom: BomMode, options: Options) -> (Cow<'_, str>, O
 }
 
 /// The one encoding failure ingress reports for an invalid input, and the consumed signature.
-fn invalid(input: Input<'_>, bom: BomMode, options: Options) -> (EncodingFailure, Option<Span>) {
+fn invalid(input: Input<'_>, bom: BomMode, options: Options) -> (Failure, Option<Range<usize>>) {
     match accept_all(bom).admit(input, &options).unwrap() {
         Admission::Refuse(refused) => {
             assert_eq!(refused.at(), CheckPoint::Ingress, "{input:?}");
@@ -47,15 +49,12 @@ fn invalid(input: Input<'_>, bom: BomMode, options: Options) -> (EncodingFailure
             let [violation] = refused.violations() else {
                 panic!("expected one violation for {input:?}, got {refused:?}");
             };
-            let (&Reason::InvalidEncoding(kind), &Location::Exact(at)) =
+            let (&Reason::InvalidEncoding(kind), Location::Exact(at)) =
                 (violation.reason(), violation.location())
             else {
                 panic!("expected an exact encoding failure for {input:?}, got {violation:?}");
             };
-            (
-                EncodingFailure::new(at, kind),
-                refused.ingress().consumed_signature(),
-            )
+            ((at, kind), refused.ingress().consumed_signature())
         }
         Admission::Pass(accepted) => panic!("expected a refusal for {input:?}, got {accepted:?}"),
     }
@@ -100,9 +99,21 @@ fn input_constructors_metadata_and_from_impls() {
     assert!(Input::utf16_be_bytes(b"").is_empty());
     assert!(Input::utf16_units(&[]).is_empty());
 
-    let failure = EncodingFailure::new(span(ORIG, 2, 4), EncodingErrorKind::UnpairedHighSurrogate);
-    assert_eq!(failure.span(), span(ORIG, 2, 4));
-    assert_eq!(failure.kind(), EncodingErrorKind::UnpairedHighSurrogate);
+    // An encoding failure gives its kind and where it is in the original input: here the high
+    // surrogate between two letters.
+    #[cfg(feature = "anatomy")]
+    {
+        use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
+        let unpaired = [b'a', 0x00, 0x3D, 0xD8, b'b', 0x00];
+        let request = InspectionRequest::new(Edition::U18_0_2026);
+        let InspectionOutcome::InvalidEncoding(failure) =
+            inspect(Input::utf16_le_bytes(&unpaired), &request, &OPTIONS).unwrap()
+        else {
+            panic!("an unpaired surrogate is an encoding failure");
+        };
+        assert_eq!(failure.location(), 2..4);
+        assert_eq!(failure.kind(), EncodingErrorKind::UnpairedHighSurrogate);
+    }
 }
 
 #[test]
@@ -125,14 +136,14 @@ fn decodes_all_five_variants_cleanly() {
     let le = [0xFF, 0xFE, b'a', 0x00, b'b', 0x00, b'c', 0x00];
     assert_eq!(
         decoded(Input::Utf16LeBytes(&le), strip, OPTIONS),
-        (Cow::from("abc"), Some(span(ORIG, 0, 2)))
+        (Cow::from("abc"), Some(0..2))
     );
 
     // 4. Utf16BeBytes
     let be = [0xFE, 0xFF, 0x00, b'a', 0x00, b'b', 0x00, b'c'];
     assert_eq!(
         decoded(Input::Utf16BeBytes(&be), strip, OPTIONS),
-        (Cow::from("abc"), Some(span(ORIG, 0, 2)))
+        (Cow::from("abc"), Some(0..2))
     );
 
     // 5. Utf16Units
@@ -146,7 +157,7 @@ fn decodes_all_five_variants_cleanly() {
 #[test]
 fn core1_malformed_utf16_examples() {
     let strip = BomMode::StripEncodedSignature;
-    let failure = |start, end, kind| EncodingFailure::new(span(ORIG, start, end), kind);
+    let failure = |start, end, kind| -> Failure { (start..end, kind) };
 
     // FF FE 61 00 62 -> signature [0, 2), error OddUtf16ByteLength [4, 5).
     let odd_le = [0xFF, 0xFE, 0x61, 0x00, 0x62];
@@ -154,7 +165,7 @@ fn core1_malformed_utf16_examples() {
         invalid(Input::Utf16LeBytes(&odd_le), strip, OPTIONS),
         (
             failure(4, 5, EncodingErrorKind::OddUtf16ByteLength),
-            Some(span(ORIG, 0, 2))
+            Some(0..2)
         )
     );
 
@@ -170,7 +181,7 @@ fn core1_malformed_utf16_examples() {
         invalid(Input::Utf16BeBytes(&unpaired_be), strip, OPTIONS),
         (
             failure(2, 4, EncodingErrorKind::UnpairedHighSurrogate),
-            Some(span(ORIG, 0, 2))
+            Some(0..2)
         )
     );
 
@@ -226,16 +237,16 @@ fn bom_swapped_double_and_text_preservation() {
     let double_le = [0xFF, 0xFE, 0xFF, 0xFE, 0x61, 0x00];
     assert_eq!(
         text(Input::Utf16LeBytes(&double_le), strip),
-        ("\u{FEFF}a".to_owned(), Some(span(ORIG, 0, 2)))
+        ("\u{FEFF}a".to_owned(), Some(0..2))
     );
     let double_be = [0xFE, 0xFF, 0xFE, 0xFF, 0x00, 0x61];
     assert_eq!(
         text(Input::Utf16BeBytes(&double_be), strip),
-        ("\u{FEFF}a".to_owned(), Some(span(ORIG, 0, 2)))
+        ("\u{FEFF}a".to_owned(), Some(0..2))
     );
     assert_eq!(
         text(Input::Utf8Bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"), strip),
-        ("\u{FEFF}a".to_owned(), Some(span(ORIG, 0, 3)))
+        ("\u{FEFF}a".to_owned(), Some(0..3))
     );
 
     // BomMode::Text preserves leading signature bytes as U+FEFF.
@@ -280,7 +291,10 @@ fn supplementary_scalar_attributes_to_its_utf16_code_units() {
                     ..
                 }
             ));
-            violation.location().clone()
+            let Location::Exact(at) = violation.location() else {
+                panic!("expected an exact location, got {violation:?}");
+            };
+            at
         }
         Admission::Pass(accepted) => panic!("expected Refuse, got {accepted:?}"),
     };
@@ -291,17 +305,11 @@ fn supplementary_scalar_attributes_to_its_utf16_code_units() {
     // [4, 8): U+1F600 (D83D DE00) -> decoded [1, 5)
     // [8, 10): 'b' -> decoded [5, 6)
     let le = [0xFF, 0xFE, b'a', 0x00, 0x3D, 0xD8, 0x00, 0xDE, b'b', 0x00];
-    assert_eq!(
-        refusal_location(Input::Utf16LeBytes(&le)),
-        Location::Exact(span(ORIG, 4, 8))
-    );
+    assert_eq!(refusal_location(Input::Utf16LeBytes(&le)), 4..8);
 
     // Native UTF-16: "a\u{1F600}b" -> [0x0061, 0xD83D, 0xDE00, 0x0062].
     let units = [0x0061, 0xD83D, 0xDE00, 0x0062];
-    assert_eq!(
-        refusal_location(Input::Utf16Units(&units)),
-        Location::Exact(span(ORIG, 1, 3))
-    );
+    assert_eq!(refusal_location(Input::Utf16Units(&units)), 1..3);
 }
 
 #[test]
@@ -310,7 +318,7 @@ fn caps_give_errors_not_encoding_failures() {
     let policy = accept_all(strip);
     let error = |input: Input<'_>, options: Options| policy.admit(input, &options).err();
     let too_large = |limit: u64| Some(OperationError::InputTooLarge { limit });
-    let failure = |start, end, kind| EncodingFailure::new(span(ORIG, start, end), kind);
+    let failure = |start, end, kind| -> Failure { (start..end, kind) };
 
     // 1. A UTF-8 multibyte sequence or BOM longer than the input cap.
     let utf8_emoji = "\u{1F600}".as_bytes(); // 4 bytes
@@ -346,10 +354,7 @@ fn caps_give_errors_not_encoding_failures() {
             strip,
             OPTIONS
         ),
-        (
-            failure(3, 4, EncodingErrorKind::InvalidUtf8),
-            Some(span(ORIG, 0, 3))
-        )
+        (failure(3, 4, EncodingErrorKind::InvalidUtf8), Some(0..3))
     );
 
     // 2. A UTF-16BE surrogate pair longer than the input cap.
@@ -382,7 +387,7 @@ fn caps_give_errors_not_encoding_failures() {
         ),
         (
             failure(2, 4, EncodingErrorKind::UnpairedHighSurrogate),
-            Some(span(ORIG, 0, 2))
+            Some(0..2)
         )
     );
 
@@ -406,10 +411,8 @@ fn caps_give_errors_not_encoding_failures() {
         use text_policy::inspection::{
             FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
         };
-        let request = InspectionRequest {
-            features: FeatureSelection::PROPERTIES,
-            ..InspectionRequest::new(Edition::U18_0_2026)
-        };
+        let request =
+            InspectionRequest::new(Edition::U18_0_2026).features(FeatureSelection::PROPERTIES);
         let complete = |input: Input<'_>, output: u64| {
             inspect(input, &request, &OPTIONS.with_output_bytes(output))
                 .map(|outcome| matches!(outcome, InspectionOutcome::Complete(_)))
@@ -446,9 +449,9 @@ fn empty_and_bom_only_inputs() {
     // BOM-only with StripEncodedSignature (succeeds even with output_bytes = 0).
     let out_zero = OPTIONS.with_output_bytes(0);
     for (input, signature) in [
-        (Input::Utf8Bytes(b"\xEF\xBB\xBF"), span(ORIG, 0, 3)),
-        (Input::Utf16LeBytes(b"\xFF\xFE"), span(ORIG, 0, 2)),
-        (Input::Utf16BeBytes(b"\xFE\xFF"), span(ORIG, 0, 2)),
+        (Input::Utf8Bytes(b"\xEF\xBB\xBF"), 0..3),
+        (Input::Utf16LeBytes(b"\xFF\xFE"), 0..2),
+        (Input::Utf16BeBytes(b"\xFE\xFF"), 0..2),
     ] {
         assert_eq!(
             decoded(input, strip, out_zero),

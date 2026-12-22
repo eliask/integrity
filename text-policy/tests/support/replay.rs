@@ -6,7 +6,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use text_policy::{Action, Policy, RepairLedger, RepairRecord, RuleId};
+use text_policy::{Action, Policy, Repair, RepairLedger, RuleId};
 
 /// The repair passes in `core-1.md` "Repair priority" order.
 const REPAIR_ORDER: [RuleId; 8] = [
@@ -61,11 +61,11 @@ impl RawReplayRecord {
     }
 }
 
-impl From<RepairRecord<'_>> for RawReplayRecord {
-    fn from(record: RepairRecord<'_>) -> Self {
+impl From<Repair<'_>> for RawReplayRecord {
+    fn from(record: Repair<'_>) -> Self {
         Self {
             rule: record.rule().as_str().to_owned(),
-            pass_input_range: record.pass_input_range(),
+            pass_input_range: record.before(),
             replacement: record.replacement().to_owned(),
         }
     }
@@ -88,6 +88,8 @@ pub enum ReplayError {
     OutOfOrderOrOverlappingRange(RuleId),
     /// A record's pass-input range divided a UTF-8 scalar value.
     SplitsUtf8Scalar,
+    /// A record replaced bytes with the same bytes.
+    UnchangedReplacement(RuleId),
     /// Memory reservation failed while reconstructing output text.
     AllocationFailed,
 }
@@ -116,6 +118,12 @@ impl fmt::Display for ReplayError {
                 write!(out, "records for {rule} overlap or are out of order")
             }
             Self::SplitsUtf8Scalar => out.write_str("repair range splits a UTF-8 scalar"),
+            Self::UnchangedReplacement(rule) => {
+                write!(
+                    out,
+                    "a record for {rule} replaces bytes with the same bytes"
+                )
+            }
             Self::AllocationFailed => out.write_str("memory allocation failed during replay"),
         }
     }
@@ -132,13 +140,8 @@ pub trait Replay {
 impl Replay for RepairLedger {
     fn replay(&self, decoded_x: &str, policy: &Policy) -> Result<String, ReplayError> {
         replay_entries(
-            self.iter().map(|record| {
-                (
-                    Ok(record.rule()),
-                    record.pass_input_range(),
-                    record.replacement(),
-                )
-            }),
+            self.iter()
+                .map(|record| (Ok(record.rule()), record.before(), record.replacement())),
             decoded_x,
             policy,
         )
@@ -232,6 +235,9 @@ fn replay_entries<'a>(
         }
         if !cur.is_char_boundary(range.start) || !cur.is_char_boundary(range.end) {
             return Err(ReplayError::SplitsUtf8Scalar);
+        }
+        if cur.get(range.clone()) == Some(replacement) {
+            return Err(ReplayError::UnchangedReplacement(rule));
         }
 
         let gap = cur

@@ -30,8 +30,8 @@ fn letter_after_unspaced_run(
     unspaced: ScriptSet,
 ) -> Option<(usize, ScriptSet)> {
     for (offset, scalar) in rest.char_indices() {
-        match edition.letter_scripts(scalar) {
-            None if edition.is_mark(scalar) => {}
+        match edition.unicode().letter_scripts(scalar) {
+            None if edition.unicode().is_mark(scalar) => {}
             None => return None,
             Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
             Some(scripts) => return Some((offset, scripts)),
@@ -80,15 +80,16 @@ pub(super) fn mixed_script_words(
         };
     }
     for (at, scalar) in text.char_indices() {
-        let scripts = edition.letter_scripts(scalar);
-        if scripts.is_none() && !edition.is_mark(scalar) {
+        let scripts = edition.unicode().letter_scripts(scalar);
+        if scripts.is_none() && !edition.unicode().is_mark(scalar) {
             end_word!(at);
             latest = None;
             insertion_end = None;
             continue;
         }
         let concrete = scripts.filter(|scripts| !scripts.is_empty());
-        let joins = scripts.is_some() && edition.joining_type(scalar) == JoiningType::JoinCausing;
+        let joins =
+            scripts.is_some() && edition.unicode().joining_type(scalar) == JoiningType::JoinCausing;
         if joins {
             // Tatweel after a cursive letter ends a prefix such as Arabic LAM, which can come
             // before a word in any script. Elsewhere it stays inside the word.

@@ -185,7 +185,13 @@ fn category_script_and_extension_counts_match_the_ucd_files() {
     // The engine gives every scalar a nonempty extension set.
     let edition = Edition::U18_0_2026;
     for scalar in (0..=0x10_FFFF).filter_map(char::from_u32) {
-        assert!(!edition.script_extensions(scalar).unwrap().is_empty());
+        assert!(
+            !edition
+                .unicode()
+                .script_extensions(scalar)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // Class::Unassigned is Cn without the noncharacters, which unassigned@1 includes.

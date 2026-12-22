@@ -288,7 +288,7 @@ fn manifest_names_the_vocabulary_its_digest_covers() {
     let (code, stdout, _) = run(&["facts", "--manifest"]);
     assert_eq!(code, 0);
     let manifest = Json::parse(&stdout);
-    assert_eq!(manifest.field("format").text(), "inspection-experimental-1");
+    assert_eq!(manifest.field("format").text(), "inspection-experimental-2");
     let rules: Vec<&str> = manifest
         .field("features")
         .list()
@@ -302,7 +302,7 @@ fn manifest_names_the_vocabulary_its_digest_covers() {
         .field("feature_digest")
         .text()
         .to_owned();
-    let mut hashed = b"text-policy-inspection-features-experimental-1\0".to_vec();
+    let mut hashed = b"text-policy-inspection-features-experimental-2\0".to_vec();
     hashed.extend_from_slice(stdout.strip_suffix(b"\n").unwrap());
     assert_eq!(digest, sha256::sha256_hex(&hashed));
 }

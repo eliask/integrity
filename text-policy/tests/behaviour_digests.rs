@@ -223,14 +223,8 @@ struct Matchers {
 impl Matchers {
     fn new() -> Self {
         let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
-        let request = InspectionRequest {
-            detail: DetailRequest {
-                occurrences: usize::MAX,
-                occurrences_per_feature: 1 << 16,
-                ..DetailRequest::NONE
-            },
-            ..InspectionRequest::new(Edition::U18_0_2026)
-        };
+        let request = InspectionRequest::new(Edition::U18_0_2026)
+            .detail(DetailRequest::NONE.occurrences(usize::MAX, 1 << 16));
         let indices = plan
             .features()
             .iter()
@@ -299,7 +293,7 @@ impl Matchers {
                     .find(|(kind, _)| *kind == occurrence.feature())
                     .map(|&(_, index)| index)
                     .unwrap();
-                spans[feature].push((location.start() as usize, location.end() as usize));
+                spans[feature].push((location.start, location.end));
                 touched.push(feature);
             }
             for &feature in &touched {
@@ -402,19 +396,18 @@ fn violation(out: &mut String, violation: &Violation) {
     };
     out.push('@');
     let _ = match violation.location() {
-        Location::Exact(span) => write!(out, "{}..{}", span.start(), span.end()),
-        Location::Covering(span) => write!(out, "~{}..{}", span.start(), span.end()),
-        Location::Disjoint(set) => {
-            for (i, span) in set.spans().iter().enumerate() {
+        Location::Exact(span) => write!(out, "{}..{}", span.start, span.end),
+        Location::Covering(span) => write!(out, "~{}..{}", span.start, span.end),
+        Location::Disjoint(spans) => {
+            for (i, span) in spans.iter().enumerate() {
                 if i > 0 {
                     out.push('+');
                 }
-                let _ = write!(out, "{}..{}", span.start(), span.end());
+                let _ = write!(out, "{}..{}", span.start, span.end);
             }
             Ok(())
         }
         Location::WholeField => write!(out, "field"),
-        other => panic!("unknown location {other:?}"),
     };
 }
 
@@ -556,7 +549,9 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
                 let edition = Edition::U18_0_2026;
                 let assigned: Vec<char> = (0..=0x10_FFFFu32)
                     .filter_map(char::from_u32)
-                    .filter(|&scalar| edition.general_category(scalar) != Some(GeneralCategory::Cn))
+                    .filter(|&scalar| {
+                        edition.unicode().general_category(scalar) != Some(GeneralCategory::Cn)
+                    })
                     .collect();
                 let mut text = String::new();
                 for &context in &CONTEXTS {

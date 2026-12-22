@@ -2,13 +2,15 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
 use crate::accounting::Accounting;
+use crate::coordinates::range_of;
 use crate::execution::grow_tracked_string;
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
 use crate::{
-    BomMode, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, SourceEncoding, SourceId,
-    SourceInfo, SourceStage, Span,
+    BomMode, Exhaustion, IngressConfig, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
+    Span,
 };
 
 /// Encoded text input supplied to strict policy ingress.
@@ -79,8 +81,8 @@ impl<'a> Input<'a> {
     }
 
     /// Metadata describing this input at `stage` with identifier `id`.
-    pub const fn source_info(&self, id: SourceId, stage: SourceStage) -> SourceInfo {
-        SourceInfo::new(id, self.encoding(), self.offset_unit(), stage)
+    pub(crate) const fn source_info(&self, id: SourceId) -> SourceInfo {
+        SourceInfo::new(id, self.encoding(), self.offset_unit())
     }
 }
 
@@ -136,26 +138,39 @@ impl fmt::Display for EncodingErrorKind {
 }
 
 /// First strict encoding failure encountered in source order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EncodingFailure {
     span: Span,
     kind: EncodingErrorKind,
 }
 
 impl EncodingFailure {
-    /// Construct an encoding failure at `span` with `kind`.
-    pub const fn new(span: Span, kind: EncodingErrorKind) -> Self {
+    pub(crate) const fn new(span: Span, kind: EncodingErrorKind) -> Self {
         Self { span, kind }
     }
 
-    /// Original-coordinate span of the first failing code unit or maximal subpart.
-    pub const fn span(&self) -> Span {
+    pub(crate) const fn span(&self) -> Span {
         self.span
+    }
+
+    /// Where the first malformed code unit or maximal ill-formed subsequence is, in the original
+    /// input's units: bytes, or UTF-16 code units for native UTF-16 input.
+    pub fn location(&self) -> Range<usize> {
+        range_of(self.span)
     }
 
     /// Classification of the encoding failure.
     pub const fn kind(&self) -> EncodingErrorKind {
         self.kind
+    }
+}
+
+impl fmt::Debug for EncodingFailure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("EncodingFailure")
+            .field("kind", &self.kind)
+            .field("location", &self.location())
+            .finish()
     }
 }
 
@@ -204,20 +219,12 @@ pub(crate) fn decode_ingress<'a>(
     output_limit: u64,
     accounting: &mut Accounting<'_>,
 ) -> IngressDecode<'a> {
-    match config.mode {
-        IngressMode::Strict => {}
-    }
     if original_id == decoded_id {
         return IngressDecode::Failed(Exhaustion::Internal);
     }
 
-    let orig_info = input.source_info(original_id, SourceStage::Original);
-    let dec_info = SourceInfo::new(
-        decoded_id,
-        SourceEncoding::Utf8,
-        OffsetUnit::Bytes,
-        SourceStage::Decoded,
-    );
+    let orig_info = input.source_info(original_id);
+    let dec_info = SourceInfo::new(decoded_id, SourceEncoding::Utf8, OffsetUnit::Bytes);
 
     match input {
         Input::Str(text) => decode_str(text, orig_info, dec_info),

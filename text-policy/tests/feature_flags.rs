@@ -68,7 +68,10 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
 #[test]
 fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
     let edition = Edition::U18_0_2026;
-    assert_eq!(edition.has_emoji_data(), cfg!(feature = "emoji-data"));
+    assert_eq!(
+        edition.unicode().has_emoji_data(),
+        cfg!(feature = "emoji-data")
+    );
 
     let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
@@ -110,10 +113,6 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
             assert_eq!(derived.unwrap_err(), expected_build);
             assert_eq!(parsed.unwrap_err().kind(), expected_string);
             assert_eq!(expanded.unwrap_err().kind(), expected_string);
-            assert_eq!(
-                expected_build.disabled_feature(),
-                Some(("emoji-data", rule_id.as_str()))
-            );
             assert!(expected_build.to_string().contains("emoji-data"));
             assert!(expected_build.to_string().contains(rule_id.as_str()));
             assert!(expected_string.to_string().contains("emoji-data"));
@@ -457,8 +456,11 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     let plan = Vocabulary::new(Edition::U18_0_2026);
     if !cfg!(feature = "anatomy") {
         assert_eq!(
-            plan.unwrap_err().disabled_feature(),
-            Some(("anatomy", Edition::U18_0_2026.id()))
+            plan.unwrap_err(),
+            BuildError::FeatureDisabled {
+                feature: "anatomy",
+                id: Edition::U18_0_2026.id(),
+            }
         );
         return;
     }

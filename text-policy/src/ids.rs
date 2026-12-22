@@ -54,18 +54,6 @@ impl<const WORDS: usize> IndexSet<WORDS> {
         false
     }
 
-    pub(crate) const fn union(&self, other: &Self) -> Self {
-        let mut out = *self;
-        let mut words: &mut [u64] = &mut out.0;
-        let mut others: &[u64] = &other.0;
-        while let ([word, rest @ ..], [theirs, their_rest @ ..]) = (words, others) {
-            *word |= *theirs;
-            words = rest;
-            others = their_rest;
-        }
-        out
-    }
-
     pub(crate) const fn len(&self) -> usize {
         let mut count = 0;
         let mut words: &[u64] = &self.0;
@@ -113,7 +101,7 @@ pub enum RepairImpact {
 
 /// Fixed catalogue metadata for a versioned rule under `core@1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RuleDescriptor {
+pub(crate) struct RuleDescriptor {
     id: &'static str,
     matcher_priority: u16,
     repair_priority: Option<u16>,
@@ -121,15 +109,7 @@ pub struct RuleDescriptor {
 }
 
 impl RuleDescriptor {
-    pub const fn id(&self) -> &'static str {
-        self.id
-    }
-
-    pub const fn impact(&self) -> Option<RepairImpact> {
-        self.impact
-    }
-
-    pub const fn is_repairable(&self) -> bool {
+    pub(crate) const fn is_repairable(&self) -> bool {
         self.repair_priority.is_some()
     }
 
@@ -247,7 +227,7 @@ impl RuleId {
         None
     }
 
-    pub const fn descriptor(&self) -> &'static RuleDescriptor {
+    pub(crate) const fn descriptor(&self) -> &'static RuleDescriptor {
         match self.0 {
             RuleIdInner::TagPayloadsV1 => &RuleDescriptor {
                 id: "tag-payloads@1",
@@ -468,7 +448,7 @@ impl From<RuleId> for PolicyMatcher {
 mod catalogue_growth {
     #![allow(clippy::indexing_slicing)]
 
-    use super::{IndexSet, index_set_words, priority_order};
+    use super::{IndexSet, RuleId, index_set_words, priority_order};
 
     // Catalogues far wider than today's 25 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
@@ -494,11 +474,28 @@ mod catalogue_growth {
             assert_eq!(evens.contains(index), index % 2 == 0, "{index}");
             assert_eq!(odds.contains(index), index % 2 == 1, "{index}");
         }
-        let all = evens.union(&odds);
+        let mut all = evens;
+        for index in (0..ENTRIES).filter(|&index| odds.contains(index)) {
+            all.insert(index);
+        }
         assert_eq!(all.len(), ENTRIES);
         assert!((0..ENTRIES).all(|index| all.contains(index)));
         assert!(!all.contains(ENTRIES) && !all.contains(usize::MAX));
         assert!(IndexSet::<{ index_set_words(ENTRIES) }>::EMPTY.is_empty());
+    }
+
+    #[test]
+    fn descriptors_name_their_rule_and_give_every_repair_an_impact() {
+        for &id in RuleId::ALL {
+            let descriptor = id.descriptor();
+            assert_eq!(RuleId::from_id(descriptor.id), Some(id));
+            assert_eq!(
+                descriptor.is_repairable(),
+                descriptor.impact.is_some(),
+                "{id}"
+            );
+            assert_eq!(id.repair_impact(), descriptor.impact, "{id}");
+        }
     }
 
     #[test]

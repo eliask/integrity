@@ -6,7 +6,6 @@ use super::context::{
     is_word_break,
 };
 use super::{Emit, Event, emoji};
-use crate::accounting::Unmetered;
 use crate::{Class, Edition, Exhaustion, MatchKind};
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
@@ -55,87 +54,90 @@ pub(super) fn invisibles(
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
-    if !edition.has_emoji_data() {
+    if !edition.unicode().has_emoji_data() {
         return Err(Exhaustion::Internal);
     }
     let mut previous = None;
     let mut prev_zwsp = None;
     let mut non_joiners = NonJoinerScan::new();
-    edition.grapheme_clusters(text, true, &mut Unmetered, |base, cluster, _| {
-        let mut listed = None;
-        let mut payload_start = None;
-        for (offset, scalar) in cluster.char_indices() {
-            let at = base + offset;
-            let end = at + scalar.len_utf8();
-            let classes = edition.classes(scalar);
-            let tag_payload = classes.contains(Class::TagPayload);
-            let non_joiner = if scalar == '\u{200C}' {
-                Some(non_joiners.classify(edition, text, end)?)
-            } else {
-                None
-            };
-            non_joiners.advance(edition, scalar);
-            let prev_scalar = previous;
-            let prev_zwsp_scalar = prev_zwsp;
-            let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
-                && prev_scalar.is_some_and(|c| edition.combining_class(c) == 9);
-            previous = Some(scalar);
-            if !is_unconditional_paste_debris(scalar) {
-                prev_zwsp = Some(scalar);
-            }
-            if !tag_payload && let Some(start) = payload_start.take() {
-                emit(Event::complete(start..at, MatchKind::TagPayload))?;
-            }
-            // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`.
-            if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
-                || scalar == '\u{00AD}'
-            {
-                continue;
-            }
-            // Paste debris matches here too, as U+200B outside a word break does, so a policy
-            // that refuses invisibles without repairing paste debris still refuses it.
-            let exemption = if after_virama && non_joiner != Some(NonJoinerContext::Debris) {
-                Some(InvisibleExemption::ViramaJoiner)
-            } else if scalar == '\u{200B}'
-                && is_word_break(
-                    edition,
-                    prev_zwsp_scalar,
-                    text.get(end..).ok_or(Exhaustion::Internal)?,
-                )
-            {
-                Some(InvisibleExemption::WordBreakZwsp)
-            } else if non_joiner == Some(NonJoinerContext::Orthographic) {
-                Some(InvisibleExemption::JoiningZwnj)
-            } else if offset > 0
-                && classes.contains(Class::VariationSelector)
-                && prev_scalar.is_some_and(|base| is_registered_variation(edition, base, scalar))
-            {
-                Some(InvisibleExemption::RegisteredVariation)
-            } else if *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster)) {
-                Some(InvisibleExemption::EmojiSequence)
-            } else {
-                None
-            };
-            match exemption {
-                Some(exemption) => emit(Event::Exempt {
-                    span: at..end,
-                    exemption,
-                })?,
-                None if tag_payload => {
-                    payload_start.get_or_insert(at);
+    edition
+        .unicode()
+        .grapheme_clusters(text, true, |base, cluster| {
+            let mut listed = None;
+            let mut payload_start = None;
+            for (offset, scalar) in cluster.char_indices() {
+                let at = base + offset;
+                let end = at + scalar.len_utf8();
+                let classes = edition.classes(scalar);
+                let tag_payload = classes.contains(Class::TagPayload);
+                let non_joiner = if scalar == '\u{200C}' {
+                    Some(non_joiners.classify(edition, text, end)?)
+                } else {
+                    None
+                };
+                non_joiners.advance(edition, scalar);
+                let prev_scalar = previous;
+                let prev_zwsp_scalar = prev_zwsp;
+                let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
+                    && prev_scalar.is_some_and(|c| edition.unicode().combining_class(c) == 9);
+                previous = Some(scalar);
+                if !is_unconditional_paste_debris(scalar) {
+                    prev_zwsp = Some(scalar);
                 }
-                None => emit(Event::complete(
-                    at..end,
-                    MatchKind::Scalar { scalar, classes },
-                ))?,
+                if !tag_payload && let Some(start) = payload_start.take() {
+                    emit(Event::complete(start..at, MatchKind::TagPayload))?;
+                }
+                // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`.
+                if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
+                    || scalar == '\u{00AD}'
+                {
+                    continue;
+                }
+                // Paste debris matches here too, as U+200B outside a word break does, so a policy
+                // that refuses invisibles without repairing paste debris still refuses it.
+                let exemption = if after_virama && non_joiner != Some(NonJoinerContext::Debris) {
+                    Some(InvisibleExemption::ViramaJoiner)
+                } else if scalar == '\u{200B}'
+                    && is_word_break(
+                        edition,
+                        prev_zwsp_scalar,
+                        text.get(end..).ok_or(Exhaustion::Internal)?,
+                    )
+                {
+                    Some(InvisibleExemption::WordBreakZwsp)
+                } else if non_joiner == Some(NonJoinerContext::Orthographic) {
+                    Some(InvisibleExemption::JoiningZwnj)
+                } else if offset > 0
+                    && classes.contains(Class::VariationSelector)
+                    && prev_scalar
+                        .is_some_and(|base| is_registered_variation(edition, base, scalar))
+                {
+                    Some(InvisibleExemption::RegisteredVariation)
+                } else if *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster)) {
+                    Some(InvisibleExemption::EmojiSequence)
+                } else {
+                    None
+                };
+                match exemption {
+                    Some(exemption) => emit(Event::Exempt {
+                        span: at..end,
+                        exemption,
+                    })?,
+                    None if tag_payload => {
+                        payload_start.get_or_insert(at);
+                    }
+                    None => emit(Event::complete(
+                        at..end,
+                        MatchKind::Scalar { scalar, classes },
+                    ))?,
+                }
             }
-        }
-        if let Some(start) = payload_start {
-            emit(Event::complete(
-                start..base + cluster.len(),
-                MatchKind::TagPayload,
-            ))?;
-        }
-        Ok(())
-    })
+            if let Some(start) = payload_start {
+                emit(Event::complete(
+                    start..base + cluster.len(),
+                    MatchKind::TagPayload,
+                ))?;
+            }
+            Ok(())
+        })
 }

@@ -16,6 +16,7 @@ mod decomposition;
 
 fn nfc(input: &str) -> Result<String, Exhaustion> {
     Ok(Edition::U18_0_2026
+        .unicode()
         .nfc_scalars(input, &mut Unmetered)?
         .into_iter()
         .collect())
@@ -58,6 +59,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let mut singletons = 0;
     for ch in char::MIN..=char::MAX {
         Edition::U18_0_2026
+            .unicode()
             .normalization_changes(
                 ch.encode_utf8(&mut [0; 4]),
                 true,
@@ -83,6 +85,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     // NFC never composes to the scalar listed in the decomposition table.
     for &(cp, _, _) in decomposition::CANONICAL_DECOMPOSITION {
         let input: String = Edition::U18_0_2026
+            .unicode()
             .decomposition_values(scalar(cp))
             .unwrap()
             .unwrap()

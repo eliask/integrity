@@ -3,7 +3,6 @@
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
 use super::{Emit, Event};
-use crate::accounting::Unmetered;
 use crate::{Edition, Exhaustion, MatchKind};
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
@@ -23,7 +22,7 @@ fn advance(cursor: EmojiCursor, is_root: bool, scalar: char) -> Option<(EmojiCur
 }
 
 fn element(edition: Edition, text: &str) -> bool {
-    let mut cursor = edition.emoji_cursor();
+    let mut cursor = edition.unicode().emoji_cursor();
     let mut is_root = true;
     let mut accepted = false;
     for c in text.chars() {
@@ -60,7 +59,7 @@ pub(super) fn listed_cluster(edition: Edition, cluster: &str) -> bool {
     let mut chars = cluster.chars();
     if let Some(scalar) = chars.next()
         && chars.as_str() == "\u{FE0E}"
-        && edition.text_presentation_base(scalar)
+        && edition.unicode().text_presentation_base(scalar)
     {
         return true;
     }
@@ -69,11 +68,11 @@ pub(super) fn listed_cluster(edition: Edition, cluster: &str) -> bool {
 
 fn longest(edition: Edition, text: &str) -> usize {
     let mut chars = text.char_indices();
-    let mut cursor = edition.emoji_cursor();
+    let mut cursor = edition.unicode().emoji_cursor();
     let mut is_root = true;
     let mut end = 0;
     while let Some((i, c)) = chars.next() {
-        if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(c) {
+        if chars.as_str().starts_with("\u{FE0E}") && edition.unicode().text_presentation_base(c) {
             break;
         }
         let Some((next, accepted)) = advance(cursor, is_root, c) else {
@@ -92,33 +91,37 @@ fn longest(edition: Edition, text: &str) -> usize {
 /// longest listed spelling at each position of the cluster, skipping a registered text
 /// presentation pair.
 pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
-    if !edition.has_emoji_data() {
+    if !edition.unicode().has_emoji_data() {
         return Err(Exhaustion::Internal);
     }
-    edition.grapheme_clusters(text, true, &mut Unmetered, |base, cluster, _| {
-        if joined(edition, cluster)? {
-            return emit(Event::complete(
-                base..base + cluster.len(),
-                MatchKind::Emoji,
-            ));
-        }
-        let mut i = 0;
-        while i < cluster.len() {
-            let tail = cluster.get(i..).ok_or(Exhaustion::Internal)?;
-            let mut chars = tail.chars();
-            let first = chars.next().ok_or(Exhaustion::Internal)?;
-            if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(first) {
-                i += first.len_utf8() + '\u{FE0E}'.len_utf8();
-                continue;
+    edition
+        .unicode()
+        .grapheme_clusters(text, true, |base, cluster| {
+            if joined(edition, cluster)? {
+                return emit(Event::complete(
+                    base..base + cluster.len(),
+                    MatchKind::Emoji,
+                ));
             }
-            let len = longest(edition, tail);
-            if len > 0 {
-                emit(Event::complete(base + i..base + i + len, MatchKind::Emoji))?;
-                i += len;
-            } else {
-                i += first.len_utf8();
+            let mut i = 0;
+            while i < cluster.len() {
+                let tail = cluster.get(i..).ok_or(Exhaustion::Internal)?;
+                let mut chars = tail.chars();
+                let first = chars.next().ok_or(Exhaustion::Internal)?;
+                if chars.as_str().starts_with("\u{FE0E}")
+                    && edition.unicode().text_presentation_base(first)
+                {
+                    i += first.len_utf8() + '\u{FE0E}'.len_utf8();
+                    continue;
+                }
+                let len = longest(edition, tail);
+                if len > 0 {
+                    emit(Event::complete(base + i..base + i + len, MatchKind::Emoji))?;
+                    i += len;
+                } else {
+                    i += first.len_utf8();
+                }
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        })
 }

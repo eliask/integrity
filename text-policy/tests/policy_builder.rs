@@ -5,7 +5,7 @@ use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, BuildError, CheckPoint, Direction, Edition,
     EncodingErrorKind, IngressInfo, Input, LimitBounds, Location, MAX_POLICY_INT, MatchKind,
     OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused,
-    Repertoire, RuleId, SourceId, Span, Unit,
+    Repertoire, RuleId, Unit,
 };
 
 const ED: Edition = Edition::U18_0_2026;
@@ -59,7 +59,7 @@ fn preset_expansions_are_sorted_repair_valid_and_build_exactly() {
         for &(rule, action) in expansion {
             assert_ne!(action, Action::Permit, "{preset} lists {rule} as permit");
             if action == Action::Repair {
-                assert!(rule.descriptor().is_repairable(), "{preset} repairs {rule}");
+                assert!(rule.repair_impact().is_some(), "{preset} repairs {rule}");
             }
         }
 
@@ -135,7 +135,7 @@ fn into_builder_replaces_only_what_it_sets() {
         .build()
         .unwrap();
     assert_eq!(unrestricted.preset(), Some(PresetId::PROSE_V1));
-    assert!(unrestricted.repertoire().is_unrestricted());
+    assert_eq!(unrestricted.repertoire().pack_set(), None);
     assert_eq!(unrestricted.limit(Unit::Graphemes), MAX_100);
 
     // Setting the same thing twice keeps the last setting.
@@ -374,7 +374,7 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
                 .build()
                 .unwrap();
             assert_eq!(switched.preset(), Some(preset));
-            assert!(switched.repertoire().is_unrestricted());
+            assert_eq!(switched.repertoire().pack_set(), None);
             assert_eq!(switched.limit(Unit::Graphemes), graphemes_1_80);
             assert_eq!(switched.bom(), BomMode::StripEncodedSignature);
 
@@ -416,7 +416,7 @@ fn building_needs_a_repertoire_repairable_rules_and_ordered_limits() {
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Repair)
             .build();
-        if rule.descriptor().is_repairable() {
+        if rule.repair_impact().is_some() {
             assert_eq!(repaired.unwrap().action(rule), Action::Repair);
         } else {
             assert_eq!(repaired, Err(BuildError::NoRepair(rule)));
@@ -562,8 +562,6 @@ fn limits_up_to_max_policy_int_build_and_round_trip() {
             min: Some(MAX_POLICY_INT),
             max: Some(MAX_POLICY_INT),
         };
-        assert!(exact.is_valid());
-
         let custom = PolicyBuilder::new(ED)
             .repertoire(Repertoire::unrestricted())
             .limit(unit, exact)
@@ -601,7 +599,6 @@ fn limits_up_to_max_policy_int_build_and_round_trip() {
                     max: Some(bad),
                 },
             ] {
-                assert!(!bounds.is_valid());
                 assert_eq!(
                     PolicyBuilder::new(ED)
                         .repertoire(Repertoire::unrestricted())
@@ -646,11 +643,11 @@ fn refused<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Refused {
 }
 
 /// Each violation's reason and location, in order.
-fn witnesses(refused: &Refused) -> Vec<(Reason, Location)> {
+fn witnesses(refused: &Refused) -> Vec<(Reason, Location<'_>)> {
     refused
         .violations()
         .iter()
-        .map(|violation| (*violation.reason(), violation.location().clone()))
+        .map(|violation| (*violation.reason(), violation.location()))
         .collect()
 }
 
@@ -671,26 +668,26 @@ fn limits(refused: &Refused) -> Vec<(Unit, Direction, u64, u64)> {
         .collect()
 }
 
-fn exact(start: u64, end: u64) -> Location {
-    Location::Exact(Span::new(SourceId::new(1), start, end).unwrap())
+fn exact(start: usize, end: usize) -> Location<'static> {
+    Location::Exact(start..end)
 }
 
 /// Each repair's rule and exact original span.
-fn repairs(accepted: &Accepted<'_>) -> Vec<(RuleId, std::ops::Range<u64>)> {
+fn repairs(accepted: &Accepted<'_>) -> Vec<(RuleId, std::ops::Range<usize>)> {
     accepted
         .repairs()
         .iter()
         .map(|r| {
-            let Attribution::Exact(src) = r.attribution() else {
-                panic!("expected exact attribution: {:?}", r.attribution());
+            let Attribution::Exact(src) = r.source() else {
+                panic!("expected exact attribution: {:?}", r.source());
             };
-            (r.rule(), src.start()..src.end())
+            (r.rule(), src)
         })
         .collect()
 }
 
-fn signature(ingress: &IngressInfo) -> Option<std::ops::Range<u64>> {
-    ingress.consumed_signature().map(|s| s.start()..s.end())
+fn signature(ingress: &IngressInfo) -> Option<std::ops::Range<usize>> {
+    ingress.consumed_signature()
 }
 
 #[test]
@@ -807,7 +804,7 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
     assert_eq!(unrestricted.preset(), Some(PresetId::PROSE_V1));
     assert_eq!(unrestricted.bom(), BomMode::StripEncodedSignature);
     assert_eq!(unrestricted.limit(Unit::Graphemes).min, Some(2));
-    assert!(unrestricted.repertoire().is_unrestricted());
+    assert_eq!(unrestricted.repertoire().pack_set(), None);
     let refusal = refused(&unrestricted, "a");
     assert_eq!(refusal.at(), CheckPoint::Output);
     assert_eq!(
@@ -959,7 +956,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         refusal
             .violations()
             .iter()
-            .all(|violation| violation.location() == &Location::WholeField)
+            .all(|violation| violation.location() == Location::WholeField)
     );
 
     // "a" under min(bytes, 2) and max(graphemes, 0): the maximum comes first.

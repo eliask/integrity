@@ -6,6 +6,7 @@ use std::fmt;
 
 mod accounting;
 mod admission;
+mod coordinates;
 mod editions;
 mod execution;
 mod fast_path;
@@ -29,27 +30,22 @@ mod profile;
 mod sha256;
 
 pub use admission::{
-    Accepted, Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo,
-    MAX_LOCATION_SPANS, Reason, Refused, Subject, Violation, WITNESSES,
+    Accepted, Admission, CheckPoint, Diagnostic, Direction, IngressInfo, MAX_LOCATION_SPANS,
+    Reason, Refused, Subject, Violation, WITNESSES,
 };
+pub use coordinates::{Attribution, Location, Spans, SpansIter};
 pub(crate) use execution::Exhaustion;
 pub use execution::Options;
-pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
+pub(crate) use ids::PolicyMatcher;
+pub use ids::{RepairImpact, RuleId};
 pub use ingress::{EncodingErrorKind, EncodingFailure, Input};
-pub use ledger::{Records, RepairLedger, RepairRecord};
-pub use location::{
-    Affinity, Anchor, Attribution, Location, Offset, OffsetUnit, SourceEncoding, SourceId,
-    SourceInfo, SourceStage, Span, SpanSet,
-};
-pub use policy::{
-    Action, BomMode, IngressConfig, IngressMode, LimitBounds, MAX_POLICY_INT, Policy,
-    PolicyBuilder, PresetId,
-};
+pub use ledger::{Repair, RepairLedger, Repairs};
+pub(crate) use location::{Offset, SourceId, SourceInfo, Span};
+pub use location::{OffsetUnit, SourceEncoding};
+pub(crate) use policy::IngressConfig;
+pub use policy::{Action, BomMode, LimitBounds, MAX_POLICY_INT, Policy, PolicyBuilder, PresetId};
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
 pub use profile::{BuildError, ConflictCause, PackId, PackSet, Repertoire, Unit};
-
-#[cfg(feature = "anatomy")]
-pub use bounded_unicode::RawScript;
 
 use bounded_unicode::ScalarClasses;
 
@@ -315,10 +311,7 @@ impl DecompositionTag {
 pub enum MatchKind {
     Scalar { scalar: char, classes: Classes },
     StyledCompatibility { scalar: char, tag: DecompositionTag },
-    MalformedUtf8,
     TagPayload,
-    FlagTagSequence,
-    LegacyLanguageTag,
     Emoji,
     NonNfc,
     CrLf,
@@ -357,14 +350,12 @@ impl MatchKind {
         Cow::Borrowed(match self {
             Self::Scalar { scalar, .. } => {
                 return edition
+                    .unicode()
                     .scalar_display_name(scalar)
                     .unwrap_or_else(|| Cow::Owned(format!("U+{:04X}", u32::from(scalar))));
             }
             Self::StyledCompatibility { .. } => "styled compatibility character",
-            Self::MalformedUtf8 => "malformed UTF-8",
             Self::TagPayload => "tag payload",
-            Self::FlagTagSequence => "flag tag sequence",
-            Self::LegacyLanguageTag => "legacy language tag",
             Self::Emoji => "emoji",
             Self::NonNfc => "non-NFC segment",
             Self::CrLf => "CRLF",
