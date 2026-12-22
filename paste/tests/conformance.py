@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measure paste invariants with isolated Bash and zsh sessions: every route on Linux, direct input also on
-OpenBSD.
+OpenBSD and NetBSD.
 
 Run from the repository root with uv, local Python 3.11+, and the selected shells.
 

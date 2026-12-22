@@ -29,9 +29,11 @@ LINE_PROMPT = b"rltest$ "  # the prompt of cbtest.c, Readline's callback-mode te
 LINUX = sys.platform.startswith("linux")
 
 
-def ps(*args):
-    """ps(1) output lines, each split into fields, for these arguments with headerless -o fields."""
-    result = subprocess.run(["ps", *args], capture_output=True, text=True)
+def ps(keywords, *args):
+    """ps(1) output lines for these arguments, each split into fields, with one headerless -o per keyword:
+    NetBSD, as POSIX says, takes all of an -o argument after its = as the header, commas included."""
+    options = [option for keyword in keywords for option in ("-o", f"{keyword}=")]
+    result = subprocess.run(["ps", *options, *args], capture_output=True, text=True)
     return [line.split() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -46,7 +48,8 @@ def process_stat(pid):
         fields = stat[stat.rindex(")") + 2:].split()
         return {"state": fields[0], "ppid": int(fields[1]), "pgid": int(fields[2]), "tpgid": int(fields[5]),
                 "comm": stat[stat.index("(") + 1:stat.rindex(")")]}
-    rows = ps("-o", "state=,ppid=,pgid=,tpgid=,comm=", "-p", str(pid))
+    # ucomm is the name the program runs as on OpenBSD and NetBSD; NetBSD's comm is argv[0].
+    rows = ps(("state", "ppid", "pgid", "tpgid", "ucomm"), "-p", str(pid))
     if not rows:
         return None
     state, ppid, pgid, tpgid, *comm = rows[0]
@@ -68,7 +71,7 @@ def ignored_signals(pid):
         status = Path(f"/proc/{pid}/status").read_text()
         mask = int(re.search(r"^SigIgn:\s*([0-9a-f]+)$", status, re.M).group(1), 16)
     else:
-        mask = int(ps("-o", "sigignore=", "-p", str(pid))[0][0], 16)
+        mask = int(ps(("sigignore",), "-p", str(pid))[0][0], 16)
     return {n for n in range(1, 65) if mask >> (n - 1) & 1}
 
 
@@ -79,8 +82,8 @@ def environment_holds(pid, entry):
             return f"{entry}\0".encode() in Path(f"/proc/{pid}/environ").read_bytes()
         except OSError:
             return False
-    # With -e, ps on OpenBSD and NetBSD shows the environment after the command.
-    return any(entry in fields for fields in ps("-e", "-ww", "-o", "command=", "-p", str(pid)))
+    # With -e, ps on OpenBSD and NetBSD shows the environment with the command.
+    return any(entry in fields for fields in ps(("command",), "-e", "-ww", "-p", str(pid)))
 
 
 def children(pid, comm):
@@ -95,7 +98,7 @@ def children(pid, comm):
             if text[text.index("(") + 1:text.rindex(")")] == comm and int(text[text.rindex(")") + 2:].split()[1]) == pid:
                 found.append(int(stat.parent.name))
         return found
-    return [int(child) for child, parent, *name in ps("-ax", "-o", "pid=,ppid=,comm=")
+    return [int(child) for child, parent, *name in ps(("pid", "ppid", "ucomm"), "-ax")
             if int(parent) == pid and " ".join(name) == comm]
 
 
@@ -114,10 +117,11 @@ def bytes_written(pid):
 
 
 # x86-64 Linux system calls in which a reader waits for input, or a writer for room; the wait
-# channels of the same on OpenBSD and NetBSD.
+# channels of the same on OpenBSD and NetBSD. A tty read waits in ttyin on OpenBSD, in ttyraw on NetBSD.
 LINUX_WAITS = {"0": ("input", "read"), "7": ("input", "poll"), "23": ("input", "select"),
                "270": ("input", "pselect6"), "271": ("input", "ppoll"), "1": ("output", "write")}
-BSD_WAITS = {"ttyin": "input", "select": "input", "poll": "input", "kqread": "input", "ttyout": "output"}
+BSD_WAITS = {"ttyin": "input", "ttyraw": "input", "select": "input", "poll": "input", "kqread": "input",
+             "ttyout": "output"}
 
 
 def blocked_in(pid):
@@ -127,7 +131,7 @@ def blocked_in(pid):
     if LINUX:
         call = Path(f"/proc/{pid}/syscall").read_text().split()[0]
         return LINUX_WAITS.get(call, ("other", call))
-    rows = ps("-o", "wchan=", "-p", str(pid))
+    rows = ps(("wchan",), "-p", str(pid))
     channel = rows[0][0] if rows else "gone"
     return BSD_WAITS.get(channel, "other"), channel
 

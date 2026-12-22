@@ -1,0 +1,98 @@
+NetBSD 10.1 guest under QEMU with KVM, 2 vCPUs and 2 GB. Bash 5.3 patch 20 and Bash devel fbf37032, stock and with readline-noflsh.patch (5.3: the rltty.c commit; devel: both commits), and cbtest.c on static Readline devel dc3ab2d5, stock and with both commits, built with GCC 10.5.0 by paste/evidence/readline-noflsh/build-bsd.sh with /sbin on PATH for sysctl: configure --without-bash-malloc, parser from GNU bison 3.8.2. Suite from integrity 86f107a, run by Python 3.13.15 from pkgsrc. The builds were in a work directory, rl, beside the tester account's home directory, and the executable paths below start there. The host ran unrelated work at a load average of 57 to 59 on 7 CPUs throughout. The three runs below went one after another; netbsd101-rlcb had 3 invalid attempts, so the suite exited with status 1 and the run's end time and load were not recorded; it ended at 19:04 UTC.
+rows: netbsd101-bash.jsonl.gz
+2026-12-22T18:41:52+00:00
+NetBSD 10.1 NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024  mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/amd64/compile/GENERIC amd64
+2
+guest load averages: 0.00, 0.21, 0.22
+Python 3.13.15
+PASTE_BASH_NBSD_DEVEL rl/build/bin/bash-devel-stock 65ba010c4cc1a6f113623ffef15d9488edce15725686814e3bc1002109a28dcb GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_DEVEL_NOFLSH rl/build/bin/bash-devel-both a5ff2172ed4c49c421029cc70cc98854f81a7c46e88a1a99ae7e32ff7bd5f162 GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE rl/build/bin/bash-5.3-stock 3490681dbd8e07b718886a9499b5fd8a847e1a6eaccca45a565fc9f0480bc87d GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE_NOFLSH rl/build/bin/bash-5.3-rltty 463fe2f231cec65ff7ec72a51f6490953dea35fb40cedad517567cb1ef0fb62f GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_RLCB_NBSD_DEVEL rl/build/bin/cbtest-stock 91f34e214b3e3a6e5555e33fd9a348fb872857aa544e72ceb805eb952cf85ccf cbtest, Readline 8.3
+PASTE_RLCB_NBSD_DEVEL_NOFLSH rl/build/bin/cbtest-both a3fc4ff71400018a82a9e6a9694bbcea960c70719e738433be5bad9d68a2c35f cbtest, Readline 8.3
+75350b2e133b3d6f3c1c07ec8d3403c4c10605a1b415c9cd28487f66a0b2a543  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+81c76346dd487aa9d2090e2632693f6e93519b5b962066569a52e750fe583e55  paste/tests/process_probe.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+438df9a933ece46a08d7d67e229980a1b414ad310101e812f13929dd9080c893  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+8798f44e05943ad29c6446191b6e9aab506c988e2d1f59eee0325fd88343085c  paste/evidence/readline-noflsh/build-bsd.sh
+arguments: --routes direct --jobs 1 --shells bash --shell-bins bash=nbsd-release,nbsd-release-noflsh,nbsd-devel,nbsd-devel-noflsh --cases signals,interrupt-residue,edit-line-endings,edit-line-endings-run,interrupt-typeahead,command-typeahead,terminal-state,interrupt-output --entries host --runs 3 --deterministic-runs 3 --verdicts
+2026-12-22T18:50:27+00:00
+guest load averages: 0.17, 0.26, 0.24
+rows: netbsd101-bash-split.jsonl.gz
+2026-12-22T18:50:27+00:00
+NetBSD 10.1 NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024  mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/amd64/compile/GENERIC amd64
+2
+guest load averages: 0.17, 0.26, 0.24
+Python 3.13.15
+PASTE_BASH_NBSD_DEVEL rl/build/bin/bash-devel-stock 65ba010c4cc1a6f113623ffef15d9488edce15725686814e3bc1002109a28dcb GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_DEVEL_NOFLSH rl/build/bin/bash-devel-both a5ff2172ed4c49c421029cc70cc98854f81a7c46e88a1a99ae7e32ff7bd5f162 GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE rl/build/bin/bash-5.3-stock 3490681dbd8e07b718886a9499b5fd8a847e1a6eaccca45a565fc9f0480bc87d GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE_NOFLSH rl/build/bin/bash-5.3-rltty 463fe2f231cec65ff7ec72a51f6490953dea35fb40cedad517567cb1ef0fb62f GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_RLCB_NBSD_DEVEL rl/build/bin/cbtest-stock 91f34e214b3e3a6e5555e33fd9a348fb872857aa544e72ceb805eb952cf85ccf cbtest, Readline 8.3
+PASTE_RLCB_NBSD_DEVEL_NOFLSH rl/build/bin/cbtest-both a3fc4ff71400018a82a9e6a9694bbcea960c70719e738433be5bad9d68a2c35f cbtest, Readline 8.3
+75350b2e133b3d6f3c1c07ec8d3403c4c10605a1b415c9cd28487f66a0b2a543  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+81c76346dd487aa9d2090e2632693f6e93519b5b962066569a52e750fe583e55  paste/tests/process_probe.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+438df9a933ece46a08d7d67e229980a1b414ad310101e812f13929dd9080c893  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+8798f44e05943ad29c6446191b6e9aab506c988e2d1f59eee0325fd88343085c  paste/evidence/readline-noflsh/build-bsd.sh
+arguments: --routes direct --jobs 1 --shells bash --shell-bins bash=nbsd-release,nbsd-release-noflsh,nbsd-devel,nbsd-devel-noflsh --cases signals --entries host-split --runs 20 --verdicts
+2026-12-22T19:01:58+00:00
+guest load averages: 0.52, 0.44, 0.34
+rows: netbsd101-rlcb.jsonl.gz
+2026-12-22T19:01:59+00:00
+NetBSD 10.1 NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024  mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/amd64/compile/GENERIC amd64
+2
+guest load averages: 0.52, 0.44, 0.34
+Python 3.13.15
+PASTE_BASH_NBSD_DEVEL rl/build/bin/bash-devel-stock 65ba010c4cc1a6f113623ffef15d9488edce15725686814e3bc1002109a28dcb GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_DEVEL_NOFLSH rl/build/bin/bash-devel-both a5ff2172ed4c49c421029cc70cc98854f81a7c46e88a1a99ae7e32ff7bd5f162 GNU bash, version 5.4.0(1)-devel (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE rl/build/bin/bash-5.3-stock 3490681dbd8e07b718886a9499b5fd8a847e1a6eaccca45a565fc9f0480bc87d GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_BASH_NBSD_RELEASE_NOFLSH rl/build/bin/bash-5.3-rltty 463fe2f231cec65ff7ec72a51f6490953dea35fb40cedad517567cb1ef0fb62f GNU bash, version 5.3.20(1)-release (x86_64-unknown-netbsd10.1)
+PASTE_RLCB_NBSD_DEVEL rl/build/bin/cbtest-stock 91f34e214b3e3a6e5555e33fd9a348fb872857aa544e72ceb805eb952cf85ccf cbtest, Readline 8.3
+PASTE_RLCB_NBSD_DEVEL_NOFLSH rl/build/bin/cbtest-both a3fc4ff71400018a82a9e6a9694bbcea960c70719e738433be5bad9d68a2c35f cbtest, Readline 8.3
+75350b2e133b3d6f3c1c07ec8d3403c4c10605a1b415c9cd28487f66a0b2a543  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+81c76346dd487aa9d2090e2632693f6e93519b5b962066569a52e750fe583e55  paste/tests/process_probe.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+438df9a933ece46a08d7d67e229980a1b414ad310101e812f13929dd9080c893  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+8798f44e05943ad29c6446191b6e9aab506c988e2d1f59eee0325fd88343085c  paste/evidence/readline-noflsh/build-bsd.sh
+arguments: --routes direct --jobs 1 --shells rlcb --shell-bins rlcb=nbsd-devel,nbsd-devel-noflsh --cases signals,interrupt-residue,edit-line-endings,edit-line-endings-run,interrupt-typeahead,command-typeahead,terminal-state,interrupt-output --runs 3 --deterministic-runs 3 --verdicts
