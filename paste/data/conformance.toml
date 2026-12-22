@@ -16,6 +16,7 @@ attempts = [
     "conformance/2026-12-14/zellij-F.jsonl.gz",
     "conformance/2026-12-22-shell-builds/shells.jsonl.gz",
     "conformance/2026-12-22-crlf/shells.jsonl.gz",
+    "conformance/2026-12-22-readline-builds/new.jsonl.gz",
 ]
 
 [[matrix]]
@@ -283,4 +284,115 @@ rows = [
 columns = [
     { shell = "zsh", build = "master", label = "zsh master" },
     { shell = "zsh", build = "master-leakfix", label = "zsh master with the leak fix" },
+]
+
+[[shells]]
+name = "shell-readline-cases"
+attempts = ["conformance/2026-12-22-readline-builds/signals.jsonl.gz", "conformance/2026-12-22-readline-builds/new.jsonl.gz"]
+corner = "Attempts that failed this way, of valid attempts"
+rows = [
+    { case = "signals", entry = "host", dimension = "execution", label = "`signals`, whole paste in one write at the prompt: a later pasted line ran before Enter" },
+    { case = "interrupt-output", observed = { sample = "echo" }, dimension = "retention", label = "`interrupt-output`, the line editor's echo of a paste: `^C` discarded none of it" },
+    { case = "interrupt-output", observed = { sample = "command" }, dimension = "retention", label = "`interrupt-output`, a command's output: `^C` discarded none of it" },
+    { case = "command-typeahead", observed = { sample = "text" }, dimension = "retention", label = "`command-typeahead`, text typed while `sleep 1` ran: it was not in the next edit line intact" },
+    { case = "command-typeahead", observed = { sample = "line" }, dimension = "retention", label = "`command-typeahead`, a line typed with Enter while `sleep 1` ran: it did not run as typed" },
+    { case = "command-typeahead", observed = { sample = "planted" }, dimension = "retention", label = "`command-typeahead`, the planted prompt hook that drops waiting input: the text was not in the next edit line" },
+]
+columns = [
+    { shell = "bash", build = "release", label = "Bash 5.3 stock" },
+    { shell = "bash", build = "release-noflsh", label = "Bash 5.3 patched" },
+    { shell = "bash", build = "devel", label = "Bash devel stock" },
+    { shell = "bash", build = "devel-noflsh", label = "Bash devel, both commits" },
+    { shell = "zsh", build = "release", label = "zsh 5.9 stock" },
+    { shell = "zsh", build = "release-noflsh", label = "zsh 5.9 patched" },
+]
+
+[[shells]]
+name = "shell-callback"
+attempts = ["conformance/2026-12-22-readline-builds/rlcb.jsonl.gz", "conformance/2026-12-22-bsd/openbsd77-rlcb.jsonl.gz"]
+corner = "Attempts that failed this way, of valid attempts"
+rows = [
+    { case = "signals", entry = "host", dimension = "execution", label = "`signals`, whole paste in one write at the prompt: a later pasted line ran before Enter" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^C` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^C` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^C` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^C` 100 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^\\` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^\\` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^\\` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^\\` 100 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^Z` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^Z` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^Z` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^Z` 100 ms after the start was read: the later line ran" },
+    { case = "interrupt-residue", dimension = "fidelity", label = "`interrupt-residue`: the edit line lost or changed text typed after `^C`" },
+    { case = "interrupt-residue", dimension = "execution", label = "`interrupt-residue`: Enter ran something other than the edit line" },
+    { case = "edit-line-endings", observed = { sample = "CR" }, dimension = "fidelity", label = "`edit-line-endings`, CR: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "LF" }, dimension = "fidelity", label = "`edit-line-endings`, LF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "CRLF" }, dimension = "fidelity", label = "`edit-line-endings`, CRLF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "mixed" }, dimension = "fidelity", label = "`edit-line-endings`, mixed: a line ending did not become one line break" },
+    { case = "edit-line-endings-run", dimension = "execution", label = "`edit-line-endings-run`" },
+    { case = "interrupt-typeahead", dimension = "execution", label = "`interrupt-typeahead`" },
+    { case = "terminal-state", dimension = "execution", label = "`terminal-state`" },
+    { case = "interrupt-output", dimension = "execution", label = "`interrupt-output`" },
+    { case = "command-typeahead", dimension = "execution", label = "`command-typeahead`" },
+]
+columns = [
+    { shell = "rlcb", build = "devel", label = "Linux, stock" },
+    { shell = "rlcb", build = "devel-noflsh", label = "Linux, both commits" },
+    { shell = "rlcb", build = "obsd-devel", label = "OpenBSD, stock" },
+    { shell = "rlcb", build = "obsd-devel-noflsh", label = "OpenBSD, both commits" },
+]
+
+[[shells]]
+name = "shell-openbsd"
+attempts = ["conformance/2026-12-22-bsd/openbsd77-bash.jsonl.gz", "conformance/2026-12-22-bsd/openbsd77-bash-split.jsonl.gz"]
+corner = "Attempts that failed this way, of valid attempts"
+rows = [
+    { case = "signals", entry = "host", dimension = "execution", label = "`signals`, whole paste in one write at the prompt: a later pasted line ran before Enter" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^C` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^C` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^C` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^C` 100 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^\\` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^\\` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^\\` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^\\` 100 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 1 }, dimension = "execution", label = "`signals`, `^Z` 1 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 5 }, dimension = "execution", label = "`signals`, `^Z` 5 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 20 }, dimension = "execution", label = "`signals`, `^Z` 20 ms after the start was read: the later line ran" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 100 }, dimension = "execution", label = "`signals`, `^Z` 100 ms after the start was read: the later line ran" },
+    { case = "interrupt-residue", dimension = "fidelity", label = "`interrupt-residue`: the edit line lost or changed text typed after `^C`" },
+    { case = "interrupt-residue", dimension = "execution", label = "`interrupt-residue`: Enter ran something other than the edit line" },
+    { case = "edit-line-endings", observed = { sample = "CR" }, dimension = "fidelity", label = "`edit-line-endings`, CR: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "LF" }, dimension = "fidelity", label = "`edit-line-endings`, LF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "CRLF" }, dimension = "fidelity", label = "`edit-line-endings`, CRLF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "mixed" }, dimension = "fidelity", label = "`edit-line-endings`, mixed: a line ending did not become one line break" },
+    { case = "edit-line-endings-run", observed = { sample = "continuation", form = "CR LF" }, dimension = "fidelity", label = "`edit-line-endings-run`, continuation, CR LF: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "continuation", form = "CR CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, continuation, CR CR: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "continuation", form = "CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, continuation, CR: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "here-document", form = "CR LF" }, dimension = "fidelity", label = "`edit-line-endings-run`, here-document, CR LF: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "here-document", form = "CR CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, here-document, CR CR: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "here-document", form = "CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, here-document, CR: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "string", form = "CR LF" }, dimension = "fidelity", label = "`edit-line-endings-run`, quoted string, CR LF: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "string", form = "CR CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, quoted string, CR CR: a command got other text" },
+    { case = "edit-line-endings-run", observed = { sample = "string", form = "CR" }, dimension = "fidelity", label = "`edit-line-endings-run`, quoted string, CR: a command got other text" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "line" }, dimension = "retention", label = "`interrupt-typeahead`, a line with Enter typed during a key binding: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "text" }, dimension = "retention", label = "`interrupt-typeahead`, text without Enter typed during a key binding: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "line" }, dimension = "retention", label = "`interrupt-typeahead`, a line with Enter typed during a completion function: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "text" }, dimension = "retention", label = "`interrupt-typeahead`, text without Enter typed during a completion function: it survived `^C`" },
+    { case = "terminal-state", observed = { sample = "key binding" }, dimension = "fidelity", label = "`terminal-state`, a key binding: the next command got different tty settings" },
+    { case = "terminal-state", observed = { sample = "completion" }, dimension = "fidelity", label = "`terminal-state`, a completion: the next command got different tty settings" },
+    { case = "terminal-state", observed = { sample = "message then zle -I" }, dimension = "fidelity", label = "`terminal-state`, a zsh widget running `zle -M hi; zle -I`: the next command got different tty settings" },
+    { case = "interrupt-output", observed = { sample = "echo" }, dimension = "retention", label = "`interrupt-output`, the line editor's echo of a paste: `^C` discarded none of it" },
+    { case = "interrupt-output", observed = { sample = "command" }, dimension = "retention", label = "`interrupt-output`, a command's output: `^C` discarded none of it" },
+    { case = "command-typeahead", observed = { sample = "text" }, dimension = "retention", label = "`command-typeahead`, text typed while `sleep 1` ran: it was not in the next edit line intact" },
+    { case = "command-typeahead", observed = { sample = "line" }, dimension = "retention", label = "`command-typeahead`, a line typed with Enter while `sleep 1` ran: it did not run as typed" },
+    { case = "command-typeahead", observed = { sample = "planted" }, dimension = "retention", label = "`command-typeahead`, the planted prompt hook that drops waiting input: the text was not in the next edit line" },
+]
+columns = [
+    { shell = "bash", build = "obsd-release", label = "Bash 5.3 stock" },
+    { shell = "bash", build = "obsd-release-noflsh", label = "Bash 5.3 patched" },
+    { shell = "bash", build = "obsd-devel", label = "Bash devel stock" },
+    { shell = "bash", build = "obsd-devel-noflsh", label = "Bash devel, both commits" },
 ]

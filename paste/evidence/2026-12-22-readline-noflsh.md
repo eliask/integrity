@@ -6,7 +6,7 @@ NOFLSH is a terminal setting: with it on, a signal character such as `^C` still 
 
 Stock builds also have two bugs in how they handle `^C` while more input is waiting:
 
-1. **Bash devel abandons a paste it is reading when SIGINT arrives**, and the rest of the paste runs as typed commands; Bash 5.3 keeps reading the paste. All 100 later lines that still ran on patched devel had `^C` in a later write or deep in a large paste, where this bug shows.
+1. **Bash devel abandons a paste it is reading when SIGINT arrives**, and the rest of the paste runs as typed commands. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD it abandons it too. All 100 later lines that still ran on patched devel had `^C` in a later write or deep in a large paste, where this bug shows.
 2. **`^C` followed by more input in one write costs the next command its first character**, in Bash 5.3 and devel alike. The patch's second commit fixes this in devel. In Bash 5.3 the character is lost in Bash's parser, which the patch does not touch, so on patched Bash 5.3, pressing Enter on a paste that contained `^C` runs its first line without its first character.
 
 [Results](#results) · [What changes for users](#what-changes-for-users) · [Rerun](#rerun) · [Readline and Bash report](../reports/readline-bash.md)
@@ -66,6 +66,8 @@ In both devel programs a second hit followed: `_rl_abort_internal` from key disp
 - **`RL_STATE_MOREINPUT` in the SIGINT abort.** The abort test runs when the hook returns, or when there is no hook, as in the callback program. Bash 5.3 aborts on SIGINT only during searches and numeric arguments. Devel adds `RL_STATE_MOREINPUT`, which `_rl_bracketed_text()` sets while it reads a paste. [Bash 5.3 abort test][rl-abort-53] · [Devel abort test][rl-abort-devel] · [Changelog, 9/4/2025][chlog-0904] · [`_rl_bracketed_text()` in devel][rl-moreinput]
 
 Bash 5.3 kept reading the paste because neither path applies there. Readline's handler records the signal, the rest of the paste is already waiting, and so the next `read()` succeeds and the paste read goes on. Bash's own SIGINT handler only sets `interrupt_state`, and the pending interrupt takes effect later, as bug 2 shows. [Bash 5.3 `sigint_sighandler()`][bash-sigint-53]
+
+On OpenBSD 7.7, Bash 5.3 patch 20 abandons the paste as well, because there Readline's wait for input in `rl_getc()` fails with EINTR when SIGINT arrives, and Bash 5.3's `rl_getc()` calls the event hook after such a failure. gdb on Bash 5.3 stock showed the Bash devel chain of the table above in 3 of 3 attempts, and in the conformance suite every Bash build, stock and patched, ran the later line in 80 of 80 attempts with `^C` 1 to 100 ms after the paste's start. [OpenBSD results](2026-12-14-conformance.md#openbsd-77) · [`openbsd-split-trace.py`](readline-noflsh/openbsd-split-trace.py)
 
 Abandoning the paste throws away the part already read but leaves the rest in the input queue, where Readline reads it as keystrokes. A fix for bug 1 needs to discard the rest of the paste too, up to its end marker, or to keep the paste as Bash 5.3 does.
 
@@ -304,7 +306,7 @@ The two requirements conflict only for the kernel, which cannot tell typed bytes
 
 - **A paste into a running program** such as `cat`. Bracketed paste is off while a command runs, and commands run with the user's settings, by default without NOFLSH, so a pasted `^C` still interrupts the program and discards the queued rest of the paste; whatever arrives after that runs at the next prompt.
 - **A `^C` that reaches Readline devel while it reads a paste.** That is bug 1, which the patch does not change.
-- **Other systems.** Only Linux PTYs were tested, in an emulated VM; cells near 1 ms may differ on real hardware. The BSD `NEW_TTY_DRIVER` branch of `rltty.c` is unchanged, and macOS and the BSDs were not tested.
+- **Other systems.** The tables on this page come from Linux PTYs in an emulated VM; cells near 1 ms may differ on real hardware. On OpenBSD 7.7 the conformance suite ran the same four Bash sources, built there: the patch kept one-write pastes and typed-ahead input there as on Linux, and Bash 5.3 abandoned a paste on a later `^C` as above. The `NEW_TTY_DRIVER` branch of `rltty.c` is unchanged, and macOS and NetBSD were not tested. [OpenBSD results](2026-12-14-conformance.md#openbsd-77)
 
 ## Method
 

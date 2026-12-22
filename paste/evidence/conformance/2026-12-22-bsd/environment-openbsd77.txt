@@ -1,0 +1,31 @@
+OpenBSD 7.7 guest under QEMU with KVM, 2 vCPUs. Bash 5.3 patch 20 and Bash devel fbf37032, stock and with readline-noflsh.patch (5.3: the rltty.c commit; devel: both commits), and cbtest.c on static Readline devel dc3ab2d5, stock and with both commits, built by paste/evidence/readline-noflsh/build-bsd.sh: configure --without-bash-malloc, parser from GNU bison. Suite from integrity f119805, run with --routes direct --jobs 1: openbsd77-bash with --entries host --runs 3 --deterministic-runs 3, openbsd77-bash-split with --cases signals --entries host-split --runs 20, openbsd77-rlcb with --runs 3 --deterministic-runs 3. Two files differed from f119805 in this run: conformance.py lacked the new first line of its docstring, and race-probes.py lacked the zero core-size limit for line readers; neither changes what is sent, observed or judged.
+2026-12-22T11:34:59+02:00
+OpenBSD 7.7 GENERIC.MP#625 amd64
+2
+guest load averages at 9:34AM guest time: 1.09, 1.25, 0.94
+Python 3.12.11
+PASTE_BASH_OBSD_DEVEL /usr/obj/rl/bin/bash-devel-stock c563a16a32914491c119910150c3eae20f8782194cdc7bdca2a6172fc55d95f9 GNU bash, version 5.4.0(1)-devel (x86_64-unknown-openbsd7.7)
+PASTE_BASH_OBSD_DEVEL_NOFLSH /usr/obj/rl/bin/bash-devel-both 0875b1e3af7e461c80970aa7392c4730e6cddea99bc1287afb71de7603b5cc5c GNU bash, version 5.4.0(1)-devel (x86_64-unknown-openbsd7.7)
+PASTE_BASH_OBSD_RELEASE /usr/obj/rl/bin/bash-5.3-stock be11a0e49697d2761310cf0fffbd5f085d955ef403b9f8adb8edd7f3061d10f1 GNU bash, version 5.3.20(1)-release (x86_64-unknown-openbsd7.7)
+PASTE_BASH_OBSD_RELEASE_NOFLSH /usr/obj/rl/bin/bash-5.3-rltty e7f41b3aa6c6fbad2f7a2ba9dcdb7f3f69355e91e4b16bb0315b35753c0f8877 GNU bash, version 5.3.20(1)-release (x86_64-unknown-openbsd7.7)
+PASTE_RLCB_OBSD_DEVEL /usr/obj/rl/bin/cbtest-stock 3793063fc56a4967a0e383a2eaaf224c7595a947ad299ba6361c76da94a30591 cbtest, Readline 8.3
+PASTE_RLCB_OBSD_DEVEL_NOFLSH /usr/obj/rl/bin/cbtest-both bdf246499203f49b7250efaf91c09f0c5126d4d5665e11fe9867aea4bd91b259 cbtest, Readline 8.3
+fab0f1a93b979ff5beed67ab762fbdf87774a7eeeda4222e670ec55901a3bb01  paste/tests/conformance.py
+2d15375494a9bdffee80781fc8579c611f0aab7c58e823bd08a394aca26675fd  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+21f9fd3ac69b442d24aef8de648415594514030b77a942e75574a7a4bbb55105  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+f62e72dedbbaf5c4a5b644518a5ac53e68b6092d3b6127d76c8dfda4aedd285e  paste/evidence/readline-noflsh/build-bsd.sh
+2026-12-22T11:59:31+02:00
+guest load averages at 9:59AM guest time: 0.36, 0.21, 0.34

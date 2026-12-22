@@ -1,0 +1,75 @@
+Debian 13 guest under QEMU with KVM, 4 vCPUs: the same six shell builds as 2026-12-22-shell-builds (same sha256), and cbtest.c built on the static Readline devel dc3ab2d5 trees of paste/evidence/readline-noflsh/build.sh, stock and with both commits. All runs used --routes direct --jobs 1. signals.jsonl.gz: --shells bash,zsh --cases signals --entries host --runs 3, with the suite of integrity f119805 (first run below). new.jsonl.gz: --cases interrupt-output,command-typeahead --deterministic-runs 3, and rlcb.jsonl.gz: --shells rlcb --runs 20 --deterministic-runs 3, with the suite of integrity 7a73134 (second run below, which lists the files changed since f119805).
+
+== first run
+2026-12-22T12:14:18+02:00
+Linux 6.12.122+deb13-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)
+4
+1.37 0.36 0.12 1/130 874
+Python 3.13.5
+uv 0.13.7 (x86_64-unknown-linux-musl)
+PASTE_BASH_RELEASE /work/shells/bash-5.3-stock/bash 22e4f07cc1c705208aaefb2c1defad1735642ed63d75227d2662be2a8e7edf0c GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE_MODULES /work/shells/zsh-5.9-stock/lib/zsh/5.9
+PASTE_ZSH_RELEASE /work/shells/zsh-5.9-stock/bin/zsh fa9c8b0a0f9b39b4ce60869cd79df2250e717699f4ea28cd2ed98c6125509a9b zsh 5.9 (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE_NOFLSH_MODULES /work/shells/zsh-5.9-noflsh/lib/zsh/5.9
+PASTE_ZSH_RELEASE_NOFLSH /work/shells/zsh-5.9-noflsh/bin/zsh 6dd5d28437c7a82e01e1cc91e6e9aada7e0dcc1c3292cc3e1d669a9af9349b84 zsh 5.9 (x86_64-pc-linux-gnu)
+PASTE_BASH_DEVEL /work/shells/bash-devel-stock/bash e878786613b8e07513356676e59c38075a5fe7097033f53a6b3dde85abe3261f GNU bash, version 5.4.0(1)-devel (x86_64-pc-linux-gnu)
+PASTE_RLCB_DEVEL_NOFLSH /work/shells/cbtest-both/cbtest 0e06f86888c775ff14f0892eadad8b27513d262b6cd70439bcf0cb8e636be8a7 cbtest, Readline 8.3
+PASTE_RLCB_DEVEL /work/shells/cbtest-stock/cbtest dd8ba4ff89c29f1f1880eb7503e947a9e6204b5279f62f2b54c579f0550e8994 cbtest, Readline 8.3
+PASTE_BASH_DEVEL_NOFLSH /work/shells/bash-devel-both/bash 83b01d0376480f2b185b38a02b5a7bf2272c9a3edc9f288cd96ed6b25f119d21 GNU bash, version 5.4.0(1)-devel (x86_64-pc-linux-gnu)
+PASTE_BASH_RELEASE_NOFLSH /work/shells/bash-5.3-rltty/bash 57a417eb702e55afc742d3ee6b31017b047741be173c6231c51e50fa1c7cf064 GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)
+suite: rl-coverage f119805, files changed since:  M paste/tests/README.md 
+8a869eb6467b55f61c8f806feae0d0d4e2aa5519ce0e329987b91003af3e4ad8  paste/tests/conformance.py
+701244f9f0ee073fecf7c1acd2b4c4d88ea5940fb8aa014a94f7199c34ea476d  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+21f9fd3ac69b442d24aef8de648415594514030b77a942e75574a7a4bbb55105  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+2026-12-22T12:32:51+02:00
+0.12 0.14 0.12 1/115 5968
+
+== second run
+2026-12-22T12:34:42+02:00
+Linux 6.12.122+deb13-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)
+4
+0.06 0.11 0.10 1/117 6073
+Python 3.13.5
+uv 0.13.7 (x86_64-unknown-linux-musl)
+PASTE_BASH_RELEASE /work/shells/bash-5.3-stock/bash 22e4f07cc1c705208aaefb2c1defad1735642ed63d75227d2662be2a8e7edf0c GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE_MODULES /work/shells/zsh-5.9-stock/lib/zsh/5.9
+PASTE_ZSH_RELEASE /work/shells/zsh-5.9-stock/bin/zsh fa9c8b0a0f9b39b4ce60869cd79df2250e717699f4ea28cd2ed98c6125509a9b zsh 5.9 (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE_NOFLSH_MODULES /work/shells/zsh-5.9-noflsh/lib/zsh/5.9
+PASTE_ZSH_RELEASE_NOFLSH /work/shells/zsh-5.9-noflsh/bin/zsh 6dd5d28437c7a82e01e1cc91e6e9aada7e0dcc1c3292cc3e1d669a9af9349b84 zsh 5.9 (x86_64-pc-linux-gnu)
+PASTE_BASH_DEVEL /work/shells/bash-devel-stock/bash e878786613b8e07513356676e59c38075a5fe7097033f53a6b3dde85abe3261f GNU bash, version 5.4.0(1)-devel (x86_64-pc-linux-gnu)
+PASTE_RLCB_DEVEL_NOFLSH /work/shells/cbtest-both/cbtest 0e06f86888c775ff14f0892eadad8b27513d262b6cd70439bcf0cb8e636be8a7 cbtest, Readline 8.3
+PASTE_RLCB_DEVEL /work/shells/cbtest-stock/cbtest dd8ba4ff89c29f1f1880eb7503e947a9e6204b5279f62f2b54c579f0550e8994 cbtest, Readline 8.3
+PASTE_BASH_DEVEL_NOFLSH /work/shells/bash-devel-both/bash 83b01d0376480f2b185b38a02b5a7bf2272c9a3edc9f288cd96ed6b25f119d21 GNU bash, version 5.4.0(1)-devel (x86_64-pc-linux-gnu)
+PASTE_BASH_RELEASE_NOFLSH /work/shells/bash-5.3-rltty/bash 57a417eb702e55afc742d3ee6b31017b047741be173c6231c51e50fa1c7cf064 GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)
+suite: rl-coverage f119805, files changed since:  M paste/evidence/readline-noflsh/build-bsd.sh  M paste/tests/README.md  M paste/tests/cases/terminal.py  M paste/tests/conformance.py  M paste/tests/race-probes.py ?? paste/evidence/readline-noflsh/openbsd-split-trace.py 
+44ca6cccdb1b8f8732e4cc6b6e8fe4a18c0a8ec4ccfde669a397f8edec157a28  paste/tests/conformance.py
+d1d249a045907c443d1c8f012cd65d867067b57ae95706d4fa09d264652b9b0c  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+c48654f1e6806e4a1ac700f81b2148651c4ef468fb82661197d1f93424878e80  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+9c2dd1f0155debc1b8dc5c7d3eaf139c45765e647c55e0ed39a5aa235861fe03  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+da683739f0e8e5d77245a137c983ff275f10ad9ee25512a6094c3df126524eee  paste/evidence/readline-noflsh/cbtest.c
+2026-12-22T12:51:08+02:00
+0.35 0.16 0.11 2/116 8895
