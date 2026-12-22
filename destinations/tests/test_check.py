@@ -293,10 +293,14 @@ class Cases(unittest.TestCase):
     """Case files are checked before any evidence is read."""
 
     def edited(self, name, old, new):
+        """A copy of the suite with one case file changed. Only contents are copied, so the copy
+        is writable even when the checkout is not."""
         scratch = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, scratch)
-        shutil.copy(check.SUITE / "suite.toml", scratch)
-        shutil.copytree(check.SUITE / "cases", scratch / "cases")
+        (scratch / "cases").mkdir()
+        for source in [check.SUITE / "suite.toml", *(check.SUITE / "cases").glob("*.toml")]:
+            target = scratch / source.relative_to(check.SUITE)
+            target.write_bytes(source.read_bytes())
         path = scratch / "cases" / name
         text = path.read_text(encoding="ascii")
         self.assertIn(old, text)
