@@ -1307,7 +1307,7 @@ id = "F-063"
 discovered = 2026-12-21
 layer = "Shell and line editor"
 component = "Bash devel fbf37032 and Readline devel dc3ab2d5; Bash 5.3 patch 20 on OpenBSD 7.7 and NetBSD 10.1"
-finding = "A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD 7.7 it abandons it too, because the wait in rl_getc() fails with EINTR and rl_getc() then calls Bash's event hook. On NetBSD 10.1, Bash 5.3 ran the later line in 61 of 80 attempts stock and 80 of 80 with the rltty.c commit; that path is not traced."
+finding = "A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD 7.7 it abandons it too, because the wait in rl_getc() fails with EINTR and rl_getc() then calls Bash's event hook. On NetBSD 10.1, Bash 5.3 ran the later line in 61 of 80 attempts stock and 80 of 80 with the rltty.c commit. Of 100 gdb-traced attempts on stock, the 96 that ran the line took the OpenBSD path; in 3 of the 4 that did not, the wait did not fail with EINTR, Readline handled SIGINT in rl_read_key(), which calls no event hook, and Bash 5.3 kept reading the paste. With NOFLSH set, by the rltty.c commit or stty noflsh, the wait failed with EINTR in all 98 traced attempts."
 classification = "defect"
 property = "framing"
 basis = "measured"
@@ -1319,6 +1319,7 @@ repro = [
     { case = "signals", entry = "host-split", sample = "^C", fails_on = "bash@obsd-release (Bash 5.3 patch 20 on OpenBSD 7.7), direct input" },
     { case = "signals", entry = "host-split", sample = "^C", fails_on = "bash@nbsd-release (Bash 5.3 patch 20 on NetBSD 10.1), direct input" },
     { script = "paste/evidence/readline-noflsh/openbsd-split-trace.py", fails_on = "Bash 5.3 patch 20 on OpenBSD 7.7" },
+    { script = "paste/evidence/readline-noflsh/netbsd-split-trace.py", fails_on = "Bash 5.3 patch 20 on NetBSD 10.1, in most attempts" },
     { script = "paste/evidence/readline-noflsh/signal-path.py", fails_on = "Bash devel fbf37032 and Readline devel dc3ab2d5" },
 ]
 since_basis = "development revision"
