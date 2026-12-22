@@ -153,12 +153,18 @@ def children(pid, comm):
             if int(parent) == pid and " ".join(name) == comm]
 
 
-def bytes_read(pid):
+def bytes_read(pid, field="rchar"):
     """How many bytes the process has read with read() and similar calls, from /proc/PID/io, or None
     where the system keeps no such count."""
     if not LINUX:
         return None
-    return int(re.search(r"^rchar: (\d+)$", Path(f"/proc/{pid}/io").read_text(), re.M).group(1))
+    return int(re.search(rf"^{field}: (\d+)$", Path(f"/proc/{pid}/io").read_text(), re.M).group(1))
+
+
+def bytes_written(pid):
+    """How many bytes the process has written with write() and similar calls, or None where the system
+    keeps no such count."""
+    return bytes_read(pid, "wchar")
 
 
 # x86-64 Linux system calls in which a reader waits for input, or a writer for room; the wait

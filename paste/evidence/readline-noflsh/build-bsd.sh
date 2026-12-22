@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the programs of build.sh on OpenBSD or NetBSD, from source archives made on a host that
+# Build the programs of build.sh on OpenBSD (tested on 7.7), from source archives made on a host that
 # could reach Savannah. On that host, after build.sh has fetched WORK/git:
 #   git -C WORK/git/bash archive -o bash.tar.gz 9c465866b7d849378369ef700cbe2965aa9691e3
 #   git -C WORK/git/bash-devel archive -o bash-devel.tar.gz fbf370326daee095c7564cd4dca5150e0fb4b08c

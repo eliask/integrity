@@ -746,9 +746,11 @@ def foreground(host):
 def echo_trial(suite, host, fd, size, interrupt):
     """Paste size bytes of y with the terminal not reading. Once the shell has taken the paste and waits
     for more input steadily for 1 s, so its echo is written, type ^C, or nothing for the control; then
-    read everything and count the y bytes."""
+    read everything and count the y bytes. On Linux, also count the bytes the shell wrote from the
+    paste until then."""
     session = host.session
     start, generation = len(host.output), host.prompt_generation()
+    before = race.bytes_written(session.pid)
     body = ECHO_BYTE * size
     host.row["sent"].append({"action": "paste", "label": f"{size} B with the terminal not reading",
                              "body": suite.describe(body), "framing": "marked"})
@@ -765,6 +767,8 @@ def echo_trial(suite, host, fd, size, interrupt):
         suite.require(time.monotonic() < deadline, f"the shell did not finish its echo: it waits in {name} ({kind})")
         time.sleep(0.02)
     trial = {"waiting": name, "noflsh": bool(tty_attrs(host)[3] & termios.NOFLSH)}
+    if before is not None:
+        trial["written"] = race.bytes_written(session.pid) - before
     if interrupt:
         host.row["sent"].append({"action": "keys", "label": "^C with the terminal not reading", "wire": {"hex": "03"}})
         os.write(session.fd, b"\x03")
@@ -806,13 +810,14 @@ def command_trial(suite, host, size, interrupt):
 def output_run(suite, ctx):
     """The line editor's echo of a paste, or a command's output, written whole while the terminal reads
     nothing; then ^C, then the terminal reads. Each attempt first runs the same without ^C, which must
-    deliver every byte. The output is half of what a fresh pty holds, so the writer never blocks."""
+    deliver every byte. The output is a third of what a fresh pty holds, so the writer never blocks, even
+    when zsh writes its echo of a paste twice."""
     host, shell = ctx.host, ctx.cfg["shell"]
     observed = ctx.observed
     observed["sample"] = ctx.sample
     ctx.phase = "setup"
     observed["capacity"] = output_capacity()
-    size = observed["bytes"] = observed["capacity"] // 2
+    size = observed["bytes"] = observed["capacity"] // 3
     # Linux keeps what the master's side has buffered, up to 4,095 bytes, when ^C discards output.
     suite.require(not race.LINUX or size > suite.N_TTY_RAW_CAPACITY,
                   f"{size} bytes fit in what Linux keeps on the master's side, so a discard could not show")
@@ -838,11 +843,15 @@ def output_run(suite, ctx):
 
 def output_verdicts(observed):
     """retention: ^C discarded some of the output the terminal had not read, as the tty does without
-    NOFLSH. The writer had written all of it before ^C, and the control without ^C delivered it all,
-    so the count received alone tells whether anything was discarded. Without that control the
-    count tells nothing."""
-    size, control = observed["bytes"], observed.get("control", {}).get("received")
-    if control != size or not 0 <= observed["received"] <= size:
+    NOFLSH. The control without ^C delivered all of it. For the echo on Linux, the shell's write count
+    then shows it wrote the same bytes before ^C as the control did, so what it wrote is what the
+    control delivered, and fewer received means discarded; other counts leave no verdict. Where no
+    write count exists, the shell waiting for input steadily before ^C shows it had written its echo;
+    a command's writer has exited before ^C. Without the control the count tells nothing."""
+    size, control = observed["bytes"], observed.get("control", {})
+    if control.get("received") != size or not 0 <= observed["received"] <= size:
+        return {"retention": "inconclusive"}
+    if "written" in control and observed.get("written") != control["written"]:
         return {"retention": "inconclusive"}
     return {"retention": verdict(observed["received"] < size)}
 
@@ -916,7 +925,12 @@ def reader_trial(suite, ctx, control, char):
     tty = signal_chars(termios.tcgetattr(host.session.fd))
     start = len(host.output)
     ctx.phase = "stimulus"
-    refused = paste_signal(suite, host, f"{control} at the prompt", char, pane_marked=True)
+    try:
+        refused = paste_signal(suite, host, f"{control} at the prompt", char, pane_marked=True)
+    except race.Invalid:  # the program closed its terminal while the paste was being written
+        if not ended(host):
+            raise
+        refused = False
     ctx.phase = "observe"
     alive = reader_quiet(suite, host)
     lines = suite.reader_lines(host.output[start:])
@@ -1144,7 +1158,7 @@ def cases(suite):
             lambda ctx: output_run(suite, ctx), lambda row: output_verdicts(row["observed"]),
             routes=("direct",), unsupported=shell_only, samples=OUTPUT_SAMPLES, deterministic=True, kind="policy",
             parameter="discards output the terminal has not read", source="proposed", strength="recommended",
-            assumes="the line editor's echo of a paste, or a command's output, is half of what a fresh pty holds, "
+            assumes="the line editor's echo of a paste, or a command's output, is a third of what a fresh pty holds, "
                     "so the writer has finished before ^C; the terminal reads nothing from the paste, or from the "
                     "end of the command line's echo, until after ^C",
             requirement="By default, ^C should discard output that the terminal has not yet read, as the tty does "
@@ -1331,12 +1345,18 @@ def self_test(suite):
     assert state_verdicts({"before": stock, "after": leaked}) == {"fidelity": "violated"}
     assert set(STATE_SAMPLES) == {sample for samples in ACTIVITY.values() for sample in samples}
 
-    def output(received, size=8704, control=8704):
+    def output(received, size=8704, control=8704, **written):
         return output_verdicts({"sample": "echo", "bytes": size, "received": received,
-                                "control": {"received": control}})
+                                "control": {"received": control, **written.get("control_written", {})},
+                                **written.get("trial_written", {})})
 
     # Linux keeps 4,095 bytes on the master's side when ^C discards the rest; the BSDs keep none.
     assert output(4031) == output(0) == {"retention": "conformant"}
     assert output(8704) == {"retention": "violated"}
     assert output(4031, control=8000) == output(9000) == {"retention": "inconclusive"}
     assert output_verdicts({"bytes": 8704, "received": 0}) == {"retention": "inconclusive"}
+    same, fewer = {"written": 9100}, {"written": 4000}
+    assert output(4031, control_written=same, trial_written=same) == {"retention": "conformant"}
+    assert output(8704, control_written=same, trial_written=same) == {"retention": "violated"}
+    assert output(4031, control_written=same, trial_written=fewer) == {"retention": "inconclusive"}
+    assert output(4031, control_written=same) == {"retention": "inconclusive"}
