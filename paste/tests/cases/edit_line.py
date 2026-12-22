@@ -184,14 +184,15 @@ RESIDUE_RC = {
                 mv "$HOME/executed.tmp" "$HOME/executed"; }"""],
 }
 CSI = re.compile(r"\x1b\[([?>]?)([0-9;]*)([@-~])")
-OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+STRING = re.compile(r"\x1b[]P][^\x07\x1b]*(?:\x07|\x1b\\)")  # an OSC or DCS string
 
 
 def render(stream, rows=24, columns=80):
     """The screen a VT100 shows after stream, as rows of text and the cursor (column, row). It knows text,
-    CR, LF, BS, tab, BEL, cursor movement, erasing, inserting and deleting characters, SGR, OSC strings,
-    keypad modes and private modes, which is what Bash and zsh write at a prompt. Any other control
-    makes it return None rather than guess. Each character takes one column."""
+    CR, LF, BS, tab, BEL, cursor movement, erasing, inserting and deleting characters, SGR, OSC and DCS
+    strings, keypad modes, private modes and the device-attribute and version queries zsh master sends,
+    which is what Bash and zsh write at a prompt. Any other control makes it return None rather than
+    guess. Each character takes one column."""
     grid = [[" "] * columns for _ in range(rows)]
     x = y = 0
     wrap = False  # the last column was written: the next character goes to the next row
@@ -211,6 +212,9 @@ def render(stream, rows=24, columns=80):
         if char == "\x1b":
             if match := CSI.match(text, i):
                 private, params, final = match.groups()
+                if final == "c" or (private, final) == (">", "q"):  # DA and XTVERSION queries draw nothing
+                    i = match.end()
+                    continue
                 numbers = [int(n) if n else 0 for n in params.split(";")] if params else []
                 n = max(numbers[0], 1) if numbers else 1
                 wrap = False
@@ -250,7 +254,7 @@ def render(stream, rows=24, columns=80):
                     return None
                 i = match.end()
                 continue
-            if match := OSC.match(text, i):
+            if match := STRING.match(text, i):
                 i = match.end()
                 continue
             if text[i + 1:i + 2] in ("=", ">"):
@@ -582,6 +586,9 @@ def residue_self_test(suite):
     assert render(b"abc\x1b[2D\x1b[P") == {"rows": ["ac"] + [""] * 23, "cursor": [1, 0]}
     assert render(b"ac\x1b[D\x1b[@b")["rows"][0] == "abc"
     assert render(b"\x1b]0;title\x07x\x1b=\x1b>")["rows"][0] == "x"
+    # zsh master's startup queries: colours, XTGETTCAP, XTVERSION and DA1.
+    queries = b"\x1b]11;?\x1b\\\x1bP+q524742\x1b\\\x1b[>0q\x1b[c  \rrace> "
+    assert render(queries) == {"rows": ["race>"] + [""] * 23, "cursor": [6, 0]}
     assert render(b"a\x1b[4h") is None and render(b"a\x0e") is None and render(b"a\x1bc") is None
     assert render(b"\n" * 30 + b"last")["rows"][-1] == "last"
     intact = {"intended": RESIDUE, "shown": RESIDUE, "executed": RESIDUE}
