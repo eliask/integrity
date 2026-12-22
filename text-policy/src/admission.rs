@@ -82,6 +82,17 @@ impl<'a> Accepted<'a> {
         &self.ingress
     }
 
+    /// Bytes this result holds on the heap beyond its own size: the accepted text when it is
+    /// owned rather than borrowed from the input, and the repair ledger. A caller that keeps
+    /// results within a byte budget counts these.
+    pub fn heap_bytes(&self) -> usize {
+        let text = match &self.text {
+            Cow::Owned(text) => text.capacity(),
+            Cow::Borrowed(_) => 0,
+        };
+        text.saturating_add(self.repairs.heap_bytes())
+    }
+
     /// Copy any borrowed input into owned storage, failing rather than aborting when an
     /// allocation fails.
     pub fn try_into_owned(self) -> Result<Accepted<'static>, OperationError> {
@@ -513,6 +524,27 @@ impl Refused {
     /// The refused text at the failing stage, when requested and no longer than the output cap.
     pub const fn diagnostic(&self) -> Option<&Diagnostic> {
         self.diagnostic.as_ref()
+    }
+
+    /// Bytes this refusal holds on the heap beyond its own size: the violations kept, the spans
+    /// of disjoint locations and the diagnostic text. A caller that keeps results within a byte
+    /// budget counts these.
+    pub fn heap_bytes(&self) -> usize {
+        let violations = self.violations.items.iter().fold(
+            self.violations
+                .items
+                .capacity()
+                .saturating_mul(size_of::<Violation>()),
+            |sum, violation| match &violation.location {
+                Location::Disjoint(set) => sum.saturating_add(set.heap_bytes()),
+                _ => sum,
+            },
+        );
+        violations.saturating_add(
+            self.diagnostic
+                .as_ref()
+                .map_or(0, |diagnostic| diagnostic.text.capacity()),
+        )
     }
 }
 

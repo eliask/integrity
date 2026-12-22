@@ -169,6 +169,25 @@ impl RepairLedger {
     pub const fn len(&self) -> usize {
         self.len
     }
+
+    /// Bytes the ledger holds on the heap: its passes, their records and replacement text, and
+    /// the spans of disjoint sources.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        let passes = self.passes.iter().fold(
+            self.passes
+                .capacity()
+                .saturating_mul(size_of::<LedgerPass>()),
+            |sum, pass| {
+                sum.saturating_add(pass.records.capacity().saturating_mul(size_of::<Entry>()))
+                    .saturating_add(pass.text.capacity())
+            },
+        );
+        passes.saturating_add(
+            self.spans
+                .capacity()
+                .saturating_mul(size_of::<(u32, u32)>()),
+        )
+    }
 }
 
 impl fmt::Debug for RepairLedger {
