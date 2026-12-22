@@ -1,12 +1,13 @@
 # What readers get from prose and name fields
 
-`prose@1` deletes the two trailing spaces that make a CommonMark line break and turns no-break spaces and nonbreaking hyphens into ordinary ones, so readers see one line where the author wrote two, and numbers and names split across lines in narrow columns. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through. Use the three configurations below instead; each delivered every case for its kind of field except a word with a soft hyphen, which every `prose@1` setting tested deletes.
+`prose@1` deletes the two trailing spaces that make a CommonMark line break and turns no-break spaces and nonbreaking hyphens into ordinary ones, so readers see one line where the author wrote two, and numbers and names split across lines in narrow columns. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below instead; each delivered every case for its kind of field except a word with a soft hyphen, which every `prose@1` setting tested deletes.
 
 ## What to configure
 
 - **CommonMark body text:** `prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)`, `.action(RuleId::SPACE_VARIANTS_V1, Action::Permit)` and `.action(RuleId::HYPHEN_VARIANTS_V1, Action::Permit)` to the `prose@1` builder.
 - **Plain multiline text:** `prose@1:any:hyphen-variants@1=permit,space-variants@1=permit`, the same without the first `action`.
 - **Required display name:** `label@1:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label@1` builder. Use `label@1` without the minimum only where an empty name is a valid answer.
+- **A field with `maxlength`:** check the text with a maximum in UTF-16 units, the unit `maxlength` counts, before it enters the field, for example `label@1:any:utf16=..5` for `maxlength="5"`. A server-side check cannot help, because the browser has already cut the text.
 
 `text-inspect --policy-string` accepts these short forms and prints the full `tp1:` policy string to keep, since a short form follows the newest Unicode edition. [Policy strings](../text-policy/docs/inspector.md#policy-strings) · [Field profiles](../text-policy/docs/policies.md#field-profiles)
 
@@ -17,6 +18,8 @@ Soft hyphens have no setting yet: `prose@1` deletes them as paste debris, and wi
 Two trailing spaces before a line feed are a line break in CommonMark and show nothing in plain text. A text policy sees the same bytes in both fields and cannot tell which one it is checking, so the field's configuration has to say. `prose@1` assumes plain text and deletes the spaces. Refusing them instead, as the [field guide](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing) advises for Markdown, refuses valid posts, including one whose single trailing space does nothing. Keeping them leaves the decision to the CommonMark parser, which drops the spaces that make no break. Kept spaces stay in the stored source, where they can carry hidden data; readers of the rendered post never see them.
 
 A no-break space or a nonbreaking hyphen tells the browser not to break the line there, and nothing else carries that instruction. `prose@1` replaces both with their ordinary forms, so the same visible text has one spelling for comparison, and the browser then breaks quantities and names wherever the column ends. A search or comparison can fold a copy of the text instead, leaving the author's spelling for display.
+
+A length limit has to be counted in the destination's unit and applied before the destination acts. HTML's `maxlength` counts UTF-16 code units, where an emoji can take five units and an accented letter two, and Chromium cuts pasted text to fit without a word, even in the middle of an emoji sequence. A limit in characters lets such text through to be cut, and a check after sending sees only what is left.
 
 A required field needs its final value checked. The browser's `required` attribute treats only an empty value as missing, so it sends three spaces. `label@1` then trims them to nothing and accepts the empty result, because its blank rule matches only text that is not empty. A minimum length measures the final value, so it catches every blank spelling that the repairs reduce to nothing. The blank rule still refuses blank-looking characters that no repair removes, such as U+3164 HANGUL FILLER and U+2800 BRAILLE PATTERN BLANK.
 
@@ -171,6 +174,62 @@ When a program sends the name, no browser checks it, and `label@1` also publishe
 
 <!-- END TABLE: results-label-api -->
 
+## Names in a field with maxlength
+
+The field is an HTML input with `maxlength="5"`. Two names fit once composed and should be delivered; two do not fit and should be refused, so a right row reads 2 delivered, 2 refused and 0 in both wrong columns.
+
+When the check runs on what the browser sent, every configuration delivers only the precomposed name. The browser has already cut the decomposed name to René, dropping its final e, the emoji name to Li and a woman emoji, and Alexander to Alexa.
+
+<!-- BEGIN TABLE: summary-maxlength-server -->
+
+| Cases out of 4 | Right: delivered | Right: refused | Wrong: refused | Wrong: delivered | Unknown | Changed from pass-through |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Pass-through | 1 | 0 | 0 | 3 | 0 | reference |
+| NFC only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| LF only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label@1 | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label@1 up to 5 characters | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label@1 up to 5 UTF-16 units | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+
+<!-- END TABLE: summary-maxlength-server -->
+
+<!-- BEGIN TABLE: results-maxlength-server -->
+
+| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 up to 5 characters | label@1 up to 5 UTF-16 units |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `length-decomposed-name` | `Rene\u{0301}e` | **Fail**: `Rene\u{0301}` | **Fail**: `René` | **Fail**: `Rene\u{0301}` | **Fail**: `René` | **Fail**: `René` | **Fail**: `René` |
+| `length-composed-name` | `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
+| `length-emoji-name` | `Li \u{1F469}\u{200D}\u{1F4BB}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` |
+| `length-long-name` | `Alexander` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` |
+
+<!-- END TABLE: results-maxlength-server -->
+
+When the check runs before the text enters the field, `label@1` with a limit of 5 UTF-16 units gets all four right: composing the accent lets the decomposed name fit, and the two long names are refused. A limit of 5 characters lets the emoji name through, four characters but eight units, and the browser cuts it.
+
+<!-- BEGIN TABLE: summary-maxlength-client -->
+
+| Cases out of 4 | Right: delivered | Right: refused | Wrong: refused | Wrong: delivered | Unknown | Changed from pass-through |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Pass-through | 1 | 0 | 0 | 3 | 0 | reference |
+| NFC only | 2 | 0 | 0 | 2 | 0 | fixed 1, broke 0 |
+| LF only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label@1 | 2 | 0 | 0 | 2 | 0 | fixed 1, broke 0 |
+| label@1 up to 5 characters | 2 | 1 | 0 | 1 | 0 | fixed 2, broke 0 |
+| label@1 up to 5 UTF-16 units | 2 | 2 | 0 | 0 | 0 | fixed 3, broke 0 |
+
+<!-- END TABLE: summary-maxlength-client -->
+
+<!-- BEGIN TABLE: results-maxlength-client -->
+
+| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 up to 5 characters | label@1 up to 5 UTF-16 units |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `length-decomposed-name` | `Rene\u{0301}e` | **Fail**: `Rene\u{0301}` | **Pass**: `Renée` | **Fail**: `Rene\u{0301}` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
+| `length-composed-name` | `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
+| `length-emoji-name` | `Li \u{1F469}\u{200D}\u{1F4BB}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Refused as required** |
+| `length-long-name` | `Alexander` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Refused as required** | **Refused as required** |
+
+<!-- END TABLE: results-maxlength-client -->
+
 ## Decisions
 
 ### CommonMark line breaks
@@ -220,6 +279,22 @@ When a program sends the name, no browser checks it, and `label@1` also publishe
 **Retirement.** Retire the minimum when the destination itself refuses an empty stored name, or if the blank rule changes to match empty text.
 
 **Challenge.** A blank-looking character that no repair removes and the blank rule does not list; a font that draws an invisible character; an optional name, where the minimum would refuse a valid empty answer.
+
+### Length limits
+
+**Decision.** Where a field has `maxlength`, check the text before it enters the field, with a maximum in UTF-16 units equal to `maxlength`.
+
+**Promise.** A name that fits is saved whole, including a decomposed spelling that fits once composed, and a name that does not fit is refused with a reason instead of being cut.
+
+**Boundary.** The browser applies `maxlength` when the text is pasted, before anything is sent, so only a check in the page sees the whole text. That check must count what `maxlength` counts.
+
+**Finding.** Checked after sending, all six configurations delivered 1 of 4 cases correctly and saved 3 names cut. Checked before the field, `label@1` up to 5 UTF-16 units got 4 of 4 right, `label@1` up to 5 characters 3 of 4, and `label@1` with no limit 2 of 4. Other `maxlength` values, typed rather than pasted text, and other browsers are untested.
+
+**Alternatives.** Today, a `maxlength` with a server-side `label@1` cuts long names silently. Dropping `maxlength` and refusing long names on the server with a UTF-16 limit avoids the cut but is not tested here.
+
+**Retirement.** Retire this if browsers stop cutting pasted text, or if the field drops `maxlength` and the server refuses long names itself.
+
+**Challenge.** A limit set in bytes for a database column; text typed one key at a time; a paste that ends in the middle of an emoji sequence the policy has not seen.
 
 ## How a result is decided
 
@@ -276,6 +351,17 @@ Each case states what the reader needs, cites where that expectation comes from,
 
 <!-- END TABLE: cases-labels -->
 
+<!-- BEGIN TABLE: cases-length -->
+
+| Case | Role | Intent | The reader needs | A refusal is | Sources |
+| --- | --- | --- | --- | --- | --- |
+| `length-decomposed-name` | discriminating | The member pastes the name Renée with its accent written as a separate combining mark (U+0301), as text copied from some PDFs and file names is. With the precomposed letter it is five UTF-16 units and fits the field. The list should show Renée. | shown and announced as `Renée` | unacceptable | [Unicode Standard Annex #15, canonical equivalence](https://www.unicode.org/reports/tr15/#Canon_Compat_Equivalence) · [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) |
+| `length-composed-name` | ordinary | The member types Renée with the precomposed letter, five UTF-16 units. The list should show it. | shown and announced as `Renée` | unacceptable | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) |
+| `length-emoji-name` | discriminating | The member pastes Li, a space and the woman technologist emoji (U+1F469 U+200D U+1F4BB): four characters to a reader, eight UTF-16 units to the field. It does not fit, so the member should be told rather than have the name cut. | no entry published | required | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · [Unicode Technical Standard #51, emoji ZWJ sequences](https://www.unicode.org/reports/tr51/#Emoji_ZWJ_Sequences) |
+| `length-long-name` | neighbour | The member types Alexander, nine letters, into the five-unit field. The member should be told it does not fit rather than have it saved as Alexa. | no entry published | required | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · a shortened name is a different name, so the member must be told it does not fit rather than see it cut (reader judgement, not yet reviewed) |
+
+<!-- END TABLE: cases-length -->
+
 ## Every case can fail
 
 Each case also runs through a component that is wrong on purpose, and the case must give it a wrong result. That shows the case can tell a wrong delivery from a right one.
@@ -284,6 +370,10 @@ Each case also runs through a component that is wrong on purpose, and the case m
 
 | Case | Destination | Broken component | Result, which must be wrong |
 | --- | --- | --- | --- |
+| `length-decomposed-name` | Five-unit name field, checked before the field | Pass-through | **Fail**: `Rene\u{0301}` |
+| `length-composed-name` | Five-unit name field, checked before the field | Broken: drops non-ASCII | **Fail**: `Rene` |
+| `length-emoji-name` | Five-unit name field, checked before the field | Pass-through | **Fail**: `Li \u{1F469}` |
+| `length-long-name` | Five-unit name field, checked before the field | Pass-through | **Fail**: `Alexa` |
 | `markdown-two-space-break` | CommonMark post | Broken: strips line-end spaces | **Fail**: `first second` |
 | `markdown-backslash-break` | CommonMark post | Broken: joins lines | **Fail**: `first\\ second` |
 | `markdown-soft-break` | CommonMark post | Broken: doubles line feeds | **Fail**: `first` / `second` |
@@ -325,6 +415,8 @@ The baselines and broken components are written in Python without text-policy. t
 | prose@1 keeping both | `text-inspect --policy-string prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit` |
 | label@1 | `text-inspect --field label@1 --unrestricted` |
 | label@1 with at least 1 character | `text-inspect --policy-string label@1:any:graphemes=1..` |
+| label@1 up to 5 characters | `text-inspect --policy-string label@1:any:graphemes=..5` |
+| label@1 up to 5 UTF-16 units | `text-inspect --policy-string label@1:any:utf16=..5` |
 | Broken: strips line-end spaces | Deletes spaces and tabs before each line feed and at the end, whatever the format. |
 | Broken: doubles line feeds | Replaces each line feed with two, as a converter that turns lines into paragraphs does. |
 | Broken: joins lines | Replaces each line feed with a space. |
@@ -365,5 +457,5 @@ uv run --offline --no-project python -I destinations/check.py --write
 ## Not covered yet
 
 - Copying and in-page search of text that keeps no-break characters, which decide what keeping them costs.
-- Length limits that a destination counts differently, such as a form's `maxlength` counted in UTF-16 units against a policy limit in characters.
+- Length limits beyond one `maxlength` value in Chromium: byte limits in databases, platform counters that weigh URLs and emoji, and saving, reopening and resubmitting a value near its limit.
 - Joining and word-break characters in Persian, Indic and Southeast Asian scripts, lookalike names, bidirectional text, and rich-text ranges, which need reviewed multilingual text and human readers.

@@ -70,6 +70,12 @@ class Saved(unittest.TestCase):
         judged = self.judge(attempts=self.changed(key, lambda row: row.pop("form")))
         self.assertEqual(judged[key]["verdict"], "inconclusive")
 
+    def test_a_client_check_without_the_field_it_filled_is_inconclusive(self):
+        key = ("length-decomposed-name", "maxlength-client", "label-max-5-utf16")
+        self.assertEqual(self.judge()[key]["verdict"], "pass")
+        judged = self.judge(attempts=self.changed(key, lambda row: row.pop("form")))
+        self.assertEqual(judged[key]["verdict"], "inconclusive")
+
     def test_a_crashed_component_is_inconclusive(self):
         key = ("name-ordinary", "label-api", "label")
         judged = self.judge(attempts=self.changed(key, lambda row: row.update(run={"outcome": "error", "exit": 101})))

@@ -133,10 +133,12 @@ try {
     return { lines: shown.map((l) => l.text), ink: withText !== without, accessible_name: ax.name, role: ax.role, ignored: ax.ignored };
   };
 
-  // A required one-line field: the value is typed as one insertion, then the Save button is
-  // clicked. The page records the submitted form value or the browser's refusal.
+  // A required one-line field, with a maxlength when the page gives one: the value is pasted as
+  // one insertion, then the Save button is clicked. The page records the submitted form value
+  // or the browser's refusal.
   const form = async (page) => {
-    await load(`<form id="form"><input id="name" name="name" required><button id="save">Save</button></form>`);
+    const limit = page.maxlength ? ` maxlength="${Number(page.maxlength)}"` : "";
+    await load(`<form id="form"><input id="name" name="name" required${limit}><button id="save">Save</button></form>`);
     await evaluate(`(() => {
       const form = document.getElementById("form");
       const input = document.getElementById("name");

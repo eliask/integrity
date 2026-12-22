@@ -1,0 +1,92 @@
+# Names in a field whose HTML maxlength is five. maxlength counts UTF-16 code units, while
+# readers count characters. Each expectation comes from the cited source, not from what any
+# component does. Characters outside printable ASCII are written as escapes.
+
+experiment = "field-length"
+title = "Names in a field limited to five UTF-16 units"
+question = "Is the saved name the one the member entered, or is the member told it does not fit?"
+
+[[case]]
+id = "length-decomposed-name"
+role = "discriminating"
+contexts = ["maxlength-server", "maxlength-client"]
+intent = "The member pastes the name Ren\u00E9e with its accent written as a separate combining mark (U+0301), as text copied from some PDFs and file names is. With the precomposed letter it is five UTF-16 units and fits the field. The list should show Ren\u00E9e."
+source = "Rene\u0301e"
+refusal = "unacceptable"
+refusal_because = "The name fits the field once its accent is composed, so refusing it locks the member out."
+known_bad = { component = "pass-through", context = "maxlength-client" }
+expect.name = "Ren\u00E9e"
+
+[[case.cite]]
+for = "name"
+source = "Unicode Standard Annex #15, canonical equivalence"
+url = "https://www.unicode.org/reports/tr15/#Canon_Compat_Equivalence"
+says = "Canonically equivalent sequences, such as e followed by U+0301 and the precomposed U+00E9, should always look and behave the same, so a reader sees the same name either way."
+
+[[case.cite]]
+for = "name"
+source = "HTML Living Standard, the maxlength attribute"
+url = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+says = "maxlength limits the length of the value, which HTML measures in UTF-16 code units. The precomposed name is five."
+
+[[case]]
+id = "length-composed-name"
+role = "ordinary"
+contexts = ["maxlength-server", "maxlength-client"]
+intent = "The member types Ren\u00E9e with the precomposed letter, five UTF-16 units. The list should show it."
+source = "Ren\u00E9e"
+refusal = "unacceptable"
+refusal_because = "An ordinary name that fits the field must be accepted."
+known_bad = { component = "drop-non-ascii", context = "maxlength-client" }
+expect.name = "Ren\u00E9e"
+
+[[case.cite]]
+for = "name"
+source = "HTML Living Standard, the maxlength attribute"
+url = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+says = "maxlength limits the length of the value, which HTML measures in UTF-16 code units. This name is five."
+
+[[case]]
+id = "length-emoji-name"
+role = "discriminating"
+contexts = ["maxlength-server", "maxlength-client"]
+intent = "The member pastes Li, a space and the woman technologist emoji (U+1F469 U+200D U+1F4BB): four characters to a reader, eight UTF-16 units to the field. It does not fit, so the member should be told rather than have the name cut."
+source = "Li \U0001F469\u200D\U0001F4BB"
+refusal = "required"
+refusal_because = "The field cannot hold the name whole, and a cut name is a different name."
+known_bad = { component = "pass-through", context = "maxlength-client" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "HTML Living Standard, the maxlength attribute"
+url = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+says = "maxlength limits the length of the value, which HTML measures in UTF-16 code units. This name is eight, so it cannot be stored whole."
+
+[[case.cite]]
+for = "withheld"
+source = "Unicode Technical Standard #51, emoji ZWJ sequences"
+url = "https://www.unicode.org/reports/tr51/#Emoji_ZWJ_Sequences"
+says = "Joined by U+200D, woman and laptop show as one woman technologist emoji; cut after the woman, the name shows a different emoji."
+
+[[case]]
+id = "length-long-name"
+role = "neighbour"
+contexts = ["maxlength-server", "maxlength-client"]
+intent = "The member types Alexander, nine letters, into the five-unit field. The member should be told it does not fit rather than have it saved as Alexa."
+source = "Alexander"
+refusal = "required"
+refusal_because = "The field cannot hold the name whole, and a cut name is a different name."
+known_bad = { component = "pass-through", context = "maxlength-client" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "HTML Living Standard, the maxlength attribute"
+url = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+says = "maxlength limits the length of the value, which HTML measures in UTF-16 code units. This name is nine, so it cannot be stored whole."
+
+[[case.cite]]
+for = "withheld"
+source = "Reader judgement: a shortened name is a different name, so the member must be told it does not fit rather than see it cut."
+reviewed = false

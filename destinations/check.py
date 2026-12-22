@@ -41,7 +41,10 @@ LAYOUT_EXPECTATIONS = ("lines", "narrow", "together")
 # What a reader sees where the layout draws these characters: a no-break space as a space, a
 # nonbreaking hyphen as a hyphen, and a soft hyphen, which is drawn only at a line break, as a hyphen.
 SHOWN_AS = str.maketrans({"\u00a0": " ", "\u2011": "-", "\u00ad": "-"})
-ROUTES = ("direct", "form")
+# direct: the component checks the value as sent. form: the browser checks and sends the field,
+# then the component checks what it sent. client: the component checks the value before it
+# enters the field, then the browser checks and sends the field.
+ROUTES = ("direct", "form", "client")
 COMPONENT_KINDS = ("baseline", "text-policy", "broken")
 RULE_ID = re.compile(r"[a-z][a-z0-9-]*@[0-9]")
 # Characters escaped in tables because a reader cannot see them or tell them from another.
@@ -266,7 +269,12 @@ def split_widths(ctx, chromium, tokens):
     return split
 
 
-def requirement_results(suite, case, context, attempt):
+def nfc(text):
+    """Canonically equivalent spellings look the same to a reader."""
+    return None if text is None else unicodedata.normalize("NFC", text)
+
+
+def requirement_results(suite, case, context, attempt, published):
     expect, ctx = case["expect"], suite["context"][context]
     chromium = attempt.get("chromium")
     results = {}
@@ -283,10 +291,10 @@ def requirement_results(suite, case, context, attempt):
             results[key] = None if split is None else not split
         elif key == "name":
             results[key] = None if chromium is None else (
-                chromium.get("lines") == [expected] and chromium.get("ink") is True
-                and chromium.get("accessible_name") == expected)
-    resave, run = attempt.get("resave"), attempt["run"]
-    results["reopen"] = None if resave is None else (resave.get("outcome") == "pass" and resave.get("output") == run["output"])
+                [nfc(line) for line in chromium.get("lines", [])] == [nfc(expected)] and chromium.get("ink") is True
+                and nfc(chromium.get("accessible_name")) == nfc(expected))
+    resave = attempt.get("resave")
+    results["reopen"] = None if resave is None else (resave.get("outcome") == "pass" and resave.get("output") == published)
     return results
 
 
@@ -301,21 +309,32 @@ def adjudicate(suite, case, context, attempt, problems):
     if (component["kind"] == "text-policy" and isinstance(run, dict) and run.get("outcome") in ("pass", "refuse")
             and run.get("policy") != component["policy"]):
         return "invalid", "the inspector did not report the pinned policy", False
-    if ctx["route"] == "form":
-        form = attempt.get("form")
+    form = attempt.get("form")
+
+    def browser_sent():
+        """None when the browser sent the field, else the verdict when it did not."""
         if not isinstance(form, dict) or "submitted" not in form:
-            return "inconclusive", "no form observation", False
+            return "inconclusive", "no form observation"
         if not form["submitted"]:
             if form.get("value_missing") is True:
-                return "refused", "the browser refused the empty field", False
-            return "inconclusive", "the browser neither sent nor flagged the field", False
+                return "refused", "the browser refused the empty field"
+            return "inconclusive", "the browser neither sent nor flagged the field"
+        return None
+
+    if ctx["route"] == "form" and (stopped := browser_sent()):
+        return *stopped, False
     if not isinstance(run, dict):
         return "inconclusive", "no component result", False
     if run.get("outcome") == "refuse":
         return "refused", "refused: " + ", ".join(run.get("refused_by", ["no reason given"])), True
     if run.get("outcome") != "pass" or not isinstance(run.get("output"), str):
         return "inconclusive", f"the component ended with {run.get('outcome')!r}", True
-    results = requirement_results(suite, case, context, attempt)
+    published = run["output"]
+    if ctx["route"] == "client":
+        if stopped := browser_sent():
+            return *stopped, True
+        published = form["value"]
+    results = requirement_results(suite, case, context, attempt, published)
     failed = sorted(key for key, value in results.items() if value is False)
     unknown = sorted(key for key, value in results.items() if value is None)
     if failed:
@@ -374,8 +393,9 @@ def check_witnesses(experiments, judged):
 
 def visible(text):
     """Text for a table cell, in the inspector's notation: a space a reader cannot see as the
-    symbol for space, a line feed as the return symbol, a backslash doubled, and other invisible
-    or look-alike characters as escapes such as \\u{00A0}."""
+    symbol for space, a line feed as the return symbol, a backslash doubled, and invisible,
+    look-alike and combining characters and those outside the Basic Multilingual Plane, such as
+    emoji, whose display varies, as escapes such as \\u{00A0}."""
     out = []
     for index, char in enumerate(text):
         code = ord(char)
@@ -386,7 +406,7 @@ def visible(text):
             out.append("⏎")
         elif char == "\\":
             out.append("\\\\")
-        elif (unicodedata.category(char)[0] in "LNPS" and code not in LOOK_ALIKE
+        elif (unicodedata.category(char)[0] in "LNPS" and code not in LOOK_ALIKE and code < 0x10000
               and char not in "|`" and (code > 0x7f or char.isprintable())):
             out.append(char)
         else:
@@ -553,13 +573,14 @@ def tables(suite, experiments, header, attempts, judged, problems):
     table = module.markdown_table
     # In page order: each destination's counts, then what reached its readers.
     out = {}
-    for context in ("markdown", "plain", "narrow-prose", "label-form", "label-api"):
+    for context in ("markdown", "plain", "narrow-prose", "label-form", "label-api", "maxlength-server", "maxlength-client"):
         out[f"summary-{context}"] = summary_table(suite, experiments, context, judged, table)
         out[f"results-{context}"] = results_table(suite, experiments, context, attempts, judged, table)
     by_id = {experiment["experiment"]: experiment for experiment in experiments}
     out["cases-markdown"] = cases_table(by_id["markdown-line-breaks"], table)
     out["cases-nonbreaking"] = cases_table(by_id["nonbreaking-characters"], table)
     out["cases-labels"] = cases_table(by_id["required-names"], table)
+    out["cases-length"] = cases_table(by_id["field-length"], table)
     out["witnesses"] = witness_table(suite, experiments, attempts, judged, table)
     out["components"] = components_table(suite, table)
     out["observers"] = observers_list(suite, problems)

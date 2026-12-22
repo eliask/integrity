@@ -108,16 +108,21 @@ def run_component(suite, name, text):
 
 
 def component_runs(suite, case, context, component, form):
-    """The component's result on what reached it, and on its own output saved again."""
-    if suite["context"][context]["route"] == "form":
+    """The component's result on what reached it, the value published, and the component's
+    result on that value saved again. On the form route the browser sends the field before the
+    component sees it; on the client route the component's output goes into the field."""
+    route = suite["context"][context]["route"]
+    if route == "form":
         if not form or not form.get("submitted"):
-            return None, None
-        text = form["value"]
+            return None, None, None
+        run = run_component(suite, component, form["value"])
     else:
-        text = case["source"]
-    run = run_component(suite, component, text)
-    resave = run_component(suite, component, run["output"]) if run["outcome"] == "pass" else None
-    return run, resave
+        run = run_component(suite, component, case["source"])
+    published = run["output"] if run["outcome"] == "pass" else None
+    if route == "client":
+        published = form["value"] if published is not None and form and form.get("submitted") else None
+    resave = run_component(suite, component, published) if published is not None else None
+    return run, resave, published
 
 
 # ---------------------------------------------------------------------------------------------
@@ -241,31 +246,37 @@ def record(out):
     keys = checker.plan(suite, experiments)
     md = MarkdownIt("commonmark")
 
-    # The browser checks a form field before any component sees it.
-    forms = {}
-    form_pages = []
-    for case_id, context, _ in keys:
-        if suite["context"][context]["route"] == "form":
-            source = cases[case_id]["source"]
-            form_pages.append({"id": page_id("form", source), "kind": "form", "value": source})
-    first = chromium(form_pages) if form_pages else None
-    if first:
-        forms = first["results"]
+    # The form route types the case's source into the field; the client route types what the
+    # component accepted.
+    form_pages = {}
+    for key in keys:
+        case_id, context, component = key
+        ctx = suite["context"][context]
+        value = None
+        if ctx["route"] == "form":
+            value = cases[case_id]["source"]
+        elif ctx["route"] == "client":
+            run = run_component(suite, component, cases[case_id]["source"])
+            value = run["output"] if run["outcome"] == "pass" else None
+        if value is not None:
+            limit = ctx.get("maxlength")
+            form_pages[key] = {"id": page_id("form", value, limit), "kind": "form", "value": value, "maxlength": limit}
+    first = chromium(list(form_pages.values())) if form_pages else None
+    forms = first["results"] if first else {}
 
     rows, pages = [], []
     for key in keys:
         case_id, context, component = key
         case, ctx = cases[case_id], suite["context"][context]
         row = {"case": case_id, "context": context, "component": component}
-        if ctx["route"] == "form":
-            row["form"] = forms.get(page_id("form", case["source"]))
-        run, resave = component_runs(suite, case, context, component, row.get("form"))
+        if key in form_pages:
+            row["form"] = forms.get(form_pages[key]["id"])
+        run, resave, output = component_runs(suite, case, context, component, row.get("form"))
         if run is not None:
             row["run"] = run
         if resave is not None:
             row["resave"] = resave
-        if run and run["outcome"] == "pass":
-            output = run["output"]
+        if output is not None:
             if "markdown-it-py" in ctx["observers"]:
                 html = md.render(output)
                 row["markdown-it-py"] = {"structure": markdown_it_structure(md, output), "html": html}
@@ -335,7 +346,7 @@ def verify():
     md = MarkdownIt("commonmark")
     differences = []
     for (case_id, context, component), row in attempts.items():
-        run, resave = component_runs(suite, cases[case_id], context, component, row.get("form"))
+        run, resave, _ = component_runs(suite, cases[case_id], context, component, row.get("form"))
         now = {"run": run, "resave": resave}
         if run and run["outcome"] == "pass" and "markdown-it-py" in row:
             now["markdown-it-py"] = {"structure": markdown_it_structure(md, run["output"]), "html": md.render(run["output"])}

@@ -98,6 +98,26 @@ route = "form"
 observers = ["chromium"]
 components = ["pass-through", "nfc", "lf", "label", "label-min-1"]
 
+[context.maxlength-server]
+label = "Five-unit name field, checked after sending"
+contract = "The member pastes the name into an HTML input with maxlength=5, which counts UTF-16 code units, and clicks Save. The browser applies the limit and sends the field, the component checks the value it sent, and a member list shows the stored name as a link."
+spec = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+display = "label"
+route = "form"
+maxlength = 5
+observers = ["chromium"]
+components = ["pass-through", "nfc", "lf", "label", "label-max-5-graphemes", "label-max-5-utf16"]
+
+[context.maxlength-client]
+label = "Five-unit name field, checked before the field"
+contract = "The same field, but a script in the page checks the pasted text with the component before it enters the field. The browser then applies maxlength=5 and sends the field, and a member list shows the stored name as a link."
+spec = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength"
+display = "label"
+route = "client"
+maxlength = 5
+observers = ["chromium"]
+components = ["pass-through", "nfc", "lf", "label", "label-max-5-graphemes", "label-max-5-utf16"]
+
 # Components. Baselines come from implementations independent of text-policy. text-policy runs
 # through its command-line inspector built from this checkout, which must report the pinned
 # policy string. Broken components are wrong on purpose: each case names one it must fail.
@@ -165,6 +185,20 @@ label = "label@1 with at least 1 character"
 does = "text-inspect --policy-string label@1:any:graphemes=1.."
 args = ["--policy-string", "label@1:any:graphemes=1.."]
 policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:68292a20f76095b6"
+
+[component.label-max-5-graphemes]
+kind = "text-policy"
+label = "label@1 up to 5 characters"
+does = "text-inspect --policy-string label@1:any:graphemes=..5"
+args = ["--policy-string", "label@1:any:graphemes=..5"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..5,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:cbac9636b94c987b"
+
+[component.label-max-5-utf16]
+kind = "text-policy"
+label = "label@1 up to 5 UTF-16 units"
+does = "text-inspect --policy-string label@1:any:utf16=..5"
+args = ["--policy-string", "label@1:any:utf16=..5"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5:cf2ac170d27a2d16"
 
 [component.strip-line-end-spaces]
 kind = "broken"
