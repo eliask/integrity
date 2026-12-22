@@ -44,6 +44,7 @@ PYTHON_COMPONENTS = {
     "join-lines": lambda text: text.replace("\n", " "),
     "first-word": lambda text: text.split(" ")[0],
     "drop-non-ascii": lambda text: "".join(char for char in text if char.isascii()),
+    "fold-nonbreaking": lambda text: text.replace("\u00a0", " ").replace("\u2011", "-").replace("\u00ad", ""),
 }
 
 
@@ -269,14 +270,14 @@ def record(out):
                 html = md.render(output)
                 row["markdown-it-py"] = {"structure": markdown_it_structure(md, output), "html": html}
                 row["pandoc"] = {"structure": pandoc_structure(output)}
-                row["page"] = page_id("html", html, ctx["style"], ctx["width"])
-                pages.append({"id": row["page"], "kind": "html", "html": html, "style": ctx["style"], "widths": [ctx["width"]]})
+                row["page"] = page_id("html", html, ctx["style"], ctx["widths"])
+                pages.append({"id": row["page"], "kind": "html", "html": html, "style": ctx["style"], "widths": ctx["widths"]})
             elif ctx["display"] == "label":
                 row["page"] = page_id("label", output)
                 pages.append({"id": row["page"], "kind": "label", "text": output})
             else:
-                row["page"] = page_id("text", output, ctx["style"], ctx["width"])
-                pages.append({"id": row["page"], "kind": "text", "text": output, "style": ctx["style"], "widths": [ctx["width"]]})
+                row["page"] = page_id("text", output, ctx["style"], ctx["widths"])
+                pages.append({"id": row["page"], "kind": "text", "text": output, "style": ctx["style"], "widths": ctx["widths"]})
         rows.append(row)
 
     second = chromium(pages)
@@ -288,8 +289,9 @@ def record(out):
         if seen is None:
             continue
         if "layouts" in seen:
-            row["chromium"] = {"lines": [line["text"] for line in seen["layouts"][0]["lines"]],
-                               "overflow": seen["layouts"][0]["overflow"]}
+            row["chromium"] = {"layouts": [{"width": layout["width"], "overflow": layout["overflow"],
+                                            "lines": [line["text"] for line in layout["lines"]]}
+                                           for layout in seen["layouts"]]}
         else:
             row["chromium"] = seen
 

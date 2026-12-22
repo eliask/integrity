@@ -78,7 +78,7 @@ try {
   };
 
   // Lines at each width, and whether the text overflowed the box at that width.
-  const lines = async (style, fill, widths) => {
+  const lines = async (style, widths) => {
     const out = [];
     for (const width of widths) {
       await evaluate(`(() => {
@@ -102,7 +102,7 @@ try {
       await load("");
       await evaluate(`(() => { document.getElementById("root").textContent = ${JSON.stringify(page.text)}; return true; })()`);
     }
-    return { layouts: await lines(page.style, page.kind, page.widths) };
+    return { layouts: await lines(page.style, page.widths) };
   };
 
   const screenshot = async (selector) => {

@@ -46,6 +46,12 @@ class Saved(unittest.TestCase):
         judged = self.judge(attempts=self.changed(key, lambda row: row.pop("chromium")))
         self.assertEqual(judged[key]["verdict"], "inconclusive")
 
+    def test_a_missing_column_width_is_inconclusive(self):
+        key = ("quantity-no-break-space", "narrow-prose", "pass-through")
+        self.assertEqual(self.judge()[key]["verdict"], "pass")
+        judged = self.judge(attempts=self.changed(key, lambda row: row["chromium"]["layouts"].pop(3)))
+        self.assertEqual(judged[key]["verdict"], "inconclusive")
+
     def test_a_missing_resave_is_inconclusive(self):
         key = ("name-ordinary", "label-api", "label")
         judged = self.judge(attempts=self.changed(key, lambda row: row.pop("resave")))

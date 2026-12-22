@@ -32,14 +32,20 @@ ROLES = ("ordinary", "discriminating", "neighbour")
 EXPECTATIONS = {
     "structure": {"observers": ("markdown-it-py", "pandoc")},
     "lines": {"observers": ("chromium",)},
+    "narrow": {"observers": ("chromium",)},
+    "together": {"observers": ("chromium",)},
     "name": {"observers": ("chromium",)},
     "withheld": {"observers": ()},
 }
+LAYOUT_EXPECTATIONS = ("lines", "narrow", "together")
+# What a reader sees where the layout draws these characters: a no-break space as a space, a
+# nonbreaking hyphen as a hyphen, and a soft hyphen, which is drawn only at a line break, as a hyphen.
+SHOWN_AS = str.maketrans({"\u00a0": " ", "\u2011": "-", "\u00ad": "-"})
 ROUTES = ("direct", "form")
 COMPONENT_KINDS = ("baseline", "text-policy", "broken")
 RULE_ID = re.compile(r"[a-z][a-z0-9-]*@[0-9]")
-# Characters shown as code points in tables: a reader cannot see them.
-BLANK_LOOKING = {0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0}
+# Characters escaped in tables because a reader cannot see them or tell them from another.
+LOOK_ALIKE = {0x115F, 0x1160, 0x2010, 0x2011, 0x2800, 0x3164, 0xFFA0}
 
 
 class SuiteError(ValueError):
@@ -129,6 +135,11 @@ def validate(suite, experiments):
                 for key in expect:
                     if key not in EXPECTATIONS:
                         raise SuiteError(f"{where}: unknown expectation {key}")
+                    widths = contexts[context].get("widths")
+                    if key in LAYOUT_EXPECTATIONS and not widths:
+                        raise SuiteError(f"{where}: {context} has no widths for {key}")
+                    if key == "narrow" and contexts[context].get("narrow") not in widths:
+                        raise SuiteError(f"{where}: {context} has no narrow width among its widths")
                     missing = set(EXPECTATIONS[key]["observers"]) - set(contexts[context]["observers"])
                     if missing:
                         raise SuiteError(f"{where}: {context} has no observer {sorted(missing)} for {key}")
@@ -234,8 +245,29 @@ def structure_holds(expected, attempt, observers):
     return None
 
 
+def layout(chromium, width):
+    """The lines a reader saw at one width, or None when that width was not observed."""
+    for entry in (chromium or {}).get("layouts", ()):
+        if entry.get("width") == width:
+            return [line.translate(SHOWN_AS) for line in entry["lines"]]
+    return None
+
+
+def split_widths(ctx, chromium, tokens):
+    """The widths at which one of the tokens is not on a single line, or None when a width was
+    not observed."""
+    split = []
+    for width in ctx["widths"]:
+        lines = layout(chromium, width)
+        if lines is None:
+            return None
+        if not all(any(token in line for line in lines) for token in tokens):
+            split.append(width)
+    return split
+
+
 def requirement_results(suite, case, context, attempt):
-    expect = case["expect"]
+    expect, ctx = case["expect"], suite["context"][context]
     chromium = attempt.get("chromium")
     results = {}
     for key, expected in expect.items():
@@ -243,8 +275,12 @@ def requirement_results(suite, case, context, attempt):
             results[key] = False
         elif key == "structure":
             results[key] = structure_holds(expected, attempt, EXPECTATIONS["structure"]["observers"])
-        elif key == "lines":
-            results[key] = None if chromium is None else chromium.get("lines") == expected
+        elif key in ("lines", "narrow"):
+            lines = layout(chromium, max(ctx["widths"]) if key == "lines" else ctx["narrow"])
+            results[key] = None if lines is None else lines == expected
+        elif key == "together":
+            split = split_widths(ctx, chromium, expected)
+            results[key] = None if split is None else not split
         elif key == "name":
             results[key] = None if chromium is None else (
                 chromium.get("lines") == [expected] and chromium.get("ink") is True
@@ -337,8 +373,9 @@ def check_witnesses(experiments, judged):
 
 
 def visible(text):
-    """Text for a table cell: spaces a reader cannot see as the symbol for space, line feeds as
-    the return symbol, and invisible or blank-looking characters as code points."""
+    """Text for a table cell, in the inspector's notation: a space a reader cannot see as the
+    symbol for space, a line feed as the return symbol, a backslash doubled, and other invisible
+    or look-alike characters as escapes such as \\u{00A0}."""
     out = []
     for index, char in enumerate(text):
         code = ord(char)
@@ -347,22 +384,21 @@ def visible(text):
             out.append(" " if inner else "␠")
         elif char == "\n":
             out.append("⏎")
-        elif (unicodedata.category(char)[0] in "LNPS" and code not in BLANK_LOOKING
+        elif char == "\\":
+            out.append("\\\\")
+        elif (unicodedata.category(char)[0] in "LNPS" and code not in LOOK_ALIKE
               and char not in "|`" and (code > 0x7f or char.isprintable())):
             out.append(char)
         else:
-            out.append(f" U+{code:04X} ")
-    shown = "".join(out).strip()
-    shown = re.sub(r"  +", " ", shown)
-    return shown or "(empty)"
+            out.append(f"\\u{{{code:04X}}}")
+    return "".join(out)
 
 
 def code(text):
-    shown = visible(text)
-    return shown if shown == "(empty)" or "U+" in shown else f"`{shown}`"
+    return f"`{visible(text)}`" if text else "(empty)"
 
 
-def reached_reader(suite, context, attempt, result):
+def reached_reader(suite, case, context, attempt, result):
     """What a reader of the destination got, in a few words."""
     verdict = result["verdict"]
     if verdict == "invalid":
@@ -380,7 +416,21 @@ def reached_reader(suite, context, attempt, result):
         text = code(" ".join(chromium.get("lines", [])))
         name = chromium.get("accessible_name")
         return text if name == " ".join(chromium.get("lines", [])) else f"{text}, accessible name {code(name or '')}"
-    return " / ".join(code(line) for line in chromium.get("lines", [])) or "nothing shown"
+    ctx = suite["context"][context]
+
+    def shown(width):
+        lines = layout(chromium, width)
+        return "not observed" if lines is None else " / ".join(code(line) for line in lines) or "nothing shown"
+
+    if "together" in case["expect"]:
+        split = split_widths(ctx, chromium, case["expect"]["together"])
+        if split:
+            return f"split at {len(split)} of {len(ctx['widths'])} widths, as at {max(split)} px: {shown(max(split))}"
+    if "narrow" in case["expect"]:
+        width = ctx["narrow"]
+        overflow = any(entry["width"] == width and entry["overflow"] for entry in chromium.get("layouts", ()))
+        return f"at {width} px: {shown(width)}" + (", wider than the column" if overflow else "")
+    return shown(max(ctx["widths"]))
 
 
 VERDICT_WORD = {"pass": "Pass", "fail": "Fail", "refused": "Refused", "inconclusive": "Inconclusive", "invalid": "Invalid"}
@@ -397,7 +447,7 @@ def results_table(suite, experiments, context, attempts, judged, markdown_table)
         for component in components:
             key = (case["id"], context, component)
             result = judged[key]
-            shown = reached_reader(suite, context, attempts[key], result)
+            shown = reached_reader(suite, case, context, attempts[key], result)
             word = VERDICT_WORD[result["verdict"]]
             if result["verdict"] == "refused":
                 refused = {"required": "Refused as required", "permitted": "Refused",
@@ -448,7 +498,7 @@ def witness_table(suite, experiments, attempts, judged, markdown_table):
         result = judged[key]
         rows.append([f"`{case['id']}`", suite["context"][bad["context"]]["label"],
                      suite["component"][bad["component"]]["label"],
-                     f"**{VERDICT_WORD[result['verdict']]}**: {reached_reader(suite, bad['context'], attempts[key], result)}"])
+                     f"**{VERDICT_WORD[result['verdict']]}**: {reached_reader(suite, case, bad['context'], attempts[key], result)}"])
     return markdown_table(["Case", "Destination", "Broken component", "Result, which must be wrong"], rows)
 
 
@@ -459,6 +509,10 @@ def expectation_text(case):
             parts.append("parsed as " + "; ".join(f"`{block}`" for block in value))
         elif key == "lines":
             parts.append("shown as " + " / ".join(code(line) for line in value))
+        elif key == "narrow":
+            parts.append("in a narrow column shown as " + " / ".join(code(line) for line in value))
+        elif key == "together":
+            parts.append(" and ".join(code(token) for token in value) + " on one line at every width")
         elif key == "name":
             parts.append(f"shown and announced as {code(value)}")
         elif key == "withheld":
@@ -499,12 +553,13 @@ def tables(suite, experiments, header, attempts, judged, problems):
     table = module.markdown_table
     # In page order: each destination's counts, then what reached its readers.
     out = {}
-    for context in ("markdown", "plain", "label-form", "label-api"):
+    for context in ("markdown", "plain", "narrow-prose", "label-form", "label-api"):
         out[f"summary-{context}"] = summary_table(suite, experiments, context, judged, table)
         out[f"results-{context}"] = results_table(suite, experiments, context, attempts, judged, table)
-    by_number = {experiment["experiment"]: experiment for experiment in experiments}
-    out["cases-markdown"] = cases_table(by_number["markdown-line-breaks"], table)
-    out["cases-labels"] = cases_table(by_number["required-names"], table)
+    by_id = {experiment["experiment"]: experiment for experiment in experiments}
+    out["cases-markdown"] = cases_table(by_id["markdown-line-breaks"], table)
+    out["cases-nonbreaking"] = cases_table(by_id["nonbreaking-characters"], table)
+    out["cases-labels"] = cases_table(by_id["required-names"], table)
     out["witnesses"] = witness_table(suite, experiments, attempts, judged, table)
     out["components"] = components_table(suite, table)
     out["observers"] = observers_list(suite, problems)

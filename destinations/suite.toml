@@ -54,8 +54,8 @@ display = "markdown"
 route = "direct"
 observers = ["markdown-it-py", "pandoc", "chromium"]
 style = ""
-width = 600
-components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end"]
+widths = [600]
+components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end", "prose-keep-both"]
 
 [context.plain]
 label = "Plain multiline text"
@@ -65,8 +65,20 @@ display = "text"
 route = "direct"
 observers = ["chromium"]
 style = "white-space: pre-wrap"
-width = 600
-components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end"]
+widths = [600]
+components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end", "prose-keep-nonbreaking"]
+
+[context.narrow-prose]
+label = "Prose in a narrow column"
+contract = "A page shows the stored value as running text, white-space: normal, at every width from 48 to 160 pixels in steps of 8 and at 600 pixels, as phones and sidebars narrow a paragraph. The narrow width for a long word is 160 pixels."
+spec = "https://www.w3.org/TR/css-text-3/#line-breaking"
+display = "text"
+route = "direct"
+observers = ["chromium"]
+style = "white-space: normal"
+widths = [48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 600]
+narrow = 160
+components = ["pass-through", "nfc", "lf", "prose", "prose-keep-nonbreaking", "prose-keep-both"]
 
 [context.label-api]
 label = "Required name sent by a program"
@@ -126,6 +138,20 @@ does = "text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject"
 args = ["--policy-string", "prose@1:any:line-end-whitespace@1=reject"]
 policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7265ce07640aec83"
 
+[component.prose-keep-nonbreaking]
+kind = "text-policy"
+label = "prose@1 keeping no-break characters"
+does = "text-inspect --policy-string prose@1:any:hyphen-variants@1=permit,space-variants@1=permit"
+args = ["--policy-string", "prose@1:any:hyphen-variants@1=permit,space-variants@1=permit"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:7a9cccc692f2efee"
+
+[component.prose-keep-both]
+kind = "text-policy"
+label = "prose@1 keeping both"
+does = "text-inspect --policy-string prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit"
+args = ["--policy-string", "prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b6fc11c21839b916"
+
 [component.label]
 kind = "text-policy"
 label = "label@1"
@@ -159,6 +185,11 @@ does = "Replaces each line feed with a space."
 kind = "broken"
 label = "Broken: keeps the first word"
 does = "Keeps the text before the first space, as code that splits a name on spaces does."
+
+[component.fold-nonbreaking]
+kind = "broken"
+label = "Broken: folds nonbreaking characters"
+does = "Replaces each no-break space with a space and each nonbreaking hyphen with a hyphen, and deletes soft hyphens."
 
 [component.drop-non-ascii]
 kind = "broken"

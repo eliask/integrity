@@ -1,0 +1,126 @@
+# Nonbreaking characters in prose. An author uses a no-break space, a nonbreaking hyphen or a
+# soft hyphen to say where a line may or may not break. Each expectation comes from the cited
+# specification, not from what any component does. Characters outside printable ASCII are
+# written as escapes.
+
+experiment = "nonbreaking-characters"
+title = "No-break spaces, nonbreaking hyphens and soft hyphens"
+question = "Do the words the author tied together stay on one line, and does a long word break where the author allowed?"
+
+[[case]]
+id = "quantity-no-break-space"
+role = "discriminating"
+contexts = ["narrow-prose"]
+intent = "The author writes the thousands of a number after a no-break space (U+00A0), so 10 000 never splits across lines. Readers should see 10 000 on one line however narrow the column."
+source = "Total 10\u00A0000 EUR"
+refusal = "unacceptable"
+refusal_because = "A no-break space inside a number is ordinary typography in many languages."
+known_bad = { component = "fold-nonbreaking", context = "narrow-prose" }
+expect.together = ["10 000"]
+expect.lines = ["Total 10 000 EUR"]
+
+[[case.cite]]
+for = "together"
+source = "Unicode 18.0.0 line-break classes, LineBreak.txt"
+url = "https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt"
+says = "U+00A0 NO-BREAK SPACE has line-break class GL."
+
+[[case.cite]]
+for = "together"
+source = "Unicode Standard Annex #14, Line Breaking Algorithm, class GL"
+url = "https://www.unicode.org/reports/tr14/#GL"
+says = "Class GL (non-breaking glue) prohibits a line break before or after the character."
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, white space processing"
+url = "https://www.w3.org/TR/css-text-3/#white-space-processing"
+says = "A column wide enough for the whole text shows its words on one line, in order, with one space between them."
+
+[[case]]
+id = "quantity-ordinary-space"
+role = "ordinary"
+contexts = ["narrow-prose"]
+intent = "The same quantity written with an ordinary space, so the author lets it break. Readers should see the text unchanged."
+source = "Total 10 000 EUR"
+refusal = "unacceptable"
+refusal_because = "Plain words and digits are ordinary text."
+known_bad = { component = "first-word", context = "narrow-prose" }
+expect.lines = ["Total 10 000 EUR"]
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, white space processing"
+url = "https://www.w3.org/TR/css-text-3/#white-space-processing"
+says = "A column wide enough for the whole text shows its words on one line, in order, with one space between them."
+
+[[case]]
+id = "hyphenated-name-nonbreaking"
+role = "discriminating"
+contexts = ["narrow-prose"]
+intent = "The author writes a hyphenated given name with a nonbreaking hyphen (U+2011), so it never splits across lines. Readers should see Jean-Pierre on one line however narrow the column."
+source = "Dear Jean\u2011Pierre Martin"
+refusal = "unacceptable"
+refusal_because = "A nonbreaking hyphen in a name is ordinary typography."
+known_bad = { component = "fold-nonbreaking", context = "narrow-prose" }
+expect.together = ["Jean-Pierre"]
+expect.lines = ["Dear Jean-Pierre Martin"]
+
+[[case.cite]]
+for = "together"
+source = "Unicode 18.0.0 line-break classes, LineBreak.txt"
+url = "https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt"
+says = "U+2011 NON-BREAKING HYPHEN has line-break class GL."
+
+[[case.cite]]
+for = "together"
+source = "Unicode Standard Annex #14, Line Breaking Algorithm, class GL"
+url = "https://www.unicode.org/reports/tr14/#GL"
+says = "Class GL (non-breaking glue) prohibits a line break before or after the character."
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, white space processing"
+url = "https://www.w3.org/TR/css-text-3/#white-space-processing"
+says = "A column wide enough for the whole text shows its words on one line, in order, with one space between them."
+
+[[case]]
+id = "hyphenated-name-ascii"
+role = "ordinary"
+contexts = ["narrow-prose"]
+intent = "The same name with an ordinary hyphen, so the author lets it break after the hyphen. Readers should see the text unchanged."
+source = "Dear Jean-Pierre Martin"
+refusal = "unacceptable"
+refusal_because = "A hyphenated name is ordinary text."
+known_bad = { component = "first-word", context = "narrow-prose" }
+expect.lines = ["Dear Jean-Pierre Martin"]
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, white space processing"
+url = "https://www.w3.org/TR/css-text-3/#white-space-processing"
+says = "A column wide enough for the whole text shows its words on one line, in order, with one space between them."
+
+[[case]]
+id = "word-soft-hyphen"
+role = "discriminating"
+contexts = ["narrow-prose"]
+intent = "The author marks where a long German compound may break with a soft hyphen (U+00AD). In a column too narrow for the whole word, readers should see it break there, with a hyphen."
+source = "Donaudampfschiff\u00ADfahrt"
+refusal = "unacceptable"
+refusal_because = "Soft hyphens are how authors and word processors mark hyphenation points."
+known_bad = { component = "fold-nonbreaking", context = "narrow-prose" }
+expect.narrow = ["Donaudampfschiff-", "fahrt"]
+expect.lines = ["Donaudampfschifffahrt"]
+
+[[case.cite]]
+for = "narrow"
+source = "CSS Text Module Level 3, the hyphens property"
+url = "https://www.w3.org/TR/css-text-3/#hyphens-property"
+says = "Under the initial value manual, a word breaks inside only where a character such as U+00AD SOFT HYPHEN marks a hyphenation opportunity, and a hyphen is shown at the break."
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, the hyphens property"
+url = "https://www.w3.org/TR/css-text-3/#hyphens-property"
+says = "A soft hyphen where the line does not break shows nothing, so a wide column shows the whole word."
