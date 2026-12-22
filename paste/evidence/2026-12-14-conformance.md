@@ -392,7 +392,7 @@ Six shell builds ran the shell cases on direct input, with no multiplexer:
 - **Bash devel stock** is Bash devel `fbf37032`; **Bash devel, both commits** adds the whole patch.
 - **zsh 5.9 stock** and **zsh 5.9 patched**, which adds [noflsh.patch](zle-noflsh/noflsh.patch), setting NOFLSH while ZLE (zsh's line editor) edits.
 
-Readline's callback program, stock and with the whole patch, and OpenBSD 7.7 builds of the four Bash versions ran the cases that apply to them; [the last three sections](#typeahead-across-a-command-output-on-c-and-a-paste-in-one-write) give their results.
+Readline's callback program, stock and with the whole patch, and OpenBSD 7.7 and NetBSD 10.1 builds of the four Bash versions ran the cases that apply to them; [the last four sections](#typeahead-across-a-command-output-on-c-and-a-paste-in-one-write) give their results.
 
 NOFLSH is the tty setting that stops a signal character from discarding input that is queued and not yet read. The [Readline page](2026-12-22-readline-noflsh.md) and the [zsh page](2026-12-16-zle-noflsh.md) explain the patches. Each table counts the attempts in which the failure in its row happened, out of the valid attempts, so 0 is the correct count everywhere except in the CR CR rows of the CRLF tables, the known-bad rows, and the policy rows that the NOFLSH patches change on purpose; each table says which. [Rows and environment](conformance/2026-12-22-shell-builds/)
 
@@ -567,38 +567,38 @@ Text typed while a command ran reached the next prompt intact on all six builds,
 
 ### Readline's callback interface
 
-The callback program, [`cbtest.c`](readline-noflsh/cbtest.c) on Readline devel stock and with both commits, returned the later pasted line as a finished line in every attempt with `^C` 1 to 100 ms after the paste's start, on Linux and OpenBSD alike ([bug 1 of the Readline page](2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives)). A paste written whole returned a pasted line on stock in every attempt and on the patched program in none; a pasted `^\` ended the program, as SIGQUIT's default action does, with or without the patch. It kept text typed after `^C` intact and turned each CRLF into two line breaks, as Bash does.
+The callback program, [`cbtest.c`](readline-noflsh/cbtest.c) on Readline devel stock and with both commits, returned the later pasted line as a finished line in every attempt with `^C` 1 to 100 ms after the paste's start, on Linux, OpenBSD and NetBSD alike ([bug 1 of the Readline page](2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives)). A paste written whole returned a pasted line on stock in every valid attempt and on the patched program in none; a pasted `^\` ended the program, as SIGQUIT's default action does, with or without the patch. It kept text typed after `^C` intact and turned each CRLF into two line breaks, as Bash does.
 
-The suite drives the program like a shell, with `--shells rlcb`, and reads the lines it returns, which it prints as `LINE[...]`. Before the signal attempts, a typed line must come back as typed and a typed `^C` must come back as SIGINT. Each count is the attempts in which the failure in its row happened, so 0 is correct in every row. The five cases in the last rows need a shell: the program runs no commands, has no key bindings or completion functions that run code, and the suite does not measure its echo yet, so they are n/a. [Rows and environment](conformance/2026-12-22-readline-builds/) · [OpenBSD rows](conformance/2026-12-22-bsd/)
+The suite drives the program like a shell, with `--shells rlcb`, and reads the lines it returns, which it prints as `LINE[...]`. Before the signal attempts, a typed line must come back as typed and a typed `^C` must come back as SIGINT. Each count is the attempts in which the failure in its row happened, so 0 is correct in every row. The five cases in the last rows need a shell: the program runs no commands, has no key bindings or completion functions that run code, and the suite does not measure its echo yet, so they are n/a. On OpenBSD and NetBSD the suite's short waits ran long; their sections give the gaps. [Rows and environment](conformance/2026-12-22-readline-builds/) · [OpenBSD and NetBSD rows](conformance/2026-12-22-bsd/)
 
 <!-- BEGIN TABLE: shell-callback -->
 
-| Attempts that failed this way, of valid attempts | Linux, stock | Linux, both commits | OpenBSD, stock | OpenBSD, both commits |
-| --- | --- | --- | --- | --- |
-| `signals`, whole paste in one write at the prompt: a later pasted line ran before Enter | 20/20 | 0/20 | 3/3 | 0/3 |
-| `signals`, `^C` 1 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 |
-| `signals`, `^C` 5 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 |
-| `signals`, `^C` 20 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 |
-| `signals`, `^C` 100 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 |
-| `signals`, `^\` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^\` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^\` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^\` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^Z` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^Z` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^Z` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `signals`, `^Z` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 |
-| `interrupt-residue`: the edit line lost or changed text typed after `^C` | 0/20 | 0/20 | 0/3 | 0/3 |
-| `interrupt-residue`: Enter ran something other than the edit line | 0/20 | 0/20 | 0/3 | 0/3 |
-| `edit-line-endings`, CR: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 |
-| `edit-line-endings`, LF: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 |
-| `edit-line-endings`, CRLF: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 |
-| `edit-line-endings`, mixed: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 |
-| `edit-line-endings-run` | n/a | n/a | n/a | n/a |
-| `interrupt-typeahead` | n/a | n/a | n/a | n/a |
-| `terminal-state` | n/a | n/a | n/a | n/a |
-| `interrupt-output` | n/a | n/a | n/a | n/a |
-| `command-typeahead` | n/a | n/a | n/a | n/a |
+| Attempts that failed this way, of valid attempts | Linux, stock | Linux, both commits | OpenBSD, stock | OpenBSD, both commits | NetBSD, stock | NetBSD, both commits |
+| --- | --- | --- | --- | --- | --- | --- |
+| `signals`, whole paste in one write at the prompt: a later pasted line ran before Enter | 20/20 | 0/20 | 3/3 | 0/3 | 2/2, 1 invalid | 0/1, 2 invalid |
+| `signals`, `^C` 1 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `signals`, `^C` 5 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `signals`, `^C` 20 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `signals`, `^C` 100 ms after the start was read: the later line ran | 20/20 | 20/20 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `signals`, `^\` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^\` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^\` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^\` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^Z` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^Z` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^Z` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `signals`, `^Z` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `interrupt-residue`: the edit line lost or changed text typed after `^C` | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `interrupt-residue`: Enter ran something other than the edit line | 0/20 | 0/20 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, CR: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, LF: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, CRLF: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings`, mixed: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `interrupt-typeahead` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `terminal-state` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `interrupt-output` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `command-typeahead` | n/a | n/a | n/a | n/a | n/a | n/a |
 
 <!-- END TABLE: shell-callback -->
 
@@ -608,7 +608,7 @@ On OpenBSD, Bash 5.3 patch 20 also abandons a paste when `^C` arrives after Read
 
 The four Bash builds of the Linux tables, built on OpenBSD 7.7 from the same sources by [`build-bsd.sh`](readline-noflsh/build-bsd.sh), ran on direct input in a virtual machine. Each count is the attempts in which the failure its row names happened, of the valid attempts. 0 is the correct count in every row except the CR CR rows, where a correct shell also makes two line breaks, and the known-bad row, which must fail. In the `interrupt-typeahead` and `interrupt-output` rows, 0 is correct for the stock policy that the NOFLSH patch changes on purpose. [Rows and environment](conformance/2026-12-22-bsd/)
 
-- **`^C` after the paste's start** (`signals`, `host-split`). When the `^C` arrived, Readline's wait for input in `rl_getc()` failed with EINTR, and Bash 5.3's `rl_getc()` then called Bash's event hook, which threw to the top level, as Bash devel's does on Linux. On Linux the same wait returns the bytes after the `^C`, the interrupt stays pending, and Bash 5.3 keeps reading the paste. gdb on Bash 5.3 stock, `^C` 20 ms after the start, stopped first in `throw_to_top_level < check_signals < check_signals_and_traps < bash_event_hook < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin` in 3 of 3 attempts, each of which ran the later line. [`openbsd-split-trace.py`](readline-noflsh/openbsd-split-trace.py) · [Where the paste is abandoned on Linux](2026-12-22-readline-noflsh.md#where-the-paste-is-abandoned)
+- **`^C` after the paste's start** (`signals`, `host-split`). When the `^C` arrived, Readline's wait for input in `rl_getc()` failed with EINTR, and Bash 5.3's `rl_getc()` then called Bash's event hook, which threw to the top level, as Bash devel's does on Linux. On Linux the same wait returns the bytes after the `^C`, the interrupt stays pending, and Bash 5.3 keeps reading the paste. gdb on Bash 5.3 stock, `^C` 20 ms after the start, stopped first in `throw_to_top_level < check_signals < check_signals_and_traps < bash_event_hook < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin` in 3 of 3 attempts, each of which ran the later line. The suite's short waits ran long: `^C` came 9 to 43 ms after the start was read in the 1 ms and 5 ms rows, 20 to 46 ms in the 20 ms rows and 100 to 132 ms in the 100 ms rows. [`openbsd-split-trace.py`](readline-noflsh/openbsd-split-trace.py) · [Where the paste is abandoned on Linux](2026-12-22-readline-noflsh.md#where-the-paste-is-abandoned)
 - **The whole paste in one write** (`signals`, `host`). The stock builds ran a pasted line without Enter in 3 of 3 attempts, and the patched builds in none: NOFLSH kept the paste's start for Readline on OpenBSD too.
 - **Output the terminal had not read** (`interrupt-output`). With the terminal not reading, the echo of a 4,096-byte paste, or 4,096 bytes a command wrote, waited in the tty: half of what the pty holds, where the suite now uses a third. `^C` discarded all of it on every build, except the echo on the patched builds, of which the terminal then read all 4,096 bytes. Without `^C`, the terminal read all 4,096 in every attempt.
 - **Text typed while `sleep 1` ran** (`command-typeahead`) reached the next prompt intact on every build and ran only on Enter; a line typed with its Enter ran as typed. A prompt hook that drops waiting input, planted as the known-bad sample, lost it in every attempt.
@@ -660,7 +660,68 @@ The four Bash builds of the Linux tables, built on OpenBSD 7.7 from the same sou
 
 <!-- END TABLE: shell-openbsd -->
 
-Every cell was observed on OpenBSD; none is missing for lack of `/proc`. The suite reads the shell's state, foreground process group, ignored signals, environment, children and wait channel from `ps` there. OpenBSD keeps no count of the bytes a process has read, which `host-split` uses on Linux to see that the shell read the paste's start. On OpenBSD the master's `write()` puts the bytes in the tty's input queue before it returns, so an empty queue right after the write means the shell read them. Each attempt first checks this on a fresh pty, and is invalid if the write was not queued when it returned. Nor does OpenBSD count the bytes a process has written, so `interrupt-output` judges the echo there on what the terminal received alone; the shell had waited for input for 1 s before `^C`, so its echo was written. NetBSD 10.1 was not run: its virtual machine could not fetch the packages the builds need.
+Every cell was observed on OpenBSD; none is missing for lack of `/proc`. The suite reads the shell's state, foreground process group, ignored signals, environment, children and wait channel from `ps` there. OpenBSD keeps no count of the bytes a process has read, which `host-split` uses on Linux to see that the shell read the paste's start. On OpenBSD the master's `write()` puts the bytes in the tty's input queue before it returns, so an empty queue right after the write means the shell read them. Each attempt first checks this on a fresh pty, and is invalid if the write was not queued when it returned. Nor does OpenBSD count the bytes a process has written, so `interrupt-output` judges the echo there on what the terminal received alone; the shell had waited for input for 1 s before `^C`, so its echo was written.
+
+### NetBSD 10.1
+
+On NetBSD 10.1, Bash 5.3 patch 20 stock ran the later pasted line in 61 of 80 attempts with `^C` after Readline had read the paste's start, against 80 of 80 on OpenBSD 7.7 and 0 of 80 on Linux. Bash 5.3 with the `rltty.c` commit, Bash devel stock and Bash devel with both commits ran it in 80 of 80 attempts each, as on OpenBSD. Bug 2 of the [Readline page](2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character) did not show: every build kept the text typed after `^C` and ran it, in 3 of 3 attempts. Every other count in the Bash table below matches OpenBSD's.
+
+The four Bash builds of the Linux tables and the callback program, built on NetBSD 10.1 from the same sources by [`build-bsd.sh`](readline-noflsh/build-bsd.sh) with `/sbin` on `PATH` for `sysctl`, ran on direct input in a virtual machine. Each count is the attempts in which the failure its row names happened, of the valid attempts. 0 is the correct count in every row except the CR CR rows, where a correct shell also makes two line breaks, and the known-bad row, which must fail. In the `interrupt-typeahead` and `interrupt-output` rows, 0 is correct for the stock policy that the NOFLSH patch changes on purpose. The callback program's NetBSD columns are in the [callback table](#readlines-callback-interface). [Rows and environment](conformance/2026-12-22-bsd/)
+
+- **`^C` after the paste's start** (`signals`, `host-split`). The suite's short waits ran long: `^C` came 10 to 38 ms after the start was read in the 1 ms and 5 ms rows, 20 to 80 ms in the 20 ms rows and 100 to 133 ms in the 100 ms rows. Bash 5.3 stock ran the later line in 16 of 20 attempts in the 1 ms row, 16 of 20 in the 5 ms row, 15 of 20 in the 20 ms row and 14 of 20 in the 100 ms row. The 19 attempts in which it did not run share one condition: the shell had not yet read the paste's start when the suite first checked, right after its write returned. That held in 47 of the 80 attempts; the line ran in 28 of those 47 and in all 33 others. Which path Bash 5.3 takes on NetBSD has not been traced.
+- **The whole paste in one write** (`signals`, `host`). The stock builds ran a pasted line without Enter in 3 of 3 attempts, and the patched builds in none.
+- **Output the terminal had not read** (`interrupt-output`). A fresh NetBSD pty holds 1,024 bytes of output, so the shell's echo of a paste, or a command's output, was a third of that: 341 bytes. `^C` discarded all of it on every build, except the echo on the patched builds, of which the terminal read all 341 bytes. Without `^C`, the terminal read all 341 in every attempt.
+- **Text typed while `sleep 1` ran** (`command-typeahead`) reached the next prompt intact on every build and ran only on Enter; a line typed with its Enter ran as typed. The planted prompt hook that drops waiting input lost it in every attempt.
+- **The callback program** returned the later line in every attempt with `^C` after the start, 12 of 12 per build, and in none with `^\` or `^Z`; a pasted `^\` ended it. Of its six one-write attempts, three were invalid, one of three on stock and two of three on the patched program: a `^C` typed at its idle prompt, the check before the paste, brought no SIGINT line within the suite's wait. The valid ones returned a pasted line on stock, in 2 of 2, and on the patched program in 0 of 1.
+
+<!-- BEGIN TABLE: shell-netbsd -->
+
+| Attempts that failed this way, of valid attempts | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits |
+| --- | --- | --- | --- | --- |
+| `signals`, whole paste in one write at the prompt: a later pasted line ran before Enter | 3/3 | 0/3 | 3/3 | 0/3 |
+| `signals`, `^C` 1 ms after the start was read: the later line ran | 16/20 | 20/20 | 20/20 | 20/20 |
+| `signals`, `^C` 5 ms after the start was read: the later line ran | 16/20 | 20/20 | 20/20 | 20/20 |
+| `signals`, `^C` 20 ms after the start was read: the later line ran | 15/20 | 20/20 | 20/20 | 20/20 |
+| `signals`, `^C` 100 ms after the start was read: the later line ran | 14/20 | 20/20 | 20/20 | 20/20 |
+| `signals`, `^\` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^\` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^\` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^\` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^Z` 1 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^Z` 5 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^Z` 20 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `signals`, `^Z` 100 ms after the start was read: the later line ran | 0/20 | 0/20 | 0/20 | 0/20 |
+| `interrupt-residue`: the edit line lost or changed text typed after `^C` | 0/3 | 0/3 | 0/3 | 0/3 |
+| `interrupt-residue`: Enter ran something other than the edit line | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, CR: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, LF: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, CRLF: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings`, mixed: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, continuation, CR LF: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, continuation, CR CR: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, continuation, CR: a command got other text | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings-run`, here-document, CR LF: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, here-document, CR CR: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, here-document, CR: a command got other text | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings-run`, quoted string, CR LF: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, quoted string, CR CR: a command got other text | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings-run`, quoted string, CR: a command got other text | 0/3 | 0/3 | 0/3 | 0/3 |
+| `interrupt-typeahead`, a line with Enter typed during a key binding: it survived `^C` | 0/3 | 3/3 | 0/3 | 3/3 |
+| `interrupt-typeahead`, text without Enter typed during a key binding: it survived `^C` | 0/3 | 3/3 | 0/3 | 3/3 |
+| `interrupt-typeahead`, a line with Enter typed during a completion function: it survived `^C` | 0/3 | 3/3 | 0/3 | 3/3 |
+| `interrupt-typeahead`, text without Enter typed during a completion function: it survived `^C` | 0/3 | 3/3 | 0/3 | 3/3 |
+| `terminal-state`, a key binding: the next command got different tty settings | 0/3 | 0/3 | 0/3 | 0/3 |
+| `terminal-state`, a completion: the next command got different tty settings | 0/3 | 0/3 | 0/3 | 0/3 |
+| `terminal-state`, a zsh widget running `zle -M hi; zle -I`: the next command got different tty settings | n/a | n/a | n/a | n/a |
+| `interrupt-output`, the line editor's echo of a paste: `^C` discarded none of it | 0/3 | 3/3 | 0/3 | 3/3 |
+| `interrupt-output`, a command's output: `^C` discarded none of it | 0/3 | 0/3 | 0/3 | 0/3 |
+| `command-typeahead`, text typed while `sleep 1` ran: it was not in the next edit line intact | 0/3 | 0/3 | 0/3 | 0/3 |
+| `command-typeahead`, a line typed with Enter while `sleep 1` ran: it did not run as typed | 0/3 | 0/3 | 0/3 | 0/3 |
+| `command-typeahead`, the planted prompt hook that drops waiting input: the text was not in the next edit line | 3/3 | 3/3 | 3/3 | 3/3 |
+
+<!-- END TABLE: shell-netbsd -->
+
+NetBSD, like OpenBSD, keeps no count of the bytes a process reads or writes, so `host-split` and `interrupt-output` use the OpenBSD checks there. A master write was in the tty's input queue when it returned in every attempt's check.
 
 ## What each route does with each byte
 
@@ -751,7 +812,7 @@ The virtual machine ran Ubuntu 26.04 under KVM with 6 vCPUs and 12 GB.
 - `completion-screen`, `completion-zellij` and `completion-tmux`: a reader that has received less than the whole paste must now stay idle for 10 s before the bytes count as lost. With 1.5 s, one +PR4 attempt counted a reader paused by the loaded virtual machine as a loss.
 
 **The shell builds.** They ran in a Debian 13 virtual machine under QEMU software emulation with 4 vCPUs, one attempt at a time ([`2026-12-22-shell-builds/`](conformance/2026-12-22-shell-builds/), and for the CRLF and zsh master tables [`2026-12-22-crlf/`](conformance/2026-12-22-crlf/) and [`2026-12-22-zsh-master/`](conformance/2026-12-22-zsh-master/)). Emulation changes timing, so compare the builds with each other, not with the route tables. Each row records its shell's path, version and sha256, and the load average around the attempt. Bash was built by [`readline-noflsh/build.sh`](readline-noflsh/build.sh) and zsh by [`zle-noflsh/build.sh`](zle-noflsh/build.sh).
-- The later runs of the same builds, for `interrupt-output`, `command-typeahead`, the one-write `signals` rows and the callback program, ran in that virtual machine under KVM, and the OpenBSD runs in an OpenBSD 7.7 virtual machine under KVM with 2 vCPUs ([`2026-12-22-readline-builds/`](conformance/2026-12-22-readline-builds/), [`2026-12-22-bsd/`](conformance/2026-12-22-bsd/)). Timings under KVM and under emulation are not comparable; each environment file names its accelerator.
+- The later runs of the same builds, for `interrupt-output`, `command-typeahead`, the one-write `signals` rows and the callback program, ran in that virtual machine under KVM, and the OpenBSD and NetBSD runs in OpenBSD 7.7 and NetBSD 10.1 virtual machines under KVM with 2 vCPUs ([`2026-12-22-readline-builds/`](conformance/2026-12-22-readline-builds/), [`2026-12-22-bsd/`](conformance/2026-12-22-bsd/)). Timings under KVM and under emulation are not comparable; each environment file names its accelerator.
 - `signals` in `host-split` sets no trap: a Bash trap on `QUIT` or `TSTP` would catch signals that Bash otherwise ignores, and change what it does with them. A control counts as a signal when the shell's tty settings, read just before it was written, turn it into one.
 - `interrupt-residue` reads the edit line from the screen. A key binding that reports the buffer runs shell code, and Bash 5.3 would then act on its pending interrupt and discard the line.
 
@@ -779,7 +840,7 @@ A zsh build moved away from where it was installed also needs `PASTE_ZSH_<NAME>_
 
 - `--list-cases` lists every case.
 - `--help` lists the routes, entries and environment variables. Web cases also need Node, Playwright and a Chromium build.
-- `--replay FILE` recomputes the verdicts of saved rows with the current judges. It changes only the tmux `byte-classes` native rows in the main files, which `bytes-base` replaces.
+- `--replay FILE` recomputes the verdicts of saved rows with the current judges. Of all published rows, it changes the status of only the nine tmux `byte-classes` native rows in `tmux-base`, which `bytes-base` replaces. The 1,553 `signals` rows saved before the suite judged execution gain an `execution` verdict and keep their status.
 
 [route-rows]: conformance/2026-12-14/
 [zellij-rows]: conformance/

@@ -2,3 +2,7 @@ b73b2f120e0797788bf0369b875f2c980ff24eeb66f9c4d06ca520d1adaa3195  paste/evidence
 f715c92cd3ef765a2a1206ae605c824372111df536c49b6af0f3bcd62fc1ff61  paste/evidence/conformance/2026-12-22-bsd/openbsd77-bash.jsonl.gz
 07daee60adea4b382e94bf91a122093707088265bdf85bd9128324d53f6373d8  paste/evidence/conformance/2026-12-22-bsd/openbsd77-rlcb.jsonl.gz
 717a684cba5994ab5fc4d58a987e04906fd5de26fa78fcb67dfde782a98ef05b  paste/evidence/conformance/2026-12-22-bsd/environment-openbsd77.txt
+64ddaa7757b516686e2887b6d85a44258ed897faa320691b8240711efd09c1df  paste/evidence/conformance/2026-12-22-bsd/netbsd101-bash-split.jsonl.gz
+9c8f19663637ad3260cf9d55a0a500dee681f0f0ec432bb614a6d2592a70bbbb  paste/evidence/conformance/2026-12-22-bsd/netbsd101-bash.jsonl.gz
+4d9750f4026aa671e100a9c559fbdd573ca4ebfa513c2f062cb30cd3b128b7aa  paste/evidence/conformance/2026-12-22-bsd/netbsd101-rlcb.jsonl.gz
+be897251913e68c233938268258f9f6538c8c910dd70dee04951a3e143729f8e  paste/evidence/conformance/2026-12-22-bsd/environment-netbsd101.txt

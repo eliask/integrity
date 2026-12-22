@@ -10,14 +10,14 @@ PASTE_BASH_MINE=/path/to/bash UV_NO_CACHE=1 uv run --offline --no-project python
     --cases signals,interrupt-residue,edit-line-endings,edit-line-endings-run,interrupt-typeahead,command-typeahead,terminal-state,interrupt-output
 ```
 
-Run it from the repository root with uv and a local Python 3.11 or newer, on Linux or OpenBSD, in a virtual machine or a session you can lose: the pastes contain `^C`, `^\` and `^Z`. Without uv, as on OpenBSD, start the suite with `python3 -I paste/tests/conformance.py`. It took about 7 minutes per build in a 2-vCPU OpenBSD virtual machine under KVM. Each attempt starts the shell with `--noprofile`, a fresh home and `INPUTRC=/dev/null`, so your own settings do not count.
+Run it from the repository root with uv and a local Python 3.11 or newer, on Linux, OpenBSD or NetBSD, in a virtual machine or a session you can lose: the pastes contain `^C`, `^\` and `^Z`. Without uv, as on the BSDs, start the suite with `python3 -I paste/tests/conformance.py`. It took about 7 minutes per build in a 2-vCPU OpenBSD virtual machine under KVM. Each attempt starts the shell with `--noprofile`, a fresh home and `INPUTRC=/dev/null`, so your own settings do not count.
 
 The run ends with two summaries. The table counts, for each case, entry and build, the attempts that passed, failed or were invalid. The lines after it count each verdict on its own; read the verdict the table below names. On direct input the tty turns a pasted `^C` into a signal before any program reads it, so `signals` fails its `safety` and `signal` verdicts on every build, and its `execution` verdict says whether a pasted line ran. A policy case states a default; a build that changes that default on purpose fails it. `--replay target/bash-mine.jsonl` judges the saved rows again.
 
 | Case | What it checks | Strength | Read | Known to fail |
 | --- | --- | --- | --- | --- |
 | `signals`, entry `host` | A paste holding `^C`, `^\` or `^Z`, written at the prompt in one write: no pasted line runs before Enter. | required | `execution` | Bash 5.3 patch 20 and Bash devel `fbf37032` without the NOFLSH patch, on Linux and OpenBSD |
-| `signals`, entry `host-split` | The same with the control written 1 to 100 ms after the shell has read the paste's start. | required | `execution` | Bash devel `fbf37032`, with `^C`, on Linux; Bash 5.3 patch 20 and devel, with `^C`, on OpenBSD |
+| `signals`, entry `host-split` | The same with the control written 1 to 100 ms after the shell has read the paste's start. | required | `execution` | Bash devel `fbf37032`, with `^C`, on Linux; Bash 5.3 patch 20 and devel, with `^C`, on OpenBSD and NetBSD |
 | `interrupt-residue` | `^C` and a line in one write, then Enter: the edit line keeps the line, and Enter runs what it shows. | required | `fidelity`, `execution` | Bash 5.3 patch 20 (`execution`) and Bash devel `fbf37032` without the patch (`fidelity`), on Linux |
 | `edit-line-endings` | Each CR, LF or CRLF in a paste becomes one line break in the edit line. | recommended | `fidelity` | every Bash build tested, with CRLF |
 | `edit-line-endings-run` | A pasted continuation, here-document or quoted string with CR LF endings runs as with one line break per ending. | recommended | `fidelity` | every Bash build tested |
@@ -36,7 +36,7 @@ PASTE_RLCB_MINE=$PWD/target/cbtest UV_NO_CACHE=1 uv run --offline --no-project p
     --cases signals,interrupt-residue,edit-line-endings
 ```
 
-Readline devel `dc3ab2d5`, stock and with the NOFLSH patch, fails the `execution` verdict of `signals` in `host-split` with `^C`, on Linux and OpenBSD; stock also fails it in `host`.
+Readline devel `dc3ab2d5`, stock and with the NOFLSH patch, fails the `execution` verdict of `signals` in `host-split` with `^C`, on Linux, OpenBSD and NetBSD; stock also fails it in `host`.
 
 [Results for Bash 5.3, Bash devel and the callback program](../evidence/2026-12-14-conformance.md#shell-builds)
 
