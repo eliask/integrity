@@ -14,7 +14,10 @@ use crate::{
 };
 
 /// Encoded text input supplied to strict policy ingress.
+///
+/// A later release can add an encoding, so a `match` outside this crate needs a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Input<'a> {
     Utf8Bytes(&'a [u8]),
     Str(&'a str),

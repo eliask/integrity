@@ -224,6 +224,7 @@ impl Matchers {
     fn new() -> Self {
         let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
         let request = InspectionRequest::new(Edition::U18_0_2026)
+            .unwrap()
             .detail(DetailRequest::NONE.occurrences(usize::MAX, 1 << 16));
         let indices = plan
             .features()

@@ -495,8 +495,8 @@ fn parse_repertoire(token: Token<'_>) -> Result<Repertoire, PolicyStringError> {
     if token.text == "any" {
         return Ok(Repertoire::unrestricted());
     }
-    // A preset or an old profile section where the repertoire belongs.
-    if PresetId::from_id(token.text).is_some() || token.text.starts_with("custom") {
+    // A preset where the repertoire belongs.
+    if PresetId::from_id(token.text).is_some() {
         return Err(token.syntax(EXPECTED));
     }
     let mut set: Option<PackSet> = None;

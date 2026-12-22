@@ -956,6 +956,7 @@ fn run_inspection(
             .skip_plain_whitespace(true)
     };
     let request = InspectionRequest::new(edition)
+        .map_err(|error| (2, error.to_string()))?
         .features(FeatureSelection::PROPERTIES)
         .detail(detail);
     let status = match inspect(Input::utf8_bytes(&input), &request, &args.caps) {

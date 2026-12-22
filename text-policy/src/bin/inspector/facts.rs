@@ -72,7 +72,9 @@ impl Plan {
         input: impl Into<Input<'a>>,
         caps: Options,
     ) -> Result<InspectionOutcome, OperationError> {
+        // The vocabulary was built, so the edition has the anatomy tables a request needs.
         let request = InspectionRequest::new(self.edition())
+            .map_err(|_| OperationError::Internal)?
             .features(FeatureSelection::ALL)
             .detail(DetailRequest::NONE.occurrences(usize::MAX, self.spans));
         inspect(input, &request, &caps)

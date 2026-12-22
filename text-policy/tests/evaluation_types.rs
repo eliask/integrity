@@ -459,7 +459,7 @@ fn inspect_complete(
 
 #[cfg(feature = "anatomy")]
 fn with_characters(characters: usize, skip_plain_whitespace: bool) -> InspectionRequest {
-    InspectionRequest::new(Edition::U18_0_2026).detail(
+    InspectionRequest::new(Edition::U18_0_2026).unwrap().detail(
         DetailRequest::NONE
             .characters(characters)
             .skip_plain_whitespace(skip_plain_whitespace),
@@ -487,7 +487,7 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
         Input::utf16_units(&utf16_units),
     ];
 
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026);
+    let counts_only = InspectionRequest::new(Edition::U18_0_2026).unwrap();
     let characters = with_characters(16, false);
 
     for (idx, input) in inputs.into_iter().enumerate() {
@@ -511,6 +511,7 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
             Input::Str(_) | Input::Utf8Bytes(_) => 1..4,
             Input::Utf16LeBytes(_) | Input::Utf16BeBytes(_) => 2..4,
             Input::Utf16Units(_) => 1..2,
+            _ => panic!("the cases construct only these forms"),
         };
         assert_eq!(character.location(), expected, "case {idx}");
     }
@@ -653,7 +654,7 @@ fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
 fn retained_detail_draws_on_no_storage_and_keeps_exact_totals() {
     let spaces = " ".repeat(65_536);
     let options = Options::for_max_input(65_536);
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026);
+    let counts_only = InspectionRequest::new(Edition::U18_0_2026).unwrap();
     let one_character = with_characters(1, false);
 
     /// The smallest storage cap under which `call` completes.
@@ -897,6 +898,7 @@ impl Allowance {
             }
             Input::Str(text) => text.len(),
             Input::Utf16Units(units) => units.len() * 2,
+            _ => panic!("the requests use only these forms"),
         } as u64;
         if supplied > self.input_bytes {
             return Ok(FieldOutcome::OverAllowance);

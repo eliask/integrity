@@ -394,7 +394,7 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
     let text = "\u{0E20}\u{0E32}\u{0E29}\u{0E32} \u{0645}\u{0631}\u{060C} e\u{301}\u{200B}\r\n";
     let units: Vec<u16> = text.encode_utf16().collect();
     for input in [Input::str(text), Input::utf16_units(&units)] {
-        let request = InspectionRequest::new(Edition::U18_0_2026).detail(
+        let request = InspectionRequest::new(Edition::U18_0_2026).unwrap().detail(
             DetailRequest::NONE
                 .occurrences(usize::MAX, 16)
                 .characters(64)
@@ -452,7 +452,7 @@ fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let request = InspectionRequest::new(Edition::U18_0_2026);
+    let request = InspectionRequest::new(Edition::U18_0_2026).unwrap();
     let text = "a\u{20AC}\u{1F600}";
     let utf16le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let utf16native: Vec<u16> = text.encode_utf16().collect();

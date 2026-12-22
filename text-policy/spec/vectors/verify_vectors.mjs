@@ -362,7 +362,7 @@ function readPinned(text) {
     const policy = { edition: sections[1], repertoire: "any", rules: {}, limits: {}, bom: "text" };
     const repertoire = sections[2];
     if (repertoire !== "any") {
-        if (PRESETS.has(repertoire) || repertoire.startsWith("custom")) refuse("InvalidSyntax");
+        if (PRESETS.has(repertoire)) refuse("InvalidSyntax");
         const packs = repertoire.split("+");
         for (let i = 0; i < packs.length; i += 1) {
             if (!DEFINITION_ID.test(packs[i])) refuse("InvalidSyntax");

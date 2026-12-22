@@ -69,6 +69,7 @@ fn inspected(
     options: Options,
 ) -> Result<InspectionOutcome, OperationError> {
     let request = InspectionRequest::new(Edition::U18_0_2026)
+        .unwrap()
         .features(features)
         .detail(ALL_DETAIL);
     inspect(input, &request, &options)
@@ -1180,6 +1181,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     let every = complete(input, features);
     for spans in [0, 1] {
         let request = InspectionRequest::new(Edition::U18_0_2026)
+            .unwrap()
             .features(features)
             .detail(DetailRequest::NONE.occurrences(usize::MAX, spans));
         let Ok(InspectionOutcome::Complete(capped)) = inspect(input, &request, &FULL) else {

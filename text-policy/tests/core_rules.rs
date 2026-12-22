@@ -525,6 +525,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
 /// The matches of `rule` on `input` that inspection reports.
 fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let request = InspectionRequest::new(Edition::U18_0_2026)
+        .unwrap()
         .features(FeatureSelection::PROPERTIES.with_rule(rule))
         .detail(DetailRequest::NONE.occurrences(usize::MAX, usize::MAX));
     let InspectionOutcome::Complete(inspection) = inspect(input, &request, &FULL).unwrap() else {

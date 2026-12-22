@@ -46,6 +46,7 @@ fn measure_single(
             u64::try_from(b.len())?
         }
         Input::Utf16Units(u) => u64::try_from(u.len())?.saturating_mul(2),
+        _ => return Err("an input form this profile does not measure".into()),
     };
 
     let admission = profile.admit(input, &options)?;

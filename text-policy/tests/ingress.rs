@@ -105,7 +105,7 @@ fn input_constructors_metadata_and_from_impls() {
     {
         use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
         let unpaired = [b'a', 0x00, 0x3D, 0xD8, b'b', 0x00];
-        let request = InspectionRequest::new(Edition::U18_0_2026);
+        let request = InspectionRequest::new(Edition::U18_0_2026).unwrap();
         let InspectionOutcome::InvalidEncoding(failure) =
             inspect(Input::utf16_le_bytes(&unpaired), &request, &OPTIONS).unwrap()
         else {
@@ -411,8 +411,9 @@ fn caps_give_errors_not_encoding_failures() {
         use text_policy::inspection::{
             FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
         };
-        let request =
-            InspectionRequest::new(Edition::U18_0_2026).features(FeatureSelection::PROPERTIES);
+        let request = InspectionRequest::new(Edition::U18_0_2026)
+            .unwrap()
+            .features(FeatureSelection::PROPERTIES);
         let complete = |input: Input<'_>, output: u64| {
             inspect(input, &request, &OPTIONS.with_output_bytes(output))
                 .map(|outcome| matches!(outcome, InspectionOutcome::Complete(_)))

@@ -404,6 +404,7 @@ impl Engine {
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
             facts: InspectionRequest::new(edition)
+                .unwrap()
                 .detail(DetailRequest::NONE.occurrences(usize::MAX, 4)),
         }
     }

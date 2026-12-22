@@ -440,12 +440,23 @@ pub struct InspectionRequest {
 
 impl InspectionRequest {
     /// Every feature of `edition`, with no detail.
-    pub const fn new(edition: Edition) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::FeatureDisabled`] naming `anatomy` when the build leaves out the `anatomy`
+    /// feature, whose tables every inspection needs.
+    pub fn new(edition: Edition) -> Result<Self, BuildError> {
+        if !edition.unicode().has_anatomy() {
+            return Err(BuildError::FeatureDisabled {
+                feature: "anatomy",
+                id: edition.id(),
+            });
+        }
+        Ok(Self {
             edition,
             features: FeatureSelection::ALL,
             detail: DetailRequest::NONE,
-        }
+        })
     }
 
     /// Count `features` instead of every feature.
@@ -689,8 +700,7 @@ pub enum InspectionOutcome {
 /// # Errors
 ///
 /// [`OperationError`] when `input` is over the input cap, the decoded text or the counts need
-/// more output or storage than `options` allows, an allocation fails, or the edition lacks the
-/// `anatomy` tables.
+/// more output or storage than `options` allows, or an allocation fails.
 pub fn inspect<'a>(
     input: impl Into<Input<'a>>,
     request: &InspectionRequest,
@@ -698,6 +708,7 @@ pub fn inspect<'a>(
 ) -> Result<InspectionOutcome, OperationError> {
     let input = input.into();
     options.admit_input(input)?;
+    // `InspectionRequest::new` checked the one thing a layout needs, the anatomy tables.
     let layout = Layout::new(request.edition).map_err(|_| OperationError::Internal)?;
     let mut storage = StorageAccount::new(options.storage_bytes());
     let mut acct = Accounting::new(Some(&mut storage));

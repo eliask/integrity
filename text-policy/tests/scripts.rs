@@ -15,11 +15,14 @@ const EDITION: Edition = Edition::U18_0_2026;
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 
 /// Scalar properties and scripts, with no matcher.
-const REQUEST: InspectionRequest =
-    InspectionRequest::new(EDITION).features(FeatureSelection::PROPERTIES);
+fn request() -> InspectionRequest {
+    InspectionRequest::new(EDITION)
+        .unwrap()
+        .features(FeatureSelection::PROPERTIES)
+}
 
 fn inspection(input: &str) -> Inspection {
-    match inspect(input, &REQUEST, &OPTIONS).unwrap() {
+    match inspect(input, &request(), &OPTIONS).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
         other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
     }
@@ -158,20 +161,20 @@ fn utf16_and_utf8_inputs_agree_and_malformed_input_is_refused() {
     let text = "Caf\u{00E9} \u{0430}\u{0431}";
     let units: Vec<u16> = text.encode_utf16().collect();
     let InspectionOutcome::Complete(from_units) =
-        inspect(Input::utf16_units(&units), &REQUEST, &OPTIONS).unwrap()
+        inspect(Input::utf16_units(&units), &request(), &OPTIONS).unwrap()
     else {
         panic!("UTF-16 input did not complete");
     };
     assert_eq!(from_units.scripts(), inspection(text).scripts());
 
     let InspectionOutcome::InvalidEncoding(failure) =
-        inspect(Input::utf8_bytes(b"ab\xFFc"), &REQUEST, &OPTIONS).unwrap()
+        inspect(Input::utf8_bytes(b"ab\xFFc"), &request(), &OPTIONS).unwrap()
     else {
         panic!("malformed UTF-8 was not refused");
     };
     assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
     assert!(matches!(
-        inspect(Input::utf16_units(&[0x61, 0xD800]), &REQUEST, &OPTIONS),
+        inspect(Input::utf16_units(&[0x61, 0xD800]), &request(), &OPTIONS),
         Ok(InspectionOutcome::InvalidEncoding(_))
     ));
 }
@@ -183,12 +186,13 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
 
     let limit = text.len() as u64 - 1;
     assert_eq!(
-        inspect(text, &REQUEST, &OPTIONS.with_input_bytes(limit)),
+        inspect(text, &request(), &OPTIONS.with_input_bytes(limit)),
         Err(OperationError::InputTooLarge { limit })
     );
 
     // Every storage cap below the smallest that completes refuses with no result.
-    let with_storage = |storage: u64| inspect(text, &REQUEST, &OPTIONS.with_storage_bytes(storage));
+    let with_storage =
+        |storage: u64| inspect(text, &request(), &OPTIONS.with_storage_bytes(storage));
     let needed = (0..=OPTIONS.storage_bytes())
         .find(|&storage| with_storage(storage).is_ok())
         .unwrap();
@@ -217,7 +221,7 @@ type Facts = (char, &'static str, bool, Option<Vec<&'static str>>);
 
 /// An inspection keeping the facts of at most `limit` distinct scalars.
 fn with_table(input: &str, limit: usize) -> Inspection {
-    let request = REQUEST.detail(DetailRequest::NONE.scalars(limit));
+    let request = request().detail(DetailRequest::NONE.scalars(limit));
     let InspectionOutcome::Complete(inspection) = inspect(input, &request, &OPTIONS).unwrap()
     else {
         panic!("{input:?} did not complete");
@@ -312,7 +316,7 @@ fn the_scalar_table_lists_each_distinct_scalar_lowest_first_under_its_script_val
         ]
     );
     // Without a request there is no table, and the counts are the same.
-    let InspectionOutcome::Complete(plain) = inspect(text, &REQUEST, &OPTIONS).unwrap() else {
+    let InspectionOutcome::Complete(plain) = inspect(text, &request(), &OPTIONS).unwrap() else {
         panic!("did not complete");
     };
     assert!(plain.scalars().is_none());
@@ -406,9 +410,9 @@ fn many_distinct_scalars_are_listed_in_order_within_the_cap() {
 #[test]
 fn the_scalar_table_never_changes_the_counts_or_the_storage_cap_needed() {
     let text = "p\u{0430}ypal \u{0E44}\u{0E17}\u{0E22} \u{4E00}\u{4E01}".repeat(40);
-    let request = REQUEST.detail(DetailRequest::NONE.scalars(usize::MAX));
-    let with_table = |storage: u64| inspect(&*text, &request, &OPTIONS.with_storage_bytes(storage));
-    let plain = |storage: u64| inspect(&*text, &REQUEST, &OPTIONS.with_storage_bytes(storage));
+    let table = request().detail(DetailRequest::NONE.scalars(usize::MAX));
+    let with_table = |storage: u64| inspect(&*text, &table, &OPTIONS.with_storage_bytes(storage));
+    let plain = |storage: u64| inspect(&*text, &request(), &OPTIONS.with_storage_bytes(storage));
     let needed = (0..=OPTIONS.storage_bytes())
         .find(|&storage| plain(storage).is_ok())
         .unwrap();
@@ -471,7 +475,7 @@ fn the_scalar_table_record_points_each_scalar_at_its_script_entry() {
     );
     // Without a request the table is null.
     let mut plain = String::new();
-    records::inspection(&mut plain, style, &inspection_with(&REQUEST, "a")).unwrap();
+    records::inspection(&mut plain, style, &inspection_with(&request(), "a")).unwrap();
     assert!(plain.contains(r#""scalars":null"#), "{plain}");
 }
 

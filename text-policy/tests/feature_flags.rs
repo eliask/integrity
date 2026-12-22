@@ -482,3 +482,31 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     let latin = unavailable.contains(&("repertoire/latin@1", "pack-latin"));
     assert_eq!(latin, !cfg!(feature = "pack-latin"));
 }
+
+/// Inspection needs the anatomy tables: a build without them refuses the request with the
+/// disabled-feature error that names `anatomy`, and the inspector exits with a usage error
+/// naming it, rather than failing as an internal error.
+#[cfg(feature = "edition-u18")]
+#[test]
+fn inspection_without_anatomy_fails_as_a_disabled_feature() {
+    use support::inspector::pipe;
+    use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
+
+    let request = InspectionRequest::new(Edition::U18_0_2026);
+    let cli = pipe(&["--json", "-"], b"a\xE2\x80\x8Bb");
+    if cfg!(feature = "anatomy") {
+        let outcome = inspect("a", &request.unwrap(), &Options::for_max_input(16)).unwrap();
+        assert!(matches!(outcome, InspectionOutcome::Complete(_)));
+        assert_eq!(cli.status.code(), Some(0));
+        return;
+    }
+    assert_eq!(
+        request.unwrap_err(),
+        BuildError::FeatureDisabled {
+            feature: "anatomy",
+            id: Edition::U18_0_2026.id(),
+        }
+    );
+    assert_eq!(cli.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&cli.stderr).contains("anatomy"));
+}

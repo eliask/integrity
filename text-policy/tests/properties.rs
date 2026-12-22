@@ -467,7 +467,7 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
         )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026);
+    let counts_only = InspectionRequest::new(Edition::U18_0_2026).map_err(|e| format!("{e:?}"))?;
     let detailed = counts_only.detail(
         DetailRequest::NONE
             .occurrences(usize::MAX, usize::MAX)
@@ -2496,7 +2496,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     );
     match inspect(
         "hello",
-        &InspectionRequest::new(Edition::U18_0_2026),
+        &InspectionRequest::new(Edition::U18_0_2026).map_err(|err| err.to_string())?,
         &GENEROUS,
     )
     .map_err(|err| err.to_string())?

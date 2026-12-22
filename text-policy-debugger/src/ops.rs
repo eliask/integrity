@@ -650,7 +650,9 @@ impl DemoEngine {
             .map_err(|err| operation_error(req, err))?;
         // The characters the page marks: what the original contains under the policy's edition,
         // whatever the policy decides. Counting properties runs no rule's matcher.
+        // The debugger is built with the anatomy tables every inspection needs.
         let request = InspectionRequest::new(policy.edition())
+            .map_err(|_| operation_error(req, OperationError::Internal))?
             .features(FeatureSelection::PROPERTIES)
             .detail(detail);
         let inspection = match inspect(input, &request, options) {

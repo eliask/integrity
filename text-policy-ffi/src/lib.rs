@@ -1152,16 +1152,20 @@ unsafe fn inspect(
     // SAFETY: Upheld by the caller.
     let features = unsafe { feature_selection(request) }?;
     let kept = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
-    let request = InspectionRequest::new(edition).features(features).detail(
-        DetailRequest::NONE
-            .occurrences(
-                kept(request.occurrences),
-                kept(request.occurrences_per_feature),
-            )
-            .characters(kept(request.characters))
-            .skip_plain_whitespace(request.skip_plain_whitespace != 0)
-            .scalars(kept(request.scalars)),
-    );
+    // A build without the anatomy tables inspects nothing, as for an edition it lacks.
+    let request = InspectionRequest::new(edition)
+        .map_err(|_| TP_STATUS_UNSUPPORTED)?
+        .features(features)
+        .detail(
+            DetailRequest::NONE
+                .occurrences(
+                    kept(request.occurrences),
+                    kept(request.occurrences_per_feature),
+                )
+                .characters(kept(request.characters))
+                .skip_plain_whitespace(request.skip_plain_whitespace != 0)
+                .scalars(kept(request.scalars)),
+        );
     let outcome = inspection::inspect(input, &request, &options_from_ffi(options))
         .map_err(operation_status)?;
     try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)

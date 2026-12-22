@@ -17,6 +17,7 @@ use text_policy::{
 /// Every feature, keeping up to `spans` occurrences of each.
 fn plan(spans: usize) -> InspectionRequest {
     InspectionRequest::new(Edition::U18_0_2026)
+        .unwrap()
         .detail(DetailRequest::NONE.occurrences(usize::MAX, spans))
 }
 
@@ -354,6 +355,7 @@ fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() 
     };
     let capped = |occurrences| {
         InspectionRequest::new(Edition::U18_0_2026)
+            .unwrap()
             .detail(DetailRequest::NONE.occurrences(occurrences, usize::MAX))
     };
     // Arabic letters joined across a non-joiner, three times, with a trailing space. The
