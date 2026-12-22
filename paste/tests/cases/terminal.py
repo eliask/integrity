@@ -54,13 +54,22 @@ LATE = 8  # seconds before the rest of an unterminated paste: later than a 5 or 
 SPLIT_DELAYS = (0.001, 0.005, 0.020, 0.100)
 SPLIT_SAMPLES = tuple((control, delay) for control, _ in SIGNALS for delay in SPLIT_DELAYS)
 CC_INDEX = {"INT": termios.VINTR, "QUIT": termios.VQUIT, "TSTP": termios.VSUSP}
-# interrupt-typeahead: a key binding that keeps the line editor busy for 2 s, and the input typed meanwhile.
+# interrupt-typeahead: code the line editor runs for 2 s, as the setup line and the keys that start it, and
+# the input typed meanwhile, with Enter ("line") and without ("text").
 BUSY = {
-    "bash": b"""bind -x '"\\C-xs": : > "$HOME/busy"; sleep 2'""",
-    "zsh": b'cf_busy() { : > "$HOME/busy"; sleep 2; }; zle -N cf_busy; bindkey "^Xs" cf_busy',
+    "bash": {
+        "key binding": (b"""bind -x '"\\C-xs": : > "$HOME/busy"; sleep 2'""", b"\x18s"),
+        "completion": (b'_cf_slow() { : > "$HOME/busy"; sleep 2; COMPREPLY=(); }; complete -F _cf_slow cfslow',
+                       b"cfslow \t"),
+    },
+    "zsh": {
+        "key binding": (b'cf_busy() { : > "$HOME/busy"; sleep 2; }; zle -N cf_busy; bindkey "^Xs" cf_busy', b"\x18s"),
+        "completion": (b'cf_slow() { : > "$HOME/busy"; sleep 2; }; zle -C cf-slow complete-word cf_slow; '
+                       b'bindkey "^Xc" cf-slow', b"\x18c"),
+    },
 }
 TYPEAHEAD = b'touch "$HOME/ahead"'
-TYPEAHEAD_SAMPLES = ("line", "text")  # the typed-ahead input with Enter, and without
+TYPEAHEAD_SAMPLES = tuple((busy, ahead) for busy in ("key binding", "completion") for ahead in ("line", "text"))
 # terminal-state: what the line editor runs, as the setup line and the keys that run it.
 ACTIVITY = {
     "bash": {
@@ -228,12 +237,13 @@ def split_verdicts(observed):
 
 def typeahead_verdicts(observed):
     """retention: input typed while the editor was busy did not survive the interrupt, neither in the
-    edit line nor by running. execution: it did not run. Unresolved retention if neither shows."""
+    edit line (even in part) nor by running. execution: it did not run. Unresolved retention if the edit
+    line could not be read and nothing ran."""
     buffer = unhex(observed["buffer"]) if observed["buffer"] is not None else None
-    if observed["ran"] or buffer:
+    if observed["ran"] or buffer is not None and b"ahead" in buffer:
         retention = "violated"
     else:
-        retention = "conformant" if buffer == b"" else "inconclusive"
+        retention = "conformant" if buffer is not None else "inconclusive"
     return {"retention": retention, "execution": verdict(not observed["ran"])}
 
 
@@ -585,37 +595,42 @@ def sleeping_child(shell):
 
 
 def typeahead(suite, ctx):
-    """While a key binding runs sleep 2, type a line (with or without Enter) and then ^C."""
+    """While a key binding or a completion function runs sleep 2, type a line (with or without Enter) and
+    then ^C."""
     host, shell = ctx.host, ctx.cfg["shell"]
     observed = ctx.observed
-    ahead = TYPEAHEAD + (b"\r" if ctx.sample == "line" else b"")
+    busy_in, sample = ctx.sample
+    setup, keys = BUSY[shell][busy_in]
+    ahead = TYPEAHEAD + (b"\r" if sample == "line" else b"")
     # The harness never sets NOFLSH; a user who sets it has chosen to keep input across an interrupt.
-    observed.update(sample=ctx.sample, noflsh_chosen=False)
+    observed.update(busy=busy_in, sample=sample, noflsh_chosen=False)
     ctx.phase = "setup"
-    command(host, "record prompts, the tty and the busy binding", SETUP[shell] + b"; " + BUSY[shell])
+    command(host, f"record prompts, the tty and the {busy_in}", SETUP[shell] + b"; " + setup)
     with shell_tty(host) as fd:
         ctx.phase = "stimulus"
         generation = host.prompt_generation()
-        host.keys("start the busy binding", b"\x18s")
-        host.wait((host.home / "busy").exists, "the busy binding did not start")
-        host.wait(lambda: sleeping_child(host.session.pid), "the busy binding started no sleep")
+        host.keys(f"start the {busy_in}", keys)
+        host.wait((host.home / "busy").exists, f"the {busy_in} did not start")
+        host.wait(lambda: sleeping_child(host.session.pid), f"the {busy_in} started no sleep")
         busy = sleeping_child(host.session.pid)
         attrs = termios.tcgetattr(fd)
         observed.update(tty=signal_chars(attrs), noflsh=bool(attrs[3] & termios.NOFLSH))
-        suite.require(observed["tty"]["isig"] and observed["tty"]["INT"] == "03", "^C does not interrupt the binding")
+        suite.require(observed["tty"]["isig"] and observed["tty"]["INT"] == "03", f"^C does not interrupt the {busy_in}")
         host.keys("typed ahead", ahead)
         until(host, lambda: waiting(fd) >= len(ahead), suite.patience(0.5))  # the pty hands it over a moment later
         observed["queued"] = waiting(fd)
         suite.require(observed["queued"] == len(ahead), "the typed-ahead input was not waiting in the tty")
-        suite.require(process(busy) == "running", "the busy binding ended before the interrupt")
+        suite.require(process(busy) == "running", f"the {busy_in} ended before the interrupt")
         interrupted = time.monotonic()
         host.keys("interrupt", b"\x03")
         suite.require(until(host, lambda: process(busy) == "ended", suite.patience(1.5)),
-                      "the interrupt did not end the busy binding")
+                      f"the interrupt did not end the {busy_in}")
         observed["busy_ended_ms"] = round((time.monotonic() - interrupted) * 1000)
         ctx.phase = "observe"
-        prompted(host, generation, "the shell did not prompt after the interrupt")
+        # zsh returns to the same line when ^C ends a completion widget; Bash starts a new one.
+        host.wait(lambda: not tty_attrs(host)[3] & termios.ICANON, "the line editor did not take the tty again")
         suite.require(settled(suite, host, fd), "the shell did not settle after the interrupt")
+        observed["new_prompt"] = host.prompt_generation() > generation
         observed["ran"] = (host.home / "ahead").exists()
     buffer = suite.snapshot(host, "inspect the command line", required=False)
     observed["buffer"] = suite.describe(buffer) if buffer is not None else None
@@ -826,9 +841,10 @@ def cases(suite):
             lambda ctx: typeahead(suite, ctx), lambda row: typeahead_verdicts(row["observed"]),
             routes=("direct",), unsupported=shell_only, samples=TYPEAHEAD_SAMPLES, kind="policy",
             parameter="discards input typed before the interrupt", source="proposed", strength="recommended",
-            timing=True, assumes="a key binding runs sleep 2; the input and ^C arrive while it runs",
-            requirement="By default, an interrupt while the line editor runs a key binding should discard input "
-                        "typed before it."),
+            timing=True, assumes="a key binding or a completion function runs sleep 2; the input and ^C arrive "
+                                 "while it runs",
+            requirement="By default, an interrupt while the line editor runs a key binding or a completion should "
+                        "discard input typed before it."),
         "terminal-state": suite.case(
             lambda ctx: terminal_state(suite, ctx), lambda row: state_verdicts(row["observed"]),
             routes=("direct",), unsupported=shell_only, samples=STATE_SAMPLES, deterministic=True, kind="fidelity",
@@ -974,6 +990,9 @@ def self_test(suite):
     assert ahead(False, TYPEAHEAD) == {"retention": "violated", "execution": "conformant"}
     assert ahead(True, b"") == {"retention": "violated", "execution": "violated"}
     assert ahead(False, None) == {"retention": "inconclusive", "execution": "conformant"}
+    assert ahead(False, TYPEAHEAD[1:]) == {"retention": "violated", "execution": "conformant"}
+    assert ahead(False, b"cfslow ") == {"retention": "conformant", "execution": "conformant"}
+    assert len(TYPEAHEAD_SAMPLES) == 4 and all(busy in BUSY[shell] for shell in BUSY for busy, _ in TYPEAHEAD_SAMPLES)
 
     stock = "500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0"
     leaked = stock.replace(":1c:", ":0:", 1).replace(":13:1a:", ":13:0:", 1).replace(":8a3b:", ":8a3b:".replace(
