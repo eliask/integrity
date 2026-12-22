@@ -9,9 +9,11 @@ Usage: uv run --offline --no-project python -I destinations/check.py [--write]
 """
 
 import argparse
+import functools
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tomllib
 import unicodedata
@@ -132,6 +134,12 @@ def validate(suite, experiments):
             expect = case.get("expect") or {}
             if not expect:
                 raise SuiteError(f"{where}: no expected result")
+            for key, value in expect.items():
+                listed = key in ("structure", "lines", "narrow", "together")
+                if listed and not (isinstance(value, list) and value and all(isinstance(item, str) and item for item in value)):
+                    raise SuiteError(f"{where}: expect.{key} must be a nonempty list of nonempty text")
+                if key == "name" and not (isinstance(value, str) and value.strip()):
+                    raise SuiteError(f"{where}: expect.name must be nonempty text")
             for context in case["contexts"]:
                 if context not in contexts:
                     raise SuiteError(f"{where}: unknown context {context}")
@@ -143,6 +151,8 @@ def validate(suite, experiments):
                         raise SuiteError(f"{where}: {context} has no widths for {key}")
                     if key == "narrow" and contexts[context].get("narrow") not in widths:
                         raise SuiteError(f"{where}: {context} has no narrow width among its widths")
+                    if key == "name" and contexts[context].get("display") != "label":
+                        raise SuiteError(f"{where}: {context} shows no name for expect.name")
                     missing = set(EXPECTATIONS[key]["observers"]) - set(contexts[context]["observers"])
                     if missing:
                         raise SuiteError(f"{where}: {context} has no observer {sorted(missing)} for {key}")
@@ -192,16 +202,31 @@ def plan(suite, experiments):
 # Evidence
 
 
+def unique_keys(pairs):
+    """A JSON object whose keys are all different, since a repeated key hides one of its values."""
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise SuiteError(f"duplicate key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
 def read_evidence(path, keys):
     lines = path.read_text(encoding="utf-8").splitlines()
     if not lines:
         raise SuiteError(f"{path.name}: empty")
-    header = json.loads(lines[0])
+    rows = []
+    for number, line in enumerate(lines, 1):
+        try:
+            rows.append(json.loads(line, object_pairs_hook=unique_keys))
+        except SuiteError as error:
+            raise SuiteError(f"{path.name}:{number}: {error}") from None
+    header = rows[0]
     if header.get("kind") != "run":
         raise SuiteError(f"{path.name}: the first line must describe the run")
     attempts = {}
-    for number, line in enumerate(lines[1:], 2):
-        row = json.loads(line)
+    for number, row in enumerate(rows[1:], 2):
         key = (row.get("case"), row.get("context"), row.get("component"))
         if key in attempts:
             raise SuiteError(f"{path.name}:{number}: duplicate attempt {key}")
@@ -224,12 +249,45 @@ def observer_problems(suite, header):
             problems[name] = "the run does not identify it"
             continue
         wrong = [key for key in pins if key not in ("label", "about", "observes") and seen.get(key) != pins[key]]
+        ink = seen.get("ink_check")
         if wrong:
             problems[name] = "differs from its pin in " + ", ".join(wrong)
-        elif name == "chromium" and not (seen.get("dejavu_sans_loaded") and seen.get("ink_check") == {"letter": True, "empty": False}):
+        elif name == "chromium" and not (seen.get("dejavu_sans_loaded") is True and isinstance(ink, dict)
+                                         and ink.keys() == {"letter", "empty"}
+                                         and ink["letter"] is True and ink["empty"] is False):
             problems[name] = "its font or ink check failed"
         else:
             problems[name] = None
+    return problems
+
+
+OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+@functools.cache
+def committed_tree(tree):
+    """Whether a source tree the run names is in this repository's history."""
+    if not isinstance(tree, str) or not OBJECT_ID.fullmatch(tree):
+        return False
+    return subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{tree}^{{tree}}"],
+                          capture_output=True, check=False).returncode == 0
+
+
+def build_problems(header):
+    """Why the run's text-policy or Python results cannot be used, or None when they can. The run
+    must name a clean, committed text-policy source and the Python that ran the baselines; the
+    gate then reruns every component on this checkout and compares the results."""
+    components = header.get("components") if isinstance(header.get("components"), dict) else {}
+    inspector, python = components.get("text-inspect"), components.get("python")
+    problems = {"text-policy": None, "python": None}
+    if not isinstance(inspector, dict) or inspector.get("uncommitted_changes") is not False:
+        problems["text-policy"] = "the run names no clean build of text-inspect"
+    elif not (isinstance(inspector.get("binary_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", inspector["binary_sha256"])
+              and committed_tree(inspector.get("text_policy_tree")) and committed_tree(inspector.get("bounded_unicode_tree"))):
+        problems["text-policy"] = "the run's text-inspect source is not in this repository's history"
+    if not isinstance(python, dict) or not all(isinstance(python.get(key), str) and python[key]
+                                                for key in ("version", "unicodedata")):
+        problems["python"] = "the run does not name the Python that ran the baselines"
     return problems
 
 
@@ -257,14 +315,14 @@ def layout(chromium, width):
 
 
 def split_widths(ctx, chromium, tokens):
-    """The widths at which one of the tokens is not on a single line, or None when a width was
-    not observed."""
+    """The widths at which no single line holds every token, or None when a width was not
+    observed."""
     split = []
     for width in ctx["widths"]:
         lines = layout(chromium, width)
         if lines is None:
             return None
-        if not all(any(token in line for line in lines) for token in tokens):
+        if not any(all(token in line for token in tokens) for line in lines):
             split.append(width)
     return split
 
@@ -290,58 +348,143 @@ def requirement_results(suite, case, context, attempt, published):
             split = split_widths(ctx, chromium, expected)
             results[key] = None if split is None else not split
         elif key == "name":
+            # Shown with ink, and announced: a link the accessibility tree keeps, named as shown.
             results[key] = None if chromium is None else (
-                [nfc(line) for line in chromium.get("lines", [])] == [nfc(expected)] and chromium.get("ink") is True
+                [nfc(line) for line in chromium["lines"]] == [nfc(expected)] and chromium["ink"] is True
+                and chromium.get("role") == "link" and chromium["ignored"] is False
                 and nfc(chromium.get("accessible_name")) == nfc(expected))
     resave = attempt.get("resave")
     results["reopen"] = None if resave is None else (resave.get("outcome") == "pass" and resave.get("output") == published)
     return results
 
 
-def adjudicate(suite, case, context, attempt, problems):
-    """The verdict of one attempt, why, and whether the component saw the value."""
-    ctx = suite["context"][context]
-    broken = [f"{name} {problems[name]}" for name in ctx["observers"] if problems.get(name)]
-    if broken:
-        return "invalid", "; ".join(broken), False
-    component = suite["component"][attempt["component"]]
-    run = attempt.get("run")
-    if (component["kind"] == "text-policy" and isinstance(run, dict) and run.get("outcome") in ("pass", "refuse")
-            and run.get("policy") != component["policy"]):
-        return "invalid", "the inspector did not report the pinned policy", False
-    form = attempt.get("form")
-
-    def browser_sent():
-        """None when the browser sent the field, else the verdict when it did not."""
-        if not isinstance(form, dict) or "submitted" not in form:
-            return "inconclusive", "no form observation"
-        if not form["submitted"]:
-            if form.get("value_missing") is True:
-                return "refused", "the browser refused the empty field"
-            return "inconclusive", "the browser neither sent nor flagged the field"
+def sent_value(typed, maxlength):
+    """What the pinned Chromium sends from a one-line field after a paste: the pasted text cut to
+    the longest run of whole code points within maxlength UTF-16 units, the unit HTML's maxlength
+    counts. None for text with a line break, which a one-line field changes in ways the suite has
+    not observed."""
+    if "\n" in typed or "\r" in typed:
         return None
+    if maxlength is None:
+        return typed
+    units, kept = 0, []
+    for char in typed:
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > maxlength:
+            break
+        kept.append(char)
+    return "".join(kept)
 
-    if ctx["route"] == "form" and (stopped := browser_sent()):
-        return *stopped, False
+
+def browser_stop(form, typed, ctx):
+    """None when the browser sent the pasted text as the pinned Chromium does, else the verdict
+    and why. The browser refuses a required field only when it is empty."""
+    if not isinstance(form, dict):
+        return "inconclusive", "no form observation"
+    if form.get("input") != typed or form.get("maxlength") != ctx.get("maxlength"):
+        return "invalid", "the form observation is of another value or field"
+    if "submitted" not in form:
+        return "inconclusive", "the browser neither sent nor flagged the field"
+    if type(form["submitted"]) is not bool:
+        return "invalid", "the form observation is malformed"
+    if not form["submitted"]:
+        if form.get("value_missing") is True and typed == "":
+            return "refused", "the browser refused the empty field"
+        return "invalid", "the browser refused a field that was not empty"
+    expected = sent_value(typed, ctx.get("maxlength"))
+    if expected is None or form.get("value") != expected:
+        return "invalid", "the browser sent something other than the pasted text cut to maxlength"
+    return None
+
+
+READER_OBSERVERS = ("markdown-it-py", "pandoc", "chromium")
+
+
+def binding_problem(ctx, attempt, published):
+    """Why an observation is not of the published value, or is malformed, or None when every
+    observation is of that value. Nothing is observed of a value that was never published."""
+    if published is None:
+        present = [name for name in ("resave", *READER_OBSERVERS) if name in attempt]
+        return f"{', '.join(present)} recorded for a value that was never published" if present else None
+    for parser in ("markdown-it-py", "pandoc"):
+        if parser in attempt and (not isinstance(attempt[parser], dict) or attempt[parser].get("input") != published):
+            return f"{parser} observed another value"
+    if "chromium" not in attempt:
+        return None
+    chromium = attempt["chromium"]
+    if not isinstance(chromium, dict):
+        return "the Chromium observation is malformed"
+    if ctx["display"] == "label":
+        if chromium.get("input") != published:
+            return "Chromium observed another value"
+        if not (isinstance(chromium.get("lines"), list) and type(chromium.get("ink")) is bool
+                and type(chromium.get("ignored")) is bool):
+            return "the Chromium observation is malformed"
+        return None
+    shown = published if ctx["display"] == "text" else attempt.get("markdown-it-py", {}).get("html")
+    if shown is None or chromium.get("input") != shown or chromium.get("style") != ctx["style"]:
+        return "Chromium observed another value or page"
+    layouts = chromium.get("layouts")
+    if not isinstance(layouts, list) or not all(isinstance(entry, dict) and isinstance(entry.get("lines"), list)
+                                                and type(entry.get("overflow")) is bool for entry in layouts):
+        return "the Chromium observation is malformed"
+    widths = [entry.get("width") for entry in layouts]
+    if len(set(widths)) != len(widths) or not set(widths) <= set(ctx["widths"]):
+        return "Chromium observed a width twice, or one the destination does not use"
+    return None
+
+
+def adjudicate(suite, case, context, attempt, problems):
+    """The verdict of one attempt, why, whether the component saw the value, and the result of
+    each requirement on what was published."""
+    ctx = suite["context"][context]
+    component = suite["component"][attempt["component"]]
+
+    def result(verdict, why, reached, results=None):
+        return {"verdict": verdict, "why": why, "reached": reached, "results": results or {}}
+
+    build = problems.get("text-policy" if component["kind"] == "text-policy" else "python")
+    broken = [f"{name} {problems[name]}" for name in ctx["observers"] if problems.get(name)] + ([build] if build else [])
+    if broken:
+        return result("invalid", "; ".join(broken), False)
+    run, form = attempt.get("run"), attempt.get("form")
+    for name, record in (("run", run), ("resave", attempt.get("resave"))):
+        if (component["kind"] == "text-policy" and isinstance(record, dict) and record.get("outcome") in ("pass", "refuse")
+                and record.get("policy") != component["policy"]):
+            return result("invalid", f"the inspector did not report the pinned policy in its {name}", False)
+    if ctx["route"] == "form" and (stopped := browser_stop(form, case["source"], ctx)):
+        if stopped[0] == "refused" and "run" in attempt:
+            return result("invalid", "a component result recorded for a field the browser refused", False)
+        if stopped[0] == "refused" and (problem := binding_problem(ctx, attempt, None)):
+            return result("invalid", problem, False)
+        return result(*stopped, False)
     if not isinstance(run, dict):
-        return "inconclusive", "no component result", False
+        return result("inconclusive", "no component result", False)
     if run.get("outcome") == "refuse":
-        return "refused", "refused: " + ", ".join(run.get("refused_by", ["no reason given"])), True
+        if ctx["route"] == "client" and "form" in attempt:
+            return result("invalid", "a form observation recorded for a value the component refused", True)
+        if problem := binding_problem(ctx, attempt, None):
+            return result("invalid", problem, True)
+        return result("refused", "refused: " + ", ".join(run.get("refused_by", ["no reason given"])), True)
     if run.get("outcome") != "pass" or not isinstance(run.get("output"), str):
-        return "inconclusive", f"the component ended with {run.get('outcome')!r}", True
+        return result("inconclusive", f"the component ended with {run.get('outcome')!r}", True)
     published = run["output"]
     if ctx["route"] == "client":
-        if stopped := browser_sent():
-            return *stopped, True
+        if stopped := browser_stop(form, run["output"], ctx):
+            if stopped[0] == "refused" and (problem := binding_problem(ctx, attempt, None)):
+                return result("invalid", problem, True)
+            return result(*stopped, True)
         published = form["value"]
+    if problem := binding_problem(ctx, attempt, published):
+        return result("invalid", problem, True)
     results = requirement_results(suite, case, context, attempt, published)
     failed = sorted(key for key, value in results.items() if value is False)
     unknown = sorted(key for key, value in results.items() if value is None)
     if failed:
-        return "fail", "failed: " + ", ".join(failed), True
+        return result("fail", "failed: " + ", ".join(failed), True, results)
     if unknown:
-        return "inconclusive", "not observed: " + ", ".join(unknown), True
-    return "pass", "met: " + ", ".join(sorted(results)), True
+        return result("inconclusive", "not observed: " + ", ".join(unknown), True, results)
+    return result("pass", "met: " + ", ".join(sorted(results)), True, results)
 
 
 def contribution(case, verdict, reached, reference):
@@ -361,13 +504,12 @@ def contribution(case, verdict, reached, reference):
 
 
 def judge(suite, experiments, header, attempts):
-    problems = observer_problems(suite, header)
+    problems = observer_problems(suite, header) | build_problems(header)
     cases = {case["id"]: case for case in cases_of(experiments)}
     judged = {}
     for key, attempt in attempts.items():
         case_id, context, _ = key
-        verdict, why, reached = adjudicate(suite, cases[case_id], context, attempt, problems)
-        judged[key] = {"verdict": verdict, "why": why, "reached": reached}
+        judged[key] = adjudicate(suite, cases[case_id], context, attempt, problems)
     for key, result in judged.items():
         case_id, context, component = key
         reference = judged[(case_id, context, "pass-through")]["verdict"]
@@ -377,14 +519,18 @@ def judge(suite, experiments, header, attempts):
 
 
 def check_witnesses(experiments, judged):
-    """Every case must fail, or refuse when refusal is unacceptable, on its known-bad
-    configuration, so the case is shown able to tell a wrong delivery from a right one."""
+    """Every case must reject what its known-bad configuration delivered: an expectation of the
+    case fails on the delivered value, or the configuration refused a value the case says must
+    not be refused. A failure of reopening alone does not count, since it says nothing about what
+    readers got."""
     for case in cases_of(experiments):
         bad = case["known_bad"]
         result = judged[(case["id"], bad["context"], bad["component"])]
-        if result["verdict"] in ACCEPTABLE[case["refusal"]] or result["verdict"] in ("inconclusive", "invalid"):
+        wrong_refusal = result["verdict"] == "refused" and case["refusal"] == "unacceptable"
+        wrong_delivery = result["verdict"] == "fail" and any(result["results"].get(key) is False for key in case["expect"])
+        if not (wrong_refusal or wrong_delivery):
             raise SuiteError(f"case {case['id']}: its known-bad configuration {bad['component']} in "
-                             f"{bad['context']} got {result['verdict']}, so the case does not discriminate")
+                             f"{bad['context']} got {result['verdict']} ({result['why']}), so the case does not discriminate")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -615,7 +761,7 @@ def main(argv=None):
     counts = Counter(result["verdict"] for result in judged.values())
     print(f"{len(judged)} attempts in {len(cases_of(experiments))} cases match the tables: "
           + ", ".join(f"{counts[verdict]} {verdict}" for verdict in VERDICTS)
-          + f". Every case failed on its known-bad configuration.")
+          + ". Every case rejects what its known-bad configuration delivered.")
 
 
 if __name__ == "__main__":

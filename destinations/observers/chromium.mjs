@@ -95,14 +95,21 @@ try {
     return out;
   };
 
+  // Each observation names what it observed: the HTML it loaded, or the text read back from the
+  // page, so the checker can tie it to the stored value.
   const render = async (page) => {
+    let input = page.html;
     if (page.kind === "html") {
       await load(page.html);
     } else {
       await load("");
-      await evaluate(`(() => { document.getElementById("root").textContent = ${JSON.stringify(page.text)}; return true; })()`);
+      input = await evaluate(`(() => {
+        const root = document.getElementById("root");
+        root.textContent = ${JSON.stringify(page.text)};
+        return root.textContent;
+      })()`);
     }
-    return { layouts: await lines(page.style, page.widths) };
+    return { input, style: page.style, layouts: await lines(page.style, page.widths) };
   };
 
   const screenshot = async (selector) => {
@@ -124,18 +131,22 @@ try {
   // A published label: a link in a list of names, as a page of members shows one.
   const label = async (page) => {
     await load(`<ul><li id="slot"><a id="label" href="#member"></a></li></ul>`);
-    await evaluate(`(() => { document.getElementById("label").textContent = ${JSON.stringify(page.text)}; return true; })()`);
+    const input = await evaluate(`(() => {
+      const label = document.getElementById("label");
+      label.textContent = ${JSON.stringify(page.text)};
+      return label.textContent;
+    })()`);
     const shown = await evaluate(`(() => (${LINES})(document.getElementById("slot")))()`);
     const ax = await accessible("#label");
     const withText = await screenshot("#slot");
     await evaluate(`(() => { document.getElementById("label").textContent = ""; return true; })()`);
     const without = await screenshot("#slot");
-    return { lines: shown.map((l) => l.text), ink: withText !== without, accessible_name: ax.name, role: ax.role, ignored: ax.ignored };
+    return { input, lines: shown.map((l) => l.text), ink: withText !== without, accessible_name: ax.name, role: ax.role, ignored: ax.ignored };
   };
 
   // A required one-line field, with a maxlength when the page gives one: the value is pasted as
-  // one insertion, then the Save button is clicked. The page records the submitted form value
-  // or the browser's refusal.
+  // one insertion, then the Save button is clicked. The page records what was pasted, the
+  // field's maxlength, and the submitted form value or the browser's refusal.
   const form = async (page) => {
     const limit = page.maxlength ? ` maxlength="${Number(page.maxlength)}"` : "";
     await load(`<form id="form"><input id="name" name="name" required${limit}><button id="save">Save</button></form>`);
@@ -160,7 +171,9 @@ try {
     for (const type of ["mousePressed", "mouseReleased"]) {
       await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
     }
-    return evaluate("window.__outcome ?? null");
+    const maxLength = await evaluate(`document.getElementById("name").maxLength`);
+    const outcome = await evaluate("window.__outcome ?? {}");
+    return { input: page.value, maxlength: maxLength >= 0 ? maxLength : null, ...outcome };
   };
 
   // The ink check must see a letter and must not see an empty slot; otherwise every label

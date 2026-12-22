@@ -146,6 +146,11 @@ MARKDOWN_IT_INLINE = {"softbreak": ("soft-break",), "hardbreak": ("hard-break",)
 MARKDOWN_IT_BLOCKS = {"fence": "code_block"}
 
 
+def markdown_it_observation(md, text):
+    """What markdown-it-py makes of one stored post, with the post it parsed."""
+    return {"input": text, "structure": markdown_it_structure(md, text), "html": md.render(text)}
+
+
 def markdown_it_structure(md, text):
     """Top-level blocks with their inline content, from markdown-it-py's token stream."""
     blocks = []
@@ -278,9 +283,9 @@ def record(out):
             row["resave"] = resave
         if output is not None:
             if "markdown-it-py" in ctx["observers"]:
-                html = md.render(output)
-                row["markdown-it-py"] = {"structure": markdown_it_structure(md, output), "html": html}
-                row["pandoc"] = {"structure": pandoc_structure(output)}
+                row["markdown-it-py"] = markdown_it_observation(md, output)
+                row["pandoc"] = {"input": output, "structure": pandoc_structure(output)}
+                html = row["markdown-it-py"]["html"]
                 row["page"] = page_id("html", html, ctx["style"], ctx["widths"])
                 pages.append({"id": row["page"], "kind": "html", "html": html, "style": ctx["style"], "widths": ctx["widths"]})
             elif ctx["display"] == "label":
@@ -300,7 +305,8 @@ def record(out):
         if seen is None:
             continue
         if "layouts" in seen:
-            row["chromium"] = {"layouts": [{"width": layout["width"], "overflow": layout["overflow"],
+            row["chromium"] = {"input": seen["input"], "style": seen["style"],
+                               "layouts": [{"width": layout["width"], "overflow": layout["overflow"],
                                             "lines": [line["text"] for line in layout["lines"]]}
                                            for layout in seen["layouts"]]}
         else:
@@ -346,19 +352,25 @@ def verify():
     md = MarkdownIt("commonmark")
     differences = []
     for (case_id, context, component), row in attempts.items():
-        run, resave, _ = component_runs(suite, cases[case_id], context, component, row.get("form"))
+        where = f"{case_id} in {context} under {component}"
+        run, resave, published = component_runs(suite, cases[case_id], context, component, row.get("form"))
         now = {"run": run, "resave": resave}
-        if run and run["outcome"] == "pass" and "markdown-it-py" in row:
-            now["markdown-it-py"] = {"structure": markdown_it_structure(md, run["output"]), "html": md.render(run["output"])}
+        if published is not None and "markdown-it-py" in suite["context"][context]["observers"]:
+            now["markdown-it-py"] = markdown_it_observation(md, published)
         for field, value in now.items():
             if row.get(field) != value:
-                differences.append(f"{case_id} in {context} under {component}: {field} was {json.dumps(row.get(field), ensure_ascii=True)}, "
+                differences.append(f"{where}: {field} was {json.dumps(row.get(field), ensure_ascii=True)}, "
                                    f"now {json.dumps(value, ensure_ascii=True)}")
+        # The pandoc, Chromium and form observations must be of the values recomputed here.
+        result = checker.adjudicate(suite, cases[case_id], context, row, {})
+        if result["verdict"] == "invalid":
+            differences.append(f"{where}: {result['why']}")
     if differences:
         print("\n".join(differences), file=sys.stderr)
         sys.exit(f"{len(differences)} saved observations no longer hold. If the change is intended, record a new run "
                  "with destinations/run.py --record, point suite.toml at it and review the verdicts.")
-    print(f"The components and the markdown-it-py parse reproduce all {len(attempts)} saved attempts.")
+    print(f"The components and the markdown-it-py parse reproduce all {len(attempts)} saved attempts, "
+          "and every saved observation is of its attempt's value.")
 
 
 def main():

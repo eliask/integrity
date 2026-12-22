@@ -302,7 +302,7 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 - **Fail:** a reader got something else, such as one line instead of two, a split quantity or a blank entry.
 - **Refused:** the component or the browser refused the value and nothing was published. Each case says whether a refusal is required, as for a blank required name, or unnecessary, as for a valid post.
 - **Inconclusive:** an observation is missing or the two parsers disagree. It never counts as a pass.
-- **Invalid:** an observer differed from its pinned build or failed its own check, so the attempt says nothing about the component.
+- **Invalid:** an observer differed from its pinned build or failed its own check, an observation was of a different value from the one the component stored or the browser sent, or the run did not name a clean, committed build of the inspector. The attempt says nothing about the component.
 
 *Changed from pass-through* compares a component with storing the text unchanged, on the same cases: *fixed* turns a wrong result right, *broke* turns a right one wrong, and *not reached* means the browser refused before the component saw the value.
 
@@ -452,7 +452,7 @@ Point `evidence` in `suite.toml` at the new file, then regenerate and check the 
 uv run --offline --no-project python -I destinations/check.py --write
 ```
 
-`scripts/gate.sh` reruns the components and the markdown-it-py parse against the saved evidence and checks the tables, so a change in what a component delivers stops the gate until the evidence is recorded again.
+`scripts/gate.sh` reruns the components and the markdown-it-py parse against the saved evidence, checks that every saved observation is of the value it belongs to, and checks the tables, so a change in what a component delivers stops the gate until the evidence is recorded again.
 
 ## Not covered yet
 
