@@ -33,8 +33,8 @@ linux() {
     local script name=$1
     shift
     script=$(vm "$name")
-    tar -C "$repo" --exclude=__pycache__ -cf - paste/tests/conformance.py paste/tests/race-probes.py paste/tests/cases \
-        paste/evidence/zellij/zj.py paste/experiments/operation-model |
+    tar -C "$repo" --exclude=__pycache__ -cf - paste/tests/conformance.py paste/tests/race-probes.py \
+        paste/tests/process_probe.py paste/tests/cases paste/evidence/zellij/zj.py paste/experiments/operation-model |
         "$script" ssh 'rm -rf -- ~/om && mkdir -p ~/om && tar -C ~/om -xf -'
     {
         echo "guest: $name"

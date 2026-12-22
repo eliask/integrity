@@ -113,9 +113,12 @@ def load_probe(name, path):
 
 
 # -I omits the script directory from sys.path. Load the existing probes by path
-# and keep their bytecode out of the source tree.
+# and keep their bytecode out of the source tree. process_probe loads race-probes.py, whose
+# constants, Tmux and Invalid the suite uses; its Shell and process readers, which also work
+# on OpenBSD and NetBSD, replace race-probes' Linux-only Shell.
 sys.dont_write_bytecode = True
-race = load_probe("race_probes", HERE / "race-probes.py")
+probe = load_probe("process_probe", HERE / "process_probe.py")
+race = probe.race
 zj = load_probe("zellij_probe", HERE.parent / "evidence" / "zellij" / "zj.py")
 OPEN, CLOSE = race.OPEN, race.CLOSE
 FRAMES = re.compile(b"|".join(map(re.escape, (OPEN, CLOSE))))
@@ -453,8 +456,8 @@ class MuxClient:
             if self.shutdown:
                 self.cli(*self.shutdown, check=False)
         finally:
-            # Like race.Shell, close the PTY and reap the attached client.
-            race.Shell.close(self)
+            # Like probe.Shell, close the PTY and reap the attached client.
+            probe.Shell.close(self)
 
 
 class Host:
@@ -464,7 +467,7 @@ class Host:
         self.home = work / "home"
         self.home.mkdir()
         if route == "direct":
-            self.session = race.Shell(cfg, self.home)
+            self.session = probe.Shell(cfg, self.home)
         elif route == "tmux":
             shell, env = pane_command(cfg, self.home, record_prompt=True)
             env["TERM"] = "screen-256color"
@@ -626,7 +629,7 @@ class Host:
 
     def alive(self):
         """Whether the attached client, or the direct shell, is still running. It is not reaped here."""
-        return race.process_state(self.session.pid) != "ended"
+        return probe.process_state(self.session.pid) != "ended"
 
     def pane_screen(self):
         if self.route == "tmux":
