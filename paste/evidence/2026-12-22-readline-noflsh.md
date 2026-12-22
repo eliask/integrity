@@ -263,7 +263,7 @@ Input typed ahead while Readline is busy now survives `^C`. In the "Stopped edit
 
 <!-- END TABLE: readline-cost -->
 
-Stock discards the typed-ahead bytes; the patched builds show them on the new line, where they wait for Enter. Enter was sent after the interrupt had settled; an Enter already queued before `^C` was not tested and could run the line.
+Stock discards the typed-ahead bytes; the patched builds show them on the new line, where they wait for Enter. An Enter typed ahead with them runs the line without any further key: in the conformance suite's `interrupt-typeahead` case, a line typed with Enter during a slow completion function, then `^C`, ran in 20 of 20 trials on both patched builds and 0 of 20 on stock. [Shell builds in the conformance results](2026-12-14-conformance.md#shell-builds)
 
 With the patch, `^C` while Readline's settings are in force discards less of the output the terminal has not yet read. The test stopped reading the terminal, sent `^C`, then read everything. In the paste rows, `^C` was sent once the shell had read the whole paste and was waiting, for more input or in a blocked write of its echo.
 
