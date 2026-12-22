@@ -998,8 +998,9 @@ def output_interpretation(host, observed, ctx):
 # requirement; a limitation case documents a protocol limit under a stated operating assumption.
 KINDS = ("safety", "liveness", "fidelity", "outcome", "policy", "limitation")
 # The verdict dimensions a judge can report, and their verdicts. "refused" is for delivery only.
-# signal: a pasted byte raised no signal; execution: no pasted line ran, or the shell ran the line its
-# editor held; retention: queued input fared as the policy says.
+# signal: a pasted byte raised no signal; execution: no pasted line ran, the shell ran the line its
+# editor held, or the commands that ran were those the pasted text makes; retention: queued input fared
+# as the policy says.
 DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "reclamation", "display",
               "signal", "execution", "retention")
 VERDICTS = ("conformant", "violated", "refused", "inconclusive", "n/a")
