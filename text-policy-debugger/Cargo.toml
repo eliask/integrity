@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
-description = "Protocol 0.3 WASM and native debugger engine bridge for text-policy and bounded-unicode."
+description = "Protocol 0.5 WASM and native debugger engine bridge for text-policy and bounded-unicode."
 repository = "https://github.com/eliask/integrity"
 license = "MIT AND Unicode-3.0"
 
@@ -14,6 +14,25 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["edition-u18"]
+# One feature per Unicode edition the debugger can install, forwarded to text-policy and
+# bounded-unicode. A page without a policy link starts on the newest installed edition.
+edition-u18 = ["text-policy/edition-u18", "bounded-unicode/edition-u18"]
+
 [dependencies]
-bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["edition-u18", "anatomy", "scalar-names", "emoji"] }
-text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"] }
+bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk", "unstable-retained-heap"] }
+
+# The tests evaluate under the installed edition, so a build without one skips them.
+[[test]]
+name = "catalogue_examples"
+required-features = ["edition-u18"]
+
+[[test]]
+name = "protocol_integration"
+required-features = ["edition-u18"]
+
+[[test]]
+name = "retained_runs"
+required-features = ["edition-u18"]

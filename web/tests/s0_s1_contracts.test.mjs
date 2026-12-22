@@ -54,7 +54,6 @@ function instantiateFixture(id, override = {}) {
       id: `spec-${id}`,
       kind: "bytes",
       data: parsed.bytes,
-      origin: "preset",
       declaredEncoding: f.storage.declared_encoding,
       ...override,
     });
@@ -74,7 +73,6 @@ function instantiateFixture(id, override = {}) {
     id: `spec-${id}`,
     kind: "utf16-units",
     data: units,
-    origin: "preset",
     ...override,
   });
 }
@@ -84,20 +82,16 @@ const TEST_POLICY = "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057";
 
 function makeTestRunKey({
   run = "run-1",
-  epoch = "1",
   specimenId = "spec-F01",
   specimenRevision = "1",
   interpretation = { kind: "raw-bytes", encoding: "utf-8" },
-  buildIdChar = "c",
+  policy = TEST_POLICY,
 } = {}) {
   return {
     run,
-    worker_epoch: epoch,
     specimen: { id: specimenId, revision: specimenRevision },
     interpretation,
-    provider: createStubProviderIdentity(buildIdChar.repeat(64), "d".repeat(64)),
-    analysis_options: {},
-    policy: TEST_POLICY,
+    policy,
     core_options: {
       input_bytes: "1048576",
       output_bytes: "4194304",
@@ -105,6 +99,38 @@ function makeTestRunKey({
     },
     report_options: {},
   };
+}
+
+// What an evaluation reply says it evaluated: the run key without the caps and detail asked for.
+function echoedKey(overrides = {}) {
+  const { core_options: _caps, report_options: _detail, ...key } = makeTestRunKey(overrides);
+  return key;
+}
+
+// An evaluate reply to `request` saying it evaluated `key`, with no result.
+function evaluateReply(request, key) {
+  return encodeResponse({
+    schema: createSchema(),
+    request: request.request,
+    worker_epoch: request.worker_epoch,
+    status: "ok",
+    operation: {
+      op: "evaluate",
+      frame: {
+        schema: createSchema(),
+        values: [],
+        evaluations: [{ key, core: { status: "not-requested", reason: "stub" } }],
+        ledgers: [],
+      },
+    },
+  });
+}
+
+// Whether `promise` has settled once the tasks queued so far have run.
+async function settledYet(promise) {
+  const pending = Symbol("pending");
+  const first = await Promise.race([promise, new Promise((r) => setTimeout(() => r(pending), 0))]);
+  return first !== pending;
 }
 
 function createMockPortFactory({ delayMs = 0, onPost = null } = {}) {
@@ -209,7 +235,7 @@ test("T014 & F42: Empty source is representable and literal markup stays verbati
   assert.equal(empty.storageBytes, 0);
   assert.equal(sha256Hex(empty.serializePayloadBytes()), FIXTURES.get("F35").raw_payload_sha256);
 
-  const emptyUnits = createSpecimen({ kind: "utf16-units", data: [], origin: "editor-observation" });
+  const emptyUnits = createSpecimen({ kind: "utf16-units", data: [] });
   assert.equal(emptyUnits.length, 0);
 
   const markup = instantiateFixture("F42");
@@ -281,7 +307,6 @@ test("D17: Relations validate their kinds fail-closed", () => {
     targets: [{ value: "acc", space: "sp-acc", start: 0, end: 1 }],
     precision: "exact-contribution",
     semantics: "crlf-to-lf",
-    evidence: "ev-6",
   });
   assert.throws(
     () =>
@@ -291,7 +316,6 @@ test("D17: Relations validate their kinds fail-closed", () => {
         targets: [],
         precision: "guessed-interpolation",
         semantics: "x",
-        evidence: "ev-6",
       }),
     (err) => err instanceof CoordinateError && err.code === "unknown-relation-precision",
   );
@@ -305,82 +329,27 @@ test("T072: Protocol rejects unknown versions, enums, units, and oversized pages
   assert.deepEqual(validateSchema(createSchema()), createSchema());
 
   for (const badSchema of [
-    { family: "other", major: 0, minor: 3 },
+    { family: "other", major: 0, minor: 5 },
     { family: "text-policy-debugger", major: 1, minor: 0 },
-    { family: "text-policy-debugger", major: 0, minor: 2 },
     { family: "text-policy-debugger", major: 0, minor: 4 },
+    { family: "text-policy-debugger", major: 0, minor: 6 },
   ]) {
     assert.throws(() => validateSchema(badSchema), (err) => err instanceof ProtocolError);
   }
 
-  // Reject unknown coordinate unit on wire Request/Frame
-  assert.throws(
-    () =>
-      decodeResponse({
-        schema: createSchema(),
-        request: "req-1",
-        worker_epoch: "1",
-        buffers: [],
-        evidence_records: [],
-        status: "ok",
-        operation: {
-          op: "register-specimen",
-          specimen: {
-            id: "s1",
-            revision: "1",
-            kind: "bytes",
-            length: 1,
-            origin: "preset",
-            payload: {
-              buffer: { id: "b1", byte_length: 1, residency: "host-copy" },
-              serialization: "bytes",
-            },
-          },
-          original: {
-            id: "v1",
-            specimen: { id: "s1", revision: "1" },
-            role: "original",
-            primary_space: "sp1",
-            available_ranges: [{ value: "v1", space: "sp1", start: 0, end: 1 }],
-            extent: "complete",
-            content: { kind: "unavailable", reason: "none" },
-          },
-          space: {
-            id: "sp1",
-            value: "v1",
-            unit: "utf8-bytes", // Not a valid wire CoordinateSpace.unit! Must be "byte"
-            extent: { kind: "complete", length: 1 },
-          },
-        },
-      }),
-    (err) => err instanceof ProtocolError && err.code === "unknown-coordinate-unit",
-  );
-
-  // Reject oversized Page (> 256 items or > 256 KiB serialized_bytes)
+  // Reject a page of more than 256 items
   const basePage = {
     reference: {
-      id: "pg-1",
       run: "run-1",
-      kind: "anatomy",
-      query: { id: "q1", lens: "anatomy", ranges: [] },
-      snapshot: "snap-1",
       specimen: { id: "s1", revision: "1" },
-      provider: "prov-1",
-      total: { status: "available", value: "0", evidence: "ev-1" },
-      worker_epoch: "1",
+      total: { status: "available", value: "0" },
     },
     items: [],
-    serialized_bytes: String(PROTOCOL_LIMITS.maxResponseBytes + 1),
-    coverage: "ev-1",
   };
-  assert.throws(
-    () => validatePage(basePage, "anatomy"),
-    (err) => err instanceof ProtocolError && err.code === "page-size-limit-exceeded",
-  );
+  assert.equal(validatePage(basePage, "anatomy"), basePage);
 
   const tooManyItemsPage = {
     ...basePage,
-    serialized_bytes: "1024",
     // The count is checked before any item is.
     items: new Array(PROTOCOL_LIMITS.maxPageItems + 1).fill({}),
   };
@@ -391,14 +360,8 @@ test("T072: Protocol rejects unknown versions, enums, units, and oversized pages
 
   // Optional inert Frame.metadata succeeds while unknown Frame enum rejects
   const validFrame = {
-    schema: createSchema(),
-    providers: [],
-    evidence_records: [],
-    buffers: [],
     values: [],
-    spaces: [],
     relations: [],
-    analysis_runs: [],
     evaluations: [],
     ledgers: [],
     anatomy: { status: "unsupported", reason: "S1 stub" },
@@ -415,23 +378,17 @@ test("T072: Protocol rejects unknown versions, enums, units, and oversized pages
     (err) => err instanceof ProtocolError && err.code === "unknown-available-status",
   );
 
-  // Capability inventory check (never infer from version)
-  const capInv = {
-    schema: createSchema(),
+  // Capabilities: the catalogue, the caps every evaluation passes back, and the provider.
+  const capabilities = {
+    catalogue: { packs: [], presets: [], rules: [] },
+    core_options: { input_bytes: "1048576", output_bytes: "4194304", storage_bytes: "75563008" },
     provider: createStubProviderIdentity(),
-    capabilities: [
-      {
-        id: "evaluate",
-        revision: "0.1",
-        status: "unavailable",
-        reason: "WASM policy evaluator not linked",
-        input_kinds: ["bytes", "utf16-units", "decoded-text"],
-        algorithm_ids: [],
-        limits: {},
-      },
-    ],
   };
-  validateCapabilities(capInv);
+  validateCapabilities(capabilities);
+  assert.throws(
+    () => validateCapabilities({ ...capabilities, core_options: { input_bytes: "01" } }),
+    (err) => err instanceof ProtocolError && err.code === "invalid-u64",
+  );
 });
 
 test("T011: Request encoding keeps the interpretation in the run key", () => {
@@ -450,17 +407,17 @@ test("T011: Request encoding keeps the interpretation in the run key", () => {
 });
 
 // ============================================================================
-// 5. Worker client: disposable copies, coalescing, Stop/watchdog, recovery, stale filter
+// 5. Worker client: disposable copies, order, watchdog, recovery, stale filter
 // ============================================================================
 
-test("T009: Worker transfers disposable copy only; Stop increments epoch, invalidates handles, preserves F30, and recovers on small specimen", async () => {
+test("T009: The worker gets a disposable copy only; a hung request times out and the next worker checks a small specimen", async () => {
   const f30 = instantiateFixture("F30"); // 10,000 combining marks
   const f30ShaBefore = sha256Hex(f30.serializePayloadBytes());
   const { factory, ports } = createMockPortFactory({
     onPost(msg, port, realHandler) {
-      // Hang when processing F30 so user Stop terminates an active Worker.
+      // Hang on F30, as a long synchronous WASM call would.
       if (msg.operation.op === "register-specimen" && msg.operation.specimen.id === "spec-F30") {
-        return; // Simulate long synchronous WASM execution
+        return;
       }
       const reply = realHandler(msg);
       queueMicrotask(() => {
@@ -469,35 +426,20 @@ test("T009: Worker transfers disposable copy only; Stop increments epoch, invali
     },
   });
 
-  const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 5000 });
+  const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 25 });
   assert.equal(client.workerEpoch, "1");
-  client.trackRetainedHandle("run-old-1", "run");
-  assert.equal(client.isHandleActive("run-old-1"), true);
 
   const pendingF30 = client.registerSpecimen(f30);
-  assert.equal(client.isBusy, true);
-  // Disposable transferred buffer was detached by structuredClone transfer,
-  // but host authoritative F30 specimen MUST remain 100% intact!
+  // The transferred copy was detached; the host's specimen is intact.
   assert.equal(sha256Hex(f30.serializePayloadBytes()), f30ShaBefore);
 
-  const stopRecord = client.stop("user");
-  assert.equal(stopRecord.op, "terminate-worker");
-  assert.equal(stopRecord.previous_epoch, "1");
-  assert.equal(stopRecord.worker_epoch, "2");
-  assert.equal(ports[0].terminated, true);
-
   const f30Outcome = await pendingF30;
-  assert.equal(f30Outcome.host.kind, "host-cancelled");
-  assert.equal(f30Outcome.core.status, "incomplete"); // Distinct from CoreOutcome
-  assert.equal(client.isHandleActive("run-old-1"), false);
-  assert.equal(client.isEpochResourceValid({ worker_epoch: "1" }), false);
-  assert.equal(client.isEpochResourceValid({ worker_epoch: "2" }), true);
-
-  // Authoritative F30 specimen still exportable intact after Stop
+  assert.equal(f30Outcome.host.kind, "host-timeout");
+  assert.equal(client.workerEpoch, "2");
+  assert.equal(ports[0].terminated, true);
   assert.equal(f30.length, 10001);
   assert.equal(sha256Hex(f30.serializePayloadBytes()), f30ShaBefore);
 
-  // Subsequent small specimen evaluation works cleanly on recreated Worker (epoch "2")
   const f01 = instantiateFixture("F01");
   const smallResult = await client.registerSpecimen(f01);
   assert.equal(smallResult.host.kind, "finished");
@@ -524,73 +466,47 @@ test("Watchdog timeout and worker crash advance epoch, distinguish host status, 
   });
 
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 25 });
-  const timeoutRes = await client.runPrimary({ op: "capabilities" });
+  const timeoutRes = await client.run({ op: "capabilities" });
   assert.equal(timeoutRes.host.kind, "host-timeout");
   assert.equal(client.workerEpoch, "2");
   assert.equal(ports[0].terminated, true);
 
   mode = "crash";
-  const crashRes = await client.runPrimary({ op: "capabilities" });
+  const crashRes = await client.run({ op: "capabilities" });
   assert.equal(crashRes.host.kind, "worker-failed");
   assert.equal(client.workerEpoch, "3");
   assert.equal(ports[1].terminated, true);
 
   mode = "ok";
-  const recovered = await client.runPrimary({ op: "capabilities" });
+  const recovered = await client.run({ op: "capabilities" });
   assert.equal(recovered.host.kind, "finished");
   assert.equal(recovered.workerEpoch, "3");
   assert.equal(recovered.response.status, "ok");
   client.dispose();
 });
 
-test("Coalescing keeps 1 active + 1 latest pending primary; secondary diagnostics never overwrite primary", async () => {
+test("Requests go one at a time, in the order sent; none is dropped for a newer one", async () => {
   const { factory, ports, handler } = createMockPortFactory({
     onPost() {
       // Controlled manual replies below
     },
   });
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 5000 });
-
-  const p1 = client.runPrimary({ op: "capabilities" });
-  const p2 = client.runPrimary({ op: "capabilities" });
-  const p3 = client.runPrimary({ op: "capabilities" });
-  const p4 = client.runPrimary({ op: "capabilities" });
-
-  // p2 and p3 are coalesced immediately; only p1 is active and p4 is pending.
-  const [r2, r3] = await Promise.all([p2, p3]);
-  assert.equal(r2.host.kind, "superseded");
-  assert.equal(r3.host.kind, "superseded");
-  assert.equal(client.hasPendingPrimary, true);
-  assert.equal(ports[0].postedMessages.length, 1);
-
-  // Finish p1, which should immediately dispatch p4.
-  ports[0].emitMessage(handler(ports[0].postedMessages[0]));
-  const r1 = await p1;
-  assert.equal(r1.host.kind, "finished");
-  assert.equal(client.lastPrimaryOutcome.requestId, r1.requestId);
-
-  // Queue a secondary diagnostic operation while p4 is active
-  const sec = client.runSecondary({
-    op: "release-specimen",
-    specimen: { id: "spec-F01", revision: "1" },
-  });
-  assert.equal(ports[0].postedMessages.length, 2);
-  ports[0].emitMessage(handler(ports[0].postedMessages[1]));
-  const r4 = await p4;
-  assert.equal(r4.host.kind, "finished");
-  assert.equal(client.lastPrimaryOutcome.requestId, r4.requestId);
-
-  // Now secondary dispatches and finishes without overwriting lastPrimaryOutcome!
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(ports[0].postedMessages.length, 3);
-  ports[0].emitMessage(handler(ports[0].postedMessages[2]));
-  const secRes = await sec;
-  assert.equal(secRes.host.kind, "finished");
-  assert.equal(client.lastPrimaryOutcome.requestId, r4.requestId);
+  const sent = [1, 2, 3].map(() => client.run({ op: "capabilities" }));
+  sent.push(client.registerSpecimen(instantiateFixture("F01")));
+  for (let i = 0; i < sent.length; i += 1) {
+    // Only the oldest unanswered request is with the worker.
+    assert.equal(ports[0].postedMessages.length, i + 1);
+    ports[0].emitMessage(handler(ports[0].postedMessages[i]));
+    const settled = await sent[i];
+    assert.equal(settled.host.kind, "finished");
+    assert.equal(settled.requestId, ports[0].postedMessages[i].request);
+  }
+  assert.equal(ports[0].postedMessages[3].operation.op, "register-specimen");
   client.dispose();
 });
 
-test("T010: Stale-response filtering drops mismatched epoch, requestId, specimenRevision, policyOrRunId, and providerBuild", async () => {
+test("T010: Only the current worker's reply to the active request, about what that request asked, settles it", async () => {
   const { factory, ports, handler } = createMockPortFactory({
     onPost() {
       // Manual message injection
@@ -599,123 +515,99 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 5000 });
   const specF01 = instantiateFixture("F01", { revision: "1" });
 
-  // Case A: Stale epoch, wrong requestId, and wrong op are dropped while waiting for active response
+  // An earlier epoch's reply, another request's reply, another operation's reply and junk are
+  // dropped; the request waits for its own reply.
   const p = client.registerSpecimen(specF01);
   const sentReq = ports[0].postedMessages[0];
   const validReply = handler(sentReq);
-
-  // Wrong epoch
   ports[0].emitMessage({ ...validReply, worker_epoch: "999" });
-  // Wrong requestId
   ports[0].emitMessage({ ...validReply, request: "req-stale-0" });
-  // Wrong op
   ports[0].emitMessage(
     encodeResponse({
       schema: createSchema(),
       request: sentReq.request,
       worker_epoch: sentReq.worker_epoch,
-      buffers: [],
-      evidence_records: [],
       status: "ok",
-      operation: { op: "release-specimen", released: { id: "spec-F01", revision: "1" } },
+      operation: {
+        op: "capabilities",
+        capabilities: {
+          catalogue: { packs: [], presets: [], rules: [] },
+          core_options: { input_bytes: "1", output_bytes: "1", storage_bytes: "1" },
+          provider: createStubProviderIdentity(),
+        },
+      },
     }),
   );
-  assert.equal(client.staleResponsesDropped, 3);
-  assert.equal(client.isBusy, true);
-
-  // Now deliver genuine reply -> succeeds
+  ports[0].emitMessage({ status: "ok" });
+  assert.equal(await settledYet(p), false);
   ports[0].emitMessage(validReply);
   const resA = await p;
   assert.equal(resA.host.kind, "finished");
+  assert.equal(resA.requestId, sentReq.request);
 
-  // Case B: Coincidentally identical text at a newer specimen revision (rev "1" response arrives after host moved to rev "2")
-  client.setCurrentContext({
-    specimenRevision: "1",
-    policyOrRunId: TEST_POLICY,
-    providerBuild: "c".repeat(64),
-  });
-  const evalReqOp = { op: "evaluate", key: makeTestRunKey({ specimenRevision: "1" }) };
-  const pEval = client.runPrimary(evalReqOp);
-  const evalSent = ports[0].postedMessages[1];
+  // A reply to the active request about another specimen revision, policy or interpretation never
+  // settles it as finished.
+  for (const [asked, said, reason] of [
+    [{ specimenRevision: "2" }, { specimenRevision: "1" }, /specimen-revision-mismatch/],
+    [{}, { policy: "tp1:u18.0.0-e18.0-cldr49-r1:any:0000000000000000" }, /policy-mismatch/],
+    [{}, { interpretation: { kind: "raw-bytes", encoding: "utf-16le" } }, /interpretation-mismatch/],
+  ]) {
+    const pending = client.run({ op: "evaluate", key: makeTestRunKey(asked) });
+    const sent = ports[0].postedMessages.at(-1);
+    ports[0].emitMessage(evaluateReply(sent, echoedKey({ ...asked, ...said })));
+    const settled = await pending;
+    assert.equal(settled.host.kind, "worker-failed");
+    assert.match(settled.host.reason, reason);
+    assert.equal(settled.response, undefined);
+  }
 
-  // Host advances specimen revision to "2" (even if text is identical!) while rev "1" is in-flight
-  client.setCurrentContext({
-    specimenRevision: "2",
-    policyOrRunId: TEST_POLICY,
-    providerBuild: "c".repeat(64),
-  });
+  // The reply about what was asked settles it.
+  const pending = client.run({ op: "evaluate", key: makeTestRunKey({ specimenRevision: "2" }) });
+  const sent = ports[0].postedMessages.at(-1);
+  ports[0].emitMessage(evaluateReply(sent, echoedKey({ specimenRevision: "2" })));
+  assert.equal((await pending).host.kind, "finished");
+  client.dispose();
+});
 
-  ports[0].emitMessage(
-    encodeResponse({
-      schema: createSchema(),
-      request: evalSent.request,
-      worker_epoch: evalSent.worker_epoch,
-      buffers: [],
-      evidence_records: [],
-      status: "ok",
-      operation: {
-        op: "evaluate",
-        frame: {
-          schema: createSchema(),
-          providers: [createStubProviderIdentity("c".repeat(64), "d".repeat(64))],
-          evidence_records: [],
-          buffers: [],
-          values: [],
-          spaces: [],
-          analysis_runs: [],
-          evaluations: [
-            {
-              key: makeTestRunKey({ specimenRevision: "1" }),
-              core: { status: "not-requested", reason: "stub" },
-            },
-          ],
-          ledgers: [],
-        },
+test("The first worker's build is the page's: later workers start with it, and another build's answer is refused", async () => {
+  const spawned = [];
+  let announced = "a".repeat(64);
+  const factory = (build) => {
+    const handler = createWorkerHandler({ provider: createStubProviderIdentity(announced) });
+    const port = {
+      terminated: false,
+      onmessage: null,
+      onerror: null,
+      postMessage(msg) {
+        const reply = handler(structuredClone(msg));
+        queueMicrotask(() => {
+          if (!this.terminated) this.onmessage?.({ data: reply });
+        });
       },
-    }),
-  );
-
-  const staleRes = await pEval;
-  assert.equal(staleRes.host.kind, "superseded");
-  assert.equal(staleRes.staleFiltered, true);
-  assert.equal(client.staleResponsesDropped, 4);
-
-  // Case C: Mismatched providerBuild in response rejected even when request expected build "c..."
-  client.setCurrentContext({
-    specimenRevision: "2",
-    policyOrRunId: TEST_POLICY,
-    providerBuild: "c".repeat(64),
-  });
-  const pEval2 = client.runPrimary({ op: "evaluate", key: makeTestRunKey({ specimenRevision: "2" }) });
-  const evalSent2 = ports[0].postedMessages[2];
-  ports[0].emitMessage(
-    encodeResponse({
-      schema: createSchema(),
-      request: evalSent2.request,
-      worker_epoch: evalSent2.worker_epoch,
-      buffers: [],
-      evidence_records: [],
-      status: "ok",
-      operation: {
-        op: "evaluate",
-        frame: {
-          schema: createSchema(),
-          providers: [createStubProviderIdentity("f".repeat(64), "d".repeat(64))], // Mismatched build!
-          evidence_records: [],
-          buffers: [],
-          values: [],
-          spaces: [],
-          analysis_runs: [],
-          evaluations: [],
-          ledgers: [],
-        },
+      terminate() {
+        this.terminated = true;
       },
-    }),
-  );
-  const badBuildRes = await pEval2;
-  assert.equal(badBuildRes.host.kind, "superseded");
-  assert.equal(badBuildRes.staleFiltered, true);
-  assert.equal(client.staleResponsesDropped, 5);
+    };
+    spawned.push({ build, port });
+    return port;
+  };
+  const client = new DebuggerWorkerClient({ workerFactory: factory });
+  const first = await client.run({ op: "capabilities" });
+  assert.equal(first.host.kind, "finished");
+  assert.equal(spawned[0].build, null);
+
+  // A crashed worker's replacement is started for the first worker's build.
+  spawned[0].port.onerror({ message: "trap" });
+  assert.equal(spawned[1].build, "a".repeat(64));
+  assert.equal((await client.run({ op: "capabilities" })).host.kind, "finished");
+
+  // A replacement that is another build anyway is refused.
+  announced = "b".repeat(64);
+  spawned[1].port.onerror({ message: "trap" });
+  assert.equal(spawned[2].build, "a".repeat(64));
+  const other = await client.run({ op: "capabilities" });
+  assert.equal(other.host.kind, "worker-failed");
+  assert.match(other.host.reason, /build-mismatch/);
   client.dispose();
 });
 
@@ -752,11 +644,10 @@ test("Protocol rejects non-canonical u64, excessive JSON depth (>32), and worker
   // Worker stub surfaces unsupported-capability for S2+ operations cleanly
   const { factory } = createMockPortFactory();
   const client = new DebuggerWorkerClient({ workerFactory: factory });
-  const evalRes = await client.runPrimary({ op: "evaluate", key: makeTestRunKey() });
+  const evalRes = await client.run({ op: "evaluate", key: makeTestRunKey() });
   assert.equal(evalRes.host.kind, "finished");
   assert.equal(evalRes.response.status, "error");
   assert.equal(evalRes.response.error.code, "unsupported-capability");
-  assert.equal(client.lastPrimaryOutcome, null);
   client.dispose();
 });
 
@@ -780,7 +671,7 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
   const { factory, ports } = createMockPortFactory({
     onPost(msg, port, realHandler) {
       // Corrupt the outgoing request envelope (a retired minor) while preserving the requested op
-      const corrupted = { ...msg, schema: { ...msg.schema, minor: 2 } };
+      const corrupted = { ...msg, schema: { ...msg.schema, minor: 4 } };
       const reply = realHandler(corrupted);
       queueMicrotask(() => {
         if (!port.terminated) port.emitMessage(reply);
@@ -788,7 +679,7 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
     },
   });
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 50 });
-  const res = await client.runPrimary({ op: "capabilities" });
+  const res = await client.run({ op: "capabilities" });
   assert.equal(res.host.kind, "finished");
   assert.equal(res.response.status, "error");
   assert.equal(res.response.error.code, "invalid-request");
@@ -796,7 +687,7 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
   client.dispose();
 });
 
-test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigInt, inconsistent partial-prefix extent, and non-string evidence arrays", () => {
+test("Regression (P3.2): Protocol rejects non-plain JSON objects and circular or BigInt input", () => {
   // Non-plain objects (Date, RegExp) rejected in JSON fields
   for (const nonPlain of [new Date(), /abc/]) {
     assert.throws(
@@ -827,76 +718,5 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
         operation: { op: "compile-policy", draft: { limits: { big: 1n } } },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-json",
-  );
-
-  // partial-prefix extent with known total_length < known_prefix_length rejected
-  assert.throws(
-    () =>
-      decodeResponse({
-        schema: createSchema(),
-        request: "req-ext",
-        worker_epoch: "1",
-        buffers: [],
-        evidence_records: [],
-        status: "ok",
-        operation: {
-          op: "register-specimen",
-          specimen: {
-            id: "s1",
-            revision: "1",
-            kind: "bytes",
-            length: 5,
-            origin: "preset",
-            payload: { buffer: { id: "b1", byte_length: 5, residency: "host-copy" }, serialization: "bytes" },
-          },
-          original: {
-            id: "v1",
-            specimen: { id: "s1", revision: "1" },
-            role: "original",
-            primary_space: "sp1",
-            available_ranges: [],
-            extent: "partial",
-            content: { kind: "unavailable", reason: "stub" },
-          },
-          space: {
-            id: "sp1",
-            value: "v1",
-            unit: "byte",
-            extent: {
-              kind: "partial-prefix",
-              known_prefix_length: 10,
-              total_length: { status: "known", value: 5 },
-              reason: "inconsistent",
-            },
-          },
-        },
-      }),
-    (err) => err instanceof ProtocolError && err.code === "invalid-extent",
-  );
-
-  // Non-string items in Evidence.references / assumptions rejected
-  assert.throws(
-    () =>
-      decodeResponse({
-        schema: createSchema(),
-        request: "req-ev",
-        worker_epoch: "1",
-        buffers: [],
-        evidence_records: [
-          {
-            id: "ev-1",
-            provider: "prov-1",
-            basis: "engine-result",
-            claim_support: "established",
-            domain: [],
-            domain_scan: "complete",
-            references: [123],
-            assumptions: [],
-          },
-        ],
-        status: "ok",
-        operation: { op: "release-run", released: { run: "r1", worker_epoch: "1" } },
-      }),
-    (err) => err instanceof ProtocolError && err.code === "invalid-shape",
   );
 });

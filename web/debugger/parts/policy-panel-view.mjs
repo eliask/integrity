@@ -152,7 +152,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
       { className: "itd-policy-string-note" },
       "Pass it to ",
       el("code", { className: "itd-policy-code", textContent: "text-inspect --policy-string" }),
-      " to check files with this exact policy. The page link keeps it too.",
+      " to check files with this exact policy. The page link keeps it too. Both name the Unicode edition, the character data the policy checks with, so they give the same result wherever that edition is installed.",
     ),
   );
   headRoot.append(policyStringRoot);
@@ -338,7 +338,8 @@ export function createPolicyPanelView(target, callbacks = {}) {
           onClick: () => callbacks.onResetPolicy?.(),
         });
       if (panel.linkError) {
-        const { message, part } = panel.linkError;
+        const { message, part, editions } = panel.linkError;
+        const code = (text) => el("code", { className: "itd-policy-code", textContent: text });
         headChildren.push(
           el(
             "div",
@@ -351,8 +352,18 @@ export function createPolicyPanelView(target, callbacks = {}) {
               "p",
               { className: "itd-link-error-reason", "data-role": "policy-link-error-reason" },
               message,
-              ...(part ? [" At: ", el("code", { className: "itd-policy-code", textContent: part })] : []),
+              ...(part ? [" At: ", code(part)] : []),
             ),
+            // A link from a debugger with another edition: which this one has, and where to go.
+            editions?.length > 0
+              ? el(
+                  "p",
+                  { className: "itd-link-error-reason", "data-role": "policy-link-error-editions" },
+                  editions.length === 1 ? "This debugger has only edition " : "This debugger has only editions ",
+                  ...editions.flatMap((id, i) => (i === 0 ? [code(id)] : [" and ", code(id)])),
+                  ". To check text with the link's edition, open the link in a debugger that has it.",
+                )
+              : null,
             el(
               "div",
               { className: "itd-link-error-foot" },

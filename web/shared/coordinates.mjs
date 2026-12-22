@@ -1,27 +1,11 @@
 /**
  * U64 and index checks, coordinate units, and validators for half-open spans and
- * relations in the text-policy debugger (Protocol 0.3).
+ * relations in the text-policy debugger (Protocol 0.5).
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
 
 export const MAX_U64_BIGINT = 0xffff_ffff_ffff_ffffn;
-
-const COORDINATE_UNITS = Object.freeze({
-  BYTE: "byte",
-  UTF16_UNIT: "utf16-unit",
-  SCALAR: "scalar",
-  GRAPHEME: "grapheme",
-  GLYPH_INDEX: "glyph-index",
-});
-
-export const VALID_COORDINATE_UNITS = Object.freeze([
-  COORDINATE_UNITS.BYTE,
-  COORDINATE_UNITS.UTF16_UNIT,
-  COORDINATE_UNITS.SCALAR,
-  COORDINATE_UNITS.GRAPHEME,
-  COORDINATE_UNITS.GLYPH_INDEX,
-]);
 
 export const VALID_BYTE_ENCODINGS = Object.freeze([
   "utf-8",
@@ -131,9 +115,6 @@ export function validateRelation(relation) {
   }
   if (typeof relation.semantics !== "string" || relation.semantics.length === 0) {
     throw new CoordinateError("invalid-relation", "Relation.semantics must be a non-empty string");
-  }
-  if (typeof relation.evidence !== "string" || relation.evidence.length === 0) {
-    throw new CoordinateError("invalid-evidence-ref", "Relation requires an EvidenceRef");
   }
   if (!Array.isArray(relation.sources) || !Array.isArray(relation.targets)) {
     throw new CoordinateError("invalid-relation", "Relation sources and targets must be arrays");

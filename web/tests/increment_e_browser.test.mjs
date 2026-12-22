@@ -1076,9 +1076,9 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
       }),
     });
 
-    const capRes = await client.runPrimary({ op: "capabilities" });
+    const capRes = await client.run({ op: "capabilities" });
     const capabilities = capRes.response.operation.capabilities;
-    const evaluateLimits = capabilities.capabilities.find((cap) => cap.id === "evaluate").limits;
+    const evaluateLimits = capabilities.core_options;
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
       { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
@@ -1092,19 +1092,16 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
       const spec = createSpecimen({
         kind: "bytes",
         data: ex.bytes,
-        origin: "preset",
         declaredEncoding: "utf-8",
       });
       await client.registerSpecimen(spec);
       const sourceMap = buildSourceMap(spec);
-      const anatRes = await client.runSecondary({
+      const anatRes = await client.run({
         op: "inspect-range",
         key: {
           run: `anat-${ex.id}`,
-          worker_epoch: client.workerEpoch,
           specimen: { id: spec.id, revision: spec.revision },
           interpretation: spec.defaultInterpretation,
-          provider: capabilities.provider,
           analysis_options: {},
         },
         edition: "u18.0.0-e18.0-cldr49-r1",
@@ -1114,7 +1111,6 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           start: 0,
           end: spec.length,
         },
-        query: `q-${ex.id}`,
         budget: {
           retained_bytes: "4194304",
           serialized_bytes: "1048576",
@@ -1135,15 +1131,12 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
               ? { mode: "packs", packs: setting.rep.packs }
               : { mode: "unrestricted" },
         });
-        const evalRes = await client.runPrimary({
+        const evalRes = await client.run({
           op: "evaluate",
           key: {
             run: `eval-${ex.id}-${setting.label}`,
-            worker_epoch: client.workerEpoch,
             specimen: { id: spec.id, revision: spec.revision },
             interpretation: spec.defaultInterpretation,
-            provider: capabilities.provider,
-            analysis_options: {},
             policy: compiled.policy.pinned,
             core_options: {
               input_bytes: evaluateLimits.input_bytes,
@@ -1153,18 +1146,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
             report_options: { characters: 256, skip_plain_whitespace: true },
           },
         });
-        const evaluationVm = deriveEvaluationViewModel({
-          settled: evalRes,
-          expectedContext: {
-            specimenId: spec.id,
-            specimenRevision: spec.revision,
-            interpretation: spec.defaultInterpretation,
-            policy: compiled.policy.pinned,
-            providerBuild: capabilities.provider.adapter.build_id,
-          },
-          policyIsStale: false,
-          workerEpoch: client.workerEpoch,
-        });
+        const evaluationVm = deriveEvaluationViewModel(evalRes);
         const base = createInitialState({ baseFieldId: "prose@1" });
         const state = {
           ...base,
@@ -1207,7 +1189,6 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
     const emojiSpec = createSpecimen({
       kind: "bytes",
       data: new TextEncoder().encode(emojiLine),
-      origin: "preset",
     });
     const emojiMap = buildSourceMap(emojiSpec);
     assert.equal(

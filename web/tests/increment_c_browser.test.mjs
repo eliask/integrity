@@ -56,7 +56,6 @@ test("Increment C source-map contracts: exact UTF-16 units, CRLF mapping, BOM de
   const badSpec = createSpecimen({
     kind: "bytes",
     declaredEncoding: "utf-8",
-    origin: "file",
     data: new Uint8Array([0x61, 0xff, 0x62, 0xc3, 0x28]),
   });
   const badMap = buildSourceMap(badSpec);
@@ -69,7 +68,6 @@ test("Increment C source-map contracts: exact UTF-16 units, CRLF mapping, BOM de
   const initialCrlfUnits = stringToUtf16Units("one\r\ntwo\r\n");
   const crlfSpec = createSpecimen({
     kind: "utf16-units",
-    origin: "editor-observation",
     data: initialCrlfUnits,
   });
   const crlfMap = buildSourceMap(crlfSpec);
@@ -85,13 +83,11 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
   const ABSENCE_RE = /No rule matched|No marked characters|No characters were removed|nothing marked/i;
   const spec = createSpecimen({
     kind: "utf16-units",
-    origin: "editor-observation",
     data: stringToUtf16Units("alpha"),
   });
   const utf8BadSpec = createSpecimen({
     kind: "bytes",
     declaredEncoding: "utf-8",
-    origin: "file",
     data: new Uint8Array([0x61, 0xff]),
   });
 
@@ -270,7 +266,6 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
   // 5. Wording Note 1: "Between two spaces in \"y_i + 1\"."
   const arxivSpec = createSpecimen({
     kind: "utf16-units",
-    origin: "editor-observation",
     data: stringToUtf16Units("eq (7): x_i = y_i \u0003 + 1"),
   });
   const arxivMap = buildSourceMap(arxivSpec);

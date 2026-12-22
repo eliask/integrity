@@ -85,15 +85,13 @@ fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
                     let spans: Vec<[usize; 2]> = expected
                         .iter()
                         .map(|v| match v.location() {
-                            Location::Exact(s) | Location::Covering(s) => {
-                                [s.start() as usize, s.end() as usize]
-                            }
+                            Location::Exact(s) | Location::Covering(s) => [s.start, s.end],
                             Location::Disjoint(set) => {
-                                let s = set.covering_span();
-                                [s.start() as usize, s.end() as usize]
+                                let s = set.covering();
+                                [s.start, s.end]
                             }
                             // A length limit covers the whole field.
-                            _ => [0, ex.text.len()],
+                            Location::WholeField => [0, ex.text.len()],
                         })
                         .collect();
                     assert!(
@@ -148,7 +146,7 @@ fn catalogue_rule_examples_match_engine() {
             let action = ex.action.unwrap_or(
                 if ex.expect_verdict == "refuse" && ex.expect_refusal == Some("rule") {
                     "reject"
-                } else if rule_id.descriptor().is_repairable() && ex.action == Some("repair") {
+                } else if rule_id.repair_impact().is_some() && ex.action == Some("repair") {
                     "repair"
                 } else {
                     "reject"

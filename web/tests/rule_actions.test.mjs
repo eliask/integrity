@@ -43,7 +43,7 @@ async function startSession() {
       terminate() {},
     }),
   });
-  const capabilities = (await client.runPrimary({ op: "capabilities" })).response.operation
+  const capabilities = (await client.run({ op: "capabilities" })).response.operation
     .capabilities;
   const session = createDebuggerSession({ client });
   await session.init();

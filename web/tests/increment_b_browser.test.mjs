@@ -51,7 +51,7 @@ const EXAMPLE_IDS = [
 
 test("Increment B pure state reducer, policy diff, logical line segments, and compact context", () => {
   const bytes = new TextEncoder().encode("note\u{200B}book");
-  const spec = createSpecimen({ kind: "bytes", data: bytes, origin: "preset" });
+  const spec = createSpecimen({ kind: "bytes", data: bytes });
   const sourceMap = buildSourceMap(spec);
   assert.equal(sourceMap.lines.length, 1);
   const ctx = buildCompactContextLine(
@@ -64,7 +64,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   assert.equal(ctx, 'Between e and b of "note|book".');
 
   const f01Bytes = new TextEncoder().encode("\u{202E}txt.exe");
-  const f01Map = buildSourceMap(createSpecimen({ kind: "bytes", data: f01Bytes, origin: "preset" }));
+  const f01Map = buildSourceMap(createSpecimen({ kind: "bytes", data: f01Bytes }));
   const logicalSegs = buildLogicalLineSegments(f01Map, f01Map.lines[0], [
     {
       id: "m0",
@@ -100,7 +100,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     type: "EVAL_STARTED",
     evalSeq: 2,
     example: { id: "bidi-override-filename", title: "F01" },
-    specimen: createSpecimen({ kind: "bytes", data: f01Bytes, origin: "preset" }),
+    specimen: createSpecimen({ kind: "bytes", data: f01Bytes }),
   });
   st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls@1", nextAction: "permit" });
   assert.equal(st.phase, "checking");

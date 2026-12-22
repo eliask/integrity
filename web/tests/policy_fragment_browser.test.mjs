@@ -36,6 +36,7 @@ const READ_PAGE = `(() => {
     edition: applied('policy-edition'),
     linkError: q('[data-role="policy-link-error"]')?.textContent ?? null,
     linkErrorReason: q('[data-role="policy-link-error-reason"]')?.textContent ?? null,
+    linkErrorEditions: q('[data-role="policy-link-error-editions"]')?.textContent ?? null,
     verdict: q('[data-role="verdict-heading"]')?.textContent ?? null,
     markers: document.querySelectorAll('.itd-marked-item-btn').length,
     field: q('[data-role="field-btn"][aria-pressed="true"]')?.dataset.fieldId ?? null,
@@ -145,6 +146,8 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
       defaults.stringPart,
       /Pass it to text-inspect --policy-string to check files with this exact policy\./,
     );
+    // The reader learns what the edition is and that the string and the link keep it.
+    assert.match(defaults.stringPart, /Both name the Unicode edition, the character data the policy checks with/);
 
     // A preset link: restored as it is, with the preset's name and each part of the policy.
     const preset = await open(PROSE_ANY, "preset link");
@@ -203,7 +206,8 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
 
     // Refused links keep the URL, explain why, and check nothing.
     const checksum = VECTORS.invalid["checksum-changed"].string;
-    await expectRefused(checksum, /^Checksum does not match the policy\. At: [0-9a-f]{16}$/, "bad checksum");
+    const badChecksum = await expectRefused(checksum, /^Checksum does not match the policy\. At: [0-9a-f]{16}$/, "bad checksum");
+    assert.equal(badChecksum.linkErrorEditions, null);
     await checkSizes("invalid");
     // New text is not checked either while the link is refused.
     await cdp.evaluate(`(() => {
@@ -225,7 +229,12 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
       "tp2 link",
     );
     const edition = VECTORS.invalid["edition-unsupported"].string;
-    await expectRefused(edition, /^Edition is not supported by this build\. At: u19\.0\.0-e19\.0-cldr50-r1$/, "other edition");
+    const otherEdition = await expectRefused(edition, /^Edition is not supported by this build\. At: u19\.0\.0-e19\.0-cldr50-r1$/, "other edition");
+    // Never opened under this build's edition: the reader is told which edition it has.
+    assert.equal(
+      otherEdition.linkErrorEditions,
+      "This debugger has only edition u18.0.0-e18.0-cldr49-r1. To check text with the link's edition, open the link in a debugger that has it.",
+    );
 
     // Reset clears the refusal and writes the default policy into the link.
     await cdp.evaluate("document.querySelector('[data-role=\"policy-link-error\"] [data-role=\"reset-policy\"]').click()");

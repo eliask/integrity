@@ -1,4 +1,4 @@
-//! Protocol `0.3` WASM and native debugger engine bridge over `bounded-unicode` and `text-policy`.
+//! Protocol `0.5` WASM and native debugger engine bridge over `bounded-unicode` and `text-policy`.
 #![deny(unsafe_code)]
 
 mod anatomy_bridge;

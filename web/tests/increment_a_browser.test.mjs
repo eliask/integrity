@@ -57,7 +57,7 @@ test("Increment A stylesheets enforce [hidden] { display: none !important; }", (
 
 test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly, and derives plain presentation", () => {
   const bytes = new TextEncoder().encode("note\u{200B}book");
-  const spec = createSpecimen({ kind: "bytes", data: bytes, origin: "preset" });
+  const spec = createSpecimen({ kind: "bytes", data: bytes });
   const sourceMap = buildSourceMap(spec);
   assert.equal(sourceMap.nativeToDisplayOffset(4), 4);
   assert.equal(sourceMap.nativeToDisplayOffset(7), 5);

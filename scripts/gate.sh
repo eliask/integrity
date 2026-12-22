@@ -177,7 +177,7 @@ for package in metadata["packages"]:
             and dependency.get("path") == str(root / "text-policy")
         ):
             continue
-        # text-policy-debugger exposes the Protocol 0.1 debugger bridge over bounded-unicode and text-policy.
+        # text-policy-debugger exposes the Protocol 0.5 debugger bridge over bounded-unicode and text-policy.
         if (
             package["name"] == "text-policy-debugger"
             and Path(package["manifest_path"]) == root / "text-policy-debugger/Cargo.toml"

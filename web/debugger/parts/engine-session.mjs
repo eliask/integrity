@@ -107,8 +107,10 @@ const REPORT_OPTIONS_DEFAULT = Object.freeze({
 
 const utf8DecoderLenient = new TextDecoder("utf-8");
 
-// Plain words for a policy string the engine refused, with the part of it to blame.
-function describeLinkRefusal(input, refusal) {
+// Plain words for a policy string the engine refused, with the part of it to blame. A link whose
+// edition this debugger does not install also says which editions it has, so the reader knows the
+// link needs another debugger rather than another policy.
+function describeLinkRefusal(input, refusal, installedEditions) {
   const raw = String(refusal.message ?? "").trim() || "the engine refused it";
   const message = `${raw.charAt(0).toUpperCase()}${raw.slice(1)}${/[.:]$/.test(raw) ? "" : "."}`;
   const loc = refusal.location;
@@ -119,53 +121,35 @@ function describeLinkRefusal(input, refusal) {
       part = utf8DecoderLenient.decode(bytes.subarray(loc.start, loc.end));
     }
   }
-  return { message, part };
+  const editions = refusal.code === "unsupported-edition" ? installedEditions : null;
+  return { message, part, editions };
 }
 
-const SHARED_META = new WeakMap();
+// The capabilities of each client's worker, asked for once and shared by its sessions.
+const CAPABILITIES = new WeakMap();
 let sharedClientSingleton = null;
 let sessionSeqCounter = 0;
 
-function getMeta(client) {
-  let meta = SHARED_META.get(client);
-  if (!meta) {
-    meta = {
-      queue: Promise.resolve(),
-      capabilitiesPromise: null,
-      capabilities: null,
-    };
-    SHARED_META.set(client, meta);
-  }
-  return meta;
-}
+// Engine errors a reader can act on, shown in the engine's words: a cap a run needed more than,
+// and a worker of a newer build than the page.
+const READER_ERRORS = new Set(["resource-limit", "incompatible-build"]);
 
-/**
- * Serializes low-level WASM requests across independent UI sessions sharing one
- * worker so neither instance cancels or supersedes the other's worker queue slot.
- */
-function enqueueWorkerTask(client, fn) {
-  const meta = getMeta(client);
-  const run = meta.queue.then(fn, fn);
-  meta.queue = run.catch(() => {});
-  return run;
-}
-
-async function ensureCapabilities(client) {
-  const meta = getMeta(client);
-  if (!meta.capabilitiesPromise) {
-    meta.capabilitiesPromise = enqueueWorkerTask(client, async () => {
-      const cap = await client.runSecondary(
-        { op: "capabilities" },
-        { ignoreCurrentContext: true },
-      );
+function ensureCapabilities(client) {
+  let pending = CAPABILITIES.get(client);
+  if (!pending) {
+    pending = client.run({ op: "capabilities" }).then((cap) => {
       if (cap.host.kind !== "finished" || cap.response?.status !== "ok") {
-        throw new Error("The text checker failed to start in this browser.");
+        throw new Error(
+          READER_ERRORS.has(cap.response?.error?.code)
+            ? cap.response.error.message
+            : "The text checker failed to start in this browser.",
+        );
       }
-      meta.capabilities = cap.response.operation.capabilities;
-      return meta.capabilities;
+      return cap.response.operation.capabilities;
     });
+    CAPABILITIES.set(client, pending);
   }
-  return meta.capabilitiesPromise;
+  return pending;
 }
 
 export function getSharedEngineClient(options = {}) {
@@ -218,25 +202,8 @@ export function createDebuggerSession(options = {}) {
     emit();
   };
 
-  // The caps of every evaluation: those the engine announces in its `evaluate` capability.
-  const coreOptions = () => {
-    if (options.coreOptionsOverride) return options.coreOptionsOverride;
-    const { limits } = capabilities.capabilities.find((cap) => cap.id === "evaluate");
-    return {
-      input_bytes: limits.input_bytes,
-      output_bytes: limits.output_bytes,
-      storage_bytes: limits.storage_bytes,
-    };
-  };
-
-  const makeIsolatedClient = () => ({
-    get workerEpoch() {
-      return client.workerEpoch;
-    },
-    runPrimary: (op) => client.runSecondary(op, { ignoreCurrentContext: true }),
-    registerSpecimen: (s) =>
-      client.registerSpecimen(s, { lane: "secondary", ignoreCurrentContext: true }),
-  });
+  // The caps of every evaluation: those the engine announces.
+  const coreOptions = () => options.coreOptionsOverride ?? capabilities.core_options;
 
   /** The action of every catalogue rule when a policy starts from the preset. */
   const presetRules = (presetId) => {
@@ -272,13 +239,8 @@ export function createDebuggerSession(options = {}) {
     };
   };
 
-  /** The compiled policy a draft describes; null when the engine refuses it. */
-  const compileDraft = async (draft) => {
-    const compiled = await enqueueWorkerTask(client, () =>
-      compilePolicyDraft(makeIsolatedClient(), draft),
-    );
-    return compiled.ok ? compiled.policy : null;
-  };
+  /** The engine's reading of a draft: `{ ok: true, policy }` or why not. */
+  const compileDraft = (draft) => compilePolicyDraft(client, draft);
 
   const compileCurrentPolicy = async () => {
     if (
@@ -290,11 +252,13 @@ export function createDebuggerSession(options = {}) {
           "Choose at least one writing-system pack, or switch to Any writing system.",
       );
     }
-    const policy = await compileDraft(policyDraft(state));
-    if (!policy) {
-      throw new Error("Could not prepare the field policy.");
+    const compiled = await compileDraft(policyDraft(state));
+    if (!compiled.ok) {
+      throw new Error(
+        READER_ERRORS.has(compiled.code) ? compiled.message : "Could not prepare the field policy.",
+      );
     }
-    return policy;
+    return compiled.policy;
   };
 
   /**
@@ -322,7 +286,7 @@ export function createDebuggerSession(options = {}) {
           : { mode: "unrestricted", packs: [] },
       limits: policy.limits,
       bom: policy.bom,
-      edition: policy.edition.id,
+      edition: policy.edition,
     };
   };
 
@@ -354,51 +318,30 @@ export function createDebuggerSession(options = {}) {
 
           runSeq += 1;
           const myRunId = `${sessionId}-eval-${client.workerEpoch}-${runSeq}`;
-          const settled = await enqueueWorkerTask(client, async () => {
-            await client.registerSpecimen(targetSpecimen, {
-              lane: "secondary",
-              ignoreCurrentContext: true,
-            });
-            return client.runSecondary(
-              {
-                op: "evaluate",
-                key: {
-                  run: myRunId,
-                  worker_epoch: client.workerEpoch,
-                  specimen: { id: targetSpecimen.id, revision: targetSpecimen.revision },
-                  interpretation: targetSpecimen.defaultInterpretation,
-                  provider: capabilities.provider,
-                  analysis_options: {},
-                  policy: policy.pinned,
-                  core_options: coreOptions(),
-                  report_options: REPORT_OPTIONS_DEFAULT,
-                },
-              },
-              { ignoreCurrentContext: true },
-            );
-          });
-          if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
-
-          const evaluationVm = deriveEvaluationViewModel({
-            settled,
-            expectedContext: {
-              specimenId: targetSpecimen.id,
-              specimenRevision: targetSpecimen.revision,
+          await client.registerSpecimen(targetSpecimen);
+          const settled = await client.run({
+            op: "evaluate",
+            key: {
+              run: myRunId,
+              specimen: { id: targetSpecimen.id, revision: targetSpecimen.revision },
               interpretation: targetSpecimen.defaultInterpretation,
               policy: policy.pinned,
-              providerBuild: capabilities.provider.adapter.build_id,
+              core_options: coreOptions(),
+              report_options: REPORT_OPTIONS_DEFAULT,
             },
-            policyIsStale: false,
-            workerEpoch: client.workerEpoch,
           });
-          if (!evaluationVm || evaluationVm.status !== "evaluated") {
-            // A run past a cap names the cap; other failures are not the reader's to act on.
-            const capacityStop =
-              evaluationVm?.status === "rpc-error" && evaluationVm.error?.code === "resource-limit";
+          // A result for a text or policy that has since changed is never shown: the newer run
+          // replaces it.
+          if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
+
+          const evaluationVm = deriveEvaluationViewModel(settled);
+          if (evaluationVm.status !== "evaluated") {
+            // A run past a cap names the cap, and a newer worker asks for a reload; other
+            // failures are not the reader's to act on.
             dispatch({
               type: "EVAL_FAILED",
               evalSeq: targetSeq,
-              message: capacityStop
+              message: READER_ERRORS.has(evaluationVm.error?.code)
                 ? evaluationVm.error.message
                 : "Inspection could not finish for this text.",
             });
@@ -406,7 +349,7 @@ export function createDebuggerSession(options = {}) {
           }
 
           let acceptedText = null;
-          if (evaluationVm.verdictKind === "pass" && evaluationVm.acceptedOutput?.value) {
+          if (evaluationVm.verdictKind === "pass" && evaluationVm.acceptedValue) {
             acceptedText = await readAcceptedText(settled, evaluationVm);
             if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
           }
@@ -416,7 +359,7 @@ export function createDebuggerSession(options = {}) {
           const winEnd = state.sourceMap?.needsReadOnlyStage
             ? rawWinEnd
             : Math.min(rawWinEnd, winStart + 16384);
-          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, policy.edition.id, {
+          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, policy.edition, {
             start: winStart,
             end: winEnd,
           });
@@ -450,80 +393,67 @@ export function createDebuggerSession(options = {}) {
     }
   };
 
+  /**
+   * The whole accepted text: with the reply when it fits one page, otherwise read page by page
+   * from the run. Null when a read fails, so a cut text is never shown or copied as the value.
+   */
   const readAcceptedText = async (settled, evaluationVm) => {
-    const val = evaluationVm.acceptedOutput.value;
+    const val = evaluationVm.acceptedValue;
     const residentId = val.content?.chunks?.[0]?.buffer?.id ?? null;
-    let outBytes =
-      settled.outboundBuffers?.find((b) => b.id === residentId)?.bytes ?? null;
+    const resident = settled.outboundBuffers?.find((b) => b.id === residentId)?.bytes;
+    if (resident) return utf8Decoder.decode(resident);
 
-    if (!outBytes && evaluationVm.bindings?.runId) {
-      const len = val.available_ranges?.[0]?.end ?? 0;
-      const rv = await enqueueWorkerTask(client, () =>
-        client.runSecondary(
-          {
-            op: "read-value",
-            run: {
-              run: evaluationVm.bindings.runId,
-              worker_epoch: evaluationVm.bindings.workerEpoch,
-            },
-            value: val.id,
-            range: {
-              value: val.id,
-              space: val.primary_space,
-              start: 0,
-              end: len,
-            },
-            query: `${sessionId}-acc-${Date.now()}`,
-            budget: {
-              retained_bytes: "262144",
-              serialized_bytes: "262144",
-              page_items: 16,
-            },
-          },
-          { ignoreCurrentContext: true },
-        ),
-      );
-      if (rv.host.kind === "finished" && rv.outboundBuffers?.length > 0) {
-        outBytes = rv.outboundBuffers[0].bytes;
-      }
+    const length = val.available_ranges?.[0]?.end ?? 0;
+    const chunks = [];
+    let start = 0;
+    while (start < length) {
+      const rv = await client.run({
+        op: "read-value",
+        run: evaluationVm.run,
+        value: val.id,
+        range: { value: val.id, space: val.primary_space, start, end: length },
+        budget: { retained_bytes: "262144", serialized_bytes: "262144", page_items: 1 },
+      });
+      const end = rv.response?.operation?.page?.value?.items?.[0]?.range?.end;
+      const bytes = rv.outboundBuffers?.[0]?.bytes;
+      if (rv.host.kind !== "finished" || !bytes || !(end > start)) return null;
+      chunks.push(bytes);
+      start = end;
     }
-    if (!outBytes) return null;
-    return utf8Decoder.decode(outBytes);
+    const text = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      text.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return utf8Decoder.decode(text);
   };
 
   // The anatomy of a text under one edition: the edition of the policy the text was checked with.
   const fetchAnatomyFrame = async (specimen, evalSeq, edition, windowRange = null) => {
     const start = Math.max(0, windowRange?.start ?? 0);
     const end = Math.min(specimen.length, windowRange?.end ?? specimen.length);
-    const settled = await enqueueWorkerTask(client, () =>
-      client.runSecondary(
-        {
-          op: "inspect-range",
-          key: {
-            run: `${sessionId}-anat-${client.workerEpoch}-${evalSeq}-w${start}`,
-            worker_epoch: client.workerEpoch,
-            specimen: { id: specimen.id, revision: specimen.revision },
-            interpretation: specimen.defaultInterpretation,
-            provider: capabilities.provider,
-            analysis_options: { display_scan: "resume-malformed" },
-          },
-          edition,
-          range: {
-            value: `val-${specimen.id}-r${specimen.revision}-orig`,
-            space: `space-${specimen.id}-r${specimen.revision}-orig`,
-            start,
-            end,
-          },
-          query: `q-${sessionId}-${evalSeq}-w${start}`,
-          budget: {
-            retained_bytes: "4194304",
-            serialized_bytes: "1048576",
-            page_items: 256,
-          },
-        },
-        { ignoreCurrentContext: true },
-      ),
-    );
+    const settled = await client.run({
+      op: "inspect-range",
+      key: {
+        run: `${sessionId}-anat-${client.workerEpoch}-${evalSeq}-w${start}`,
+        specimen: { id: specimen.id, revision: specimen.revision },
+        interpretation: specimen.defaultInterpretation,
+        analysis_options: { display_scan: "resume-malformed" },
+      },
+      edition,
+      range: {
+        value: `val-${specimen.id}-r${specimen.revision}-orig`,
+        space: `space-${specimen.id}-r${specimen.revision}-orig`,
+        start,
+        end,
+      },
+      budget: {
+        retained_bytes: "4194304",
+        serialized_bytes: "1048576",
+        page_items: 256,
+      },
+    });
     if (settled.host.kind === "finished" && settled.response?.status === "ok") {
       return settled.response.operation.frame;
     }
@@ -638,7 +568,6 @@ export function createDebuggerSession(options = {}) {
         revision: nextRevision(),
         kind: "bytes",
         declaredEncoding: example.declaredEncoding ?? "utf-8",
-        origin: "preset",
         data: example.bytes,
       });
       return startWithSpecimen({
@@ -659,7 +588,6 @@ export function createDebuggerSession(options = {}) {
           id: `${sessionId}-input`,
           revision: nextRevision(),
           kind: "utf16-units",
-          origin: "editor-observation",
           data: units,
         });
         return startWithSpecimen({
@@ -701,7 +629,6 @@ export function createDebuggerSession(options = {}) {
           id: `${sessionId}-input`,
           revision: nextRevision(),
           kind: "utf16-units",
-          origin: "editor-observation",
           data: nextUnits,
         });
         return startWithSpecimen({
@@ -738,8 +665,6 @@ export function createDebuggerSession(options = {}) {
           revision: nextRevision(),
           kind: "bytes",
           declaredEncoding: detectedEncoding,
-          origin: "file",
-          originMetadata: rawSpec.originMetadata,
           data: rawBytes,
         });
         return startWithSpecimen({
@@ -889,7 +814,11 @@ export function createDebuggerSession(options = {}) {
           type: "POLICY_LINK_REFUSED",
           evalSeq: state.evalSeq + 1,
           input: policyString,
-          ...describeLinkRefusal(policyString, refusal),
+          ...describeLinkRefusal(
+            policyString,
+            refusal,
+            capabilities.provider.editions.map((edition) => edition.id),
+          ),
         });
         return latestVm;
       };
@@ -909,15 +838,15 @@ export function createDebuggerSession(options = {}) {
           edition: null,
         };
       } else {
-        expected = await enqueueWorkerTask(client, () =>
-          compilePolicyString(makeIsolatedClient(), policyString),
-        );
+        expected = await compilePolicyString(client, policyString);
         if (!expected.ok) return refuse(expected);
         restored = policyStateFromCompiled(expected.policy);
       }
       // The controls must spell exactly the policy the engine read, or nothing is applied.
-      const check = await compileDraft(policyDraft(restored));
+      const checked = await compileDraft(policyDraft(restored));
       if (disposed || edits !== policyEdits) return latestVm;
+      if (!checked.ok && READER_ERRORS.has(checked.code)) return refuse(checked);
+      const check = checked.ok ? checked.policy : null;
       if (!check || (expected && check.pinned !== expected.policy.pinned)) {
         return refuse({ message: "this debugger cannot show that policy exactly" });
       }
@@ -948,7 +877,7 @@ export function createDebuggerSession(options = {}) {
       const nextEnd = state.sourceMap?.needsReadOnlyStage
         ? rawNextEnd
         : Math.min(rawNextEnd, nextStart + 16384);
-      const edition = state.policy?.edition?.id;
+      const edition = state.policy?.edition;
       const anatomyFrame = edition
         ? await fetchAnatomyFrame(targetSpecimen, targetSeq, edition, { start: nextStart, end: nextEnd })
         : null;
