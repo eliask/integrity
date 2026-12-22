@@ -1,6 +1,8 @@
-"""Compare the active shell edit line with the command that runs."""
+"""Compare the active shell edit line with the command that runs: after an edit (edit-line), after an
+interrupt (interrupt-residue), and for the line endings of a paste (edit-line-endings)."""
 
 import re
+import termios
 import time
 
 
@@ -165,17 +167,245 @@ def run(suite, ctx):
         observed["host_stream"] = host.output[start:].hex()
 
 
+# -- interrupt-residue ---------------------------------------------------------------------------------
+
+RESIDUE = "echo CF_RESIDUE"
+BASELINE = "echo CF_BASELINE"
+# Record each new prompt, and the command that runs for a line holding CF_: Bash's DEBUG trap gives the
+# simple command the parser produced, zsh's preexec the line it accepted.
+RESIDUE_RC = {
+    "bash": ["""PROMPT_COMMAND='echo prompt >> "$HOME/prompts"'""",
+             """trap 'if [[ $BASH_COMMAND == *CF_* ]]; then printf %s "$BASH_COMMAND" > "$HOME/executed.tmp"
+                 mv "$HOME/executed.tmp" "$HOME/executed"; fi' DEBUG"""],
+    "zsh": ["""precmd() { print -r -- prompt >> "$HOME/prompts"; }""",
+            """preexec() { [[ $1 == *CF_* ]] || return 0; print -rn -- "$1" > "$HOME/executed.tmp"
+                mv "$HOME/executed.tmp" "$HOME/executed"; }"""],
+}
+CSI = re.compile(r"\x1b\[([?>]?)([0-9;]*)([@-~])")
+OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def render(stream, rows=24, columns=80):
+    """The screen a VT100 shows after stream, as rows of text and the cursor (column, row). It knows text,
+    CR, LF, BS, tab, BEL, cursor movement, erasing, inserting and deleting characters, SGR, OSC strings,
+    keypad modes and private modes, which is what Bash and zsh write at a prompt. Any other control
+    makes it return None rather than guess. Each character takes one column."""
+    grid = [[" "] * columns for _ in range(rows)]
+    x = y = 0
+    wrap = False  # the last column was written: the next character goes to the next row
+    text = stream.decode("utf-8", errors="replace")
+
+    def down():
+        nonlocal y
+        if y == rows - 1:
+            grid.pop(0)
+            grid.append([" "] * columns)
+        else:
+            y += 1
+
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char == "\x1b":
+            if match := CSI.match(text, i):
+                private, params, final = match.groups()
+                numbers = [int(n) if n else 0 for n in params.split(";")] if params else []
+                n = max(numbers[0], 1) if numbers else 1
+                wrap = False
+                if private:
+                    if final not in "hl":
+                        return None
+                elif final == "C":
+                    x = min(x + n, columns - 1)
+                elif final == "D":
+                    x = max(x - n, 0)
+                elif final == "A":
+                    y = max(y - n, 0)
+                elif final == "B":
+                    y = min(y + n, rows - 1)
+                elif final == "G":
+                    x = min(n, columns) - 1
+                elif final in "Hf":
+                    y, x = min(n, rows) - 1, min(max(numbers[1], 1) if len(numbers) > 1 else 1, columns) - 1
+                elif final == "K":
+                    mode = numbers[0] if numbers else 0
+                    start, end = {0: (x, columns), 1: (0, x + 1), 2: (0, columns)}.get(mode, (None, None))
+                    if start is None:
+                        return None
+                    grid[y][start:end] = [" "] * (end - start)
+                elif final == "J":
+                    mode = numbers[0] if numbers else 0
+                    if mode != 0:
+                        return None
+                    grid[y][x:] = [" "] * (columns - x)
+                    for row in grid[y + 1:]:
+                        row[:] = [" "] * columns
+                elif final == "P":
+                    grid[y][x:] = grid[y][x + n:] + [" "] * min(n, columns - x)
+                elif final == "@":
+                    grid[y][x:] = ([" "] * n + grid[y][x:])[:columns - x]
+                elif final != "m":
+                    return None
+                i = match.end()
+                continue
+            if match := OSC.match(text, i):
+                i = match.end()
+                continue
+            if text[i + 1:i + 2] in ("=", ">"):
+                i += 2
+                continue
+            return None
+        if char == "\r":
+            x, wrap = 0, False
+        elif char == "\n":
+            down()
+            wrap = False
+        elif char == "\b":
+            x, wrap = max(x - 1, 0), False
+        elif char == "\t":
+            x = min((x // 8 + 1) * 8, columns - 1)
+        elif char == "\x07":
+            pass
+        elif ord(char) < 0x20 or char == "\x7f":
+            return None
+        else:
+            if wrap:
+                x, wrap = 0, False
+                down()
+            grid[y][x] = char
+            if x == columns - 1:
+                wrap = True
+            else:
+                x += 1
+        i += 1
+    return {"rows": ["".join(row).rstrip(" ") for row in grid], "cursor": [x, y]}
+
+
+def shown_line(suite, host):
+    """The edit line on a direct pty's screen: the text after the prompt on the cursor's row."""
+    screen = render(host.output)
+    suite.require(screen is not None, "the shell wrote a control the screen reader does not know")
+    line = screen["rows"][screen["cursor"][1]]
+    prompt = suite.race.PROMPT.decode()
+    suite.require(line.startswith(prompt), f"the cursor's row does not start with the prompt: {line!r}")
+    return line[len(prompt):]
+
+
+def enter_line(suite, host, label, keys):
+    """Type keys in one write, read the edit line from the screen, press Enter, and return what was
+    shown and the command that ran for it (None if none ran)."""
+    executed = host.home / "executed"
+    executed.unlink(missing_ok=True)
+    host.keys(label, keys)
+    settle(suite, host)
+    shown = shown_line(suite, host)
+    generation = host.prompt_generation()
+    host.keys("accept line", b"\r")
+    host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt again after Enter")
+    settle(suite, host)
+    return {"shown": shown, "executed": executed.read_text() if executed.exists() else None}
+
+
+def residue_run(suite, ctx):
+    observed = ctx.observed
+    ctx.phase = "setup"
+    cfg = {**ctx.cfg, "rc": [*ctx.cfg["rc"], *RESIDUE_RC[ctx.shell]]}
+    host = suite.Host(ctx.route, ctx.binary, cfg, ctx.work, ctx.row, ctx.framing)
+    ctx.defer(host.close, "session", host.alive)
+    host.ready()
+    settle(suite, host)
+    # The interrupt: the editor's tty turns ^C into SIGINT.
+    attrs = termios.tcgetattr(host.session.fd)
+    observed["tty"] = {"isig": bool(attrs[3] & termios.ISIG), "INT": attrs[6][termios.VINTR].hex()}
+    suite.require(observed["tty"] == {"isig": True, "INT": "03"}, "^C does not raise SIGINT at the prompt")
+    # The observations: a typed line is shown and runs as typed.
+    observed["baseline"] = enter_line(suite, host, "typed line", BASELINE.encode())
+    suite.require(observed["baseline"] == {"shown": BASELINE, "executed": BASELINE},
+                  "a typed line was not shown or did not run as typed")
+    ctx.phase = "stimulus"
+    observed["intended"] = RESIDUE
+    observed.update(enter_line(suite, host, "^C, then a line, in one write", b"\x03" + RESIDUE.encode()))
+    ctx.phase = "observe"
+
+
+def residue_verdicts(observed):
+    """fidelity: the edit line holds the text typed after ^C, intact; an empty line is a legitimate
+    discard or a loss, so inconclusive. execution: Enter ran what the edit line showed."""
+    shown, executed = observed["shown"], observed["executed"]
+    fidelity = "conformant" if shown == observed["intended"] else "inconclusive" if shown == "" else "violated"
+    return {"fidelity": fidelity, "execution": "conformant" if (executed or "") == shown else "violated"}
+
+
+# -- edit-line-endings ----------------------------------------------------------------------------------
+
+ENDINGS = {"CR": b": A\r: B\r: C", "LF": b": A\n: B\n: C", "CRLF": b": A\r\n: B\r\n: C",
+           "mixed": b": A\r: B\n: C\r\n: D"}
+LINE_ENDING = re.compile(rb"\r\n|\r|\n")
+INPUT_MAPPING = ("ICRNL", "INLCR", "IGNCR")
+
+
+def endings_run(suite, ctx):
+    host, observed = ctx.host, ctx.observed
+    body = ENDINGS[ctx.sample]
+    observed["sample"] = ctx.sample
+    ctx.phase = "setup"
+    # What reaches the pane's tty: the same paste to a raw reader.
+    with suite.fixture(host, "framed", "endings") as (directory, control):
+        ctx.phase = "stimulus"
+        host.paste("to a raw reader", body, pane_marked=True)
+        ctx.phase = "observe"
+        observed["delivered"] = suite.describe(suite.collect(host, directory, control, "delivered"))
+    ctx.phase = "setup"
+    suite.require(suite.snapshot(host, "check for an empty command line") == b"", "the command line was not empty")
+    if host.route == "direct":
+        iflag = termios.tcgetattr(host.session.fd)[0]
+        observed["editor_mapping"] = [name for name in INPUT_MAPPING if iflag & getattr(termios, name)]
+    ctx.phase = "stimulus"
+    host.paste("to the line editor", body, pane_marked=True)
+    ctx.phase = "observe"
+    buffer = suite.snapshot(host, "snapshot the edit line", required=False)
+    suite.require(buffer is not None, "the line editor did not report its buffer")
+    observed["buffer"] = suite.describe(buffer)
+
+
+def endings_verdicts(suite, observed):
+    """fidelity: the buffer holds the paste with each CR, LF or CRLF as one LF. Inconclusive when the
+    pane's tty did not receive the paste as sent, or the editor's tty maps CR or LF itself."""
+    body = ENDINGS[observed["sample"]]
+    delivered = suite.small_bytes(observed["delivered"])
+    if delivered is not None and delivered.startswith(suite.OPEN) and delivered.endswith(suite.CLOSE):
+        delivered = delivered[len(suite.OPEN):-len(suite.CLOSE)]
+    if delivered != body or observed.get("editor_mapping"):
+        return {"fidelity": "inconclusive"}
+    return {"fidelity": suite.verdict(suite.small_bytes(observed["buffer"]) == LINE_ENDING.sub(b"\n", body))}
+
+
 def cases(suite):
+    shell_only = "the case measures the shell's line editor, which a multiplexer only relays keys to"
     return {
         "edit-line": suite.case(
             lambda ctx: run(suite, ctx), lambda row: judge(suite, row),
             samples=SAMPLES, host=False, deterministic=True, kind="fidelity", source="consequence",
             requirement="What a shell's edit line shows after an edit must be the command it will run."),
+        "interrupt-residue": suite.case(
+            lambda ctx: residue_run(suite, ctx), lambda row: residue_verdicts(row["observed"]),
+            routes=("direct",), unsupported=shell_only, host=False, kind="fidelity", source="consequence",
+            assumes="the edit line is read from the screen, since a key binding that reports the buffer runs "
+                    "shell code, and Bash 5.3 then acts on the pending interrupt and discards the line",
+            requirement="Text typed after an interrupt must enter the edit line intact, and Enter must run the "
+                        "line the editor holds."),
+        "edit-line-endings": suite.case(
+            lambda ctx: endings_run(suite, ctx), lambda row: endings_verdicts(suite, row["observed"]),
+            samples=tuple(ENDINGS), deterministic=True, kind="fidelity", source="proposed", strength="recommended",
+            assumes="the line editor enables bracketed paste (Bash: enable-bracketed-paste on)",
+            requirement="Each CR, LF or CRLF line ending in a paste should enter the edit buffer as one line "
+                        "break."),
     }
 
 
 def self_test(suite):
     prompt = suite.race.PROMPT.decode()
+    residue_self_test(suite)
 
     def row(buffer, line, executed=None):
         return {"observed": {"buffer": suite.describe(buffer), "executed": suite.describe(executed or buffer),
@@ -217,3 +447,40 @@ def self_test(suite):
         (0x1100, 0x1161), (0x915, 0x94D, 0x937, 0x93F),
         (0x2764, 0xFE0E), (0x30, 0xFE00), (0x31, 0xFE0F, 0x20E3), (0x1F44D, 0x1F3FB),
     ]
+
+
+def residue_self_test(suite):
+    # The two Bash transcripts on the Readline evidence page: 5.3 redraws over the old prompt, devel
+    # starts a new line.
+    stock = b"race> ^C\x1b[?2004l\r\x1b[?2004h\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cecho CF_RESIDUE"
+    assert render(stock)["rows"][0] == "race> echo CF_RESIDUE" and render(stock)["cursor"] == [21, 0]
+    devel = b"race> ^C\x1b[?2004l\r\x1b[?2004h\x1b[?2004l\r\r\n\x1b[?2004hrace> cho CF_RESIDUE"
+    assert render(devel)["rows"][:2] == ["race> ^C", "race> cho CF_RESIDUE"]
+    # zsh's PROMPT_SP: a reverse-video % and spaces that wrap only if output was left on the line.
+    sp = b"\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m" + b" " * 79 + b"\r \r\x1b[0m\x1b[27m\x1b[24m\x1b[Jrace> \x1b[K"
+    assert render(sp) == {"rows": ["race>"] + [""] * 23, "cursor": [6, 0]}
+    assert render(b"abc\x1b[2D\x1b[P") == {"rows": ["ac"] + [""] * 23, "cursor": [1, 0]}
+    assert render(b"ac\x1b[D\x1b[@b")["rows"][0] == "abc"
+    assert render(b"\x1b]0;title\x07x\x1b=\x1b>")["rows"][0] == "x"
+    assert render(b"a\x1b[4h") is None and render(b"a\x0e") is None and render(b"a\x1bc") is None
+    assert render(b"\n" * 30 + b"last")["rows"][-1] == "last"
+    intact = {"intended": RESIDUE, "shown": RESIDUE, "executed": RESIDUE}
+    assert residue_verdicts(intact) == {"fidelity": "conformant", "execution": "conformant"}
+    assert residue_verdicts({**intact, "executed": "cho CF_RESIDUE"}) == {"fidelity": "conformant",
+                                                                         "execution": "violated"}
+    lost = {**intact, "shown": "cho CF_RESIDUE", "executed": "cho CF_RESIDUE"}
+    assert residue_verdicts(lost) == {"fidelity": "violated", "execution": "conformant"}
+    assert residue_verdicts({**intact, "shown": "", "executed": None}) == {"fidelity": "inconclusive",
+                                                                          "execution": "conformant"}
+    assert residue_verdicts({**intact, "executed": None})["execution"] == "violated"
+
+    def endings(sample, delivered, buffer, mapping=()):
+        return endings_verdicts(suite, {"sample": sample, "delivered": suite.describe(delivered),
+                                        "buffer": suite.describe(buffer), "editor_mapping": list(mapping)})
+
+    framed = suite.OPEN + ENDINGS["CRLF"] + suite.CLOSE
+    assert endings("CRLF", framed, b": A\n: B\n: C") == {"fidelity": "conformant"}
+    assert endings("CRLF", ENDINGS["CRLF"], b": A\n\n: B\n\n: C") == {"fidelity": "violated"}
+    assert endings("mixed", ENDINGS["mixed"], b": A\n: B\n: C\n: D") == {"fidelity": "conformant"}
+    assert endings("CR", ENDINGS["LF"], b": A\n: B\n: C") == {"fidelity": "inconclusive"}
+    assert endings("CR", ENDINGS["CR"], b": A\n: B\n: C", ["ICRNL"]) == {"fidelity": "inconclusive"}

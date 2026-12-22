@@ -957,8 +957,14 @@ def case_entries(spec):
 
 
 def case_samples(spec):
+    """Sample names a repro reference can select: a string sample, or the leading string of a tuple. A
+    case whose samples depend on the entry offers those of every entry."""
+    if callable(spec["samples"]):
+        every = [sample for entry in case_entries(spec) for sample in spec["samples"](entry)]
+    else:
+        every = spec["samples"]
     samples = set()
-    for sample in spec["samples"]:
+    for sample in every:
         if sample is None:
             continue
         if isinstance(sample, str):

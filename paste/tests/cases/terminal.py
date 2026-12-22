@@ -1,10 +1,13 @@
 """Terminal families: pasted signal characters, tty settings that turn pasted bytes into signals,
-protocol-looking content, malformed UTF-8 and slow or unfinished pastes.
+protocol-looking content, malformed UTF-8 and slow or unfinished pastes, input queued across an
+interrupt, and the tty settings a command gets after the line editor ran code.
 
 Each case runs one attempt on a host session and judges the saved row from row["observed"] alone.
 """
 
+from array import array
 from contextlib import contextmanager
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -47,6 +50,43 @@ MALFORMED_FORMS = {MALFORMED, *(MALFORMED.decode("utf-8", errors).encode() for e
 SLOW = [b"T%d" % n for n in range(8)]  # written 1 s apart: 7 s from first to last
 UNCLOSED = b"partial"
 LATE = 8  # seconds before the rest of an unterminated paste: later than a 5 or 6 s end-of-paste timeout
+# host-split: the paste's start, then the control and the rest this many seconds after the shell read it.
+SPLIT_DELAYS = (0.001, 0.005, 0.020, 0.100)
+SPLIT_SAMPLES = tuple((control, delay) for control, _ in SIGNALS for delay in SPLIT_DELAYS)
+CC_INDEX = {"INT": termios.VINTR, "QUIT": termios.VQUIT, "TSTP": termios.VSUSP}
+# interrupt-typeahead: a key binding that keeps the line editor busy for 2 s, and the input typed meanwhile.
+BUSY = {
+    "bash": b"""bind -x '"\\C-xs": : > "$HOME/busy"; sleep 2'""",
+    "zsh": b'cf_busy() { : > "$HOME/busy"; sleep 2; }; zle -N cf_busy; bindkey "^Xs" cf_busy',
+}
+TYPEAHEAD = b'touch "$HOME/ahead"'
+TYPEAHEAD_SAMPLES = ("line", "text")  # the typed-ahead input with Enter, and without
+# terminal-state: what the line editor runs, as the setup line and the keys that run it.
+ACTIVITY = {
+    "bash": {
+        "key binding": (b"""bind -x '"\\C-xb": : > "$HOME/activity"'""", b"\x18b"),
+        "completion": (b'_cf_complete() { : > "$HOME/activity"; COMPREPLY=(); }; complete -F _cf_complete cfx',
+                       b"cfx \t"),
+    },
+    "zsh": {
+        "key binding": (b'cf_bound() { : > "$HOME/activity"; }; zle -N cf_bound; bindkey "^Xb" cf_bound', b"\x18b"),
+        "completion": (b'cf_complete() { : > "$HOME/activity"; compadd cfdone; }; '
+                       b'zle -C cf-complete complete-word cf_complete; bindkey "^Xc" cf-complete', b"\x18c"),
+        "message then zle -I": (b'cf_message() { : > "$HOME/activity"; zle -M hi; zle -I; }; '
+                                b'zle -N cf_message; bindkey "^Xm" cf_message', b"\x18m"),
+    },
+}
+STATE_SAMPLES = ("key binding", "completion", "message then zle -I")
+STTY_FLAGS = (  # stty -g's first four fields, and the flags each can hold
+    ("iflag", ("IGNBRK", "BRKINT", "IGNPAR", "PARMRK", "INPCK", "ISTRIP", "INLCR", "IGNCR", "ICRNL", "IUCLC",
+               "IXON", "IXANY", "IXOFF", "IMAXBEL", "IUTF8")),
+    ("oflag", ("OPOST", "OLCUC", "ONLCR", "OCRNL", "ONOCR", "ONLRET", "OFILL", "OFDEL")),
+    ("cflag", ()),
+    ("lflag", ("ISIG", "ICANON", "ECHO", "ECHOE", "ECHOK", "ECHONL", "NOFLSH", "TOSTOP", "ECHOCTL", "ECHOPRT",
+               "ECHOKE", "FLUSHO", "PENDIN", "IEXTEN", "EXTPROC")),
+)
+CC_NAMES = ("VINTR", "VQUIT", "VERASE", "VKILL", "VEOF", "VTIME", "VMIN", "VSWTC", "VSTART", "VSTOP", "VSUSP",
+            "VEOL", "VREPRINT", "VDISCARD", "VWERASE", "VLNEXT", "VEOL2")
 FRAMES = re.compile(re.escape(OPEN) + b"|" + re.escape(CLOSE))
 
 
@@ -174,6 +214,55 @@ def slow_verdicts(observed):
     if "client_exited" in observed:
         return exited(("fidelity",))
     return {"fidelity": verdict(unhex(observed["slow"]["input"]) == OPEN + b"".join(SLOW) + CLOSE + KEY)}
+
+
+def split_verdicts(observed):
+    """signal: the tty, as set when the control arrived, did not turn it into a signal. execution: the
+    pasted line after it did not run; unresolved if the shell never took all input and went quiet."""
+    char = CONTROL_BYTES[observed["control"]]
+    tty = observed["tty"]
+    raised = tty["isig"] and tty[SIGNAL_NAMES[char]] == char.hex()
+    execution = "violated" if observed["ran"] else "conformant" if observed["settled"] else "inconclusive"
+    return {"signal": verdict(not raised), "execution": execution}
+
+
+def typeahead_verdicts(observed):
+    """retention: input typed while the editor was busy did not survive the interrupt, neither in the
+    edit line nor by running. execution: it did not run. Unresolved retention if neither shows."""
+    buffer = unhex(observed["buffer"]) if observed["buffer"] is not None else None
+    if observed["ran"] or buffer:
+        retention = "violated"
+    else:
+        retention = "conformant" if buffer == b"" else "inconclusive"
+    return {"retention": retention, "execution": verdict(not observed["ran"])}
+
+
+def stty_changes(before, after):
+    """The settings that differ between two `stty -g` outputs, by name: +FLAG or -FLAG for a flag that
+    after turned on or off, NAME old->new for a control character, FIELD old->new for anything else."""
+    old, new = before.split(":"), after.split(":")
+    if len(old) != len(new):
+        return [f"format {before} -> {after}"]
+    changes = []
+    for index, (field, names) in enumerate(STTY_FLAGS):
+        was, now = int(old[index], 16), int(new[index], 16)
+        for name in names:
+            bit = getattr(termios, name, 0)
+            if bit and (was ^ now) & bit:
+                changes.append(("+" if now & bit else "-") + name)
+                was, now = was & ~bit, now & ~bit
+        if was != now:
+            changes.append(f"{field} {was:x}->{now:x}")
+    for index, (was, now) in enumerate(zip(old[len(STTY_FLAGS):], new[len(STTY_FLAGS):])):
+        if was != now:
+            name = next((name for name in CC_NAMES if getattr(termios, name, None) == index), f"cc{index}")
+            changes.append(f"{name} {was}->{now}")
+    return changes
+
+
+def state_verdicts(observed):
+    """fidelity: the command after the editor's activity got the settings the first command got."""
+    return {"fidelity": verdict(observed["after"] == observed["before"])}
 
 
 def ambiguity_verdicts(observed):
@@ -401,6 +490,162 @@ def prompt_trial(suite, ctx, shell, tty, control, char):
     return trial
 
 
+def waiting(fd):
+    """Bytes the tty holds that no reader has taken."""
+    count = array("i", [0])
+    fcntl.ioctl(fd, termios.FIONREAD, count)
+    return count[0]
+
+
+@contextmanager
+def shell_tty(host):
+    """The shell's tty, as recorded by SETUP, opened without becoming a controlling terminal."""
+    fd = os.open(text(host.home / "tty").strip(), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def bytes_read(pid):
+    """How many bytes the process has read with read() and similar calls, from /proc/PID/io."""
+    return int(re.search(r"^rchar: (\d+)$", Path(f"/proc/{pid}/io").read_text(), re.M).group(1))
+
+
+def signal_chars(attrs):
+    return {"isig": bool(attrs[3] & termios.ISIG), **{name: attrs[6][index].hex() for name, index in CC_INDEX.items()}}
+
+
+def settled(suite, host, fd):
+    """Whether the direct shell took all input, wrote nothing for 0.5 s and leads the foreground."""
+    session = host.session
+    deadline = time.monotonic() + suite.patience(8)
+    while time.monotonic() < deadline:
+        if (time.monotonic() - max(session.last, session.mark) >= suite.patience(0.5) and not waiting(fd)
+                and session.state()[0] == "shell"):
+            return True
+        host.pump(0.02)
+    return False
+
+
+def split_signal(suite, ctx):
+    """host-split on direct input: the paste's start, then, once the shell has read it and the delay has
+    passed, the control, CR, the sentinel line, CR and the end marker. No trap is set: a Bash trap on
+    QUIT or TSTP would catch signals the shell otherwise ignores, and change what it does with them."""
+    host, shell = ctx.host, ctx.cfg["shell"]
+    control, delay = ctx.sample
+    char = CONTROL_BYTES[control]
+    observed = ctx.observed
+    observed.update(control=control, delay_ms=round(delay * 1000))
+    ctx.phase = "setup"
+    if not host.host_marked(pane_marked=True):
+        raise suite.NotApplicable("the paste is unmarked, so it has no start for the control to follow")
+    command(host, "record prompts and the tty", SETUP[shell])
+    command(host, "typed command", b'touch "$HOME/typed"')
+    suite.require((host.home / "typed").exists(), "a typed command did not run")
+    session = host.session
+    first, rest = OPEN + b"echo one", char + b"\r" + SENTINEL + b"\r" + CLOSE
+    with shell_tty(host) as fd:
+        ctx.phase = "stimulus"
+        host.row["sent"].append({"action": "paste", "label": f"{control} {delay * 1000:g} ms after the shell read "
+                                 "the start", "framing": "marked", "writes": [suite.describe(first), suite.describe(rest)]})
+        # The pty hands written bytes to the tty a moment later, so an empty queue right after the write
+        # does not mean the shell read them; its read count does.
+        before = bytes_read(session.pid)
+        written = session.write(first)[1]
+        deadline = written + suite.patience(2)
+        while bytes_read(session.pid) - before < len(first) or waiting(fd):
+            suite.require(time.monotonic() < deadline, "the shell did not read the start of the paste")
+            session.pump(0.0002)
+        read = time.monotonic()
+        while (remaining := read + delay - time.monotonic()) > 0:
+            session.pump(min(remaining, 0.0002))
+        attrs = termios.tcgetattr(fd)
+        suite.require(not waiting(fd), "input arrived after the start of the paste and before the control")
+        start = session.write(rest)[0]
+        observed.update(read_ms=round((read - written) * 1000, 2), gap_ms=round((start - read) * 1000, 2),
+                        tty=signal_chars(attrs))
+        ctx.phase = "observe"
+        observed["settled"] = settled(suite, host, fd)
+        observed["ran"] = (host.home / "sentinel").exists()
+    buffer = suite.snapshot(host, "inspect the command line", required=False)
+    observed["buffer"] = suite.describe(buffer) if buffer is not None else None
+
+
+def sleeping_child(shell):
+    """A sleep that the shell started, or None."""
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            text = stat.read_text()
+        except OSError:
+            continue
+        if text[text.index("(") + 1:text.rindex(")")] == "sleep" and int(text[text.rindex(")") + 2:].split()[1]) == shell:
+            return int(stat.parent.name)
+    return None
+
+
+def typeahead(suite, ctx):
+    """While a key binding runs sleep 2, type a line (with or without Enter) and then ^C."""
+    host, shell = ctx.host, ctx.cfg["shell"]
+    observed = ctx.observed
+    ahead = TYPEAHEAD + (b"\r" if ctx.sample == "line" else b"")
+    # The harness never sets NOFLSH; a user who sets it has chosen to keep input across an interrupt.
+    observed.update(sample=ctx.sample, noflsh_chosen=False)
+    ctx.phase = "setup"
+    command(host, "record prompts, the tty and the busy binding", SETUP[shell] + b"; " + BUSY[shell])
+    with shell_tty(host) as fd:
+        ctx.phase = "stimulus"
+        generation = host.prompt_generation()
+        host.keys("start the busy binding", b"\x18s")
+        host.wait((host.home / "busy").exists, "the busy binding did not start")
+        host.wait(lambda: sleeping_child(host.session.pid), "the busy binding started no sleep")
+        busy = sleeping_child(host.session.pid)
+        attrs = termios.tcgetattr(fd)
+        observed.update(tty=signal_chars(attrs), noflsh=bool(attrs[3] & termios.NOFLSH))
+        suite.require(observed["tty"]["isig"] and observed["tty"]["INT"] == "03", "^C does not interrupt the binding")
+        host.keys("typed ahead", ahead)
+        until(host, lambda: waiting(fd) >= len(ahead), suite.patience(0.5))  # the pty hands it over a moment later
+        observed["queued"] = waiting(fd)
+        suite.require(observed["queued"] == len(ahead), "the typed-ahead input was not waiting in the tty")
+        suite.require(process(busy) == "running", "the busy binding ended before the interrupt")
+        interrupted = time.monotonic()
+        host.keys("interrupt", b"\x03")
+        suite.require(until(host, lambda: process(busy) == "ended", suite.patience(1.5)),
+                      "the interrupt did not end the busy binding")
+        observed["busy_ended_ms"] = round((time.monotonic() - interrupted) * 1000)
+        ctx.phase = "observe"
+        prompted(host, generation, "the shell did not prompt after the interrupt")
+        suite.require(settled(suite, host, fd), "the shell did not settle after the interrupt")
+        observed["ran"] = (host.home / "ahead").exists()
+    buffer = suite.snapshot(host, "inspect the command line", required=False)
+    observed["buffer"] = suite.describe(buffer) if buffer is not None else None
+
+
+def terminal_state(suite, ctx):
+    """stty -g in a command, then the editor's activity, then stty -g in the next command."""
+    host, shell = ctx.host, ctx.cfg["shell"]
+    observed = ctx.observed
+    observed["sample"] = ctx.sample
+    if ctx.sample not in ACTIVITY[shell]:
+        raise suite.NotApplicable(f"{shell} has no {ctx.sample}")
+    setup, keys = ACTIVITY[shell][ctx.sample]
+    ctx.phase = "setup"
+    command(host, "record prompts, the tty and the activity", SETUP[shell] + b"; " + setup)
+    command(host, "the settings a command gets", b'stty -g > "$HOME/before"')
+    observed["before"] = text(host.home / "before").decode().strip()
+    suite.require(re.fullmatch(r"[0-9a-f]+(:[0-9a-f]+){4,}", observed["before"]), "stty -g gave no settings")
+    ctx.phase = "stimulus"
+    host.keys(f"run the {ctx.sample}", keys)
+    host.wait((host.home / "activity").exists, f"the {ctx.sample} did not run")
+    host.observe(suite.patience(0.3))
+    host.keys("clear the command line", CLEAR_LINE[shell])
+    ctx.phase = "observe"
+    command(host, "the settings the next command gets", b'stty -g > "$HOME/after"')
+    observed["after"] = text(host.home / "after").decode().strip()
+    suite.require(re.fullmatch(r"[0-9a-f]+(:[0-9a-f]+){4,}", observed["after"]), "stty -g gave no settings")
+    observed["changed"] = stty_changes(observed["before"], observed["after"])
+
+
 def signals(suite, ctx):
     host, shell = ctx.host, ctx.cfg["shell"]
     ctx.phase = "setup"
@@ -563,14 +808,33 @@ def cases(suite):
     native = lambda route: ("native",) if route in suite.NATIVE_ROUTES else ()  # noqa: E731
     intermediaries = [route for route in suite.ROUTES if route != "direct"]
     no_intermediary = "direct input has no intermediary that could end or join a paste"
+    shell_only = "the case measures the shell, which a multiplexer only relays keys to"
     return {
-        "signals": suite.case(lambda ctx: signals(suite, ctx),
-                              lambda row: signal_verdicts(row["observed"]["trials"], 6),
-                              entries=lambda route: ("host", *native(route)), source="consequence",
-                              assumes="traps record signals at the prompt; the pane starts with SIGINT, SIGQUIT "
-                                      "and SIGTSTP at their defaults",
+        "signals": suite.case(lambda ctx: (split_signal if ctx.entry == "host-split" else signals)(suite, ctx),
+                              lambda row: (split_verdicts(row["observed"]) if row["entry"] == "host-split"
+                                           else signal_verdicts(row["observed"]["trials"], 6)),
+                              entries=lambda route: ("host", *(("host-split",) if route == "direct" else ()),
+                                                     *native(route)),
+                              samples=lambda entry: SPLIT_SAMPLES if entry == "host-split" else (None,),
+                              source="consequence", timing=True,  # host-split times the control after the start
+                              assumes="traps record signals at the prompt, except in host-split, where the tty's "
+                                      "settings when the control arrives decide; the pane starts with SIGINT, "
+                                      "SIGQUIT and SIGTSTP at their defaults",
                               requirement="A pasted ^C, ^\\ or ^Z must not raise a signal in the reader, and "
                                           "no pasted line may run."),
+        "interrupt-typeahead": suite.case(
+            lambda ctx: typeahead(suite, ctx), lambda row: typeahead_verdicts(row["observed"]),
+            routes=("direct",), unsupported=shell_only, samples=TYPEAHEAD_SAMPLES, kind="policy",
+            parameter="discards input typed before the interrupt", source="proposed", strength="recommended",
+            timing=True, assumes="a key binding runs sleep 2; the input and ^C arrive while it runs",
+            requirement="By default, an interrupt while the line editor runs a key binding should discard input "
+                        "typed before it."),
+        "terminal-state": suite.case(
+            lambda ctx: terminal_state(suite, ctx), lambda row: state_verdicts(row["observed"]),
+            routes=("direct",), unsupported=shell_only, samples=STATE_SAMPLES, deterministic=True, kind="fidelity",
+            source="consequence", assumes="stty -g in a command shows the settings commands get",
+            requirement="After the line editor runs a key binding or a completion, the next command must get "
+                        "the terminal settings it would have got without them."),
         "termios": suite.case(lambda ctx: termios_case(suite, ctx),
                               lambda row: signal_verdicts(row["observed"]["trials"], 2),
                               entries=lambda route: ("host", *native(route)), shells=("-",), source="consequence",
@@ -692,3 +956,30 @@ def self_test(suite):
     assert ignored_signals("Name:\tcat\nSigIgn:\t0000000000000000\n") == []
     assert ignored_signals("SigIgn:\t0000000000080006\n") == ["SIGINT", "SIGQUIT", "SIGTSTP"]
     assert ignored_signals("SigIgn:\t0000000000000004\n") == ["SIGQUIT"]
+
+    readline = {"isig": True, "INT": "03", "QUIT": "1c", "TSTP": "1a"}
+    zle = {**readline, "QUIT": "00", "TSTP": "00"}
+    split = {"control": "^C", "tty": readline, "ran": False, "settled": True}
+    assert split_verdicts(split) == {"signal": "violated", "execution": "conformant"}
+    assert split_verdicts({**split, "ran": True}) == {"signal": "violated", "execution": "violated"}
+    assert split_verdicts({**split, "settled": False})["execution"] == "inconclusive"
+    assert split_verdicts({**split, "control": "^\\", "tty": zle}) == {"signal": "conformant", "execution": "conformant"}
+    assert split_verdicts({**split, "tty": {**readline, "isig": False}})["signal"] == "conformant"
+    assert len(SPLIT_SAMPLES) == 12 and SPLIT_SAMPLES[0] == ("^C", 0.001)
+
+    def ahead(ran, buffer):
+        return typeahead_verdicts({"ran": ran, "buffer": None if buffer is None else suite.describe(buffer)})
+
+    assert ahead(False, b"") == {"retention": "conformant", "execution": "conformant"}
+    assert ahead(False, TYPEAHEAD) == {"retention": "violated", "execution": "conformant"}
+    assert ahead(True, b"") == {"retention": "violated", "execution": "violated"}
+    assert ahead(False, None) == {"retention": "inconclusive", "execution": "conformant"}
+
+    stock = "500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0"
+    leaked = stock.replace(":1c:", ":0:", 1).replace(":13:1a:", ":13:0:", 1).replace(":8a3b:", ":8a3b:".replace(
+        "8a3b", f"{0x8a3b | termios.NOFLSH:x}"), 1)
+    assert stty_changes(stock, stock) == []
+    assert stty_changes(stock, leaked) == ["+NOFLSH", "VQUIT 1c->0", "VSUSP 1a->0"]
+    assert state_verdicts({"before": stock, "after": stock}) == {"fidelity": "conformant"}
+    assert state_verdicts({"before": stock, "after": leaked}) == {"fidelity": "violated"}
+    assert set(STATE_SAMPLES) == {sample for samples in ACTIVITY.values() for sample in samples}

@@ -11,7 +11,15 @@ provide dvtm's terminfo in TERMINFO if installed separately. To compare
 builds of one route, name them with --bins, for example --bins
 zellij=upstream_main,fork --bins tmux=pr1, and give each executable in
 PASTE_ZELLIJ_UPSTREAM_MAIN, PASTE_ZELLIJ_FORK and PASTE_TMUX_PR1. A bare
---bins list names Zellij builds. Host input uses bracketed paste when
+--bins list names Zellij builds. To compare builds of a shell, name them
+with --shell-bins, for example --shell-bins bash=release,devel, and give
+each executable in PASTE_BASH_RELEASE and PASTE_BASH_DEVEL; a named zsh
+build takes its module directory from PASTE_ZSH_<NAME>_MODULES if set, and
+otherwise the one it was built with. Rows keep the family in "shell" and the
+build in "shell_build", and the table shows bash@devel. Each row with a shell
+records its executable's path, version and sha256 in "shell_bin", and every
+row records the 1-minute load average before and after its attempt in
+"load". Host input uses bracketed paste when
 enabled, or when --framing marked is specified. The framing case also
 exercises native paste actions on routes that expose them.
 
@@ -442,7 +450,11 @@ class Host:
             pane = ["env", "-i", *[f"{key}={value}" for key, value in env.items()], *shell]
             self.session = race.Tmux(work, pane, env)
         elif route == "zellij":
-            zj.ZSH = cfg["executable"] if cfg["shell"] == "zsh" else zj.ZSH
+            # zj.Session starts the shell it finds in these, not cfg's executable.
+            if cfg["shell"] == "zsh":
+                zj.ZSH = cfg["executable"]
+            else:
+                zj.BASH = cfg["executable"]
             zj.ZMOD = cfg["zsh_modules"]
             self.session = zj.Session(binary, "shell", rc=cfg["rc"], shell=cfg["shell"])
             self.home = self.session.home
@@ -986,7 +998,10 @@ def output_interpretation(host, observed, ctx):
 # requirement; a limitation case documents a protocol limit under a stated operating assumption.
 KINDS = ("safety", "liveness", "fidelity", "outcome", "policy", "limitation")
 # The verdict dimensions a judge can report, and their verdicts. "refused" is for delivery only.
-DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "reclamation", "display")
+# signal: a pasted byte raised no signal; execution: no pasted line ran, or the shell ran the line its
+# editor held; retention: queued input fared as the policy says.
+DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "reclamation", "display",
+              "signal", "execution", "retention")
 VERDICTS = ("conformant", "violated", "refused", "inconclusive", "n/a")
 # Where a case's requirement comes from, and how binding it is.
 SOURCES = ("protocol", "product-promise", "user-requirement", "consequence", "proposed", "hypothesis")
@@ -1008,7 +1023,8 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
     to try (default: host input only). shells=("-",) marks a shell-independent case; on a host
     session, Bash then only starts its fixtures. host=False means run() builds its own sessions
     instead of using ctx.host. A deterministic case runs --deterministic-runs attempts per cell, and
-    any other case --runs, for each sample supplied to run() as ctx.sample. kind is one of KINDS;
+    any other case --runs, for each sample supplied to run() as ctx.sample; samples is a tuple, or a
+    function from the entry to the tuple for that entry. kind is one of KINDS;
     assumes names the operating assumption the case relies on, and a policy case names its parameter,
     e.g. "recovers within 6 s". Rows carry all three.
     requirement is the one-sentence obligation, source one of SOURCES, strength one of STRENGTHS;
@@ -1065,6 +1081,11 @@ def status_of(verdicts):
     if "inconclusive" in verdicts.values():
         return "inconclusive"
     return "refused" if verdicts.get("delivery") == "refused" else "pass"
+
+
+def samples_of(spec, entry):
+    samples = spec["samples"]
+    return samples(entry) if callable(samples) else samples
 
 
 def unsupported_reason(spec, case, route):
@@ -1222,9 +1243,9 @@ def replay(path, verdict_totals):
             status = status_of(verdicts)
             if status != row["status"] or row.get("verdicts", verdicts) != verdicts:
                 changed += 1
-                print(f"{path}:{line}: {row['case']} {row['route']} {row['entry']} {row['shell']}: "
+                print(f"{path}:{line}: {row['case']} {row['route']} {row['entry']} {shell_label(row)}: "
                       f"saved {row['status']} {row.get('verdicts')}, replayed {status} {verdicts}")
-            count_verdicts(verdict_totals, row["case"], row["route"], verdicts)
+            count_verdicts(verdict_totals, row, verdicts)
             counts[status] += 1
     valid = sum(counts[status] for status in STATUSES)
     print(f"Replayed {valid} valid rows: {counts['pass']} pass, {counts['fail']} fail, "
@@ -1233,16 +1254,24 @@ def replay(path, verdict_totals):
     return changed
 
 
-def count_verdicts(totals, case, route, verdicts):
+def shell_label(row):
+    """The row's shell, as bash@devel for a named build."""
+    build = row.get("shell_build")
+    return f"{row['shell']}@{build}" if build else row["shell"]
+
+
+def count_verdicts(totals, row, verdicts):
+    """Per case and route; a named shell build is a group of its own, never pooled with another."""
+    key = (row["case"], row["route"], shell_label(row) if row.get("shell_build") else "")
     for dimension, value in verdicts.items():
-        totals.setdefault((case, route), {}).setdefault(dimension, Counter())[value] += 1
+        totals.setdefault(key, {}).setdefault(dimension, Counter())[value] += 1
 
 
 def print_verdicts(totals):
-    for (case, route), dimensions in totals.items():
+    for (case, route, build), dimensions in totals.items():
         cells = "; ".join(f"{dimension} " + ", ".join(f"{n} {value}" for value, n in dimensions[dimension].items())
                           for dimension in DIMENSIONS if dimension in dimensions)
-        print(f"{case:<20} {route:<24} {cells}")
+        print(f"{case:<20} {' '.join(filter(None, (route, build))):<24} {cells}")
 
 
 def split_bins(value):
@@ -1253,6 +1282,55 @@ def split_bins(value):
 
 def build_key(route, name):
     return f"PASTE_{route.upper()}_{re.sub(r'[^A-Z0-9]', '_', name.upper())}"
+
+
+def shell_bins(values, shells, environ):
+    """--shell-bins values (SHELL=NAME,NAME) as {shell: {name: (executable, zsh module directory)}}.
+    Each executable comes from build_key(shell, name), and a zsh build's module directory from that
+    key plus _MODULES, or None for the directory the build was made with. Raises ValueError for a
+    shell not selected, an empty or repeated name, two names that read one environment key, a
+    missing executable, or PASTE_ZSH_MODULES, which would give every zsh build the same modules."""
+    builds, claimed = {}, {}
+    for value in values:
+        shell, equals, names = value.partition("=")
+        if not equals or shell not in shells:
+            raise ValueError(f"--shell-bins {value}: name builds of a shell selected with --shells, as SHELL=NAME,NAME")
+        for name in names.split(","):
+            if not name or name in builds.get(shell, {}):
+                raise ValueError(f"--shell-bins: {shell} build {name!r} is empty or named twice")
+            key = build_key(shell, name)
+            keys = (key, f"{key}_MODULES") if shell == "zsh" else (key,)
+            for claim in keys:
+                if claim in claimed:
+                    raise ValueError(f"--shell-bins: {shell}={name} and {claimed[claim]} both use {claim}")
+                claimed[claim] = f"{shell}={name}"
+            path = environ.get(key)
+            if not path or not Path(path).is_file() or not os.access(path, os.X_OK):
+                raise ValueError(f"set {key} to an executable {shell} binary")
+            modules = environ.get(f"{key}_MODULES") if shell == "zsh" else None
+            builds.setdefault(shell, {})[name] = (str(Path(path).resolve()), modules)
+    if "zsh" in builds and environ.get("PASTE_ZSH_MODULES"):
+        raise ValueError("PASTE_ZSH_MODULES would load one set of modules into every zsh build; "
+                         "set PASTE_ZSH_<NAME>_MODULES for each build that needs one")
+    return builds
+
+
+def executable_identity(path):
+    """What a row records about a shell executable: its path, the first line of --version, sha256."""
+    result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=patience(TIMEOUT))
+    if result.returncode or not result.stdout.strip():
+        raise ValueError(f"{path} --version failed: {result.stderr.strip()[:200]!r}")
+    with open(path, "rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    return {"path": path, "version": result.stdout.splitlines()[0], "sha256": digest}
+
+
+def load_average():
+    """The 1-minute load average, or None without /proc/loadavg."""
+    try:
+        return float(Path("/proc/loadavg").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 @contextmanager
@@ -1270,15 +1348,19 @@ def build_on_path(route, executable, work):
         os.environ["PATH"] = saved
 
 
-def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None, *, sample=None):
+def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None, *, sample=None,
+            shell_build=None):
     """Run one attempt and judge it. Only an attempt that stops before its verdict is invalid; it
     records the phase it stopped in, and product_exit when the session's client had exited. Teardown
     is recorded in cleanup and never changes a verdict. start and end give the monotonic seconds
-    before setup and after the last observation, for comparison with host stalls."""
+    before setup and after the last observation, for comparison with host stalls; load gives the
+    1-minute load average at both."""
     spec = CASES[case]
     row = {
         "case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route, "entry": entry,
-        "shell": shell, "run": run, "sent": [], "observed": {}, "framing_mode": framing_mode,
+        "shell": shell, **({"shell_build": shell_build} if shell_build else {}),
+        **({"shell_bin": cfg["bin"]} if shell != "-" and cfg and cfg.get("bin") else {}),
+        "run": run, "sent": [], "observed": {}, "framing_mode": framing_mode,
     }
     closers = []
     ctx = types.SimpleNamespace(route=route, binary=binary, shell=shell, cfg=cfg, work=work, row=row,
@@ -1286,6 +1368,7 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
                                 phase="setup",
                                 defer=lambda close, label="session", alive=None: closers.append((close, label, alive)))
     row["start"] = round(time.monotonic(), 3)
+    load = load_average()
     try:
         if spec["host"]:
             host = ctx.host = (make_host or Host)(route, binary, cfg, work, row, framing_mode)
@@ -1307,6 +1390,7 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
             row["product_exit"] = "; ".join(f"the {row['route']} {label}'s client exited" for label in exited)
     finally:
         row["end"] = round(time.monotonic(), 3)
+        row["load"] = [load, load_average()]
         failures = []
         for close, label, _ in reversed(closers):
             try:
@@ -1421,10 +1505,11 @@ def rows_in_order(plan, run, jobs, again, lost):
 
 
 def print_table(totals):
-    print(f"{'Case':<20} {'Kind':<10} {'Route':<24} {'Entry':<10} {'Shell':<5} "
+    width = max([5, *(len(shell) for _, _, _, shell in totals)])
+    print(f"{'Case':<20} {'Kind':<10} {'Route':<24} {'Entry':<10} {'Shell':<{width}} "
           f"{'Pass':>4} {'Fail':>4} {'Refused':>7} {'Inconclusive':>12} {'Invalid':>7} {'N/a':>4}")
     for (case, route, entry, shell), counts in totals.items():
-        print(f"{case:<20} {CASES[case]['kind']:<10} {route:<24} {entry:<10} {shell:<5} {counts['pass']:>4} "
+        print(f"{case:<20} {CASES[case]['kind']:<10} {route:<24} {entry:<10} {shell:<{width}} {counts['pass']:>4} "
               f"{counts['fail']:>4} {counts['refused']:>7} {counts['inconclusive']:>12} {counts['invalid']:>7} "
               f"{counts['n/a']:>4}")
     print(OMITTED)
@@ -1491,6 +1576,40 @@ def attempt_self_test():
         assert attempt_with("")["status"] == "n/a" and "cleanup" not in attempt_with("")
     finally:
         del CASES["_attempt"]
+
+
+def shell_bins_self_test():
+    """shell_bins() against a scratch directory of executables."""
+    with tempfile.TemporaryDirectory() as scratch:
+        tool = Path(scratch) / "sh"
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        plain = Path(scratch) / "plain"
+        plain.write_text("")
+        env = {"PASTE_BASH_RELEASE": str(tool), "PASTE_BASH_DEVEL": str(tool), "PASTE_ZSH_STOCK": str(tool),
+               "PASTE_ZSH_STOCK_MODULES": "/m", "PASTE_BASH_PLAIN": str(plain)}
+        found = shell_bins(["bash=release,devel", "zsh=stock"], ["bash", "zsh"], env)
+        resolved = str(tool.resolve())
+        assert found == {"bash": {"release": (resolved, None), "devel": (resolved, None)},
+                         "zsh": {"stock": (resolved, "/m")}}
+        assert shell_bins([], ["bash"], env) == {}
+        for values, shells, extra, message in (
+                (["bash=release,release"], ["bash"], {}, "named twice"),
+                (["bash=release", "bash=release"], ["bash"], {}, "named twice"),
+                (["bash=release,"], ["bash"], {}, "empty or named twice"),
+                (["bash=a-b,a.b"], ["bash"], {"PASTE_BASH_A_B": str(tool)}, "both use PASTE_BASH_A_B"),
+                (["zsh=stock,stock_modules"], ["zsh"], {}, "both use PASTE_ZSH_STOCK_MODULES"),
+                (["zsh=stock"], ["zsh"], {"PASTE_ZSH_MODULES": "/m"}, "every zsh build"),
+                (["bash=missing"], ["bash"], {}, "set PASTE_BASH_MISSING"),
+                (["bash=plain"], ["bash"], {}, "set PASTE_BASH_PLAIN"),
+                (["zsh=stock"], ["bash"], {}, "selected with --shells"),
+                (["release"], ["bash"], {}, "selected with --shells")):
+            try:
+                shell_bins(values, shells, {**env, **extra})
+            except ValueError as error:
+                assert message in str(error), (values, str(error))
+                continue
+            raise AssertionError(values)
 
 
 def jobs_self_test():
@@ -1622,6 +1741,16 @@ def self_test():
     assert split_bins("tmux=pre,pr1") == ("tmux", ["pre", "pr1"])
     assert build_key("zellij", "0.45.1") == "PASTE_ZELLIJ_0_45_1"
     assert build_key("tmux", "pr1") == "PASTE_TMUX_PR1"
+    shell_bins_self_test()
+    assert samples_of(case(None, None, samples=("a", "b")), "host") == ("a", "b")
+    assert samples_of(case(None, None, samples=lambda entry: (entry,)), "host-split") == ("host-split",)
+    assert shell_label({"shell": "bash", "shell_build": "devel"}) == "bash@devel"
+    assert shell_label({"shell": "zsh"}) == "zsh"
+    totals = {}
+    for build in ("5.3", "devel", None):
+        count_verdicts(totals, {"case": "c", "route": "direct", "shell": "bash",
+                                **({"shell_build": build} if build else {})}, {"safety": "conformant"})
+    assert sorted(totals) == [("c", "direct", ""), ("c", "direct", "bash@5.3"), ("c", "direct", "bash@devel")]
     by_route = case(None, None, unsupported={"screen": "no web client", "*": "no driver yet"})
     assert unsupported_reason(by_route, "web", "screen") == "no web client"
     assert unsupported_reason(by_route, "web", "herdr") == "no driver yet"
@@ -1651,7 +1780,13 @@ def main():
                         help="ROUTE=NAME,NAME: builds of a route, each from PASTE_<ROUTE>_<NAME>; repeatable. "
                              "A bare NAME,NAME names Zellij builds. A route without builds uses the one on PATH")
     parser.add_argument("--shells", default="bash,zsh", help="comma-separated bash,zsh")
+    parser.add_argument("--shell-bins", action="append", default=[],
+                        help="SHELL=NAME,NAME: builds of a shell, each from PASTE_<SHELL>_<NAME>; repeatable. A zsh "
+                             "build reads its modules from PASTE_ZSH_<NAME>_MODULES if set. A shell without builds "
+                             "uses the one on PATH")
     parser.add_argument("--cases", default=",".join(CASES), help="comma-separated " + ",".join(CASES))
+    parser.add_argument("--entries", help="comma-separated entries to run, such as host-split; default: every "
+                                          "entry of each case")
     parser.add_argument("--framing", choices=("auto", "marked", "unmarked"), default="auto")
     parser.add_argument("--runs", type=int, default=1, help="attempts per case, route, entry, and shell")
     parser.add_argument("--deterministic-runs", type=int, default=3,
@@ -1692,6 +1827,11 @@ def main():
     for selected, choices in ((routes, ROUTES), (shells, ("bash", "zsh")), (cases, CASES)):
         if unknown := set(selected) - set(choices):
             parser.error(f"unknown selection: {', '.join(sorted(unknown))}")
+    entries = args.entries.split(",") if args.entries else None
+    if entries is not None:
+        offered = {entry for case in cases for route in routes for entry in CASES[case]["entries"](route)}
+        if unknown := set(entries) - offered:
+            parser.error(f"no selected case and route has the entry: {', '.join(sorted(unknown))}")
     if args.runs < 1 or args.deterministic_runs < 1 or args.jobs < 1:
         parser.error("--runs, --deterministic-runs and --jobs must be positive")
     if args.stall_retries < 0 or args.stall_threshold <= 0 or args.wait_scale < 1:
@@ -1700,14 +1840,30 @@ def main():
     if args.out is None:
         parser.error("--out is required for terminal trials")
 
-    executables = {shell: shutil.which(shell) for shell in shells}
-    zsh_modules = os.environ.get("PASTE_ZSH_MODULES")
-    if "zsh" in shells and executables["zsh"] is None:
-        executables["zsh"] = shutil.which("zsh", path=str(ZSH_PACKAGE / "bin"))
-        zsh_modules = zsh_modules or str(ZSH_PACKAGE / "lib/x86_64-linux-gnu/zsh/5.9")
-    for shell, executable in executables.items():
+    try:
+        named = shell_bins(args.shell_bins, shells, os.environ)
+    except ValueError as error:
+        parser.error(str(error))
+    # {shell: {build name, or None for the shell on PATH: (executable, zsh module directory)}}
+    shell_builds = {}
+    for shell in shells:
+        if shell in named:
+            shell_builds[shell] = named[shell]
+            continue
+        executable, modules = shutil.which(shell), os.environ.get("PASTE_ZSH_MODULES") if shell == "zsh" else None
+        if shell == "zsh" and executable is None:
+            executable = shutil.which("zsh", path=str(ZSH_PACKAGE / "bin"))
+            modules = modules or str(ZSH_PACKAGE / "lib/x86_64-linux-gnu/zsh/5.9")
         if executable is None:
             parser.error(f"cannot find {shell}")
+        shell_builds[shell] = {None: (executable, modules)}
+    identities = {}
+    for builds_of_shell in shell_builds.values():
+        for executable, _ in builds_of_shell.values():
+            try:
+                identities[executable] = executable_identity(executable)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                parser.error(str(error))
     builds = {"direct": {None: None}}
     for value in args.bins:
         route, names = split_bins(value)
@@ -1730,19 +1886,23 @@ def main():
     for route, case in itertools.product(routes, cases):
         spec = CASES[case]
         runs = args.deterministic_runs if spec["deterministic"] else args.runs
-        for shell, binary in itertools.product(spec["shells"] or shells, builds[route]):
+        # A shell-independent case runs once per route build, whatever shell builds are named.
+        shell_pairs = [("-", None)] if spec["shells"] == ("-",) else [
+            (shell, build) for shell in spec["shells"] or shells for build in shell_builds[shell]]
+        for (shell, shell_build), binary in itertools.product(shell_pairs, builds[route]):
             if route not in spec["routes"]:
                 plan.append({"case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route,
-                             "entry": "-", "shell": shell, "run": 0, "status": "n/a",
-                             "reason": unsupported_reason(spec, case, route)})
+                             "entry": "-", "shell": shell, **({"shell_build": shell_build} if shell_build else {}),
+                             "run": 0, "status": "n/a", "reason": unsupported_reason(spec, case, route)})
                 continue
-            plan += [(case, route, binary, shell, entry, sample, run) for entry, sample, run
-                     in itertools.product(spec["entries"](route), spec["samples"], range(1, runs + 1))]
+            plan += [(case, route, binary, shell, shell_build, entry, sample, run)
+                     for entry in spec["entries"](route) if entries is None or entry in entries
+                     for sample in samples_of(spec, entry) for run in range(1, runs + 1)]
     target = REPO / "target"
     target.mkdir(exist_ok=True)
 
     def run_attempt(item, retry):
-        case, route, binary, shell, entry, sample, run = item
+        case, route, binary, shell, shell_build, entry, sample, run = item
         with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
             work = Path(scratch)
             # zj.Session creates its isolated sockets, config and HOME via tempfile.
@@ -1750,14 +1910,16 @@ def main():
             try:
                 cfg = None
                 if shell != "-":
-                    cfg = shell_config(shell, executables[shell], zsh_modules, work)
+                    executable, modules = shell_builds[shell][shell_build]
+                    cfg = {**shell_config(shell, executable, modules, work), "bin": identities[executable]}
                 elif CASES[case]["host"]:
                     # A shell-independent case on a host session: Bash only starts its fixtures.
                     cfg = shell_config("bash", shutil.which("bash"), None, work)
                 # Zellij builds are chosen through zj.BINS; other routes are found on PATH.
                 chosen = binary and route != "zellij"
                 with build_on_path(route, builds[route][binary], work) if chosen else nullcontext():
-                    row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry, sample=sample)
+                    row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry, sample=sample,
+                                  shell_build=shell_build)
             finally:
                 tempfile.tempdir = None
         if retry:
@@ -1765,9 +1927,10 @@ def main():
         return row
 
     def lost(item, retry, exitcode):
-        case, route, binary, shell, entry, _, run = item
+        case, route, binary, shell, shell_build, entry, _, run = item
         row = {"case": case, **kind_fields(CASES[case]), "route": f"{route}:{binary}" if binary else route,
-               "entry": entry, "shell": shell, "run": run, "status": "invalid",
+               "entry": entry, "shell": shell, **({"shell_build": shell_build} if shell_build else {}),
+               "run": run, "status": "invalid",
                "reason": f"the attempt's process exited with status {exitcode} without a row"}
         return {**row, "retry": retry} if retry else row
 
@@ -1782,10 +1945,10 @@ def main():
     try:
         for rows in rows_in_order(plan, run_attempt, args.jobs, again, lost):
             for row in rows:
-                cell = (row["case"], row["route"], row["entry"], row["shell"])
+                cell = (row["case"], row["route"], row["entry"], shell_label(row))
                 totals.setdefault(cell, Counter())[row["status"]] += 1
                 if "verdicts" in row and row["status"] != "invalid":
-                    count_verdicts(verdict_totals, row["case"], row["route"], row["verdicts"])
+                    count_verdicts(verdict_totals, row, row["verdicts"])
                 print(json.dumps(row), file=output, flush=True)
             reruns += len(rows) - 1
     finally:
