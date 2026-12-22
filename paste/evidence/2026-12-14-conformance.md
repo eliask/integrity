@@ -18,7 +18,9 @@ No multiplexer passes every case.
 - **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It also ends a stalled paste, and still delivers a late tail that brings the end marker as paste, not as typed input. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
 - **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
 
-Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in an Ubuntu 26.04 virtual machine. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.
+- **Shells, on direct input.** Bash devel ran the rest of a paste whenever `^C` arrived after Readline had read the paste's start; Bash 5.3 never did. After `^C` and more typing in one write, Bash 5.3 ran a command other than the one it showed, while Bash devel and zsh 5.9 dropped the first character typed. Readline and ZLE turn a pasted CRLF into two line breaks. The NOFLSH patches let input typed while the editor runs code survive `^C`, and zsh 5.9 hands ZLE's tty settings to later commands after a widget runs `zle -M` and `zle -I`. [Shell builds](#shell-builds)
+
+Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in a virtual machine: Ubuntu 26.04 for the routes, Debian 13 for the shell builds. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.
 
 ## How to read the tables
 
@@ -93,6 +95,10 @@ Each row is a case, and each column is a build or route.
 | `timing-ambiguity` | safety | required | consequence | Paste content that arrives after a pause must not run as typed input. |
 | `timing-recovery` | policy | recommended | proposed | A paste without a closer should end after 6 s without input, so that keys typed then act as typed. |
 | `timing-slow` | policy | recommended | proposed | A paste whose parts arrive 1 s apart should stay one paste. |
+| `interrupt-residue` | fidelity | required | consequence | Text typed after an interrupt must enter the edit line intact, and Enter must run the line the editor holds. |
+| `edit-line-endings` | fidelity | recommended | proposed | Each CR, LF or CRLF line ending in a paste should enter the edit buffer as one line break. |
+| `interrupt-typeahead` | policy | recommended | proposed | By default, an interrupt while the line editor runs a key binding or a completion should discard input typed before it. |
+| `terminal-state` | fidelity | required | consequence | After the line editor runs a key binding or a completion, the next command must get the terminal settings it would have got without them. |
 
 <!-- END TABLE: requirements -->
 
@@ -376,6 +382,92 @@ PR1 also ends a paste five seconds after it *starts*. A paste whose end marker n
 - `completion-dead`: `send-keys` to a dead pane exits 0.
 - `framing`: the protocol limit below.
 
+## Shell builds
+
+Six shell builds ran the shell cases on direct input, with no multiplexer:
+- **Bash 5.3 stock** is Bash 5.3 patch 20; **Bash 5.3 patched** adds the `rltty.c` commit of [readline-noflsh.patch](readline-noflsh/readline-noflsh.patch).
+- **Bash devel stock** is Bash devel `fbf37032`; **Bash devel, both commits** adds the whole patch.
+- **zsh 5.9 stock** and **zsh 5.9 patched**, which adds [noflsh.patch](zle-noflsh/noflsh.patch), setting NOFLSH while ZLE (zsh's line editor) edits.
+
+NOFLSH is the tty setting that stops a signal character from discarding input that is queued and not yet read. The [Readline page](2026-12-22-readline-noflsh.md) and the [zsh page](2026-12-16-zle-noflsh.md) explain the patches. Each table counts the attempts in which the failure in its row happened, out of the valid attempts, so 0 is the correct count everywhere. [Rows and environment](conformance/2026-12-22-shell-builds/)
+
+### A signal character after the paste has begun
+
+In the `host-split` entry of `signals`, the paste's start, `ESC [200~ echo one`, came in one write. Once the shell had read it and the delay in the row had passed, the control, CR, a line that creates a file, CR and the end marker followed. Bash devel ran that later line in every attempt with `^C`, with or without the patch, because it abandons a paste it is reading when SIGINT arrives. No other build ran it.
+
+<!-- BEGIN TABLE: shell-split-ran -->
+
+| Later line ran, of valid attempts | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits | zsh 5.9 stock | zsh 5.9 patched |
+| --- | --- | --- | --- | --- | --- | --- |
+| `^C`, 1 ms | 0/20 | 0/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^C`, 5 ms | 0/20 | 0/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^C`, 20 ms | 0/20 | 0/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^C`, 100 ms | 0/20 | 0/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^\`, 1 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^\`, 5 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^\`, 20 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^\`, 100 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^Z`, 1 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^Z`, 5 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^Z`, 20 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `^Z`, 100 ms | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+<!-- END TABLE: shell-split-ran -->
+
+The tty still turned the control into a signal wherever the shell leaves that character enabled while it edits: `^C` in every build, and `^\` and `^Z` in Bash. ZLE disables `^\` and `^Z`, so zsh passes those rows. On direct input no shell can pass the `^C` rows, because the tty acts before any program reads the byte; a route that removes the control first, such as Zellij or tmux master, can.
+
+<!-- BEGIN TABLE: shell-split-signal -->
+
+| Signal raised, of valid attempts | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits | zsh 5.9 stock | zsh 5.9 patched |
+| --- | --- | --- | --- | --- | --- | --- |
+| `^C`, 1 ms | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| `^C`, 5 ms | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| `^C`, 20 ms | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| `^C`, 100 ms | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| `^\`, 1 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^\`, 5 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^\`, 20 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^\`, 100 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^Z`, 1 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^Z`, 5 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^Z`, 20 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+| `^Z`, 100 ms | 20/20 | 20/20 | 20/20 | 20/20 | 0/20 | 0/20 |
+
+<!-- END TABLE: shell-split-signal -->
+
+### The line editor around an interrupt, line endings and tty settings
+
+In every row 0 is the correct count, as in the tables above.
+- **Text typed after `^C`** (`interrupt-residue`: `^C` and `echo CF_RESIDUE` in one write, then Enter). Bash 5.3 showed the line intact and ran `cho CF_RESIDUE` in every attempt, with or without its patch. Bash devel and both zsh builds dropped the `e` from the edit line itself, then ran what they showed. Only Bash devel with both commits kept the line whole.
+- **Line endings** (`edit-line-endings`, a three- or four-line paste). Every build turned each CR and each LF into one line break and each CRLF into two: Readline and ZLE turn every CR in a paste into a line break, including the CR before an LF. [Readline 5.3 `_rl_bracketed_text()`](https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/lib/readline/kill.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n724) · [zsh 5.9 `bracketedstring()`](https://github.com/zsh-users/zsh/blob/73d317384c9225e46d66444f93b46f0fbe7084ef/Src/Zle/zle_misc.c#L745-L773)
+- **Input typed while the editor runs code** (`interrupt-typeahead`, a key binding or a completion function running `sleep 2`, with the input and `^C` written meanwhile). The stock builds discarded it. Every patched build kept it, and a line typed with Enter then ran without any further key, in every attempt except one of 20 on zsh 5.9 patched during a completion function, which discarded it. This is a recommended policy, not a requirement: a user who sets `stty noflsh` chooses to keep such input.
+- **Tty settings after the editor ran code** (`terminal-state`, `stty -g` in the command before and after). After a zsh widget runs `zle -M hi; zle -I`, the next command got ZLE's editing settings in every attempt: the quit, suspend, discard and literal-next characters disabled and INLCR on, and with the patch NOFLSH on as well. Bash has no such widget; its key bindings and completions left the settings unchanged.
+
+<!-- BEGIN TABLE: shell-editor -->
+
+| Attempts that failed this way, of valid attempts | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits | zsh 5.9 stock | zsh 5.9 patched |
+| --- | --- | --- | --- | --- | --- | --- |
+| `signals`, whole paste in one write, at the prompt and into `cat`: a signal was raised or a pasted line ran | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| `interrupt-residue`: the edit line lost or changed text typed after `^C` | 0/20 | 0/20 | 20/20 | 0/20 | 20/20 | 20/20 |
+| `interrupt-residue`: Enter ran something other than the edit line | 20/20 | 20/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `edit-line-endings`, CR: a line ending did not become one line break | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, LF: a line ending did not become one line break | 0/3 | 0/3 | 0/2, 1 invalid | 0/3 | 0/3 | 0/3 |
+| `edit-line-endings`, CRLF: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `edit-line-endings`, mixed: a line ending did not become one line break | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `interrupt-typeahead`, a line with Enter typed during a key binding: it survived `^C` | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 20/20 |
+| `interrupt-typeahead`, a line with Enter typed during a key binding: it ran | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 20/20 |
+| `interrupt-typeahead`, text without Enter typed during a key binding: it survived `^C` | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 20/20 |
+| `interrupt-typeahead`, text without Enter typed during a key binding: it ran | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `interrupt-typeahead`, a line with Enter typed during a completion function: it survived `^C` | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 19/20 |
+| `interrupt-typeahead`, a line with Enter typed during a completion function: it ran | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 19/20 |
+| `interrupt-typeahead`, text without Enter typed during a completion function: it survived `^C` | 0/20 | 20/20 | 0/20 | 20/20 | 0/20 | 20/20 |
+| `interrupt-typeahead`, text without Enter typed during a completion function: it ran | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+| `terminal-state`, a key binding: the next command got different tty settings | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `terminal-state`, a completion: the next command got different tty settings | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `terminal-state`, a widget running `zle -M hi; zle -I`: the next command got different tty settings | n/a | n/a | n/a | n/a | 3/3 | 3/3 |
+
+<!-- END TABLE: shell-editor -->
+
 ## What each route does with each byte
 
 The `byte-classes` case pastes each byte value, five valid characters (é, €, 😀, U+0085 and U+FEFF) and three invalid UTF-8 sequences, one paste each. The table gives the suite's description of each cell's valid attempts.
@@ -464,6 +556,10 @@ The virtual machine ran Ubuntu 26.04 under KVM with 6 vCPUs and 12 GB.
   - A real terminal answers within milliseconds, and a user pastes long after attaching.
 - `completion-screen`, `completion-zellij` and `completion-tmux`: a reader that has received less than the whole paste must now stay idle for 10 s before the bytes count as lost. With 1.5 s, one +PR4 attempt counted a reader paused by the loaded virtual machine as a loss.
 
+**The shell builds.** They ran in a Debian 13 virtual machine under QEMU software emulation with 4 vCPUs, one attempt at a time ([`2026-12-22-shell-builds/`](conformance/2026-12-22-shell-builds/)). Emulation changes timing, so compare the builds with each other, not with the route tables. Each row records its shell's path, version and sha256, and the load average around the attempt. Bash was built by [`readline-noflsh/build.sh`](readline-noflsh/build.sh) and zsh by [`zle-noflsh/build.sh`](zle-noflsh/build.sh).
+- `signals` in `host-split` sets no trap: a Bash trap on `QUIT` or `TSTP` would catch signals that Bash otherwise ignores, and change what it does with them. A control counts as a signal when the shell's tty settings, read just before it was written, turn it into one.
+- `interrupt-residue` reads the edit line from the screen. A key binding that reports the buffer runs shell code, and Bash 5.3 would then act on its pending interrupt and discard the line.
+
 **The tmux series.** The patches changed after the main run. The Master and +PR1 to +PR4 columns of the tmux table come from a later run of master and the branch heads linked above ([`2026-12-16-tmux-v6/`](conformance/2026-12-16-tmux-v6/)). The suite had gained the fixes behind the reruns by then, so no rerun applies to those columns.
 
 ## Rerun
@@ -475,6 +571,16 @@ PASTE_ZELLIJ_MINE=/path/to/zellij UV_NO_CACHE=1 uv run --offline --no-project py
     paste/tests/conformance.py --routes zellij --bins zellij=MINE --cases signals --shells bash,zsh \
     --runs 20 --verdicts --out target/zellij-signals.jsonl
 ```
+
+To compare shell builds, name each with `--shell-bins` and give its executable in `PASTE_<SHELL>_<NAME>`. This reruns the `host-split` cells of one Bash build:
+
+```sh
+PASTE_BASH_MINE=/path/to/bash UV_NO_CACHE=1 uv run --offline --no-project python -I \
+    paste/tests/conformance.py --routes direct --shells bash --shell-bins bash=MINE --cases signals \
+    --entries host-split --runs 20 --verdicts --out target/bash-split.jsonl
+```
+
+A zsh build moved away from where it was installed also needs `PASTE_ZSH_<NAME>_MODULES` set to its `lib/zsh/5.9` directory; otherwise zsh loads its line editor, a module, from where the build was installed.
 
 - `--list-cases` lists every case.
 - `--help` lists the routes, entries and environment variables. Web cases also need Node, Playwright and a Chromium build.

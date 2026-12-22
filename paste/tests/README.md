@@ -4,7 +4,7 @@ To measure the fault classes along a route, run the conformance suite. After cha
 
 ## Measure a route
 
-`conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports each case as pass, fail, refused, inconclusive or invalid. The cases live in `cases/`. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. [Rerun one published cell](../evidence/2026-12-14-conformance.md#rerun) · [Conformance results](../evidence/2026-12-14-conformance.md)
+`conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports each case as pass, fail, refused, inconclusive or invalid. The cases live in `cases/`. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. To compare builds of a shell, name them with `--shell-bins bash=release,devel` and give each executable in `PASTE_BASH_RELEASE` and `PASTE_BASH_DEVEL`; the table then shows `bash@release` and `bash@devel` side by side. [Rerun one published cell](../evidence/2026-12-14-conformance.md#rerun) · [Conformance results](../evidence/2026-12-14-conformance.md)
 
 ## Compare delivery paths
 

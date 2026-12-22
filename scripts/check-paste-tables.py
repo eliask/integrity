@@ -278,6 +278,9 @@ def suite_cells(paths, order):
         for row in json_rows(path):
             if row["status"] not in MATRIX_STATUSES:
                 raise ValueError(f"{path.name}: unexpected status {row['status']!r}")
+            # A route cell pools Bash and zsh; it must never pool two builds of one shell.
+            if row.get("shell_build"):
+                raise ValueError(f"{path.name}: {row['case']} has a shell build; list it in a [[shells]] table")
             if row["case"] not in order:
                 order.append(row["case"])
             cells[(row["case"], row["route"])].append(row)
@@ -411,10 +414,70 @@ def byte_filters(table):
     return markdown_table(["Route", *(entry["label"] for entry in entries)], rows)
 
 
+def shell_build_table(table, rows):
+    """Shell builds side by side: for each row (a case, an optional entry and observed values that name
+    a sample, and the verdict dimension counted) and each column (a shell and its build), the valid
+    attempts that violated that dimension, as k/n. Every attempt in the files must belong to some row of
+    the tables that list them, each cell's attempts must be numbered 1 to 3 or 1 to 20 without gaps, and
+    a retry must follow an invalid attempt."""
+    def selected(spec, column, row):
+        return (row["case"] == spec["case"] and row["entry"] in (spec.get("entry", row["entry"]), "-")
+                and row["shell"] == column["shell"] and row.get("shell_build") == column["build"]
+                and all(row.get("observed", {}).get(key) == value
+                        for key, value in spec.get("observed", {}).items()))
+
+    lines = []
+    for spec in table["rows"]:
+        dimension = spec.get("dimension", table.get("dimension"))
+        cells = []
+        for column in table["columns"]:
+            found = [row for row in rows if selected(spec, column, row)]
+            if not found:
+                raise ValueError(f"{table['name']}: no attempts for {spec['label']} on {column['label']}")
+            for row in found:
+                row["_shown"] = True
+            if all(row["status"] == "n/a" for row in found):
+                cells.append("n/a")
+                continue
+            runs = sorted(row["run"] for row in found if not row.get("retry"))
+            if runs != list(range(1, len(runs) + 1)) or len(runs) not in (3, 20):
+                raise ValueError(f"{table['name']}: {spec['label']} on {column['label']}: attempts {runs}")
+            tried = {(row["run"], row.get("retry", 0)): row["status"] for row in found}
+            if len(tried) != len(found) or any(tried.get((run, retry - 1)) != "invalid" for run, retry in tried if retry):
+                raise ValueError(f"{table['name']}: {spec['label']} on {column['label']}: a retry without an invalid attempt")
+            judged = [row["verdicts"][dimension] for row in found if row["status"] not in ("invalid", "n/a")]
+            invalid = sum(row["status"] == "invalid" for row in found)
+            text = f"{judged.count('violated')}/{len(judged)}"
+            if inconclusive := judged.count("inconclusive"):
+                text += f", {inconclusive} inconclusive"
+            if invalid:
+                text += f", {invalid} invalid"
+            cells.append(text)
+        lines.append([spec["label"], *cells])
+    return markdown_table([table["corner"], *(column["label"] for column in table["columns"])], lines)
+
+
+def shell_build_tables(tables):
+    files = {path: list(json_rows(EVIDENCE / path)) for table in tables for path in table["attempts"]}
+    for path, rows in files.items():
+        if bad := {row["status"] for row in rows} - MATRIX_STATUSES:
+            raise ValueError(f"{path}: unexpected status {sorted(bad)}")
+    rendered = {table["name"]: shell_build_table(table, [row for path in table["attempts"] for row in files[path]])
+                for table in tables}
+    for path, rows in files.items():
+        left = [row for row in rows if not row.get("_shown")]
+        if left:
+            row = left[0]
+            raise ValueError(f"{path}: {len(left)} attempts in no table, e.g. {row['case']} {row['entry']} "
+                             f"{row['shell']}@{row.get('shell_build')} {row['observed']}")
+    return rendered
+
+
 def conformance_tables():
     data = load("conformance")
     return {"requirements": conformance_requirements(data["requirements"]),
             **{table["name"]: conformance_matrix(table) for table in data["matrix"]},
+            **shell_build_tables(data.get("shells", [])),
             "byte-filters": byte_filters(data["filters"])}
 
 

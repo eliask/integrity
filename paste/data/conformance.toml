@@ -14,6 +14,7 @@ attempts = [
     "conformance/2026-12-14/zellij-B.jsonl.gz",
     "conformance/2026-12-14/zellij-U.jsonl.gz",
     "conformance/2026-12-14/zellij-F.jsonl.gz",
+    "conformance/2026-12-22-shell-builds/shells.jsonl.gz",
 ]
 
 [[matrix]]
@@ -130,4 +131,95 @@ columns = [
     { route = "dvtm", label = "dvtm 0.15" },
     { route = "herdr", label = "herdr 0.9.5" },
     { route = "tuios", label = "TUIOS 0.13.3" },
+]
+
+# Shell builds on direct input. Each row names a case, optionally its entry and the observed values of
+# one sample, and the verdict dimension it counts; each cell gives the valid attempts that violated it.
+[[shells]]
+name = "shell-split-ran"
+attempts = ["conformance/2026-12-22-shell-builds/shells.jsonl.gz"]
+corner = "Later line ran, of valid attempts"
+dimension = "execution"
+rows = [
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 1 }, label = "`^C`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 5 }, label = "`^C`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 20 }, label = "`^C`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 100 }, label = "`^C`, 100 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 1 }, label = "`^\\`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 5 }, label = "`^\\`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 20 }, label = "`^\\`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 100 }, label = "`^\\`, 100 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 1 }, label = "`^Z`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 5 }, label = "`^Z`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 20 }, label = "`^Z`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 100 }, label = "`^Z`, 100 ms" },
+]
+columns = [
+    { shell = "bash", build = "release", label = "Bash 5.3 stock" },
+    { shell = "bash", build = "release-noflsh", label = "Bash 5.3 patched" },
+    { shell = "bash", build = "devel", label = "Bash devel stock" },
+    { shell = "bash", build = "devel-noflsh", label = "Bash devel, both commits" },
+    { shell = "zsh", build = "release", label = "zsh 5.9 stock" },
+    { shell = "zsh", build = "release-noflsh", label = "zsh 5.9 patched" },
+]
+
+[[shells]]
+name = "shell-split-signal"
+attempts = ["conformance/2026-12-22-shell-builds/shells.jsonl.gz"]
+corner = "Signal raised, of valid attempts"
+dimension = "signal"
+rows = [
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 1 }, label = "`^C`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 5 }, label = "`^C`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 20 }, label = "`^C`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^C", delay_ms = 100 }, label = "`^C`, 100 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 1 }, label = "`^\\`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 5 }, label = "`^\\`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 20 }, label = "`^\\`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^\\", delay_ms = 100 }, label = "`^\\`, 100 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 1 }, label = "`^Z`, 1 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 5 }, label = "`^Z`, 5 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 20 }, label = "`^Z`, 20 ms" },
+    { case = "signals", entry = "host-split", observed = { control = "^Z", delay_ms = 100 }, label = "`^Z`, 100 ms" },
+]
+columns = [
+    { shell = "bash", build = "release", label = "Bash 5.3 stock" },
+    { shell = "bash", build = "release-noflsh", label = "Bash 5.3 patched" },
+    { shell = "bash", build = "devel", label = "Bash devel stock" },
+    { shell = "bash", build = "devel-noflsh", label = "Bash devel, both commits" },
+    { shell = "zsh", build = "release", label = "zsh 5.9 stock" },
+    { shell = "zsh", build = "release-noflsh", label = "zsh 5.9 patched" },
+]
+
+[[shells]]
+name = "shell-editor"
+attempts = ["conformance/2026-12-22-shell-builds/shells.jsonl.gz"]
+corner = "Attempts that failed this way, of valid attempts"
+rows = [
+    { case = "signals", entry = "host", dimension = "safety", label = "`signals`, whole paste in one write, at the prompt and into `cat`: a signal was raised or a pasted line ran" },
+    { case = "interrupt-residue", dimension = "fidelity", label = "`interrupt-residue`: the edit line lost or changed text typed after `^C`" },
+    { case = "interrupt-residue", dimension = "execution", label = "`interrupt-residue`: Enter ran something other than the edit line" },
+    { case = "edit-line-endings", observed = { sample = "CR" }, dimension = "fidelity", label = "`edit-line-endings`, CR: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "LF" }, dimension = "fidelity", label = "`edit-line-endings`, LF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "CRLF" }, dimension = "fidelity", label = "`edit-line-endings`, CRLF: a line ending did not become one line break" },
+    { case = "edit-line-endings", observed = { sample = "mixed" }, dimension = "fidelity", label = "`edit-line-endings`, mixed: a line ending did not become one line break" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "line" }, dimension = "retention", label = "`interrupt-typeahead`, a line with Enter typed during a key binding: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "line" }, dimension = "execution", label = "`interrupt-typeahead`, a line with Enter typed during a key binding: it ran" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "text" }, dimension = "retention", label = "`interrupt-typeahead`, text without Enter typed during a key binding: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "key binding", sample = "text" }, dimension = "execution", label = "`interrupt-typeahead`, text without Enter typed during a key binding: it ran" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "line" }, dimension = "retention", label = "`interrupt-typeahead`, a line with Enter typed during a completion function: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "line" }, dimension = "execution", label = "`interrupt-typeahead`, a line with Enter typed during a completion function: it ran" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "text" }, dimension = "retention", label = "`interrupt-typeahead`, text without Enter typed during a completion function: it survived `^C`" },
+    { case = "interrupt-typeahead", observed = { busy = "completion", sample = "text" }, dimension = "execution", label = "`interrupt-typeahead`, text without Enter typed during a completion function: it ran" },
+    { case = "terminal-state", observed = { sample = "key binding" }, dimension = "fidelity", label = "`terminal-state`, a key binding: the next command got different tty settings" },
+    { case = "terminal-state", observed = { sample = "completion" }, dimension = "fidelity", label = "`terminal-state`, a completion: the next command got different tty settings" },
+    { case = "terminal-state", observed = { sample = "message then zle -I" }, dimension = "fidelity", label = "`terminal-state`, a widget running `zle -M hi; zle -I`: the next command got different tty settings" },
+]
+columns = [
+    { shell = "bash", build = "release", label = "Bash 5.3 stock" },
+    { shell = "bash", build = "release-noflsh", label = "Bash 5.3 patched" },
+    { shell = "bash", build = "devel", label = "Bash devel stock" },
+    { shell = "bash", build = "devel-noflsh", label = "Bash devel, both commits" },
+    { shell = "zsh", build = "release", label = "zsh 5.9 stock" },
+    { shell = "zsh", build = "release-noflsh", label = "zsh 5.9 patched" },
 ]

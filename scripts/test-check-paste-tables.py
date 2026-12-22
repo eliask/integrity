@@ -185,6 +185,36 @@ class TerminalTableTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "a retry that follows no invalid attempt"):
                     validator.matrix_rows([path])
 
+    def test_shell_build_tables_count_one_dimension_per_build_and_show_every_attempt(self):
+        def attempts(build, verdicts, **observed):
+            return [{"case": "signals", "entry": "host-split", "shell": "bash", "shell_build": build, "run": run,
+                     "status": "invalid" if verdict is None else "fail" if verdict == "violated" else "pass",
+                     **({"verdicts": {"execution": verdict}} if verdict else {}), "observed": observed}
+                    for run, verdict in enumerate(verdicts, 1)]
+
+        rows = (attempts("release", ["conformant"] * 3, control="^C")
+                + attempts("devel", ["violated", "violated", None], control="^C"))
+        table = {"name": "t", "corner": "Later line ran, of valid attempts", "dimension": "execution",
+                 "rows": [{"case": "signals", "entry": "host-split", "observed": {"control": "^C"}, "label": "^C"}],
+                 "columns": [{"shell": "bash", "build": "release", "label": "5.3"},
+                             {"shell": "bash", "build": "devel", "label": "devel"}]}
+        rendered = validator.shell_build_table(table, rows)
+        self.assertIn("| Later line ran, of valid attempts | 5.3 | devel |", rendered)
+        self.assertIn("| ^C | 0/3 | 2/2, 1 invalid |", rendered)
+        self.assertTrue(all(row.get("_shown") for row in rows))
+        with self.assertRaisesRegex(ValueError, r"no attempts for \^C on devel"):
+            validator.shell_build_table(table, rows[:3])
+        with self.assertRaisesRegex(ValueError, r"attempts \[1, 2\]"):
+            validator.shell_build_table(table, rows[:5])
+        # A route table refuses rows with a shell build, so builds never pool in a route cell.
+        target = SCRIPTS.parent / "target"
+        target.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target) as scratch:
+            path = Path(scratch) / "run.jsonl"
+            path.write_text("\n".join(json.dumps({**row, "route": "direct"}) for row in rows), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "has a shell build"):
+                validator.matrix_rows([path])
+
     def test_summary_tables_render_the_saved_capture_and_trial_results(self):
         tables = validator.terminal_tables()
         terminals = tables["terminal-defaults"]
