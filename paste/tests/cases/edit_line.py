@@ -396,8 +396,8 @@ RUN_SAMPLES = {
     "here-document": (b"cf_run 3 <<'CF_END'", b"one", b"two", b"CF_END"),
     "string": (b"cf_run 4 'one", b"two'"),
 }
-# How a clipboard line ending reaches the shell: CR LF from kitty and WezTerm on X11 in bracketed paste,
-# CR CR from xterm, st and urxvt, and CR for an LF, as terminals send a newline.
+# How a clipboard CR LF reaches the shell: unchanged from kitty, foot, and Alacritty and WezTerm on X11 in
+# bracketed paste; CR CR from xterm, st and urxvt; one CR from most others, as most terminals send an LF.
 RUN_FORMS = {"CR LF": b"\r\n", "CR CR": b"\r\r", "CR": b"\r"}
 # What one line break per line ending makes: the commands that run, by tag, and each call's arguments
 # and standard input (None when it is the terminal).

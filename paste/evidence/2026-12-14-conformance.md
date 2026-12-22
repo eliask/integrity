@@ -471,9 +471,9 @@ In every row 0 is the correct count, as in the tables above.
 
 ### A pasted CRLF once Enter runs it
 
-How a clipboard CR LF reaches the shell depends on the terminal. In bracketed paste, kitty and WezTerm on X11 pass it unchanged, while xterm, st and urxvt send it as CR CR. Every terminal sends an LF as CR. [Terminal paste matrix](gui-terminals/results/matrix-2026-12-11/summary.md)
+How a clipboard CR LF reaches the shell depends on the terminal. In bracketed paste, kitty, foot, and Alacritty and WezTerm on X11 pass it unchanged. xterm, st and urxvt send it as CR CR, with bracketed paste or without. Most other terminals send it as one CR, which is also how most terminals send an LF. [Terminal paste matrix](gui-terminals/results/matrix-2026-12-11/summary.md)
 
-`edit-line-endings-run` pasted three samples with their line endings in each of those forms, then pressed Enter once:
+`edit-line-endings-run` pasted three samples with their line endings as CR LF, CR CR or CR, then pressed Enter once:
 - a continuation: `cf_run 1 \` and `cf_run 2`;
 - a here-document: `cf_run 3 <<'CF_END'`, `one`, `two` and `CF_END`;
 - a quoted string: `cf_run 4 'one` and `two'`.
