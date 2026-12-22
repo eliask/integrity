@@ -1,0 +1,25 @@
+Bash 5.3 patch 20 and Bash devel fbf37032, stock, built by paste/evidence/readline-noflsh/build.sh; zsh 5.9 stock, built by paste/evidence/zle-noflsh/build.sh. Debian 13 guest under QEMU software emulation, 4 vCPUs. Suite from integrity 13d05e0, run with --deterministic-runs 3 --jobs 1.
+2026-12-22T07:06:54+00:00
+6.12.122+deb13-cloud-amd64
+PASTE_BASH_RELEASE /work/shells/bash-5.3-stock/bash 22e4f07cc1c705208aaefb2c1defad1735642ed63d75227d2662be2a8e7edf0c GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-gnu)
+PASTE_BASH_DEVEL /work/shells/bash-devel-stock/bash e878786613b8e07513356676e59c38075a5fe7097033f53a6b3dde85abe3261f GNU bash, version 5.4.0(1)-devel (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE /work/shells/zsh-5.9-stock/bin/zsh fa9c8b0a0f9b39b4ce60869cd79df2250e717699f4ea28cd2ed98c6125509a9b zsh 5.9 (x86_64-pc-linux-gnu)
+PASTE_ZSH_RELEASE_MODULES /work/shells/zsh-5.9-stock/lib/zsh/5.9
+59b254213c2b702b56019c46f666849b7a491cf1908b9cec0801dd61d292b742  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+f72c0a506cb1d4ed0aff69b6fedb431e515d053300619a381c0705f9f2faca92  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+a04553302f1df9d3a41170aa22145cf8ef3bb8c14cd9dc6507e8368335d41f31  paste/tests/cases/operation_model.py
+0bfdae8fc4dd3dadb1f8c30132bcf9ccee305507266a4109f0ca2131519db284  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+guest load at start: 1.89 2.29 2.16 1/120 33309
+guest load at end: 0.65 1.48 1.86 1/117 34316
+2026-12-22T07:09:51+00:00
