@@ -38,7 +38,7 @@ A short form names no edition, and `text-inspect` and debugger links expand it u
 
 ## Support and retirement
 
-Each edition stays supported for at least three years after its successor ships, and its removal is announced at least twelve months ahead. Rule, pack and preset IDs have the same terms. An edition or definition is supported for the whole major release series it ships in and is removed only in a major release, after these commitments expire. New editions and definitions arrive in minor releases. Moving a supported edition or definition behind a non-default feature also needs a major release, since it reduces what a default build can load.
+Each edition stays supported for at least three years after its successor ships, and its removal is announced at least twelve months ahead. Rule, pack and preset IDs have the same terms. A major release is one that Cargo's SemVer rule treats as breaking: before 1.0.0, one that changes the leftmost non-zero component of the version, such as 0.1.4 to 0.2.0; from 1.0.0, one that changes the first. Every other release is a minor release. An edition or definition is supported for the whole major release series it ships in and is removed only in a major release, after these commitments expire. New editions and definitions arrive in minor releases. Moving a supported edition or definition behind a non-default feature also needs a major release, since it reduces what a default build can load. [Cargo's SemVer compatibility](https://doc.rust-lang.org/1.95.0/cargo/reference/semver.html)
 
 A defect against the written contract is corrected with a published notice naming the affected contracts and builds. Changing the contract itself needs a new definition ID, semantics version or edition.
 

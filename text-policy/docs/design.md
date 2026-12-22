@@ -152,13 +152,7 @@ The diagnostic looks like a cleaned-up draft, but it is text the policy refused.
 
 ## Set resource caps
 
-Build caps with `Options::for_max_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. [Enforced limits](guarantees.md#enforced-limits)
-
-| Cap | Bounds | When it is too small |
-| --- | --- | --- |
-| `input_bytes` | Supplied bytes, two per native UTF-16 code unit, checked before anything is read | `OperationError::InputTooLarge`; nothing was decoded |
-| `output_bytes` | The UTF-8 length of each text the call produces: the decoded text of UTF-16 input, each repaired text and the accepted text | `OperationError::Capacity` with `Resource::Output` |
-| `storage_bytes` | Mandatory working storage held at once, charged before each allocation | `OperationError::Capacity` with `Resource::Storage` |
+Build caps with `Options::for_max_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. The cap table gives what each cap bounds, its default and the error when it is too small. [Enforced limits](guarantees.md#enforced-limits)
 
 Admit each field of a multi-field request with its own call, and keep any limit on the request as a whole in your own code. To stop a call after a deadline, run it where you can stop it. [Deadlines](guarantees.md#failures-and-deadlines)
 
@@ -177,7 +171,7 @@ A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` f
 
 ## Inspect a text (experimental)
 
-`inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature. Detail is kept only on request, bounded by counts, and never changes a count:
+`inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
 
 ```rust
 use text_policy::inspection::{
@@ -189,7 +183,7 @@ use text_policy::{Edition, Options, RuleId};
 // Written for one format; a release that changes the format changes this tag.
 assert_eq!(INSPECTION_FORMAT, "inspection-experimental-2");
 
-let request = InspectionRequest::new(Edition::U18_0_2026)
+let request = InspectionRequest::new(Edition::U18_0_2026)?
     .features(FeatureSelection::PROPERTIES.with_rule(RuleId::INVISIBLES_V1))
     .detail(DetailRequest::NONE.occurrences(100, 10).scalars(2));
 let text = "pay\u{200C}pal"; // a zero-width non-joiner inside a Latin word

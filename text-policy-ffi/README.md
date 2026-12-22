@@ -247,7 +247,7 @@ A malformed input is a decision, not an error: admission refuses it at `ingress`
 
 Two interfaces carry separate versions.
 
-- **Admission, ABI 4, stable.** Policies, builders, editions, caps, admission and its record. Within one ABI version the functions, structs, constants and the meaning of every record member stay as written in the header. A later release may add record members, and a reader ignores members it does not know. Call `tp_abi_version()` before any other function and stop unless it equals `TP_ABI_VERSION`; the bindings check it when they load the library and raise or throw `UNSUPPORTED`.
+- **Admission, ABI 4, stable.** Policies, builders, editions, caps, admission and its record. Within one ABI version the functions, structs, constants and the meaning of every record member stay as written in the header. A later release may add record members, and a reader ignores members it does not know. A pinned policy string's record never changes, so a reader never meets an unknown value from a policy it pinned. A value its documentation does not list, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown, so show the value as given. Call `tp_abi_version()` before any other function and stop unless it equals `TP_ABI_VERSION`; the bindings check it when they load the library and raise or throw `UNSUPPORTED`.
 - **Inspection, experimental.** Its request layout has its own version, `TP_INSPECTION_ABI_VERSION` (1), and its results a format tag, `inspection-experimental-2`, which every result carries in `format`. Either can change in any release. Before inspecting, compare `tp_inspection_abi_version()` with the version you write and `tp_inspection_format()` with the tag you read. The bindings check both before each inspection and raise or throw `UNSUPPORTED` without calling the library's inspection; admission keeps working.
 
 The library reads only the leading `uint32_t version` of an inspection request until it knows the layout, and refuses any other version with `UNSUPPORTED`, so a request written for another layout is never misread.
@@ -256,21 +256,9 @@ Four identities answer four questions, and none stands in for another: the ABI v
 
 ## Size the caps
 
-`tp_options_t` caps one call in bytes: the input, the output and the working storage. Size it once from the longest input the field takes, never from the value at hand, with `tp_options_for_max_input(M)` (`Options.for_max_input` in Python, `Options.forMaxInput` in JavaScript). With `B = min(M, 4294967295)`:
+`tp_options_t` caps one call in bytes: the input, the output and the working storage. Size it once from the longest input the field takes, never from the value at hand, with `tp_options_for_max_input(M)` (`Options.for_max_input` in Python, `Options.forMaxInput` in JavaScript). The [cap table](../text-policy/docs/guarantees.md#enforced-limits) gives what each cap bounds, its default and the status when it is too small; a UTF-16 code unit, of a JavaScript string or a Python `str` too, counts two input-cap bytes.
 
-| Cap | Default | At `M` = 512 KiB |
-| --- | --- | --- |
-| Input | `B` bytes | 512 KiB |
-| Output: the UTF-8 length of each text the call produces | `min(4B, 4294967295)` bytes | 2 MiB |
-| Working storage held at once | `72B + 65536` bytes | 36.0625 MiB |
-
-- **UTF-16 input** counts two input-cap bytes per code unit, a JavaScript string or Python `str` included.
-- **The ceiling.** Input and output caps above 4,294,967,295 count as 4,294,967,295, the most this implementation addresses, and a longer input is refused unread. Policy length limits are not narrowed to it.
-- **Refused before copying.** The bindings check the input cap before they copy the input.
-- **Outside the storage cap:** the 64 refusal witnesses, the diagnostic, which is at most the output cap, and kept inspection detail, which its own counts bound. An inspection's scalar table collects the distinct scalars in a fixed 139,264-byte set, so asking for it never makes a completing inspection fail with `STORAGE_CAPACITY`.
-- **Not counted:** allocator overhead, the overlap while a buffer grows, your buffers and the input itself, JSON output, copies a binding makes, and runtime overhead such as WebAssembly memory growing in steps. WebAssembly memory never shrinks.
-
-A zeroed `tp_options_t` refuses every non-empty input. [Enforced limits](../text-policy/docs/guarantees.md#enforced-limits)
+The bindings check the input cap before they copy the input. A zeroed `tp_options_t` refuses every non-empty input. WebAssembly memory never shrinks, so a JavaScript host keeps the memory its largest call needed.
 
 ## Where ranges point
 
@@ -439,7 +427,7 @@ cargo build -p text-policy-ffi --release --locked --offline
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
 ```
 
-The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. Each binding is one file: [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs).
+The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. To build the release packages from them, run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root: it writes `c/`, the wheel, the JavaScript package and the Rust API documentation to `target/release-packages/`, each directory with a `SHA256SUMS` of its files, and passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py) Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. Each binding is one file: [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs).
 
 To try the bindings in a browser, serve the repository root (for example `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html`.
 

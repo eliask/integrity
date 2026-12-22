@@ -85,7 +85,7 @@ Run these checks in order and stop at the first failure. Each failure has a kind
 3. **Marker.** Split the input at every `:` into sections. If the first section is not `tp1`, report `InvalidSyntax` over it. If there is no second section, report `InvalidSyntax` over the whole input.
 4. **Edition.** If the second section does not match `edition`, report `InvalidSyntax` over it. If no installed edition has this ID, report `FeatureDisabled` over it when the build knows the edition but leaves out its feature, and `UnsupportedEdition` otherwise.
 5. **Shape.** With anything other than four or five sections, report `InvalidSyntax` over the whole input. The last section is the checksum, the third the repertoire, and with five sections the fourth holds the settings. If the checksum section is not 16 lowercase hex digits, report `InvalidSyntax` over it.
-6. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, or starts with `custom`, report `InvalidSyntax` over it. Otherwise split it at every `+` and check each pack in turn, finishing one before starting the next:
+6. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, report `InvalidSyntax` over it. Otherwise split it at every `+` and check each pack in turn, finishing one before starting the next:
    1. not a `definition`: `InvalidSyntax` over the pack;
    2. equal to the pack before it: `Duplicate` over the pack;
    3. before the pack before it in byte order: `Noncanonical` over the pack;
@@ -99,7 +99,7 @@ Run these checks in order and stop at the first failure. Each failure has a kind
 8. **Spelling.** Write the body from what was read, as in [Write the pinned string](#write-the-pinned-string). If it differs from the input before the last `:`, report `Noncanonical` over the section containing the first differing byte. Every string that passes steps 1–7 already spells its parts canonically, so this step catches only reader defects.
 9. **Checksum.** If the checksum of the body differs from the checksum section, report `ChecksumMismatch` over the checksum section.
 
-A correct checksum cannot make a preset, `permit`, an old profile section or a noncanonical spelling valid, because the checksum covers bytes, not meaning. A reader that runs out of memory reports `AllocationFailed`, which says nothing about the string.
+A correct checksum cannot make a preset, `permit` or a noncanonical spelling valid, because the checksum covers bytes, not meaning. A reader that runs out of memory reports `AllocationFailed`, which says nothing about the string.
 
 ### Negative examples
 
@@ -152,7 +152,7 @@ An installed edition does not establish that a definition is available: the edit
 
 | Error | Meaning |
 | --- | --- |
-| `InvalidSyntax` | The bytes do not match the grammar: a byte outside the alphabet, a wrong number of sections, a section that fails its production, an unknown setting key, an action other than `reject` and `repair` (or `permit` in a short form), a `bom` value other than `strip`, a preset or `custom` section where a repertoire belongs, or a short form where a pinned string belongs. |
+| `InvalidSyntax` | The bytes do not match the grammar: a byte outside the alphabet, a wrong number of sections, a section that fails its production, an unknown setting key, an action other than `reject` and `repair` (or `permit` in a short form), a `bom` value other than `strip`, a preset where a repertoire belongs, or a short form where a pinned string belongs. |
 | `UnsupportedVersion` | A version marker other than `tp1`, such as `tp2:`. |
 | `UnsupportedEdition` | A well-formed edition ID that the build neither installs nor knows. |
 | `UnknownId` | A well-formed preset, pack or rule ID that the catalogue does not define. |
@@ -205,7 +205,7 @@ Read a short form in this order:
 6. Read the repertoire as for a pinned string.
 7. Read the settings as for a pinned string, with these differences. The value can also be `permit`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
 
-There is no checksum and no spelling check: the expansion is written canonically. The short reader requires the same order and spelling as the pinned string, and refuses `off`, `custom` and `custom+` bases.
+There is no checksum and no spelling check: the expansion is written canonically. The short reader requires the same order and spelling as the pinned string.
 
 | Short form | Error | Range | Why |
 | --- | --- | --- | --- |

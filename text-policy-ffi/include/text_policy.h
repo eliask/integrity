@@ -92,7 +92,10 @@ extern "C" {
  * half-open `[start,end]` pairs in the input's own units: bytes, or UTF-16 code
  * units for `tp_*_utf16()`. Within one ABI version an admission record keeps
  * every member, type and value listed here; a reader must ignore members it
- * does not know, which a later release may add.
+ * does not know, which a later release may add. A pinned policy string's
+ * record never changes: a value the reader's documentation does not list can
+ * come only from a policy string naming an edition or definition newer than
+ * the reader, and the outcome and accepted text stay valid. Show it as given.
  *
  * JSON writers measure their output before writing it, write all of it or
  * nothing, and allocate nothing.

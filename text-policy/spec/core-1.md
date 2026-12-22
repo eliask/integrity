@@ -39,7 +39,7 @@ A violation is `(checkpoint, reason, location)`. The checkpoint is the failing s
 | `OutsideRepertoire` | The match kind. The inspector displays the repertoire as `repertoire@1`. |
 | `RepairConflict` | The repaired rule and the cause: `ChangesGraphemeSegmentation` from a structural check, `StillMatches` from a postcondition. |
 | `Limit` | The unit, the direction, the configured bound and the actual count of `y`. |
-| `InvalidEncoding` | The encoding error. The refusal's ingress record carries the input's encoding and offset unit. |
+| `InvalidEncoding` | The encoding error, located in the input's own units. |
 
 A location counts in the original input's units ([Coordinate units](#coordinate-units)). It is one exact range, two to 16 disjoint exact ranges, a conservative covering range, or the whole field for a limit. A location of more than 16 disjoint ranges is reported as its covering range. A violation whose correspondence cannot be established has a covering location over the whole input, `[0,len)`. This cap applies to violation locations only: a repair's `source` keeps every range.
 
@@ -135,7 +135,7 @@ Compare results across bindings after converting ranges to one coordinate system
 
 ## Coordinate ceiling
 
-This implementation addresses text with 32-bit offsets, so its input and output caps are at most 4,294,967,295 bytes. A larger requested cap is clamped to that value, and the cap accessors (`Options::input_bytes`, `output_bytes`) report the clamped value; `Options::for_max_input(m)` gives an input cap of `min(m, 4294967295)` bytes and an output cap of four times that, clamped the same way. Native UTF-16 input counts two bytes per code unit against the input cap. The storage cap is not clamped. [`Options` in execution.rs](../src/execution.rs) · [Caps and resource envelope](../docs/guarantees.md)
+This implementation addresses text with 32-bit offsets, so its input and output caps are at most 4,294,967,295 bytes. A larger requested cap is clamped to that value, and the cap accessors (`Options::input_bytes`, `output_bytes`) report the clamped value. The storage cap is not clamped. [`Options` in execution.rs](../src/execution.rs) · [The caps and their defaults](../docs/guarantees.md#enforced-limits)
 
 An input longer than the input cap is not decoded or evaluated, and an evaluation that needs more output or working storage than its cap stops. Either is an operation error (`OperationError::InputTooLarge` or `OperationError::Capacity`; in C `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY`): no decision, not a policy refusal, not malformed text and not an inspection of a prefix. Withhold the text.
 
@@ -233,7 +233,7 @@ Two records can therefore mark the same output bytes. With `space-variants@1` an
 
 ### This implementation
 
-None of this is part of the contract. Each pass streams its records into the ledger as it writes its output; a record is stored in 36 bytes with 32-bit offsets, its replacement lives in its pass's text, and a disjoint source's ranges live in one list shared by the ledger. A record that joins several elementary edits, or an NFC edit with common edges, keeps them as runs of identical edits until the ledger is finished, then drops them. `Repair` borrows all of this, so reading a ledger allocates nothing. Coalescing keeps a run of 10,000 consecutive CRs to one record, while 10,000 repetitions of `"a\r"` need 10,000 records. `Options::for_max_input` allows 72 bytes of mandatory working storage per input byte plus 64 KiB, 1.5 times the densest need measured, a space before every CR. [`Entry` and `RepairLedger` in ledger.rs](../src/ledger.rs) · [`Pass::push` in location.rs](../src/location.rs)
+None of this is part of the contract. Each pass streams its records into the ledger as it writes its output; a record is stored in 36 bytes with 32-bit offsets, its replacement lives in its pass's text, and a disjoint source's ranges live in one list shared by the ledger. A record that joins several elementary edits, or an NFC edit with common edges, keeps them as runs of identical edits until the ledger is finished, then drops them. `Repair` borrows all of this, so reading a ledger allocates nothing. Coalescing keeps a run of 10,000 consecutive CRs to one record, while 10,000 repetitions of `"a\r"` need 10,000 records. [The default storage cap](../docs/guarantees.md#enforced-limits) · [The densest need measured](../docs/guarantees.md#measured-costs) · [`Entry` and `RepairLedger` in ledger.rs](../src/ledger.rs) · [`Pass::push` in location.rs](../src/location.rs)
 
 ## Worked ledgers
 
