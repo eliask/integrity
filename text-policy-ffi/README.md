@@ -1,6 +1,6 @@
 # Check text from C, Python, and WebAssembly
 
-Build `text-policy-ffi` to enforce text policies from C11, zero-dependency Python `ctypes`, and standalone WebAssembly (`wasm32-unknown-unknown`) without runtime dependencies. It has two operations: admission asks whether a policy accepts a text and gives the accepted text or the violations that refused it, and inspection counts what a text contains under one edition, with no policy. All workspace crates remain pre-release (`0.1.0`, `publish = false`), so ABI version `2` and binding surfaces stay open to review before a `1.0` freeze. [C11 header](include/text_policy.h) · [Rust policy specification](../text-policy/spec/README.md)
+Build `text-policy-ffi` to enforce text policies from C11, zero-dependency Python `ctypes`, and standalone WebAssembly (`wasm32-unknown-unknown`) without runtime dependencies. It has two operations: admission asks whether a policy accepts a text and gives the accepted text or the violations that refused it, and inspection counts what a text contains under one edition, with no policy. All workspace crates remain pre-release (`0.1.0`, `publish = false`), so ABI version `3` and binding surfaces stay open to review before a `1.0` freeze. [C11 header](include/text_policy.h) · [Rust policy specification](../text-policy/spec/README.md)
 
 ## Build targets
 
