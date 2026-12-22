@@ -6,7 +6,8 @@
  * Script_Extensions values the text uses, with how many characters have each; and the edition's
  * facts about each different character of the text: its General_Category, whether it is
  * White_Space and its Script_Extensions value. Findings whose ranges overlap become one spot, and
- * each spot counts toward one item. Whether a character beside a styled letter or a non-joiner
+ * each spot counts once toward one item, or once for each match of the rule that names it when
+ * a wider finding joined several. Whether a character beside a styled letter or a non-joiner
  * is a letter, mark, punctuation, format character or space, whether a styled character is a
  * digit, which scripts a letter has and whether a text is only white space all come from those
  * facts, never from the browser's regular expressions, whose Unicode version can differ.
@@ -255,9 +256,9 @@ function quietNonJoiner(text, span, debris, factsOf) {
 }
 
 /**
- * Merge findings whose ranges overlap into spots, in text order. A spot is ordinary typography
- * when every finding in it is: a styled character that ordinaryTypography accepts, or a quiet
- * non-joiner. `factsOf` gives a character's facts.
+ * Merge findings whose ranges overlap into spots, in text order, each with the findings merged
+ * into it. A spot is ordinary typography when every finding in it is: a styled character that
+ * ordinaryTypography accepts, or a quiet non-joiner. `factsOf` gives a character's facts.
  */
 function mergeIntoSpots(text, findings, factsOf) {
   const debris = new Set();
@@ -281,8 +282,15 @@ function mergeIntoSpots(text, findings, factsOf) {
       last.end = Math.max(last.end, finding.end);
       last.rules.add(finding.rule);
       last.ordinary &&= finding.ordinary;
+      last.findings.push(finding);
     } else {
-      spots.push({ start: finding.start, end: finding.end, rules: new Set([finding.rule]), ordinary: finding.ordinary });
+      spots.push({
+        start: finding.start,
+        end: finding.end,
+        rules: new Set([finding.rule]),
+        ordinary: finding.ordinary,
+        findings: [finding],
+      });
     }
   }
   return spots;
@@ -519,7 +527,10 @@ export function createInspector(tp, catalogue, options = {}) {
   /**
    * One item per rule, in catalogue order. Spots that are ordinary typography, such as the
    * superscript in m², a lone ℝ or a non-joiner beside a space in Persian text, form their
-   * own item apart from the rest of their rule.
+   * own item apart from the rest of their rule. A spot holding several matches of the rule
+   * that names it, joined by a wider finding such as a blank text, a run of trailing spaces or
+   * a word, counts and is shown as those matches: three no-break spaces ending a line are
+   * three look-alike spaces, not one.
    */
   function buildItems(text, spots) {
     const byKey = new Map();
@@ -529,18 +540,24 @@ export function createInspector(tp, catalogue, options = {}) {
       const key = ordinary ? `${rule} ordinary` : rule;
       let item = byKey.get(key);
       if (!item) {
-        item = { rule, ordinary, count: 0, spots: [] };
+        item = { rule, ordinary, spots: [] };
         byKey.set(key, item);
       }
-      item.count += 1;
-      item.spots.push(spot);
+      const own = spot.findings.filter((finding) => finding.rule === rule);
+      if (own.length > 1) {
+        for (const { start, end } of own) {
+          item.spots.push({ start, end, rules: spot.rules });
+        }
+      } else {
+        item.spots.push(spot);
+      }
     }
     return [...byKey.values()]
       .sort((a, b) => precedence.get(a.rule) - precedence.get(b.rule) || a.ordinary - b.ordinary)
       .map((item) => ({
         rule: item.rule,
         ordinary: item.ordinary,
-        count: item.count,
+        count: item.spots.length,
         samples:
           item.rule === MIXED_SCRIPT_WORDS
             ? []

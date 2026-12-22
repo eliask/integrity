@@ -504,6 +504,28 @@ test("two rules on each zero-width space: 32,768 are checked in full, 32,769 sto
   assert.deepEqual(counted(over.popup), []);
 });
 
+test("a finding spanning several matches of a more serious rule does not make them count as one", async () => {
+  // The spot is named by its most serious rule and counts that rule's matches in it, each
+  // quoted in its own excerpt.
+  const cases = [
+    // blank@1 spans the whole text.
+    ["\u200B".repeat(30_000), "!", "Invisible characters (30,000): zero width space · U+200B", "U+200B zero width space ×30,000 "],
+    // outer-whitespace@1, line-end-whitespace@1 and repeated-spaces@1 span the three at the end.
+    ["Prix\u00A0: 10\u00A0€\u00A0\u00A0\u00A0", "•", "Latin text · 5 no-break spaces", "U+00A0 no-break space ×5 "],
+    // outer-whitespace@1 spans the last two line endings.
+    ["line one\r\nline two\r\n\r\n", "•", "Latin text · Windows line endings (3)", "U+000D U+000A ×3 "],
+    // mixed-script-words@1 spans both bold letters of the word.
+    ["\u{1D429}\u0430\u{1D432}pal", "!", "Styled letters and digits (2)", "\u{1D429} mathematical bold small p \u{1D432} mathematical bold small y "],
+  ];
+  for (const [text, badge, tooltip, samples] of cases) {
+    const shown = await copied(text);
+    assert.equal(shown.badge, badge, tooltip);
+    assert.equal(shown.tooltip, tooltip);
+    assert.ok(shown.popup.includes(samples), samples);
+    assert.ok(shown.popup.every((line) => line.length < 1_000), tooltip);
+  }
+});
+
 test("one rule on each tab: 65,536 are checked in full, 65,537 stop the check", async () => {
   const full = await copied(`a${"\ta".repeat(65_536)}`);
   assert.equal(full.badge, "•");
