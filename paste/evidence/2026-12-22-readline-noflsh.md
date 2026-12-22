@@ -281,6 +281,19 @@ With the patch, the kernel discarded none of Readline's echo. Counting what Bash
 
 The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's settings, and the terminal received the same 4,032 bytes on both builds.
 
+### Two requirements no build meets together
+
+At a Readline prompt a user needs two things from `^C`: it discards what they typed ahead, and a paste stays a paste. No build tested meets both. Stock fails the paste requirement, and the patch fails the typeahead one. Each cell counts the runs that broke the requirement, so 0 is correct everywhere.
+
+| Runs that broke the requirement | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits |
+| --- | --- | --- | --- | --- |
+| Input typed ahead with Enter during a slow completion, then `^C`, must not run (of 20) | 0 | 20 | 0 | 20 |
+| A later pasted line must not run without Enter (the pastes in [Results](#results), of 720) | 481 | 0 | 560 | 100 |
+
+The 100 on patched devel are bug 1. The typeahead row comes from the conformance suite's `interrupt-typeahead` case. [Shell builds in the conformance results](2026-12-14-conformance.md#shell-builds)
+
+The two requirements conflict only for the kernel, which cannot tell typed bytes from pasted ones. Readline can, once it reads them. A design that could meet both keeps NOFLSH. On SIGINT, Readline reads the pending input up to a paste opener, discards what comes before it, as stock `^C` does, and keeps the paste. That makes Readline responsible for discarding input on a signal. It has not been built or measured.
+
 ### What it does not cover
 
 - **A paste into a running program** such as `cat`. Bracketed paste is off while a command runs, and commands run with the user's settings, by default without NOFLSH, so a pasted `^C` still interrupts the program and discards the queued rest of the paste; whatever arrives after that runs at the next prompt.
