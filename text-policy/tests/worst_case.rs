@@ -19,12 +19,6 @@
 //!   grow at most 60% more than n log n per doubling and over the whole series. A series that
 //!   fails is measured again, up to twice, before the check fails: noise passes on a retry, a
 //!   quadratic step (four times per doubling, 64 times over the series) does not.
-//! - glibc maps allocations above its dynamic mmap threshold (at most 32 MiB) afresh and unmaps
-//!   them on free, so a buffer that crosses it is page-faulted on every run and CPU time jumps
-//!   at that size without any growth in the engine's work. At the cap a run of CRs keeps one
-//!   64-byte edit block per CR, 32 MiB. `scripts/gate.sh` therefore runs this test with
-//!   `MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TRIM_THRESHOLD_=1073741824`; set the same when
-//!   running it by hand.
 //!
 //! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about three seconds. `worst_case_at_the_cap`
 //! (ignored; `scripts/gate.sh --full` runs it in release) runs 64 KiB to 512 KiB and adds
@@ -686,13 +680,14 @@ fn worst_case_growth() {
     check_growth(&[4_096, 8_192, 16_384, 32_768], 3);
 }
 
-/// CPU and peak heap ceilings at 512 KiB, measured in release at low load and set about four
-/// times above the CPU and 1.5 times above the heap peaks then. A quadratic step costs minutes.
+/// CPU and peak heap ceilings at 512 KiB: about four times the CPU time measured in release at
+/// low load, and 1.5 times the heap peaks, which load does not change. A quadratic step costs
+/// minutes.
 const CEILINGS: [(Entry, Duration, u64); 4] = [
-    (Entry::Admission, Duration::from_millis(600), 184 << 20),
-    (Entry::Prose, Duration::from_millis(400), 148 << 20),
-    (Entry::Label, Duration::from_millis(400), 80 << 20),
-    (Entry::Facts, Duration::from_millis(500), 32 << 20),
+    (Entry::Admission, Duration::from_millis(600), 9 << 20),
+    (Entry::Prose, Duration::from_millis(400), 37 << 20),
+    (Entry::Label, Duration::from_millis(400), 20 << 20),
+    (Entry::Facts, Duration::from_millis(500), 9 << 20),
 ];
 
 #[test]

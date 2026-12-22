@@ -276,10 +276,7 @@ if $full; then
     cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
 
     echo "== Behaviour digests in context and worst-case growth at the cap =="
-    # Fixed glibc thresholds keep allocations near 32 MiB from being mapped afresh on every run;
-    # see text-policy/tests/worst_case.rs.
-    MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TRIM_THRESHOLD_=1073741824 \
-        cargo test -p text-policy --release --locked --offline --test behaviour_digests --test worst_case \
+    cargo test -p text-policy --release --locked --offline --test behaviour_digests --test worst_case \
         -- --ignored --nocapture
     node browser-extension/tests/worst-case.mjs
 fi
