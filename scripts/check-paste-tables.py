@@ -5,10 +5,12 @@ import gzip
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from collections import Counter, defaultdict
 from difflib import unified_diff
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -906,6 +908,112 @@ SINCE_BASES = {
     "not traced": "Not traced",
 }
 SYSTEMIC = ("limitation", "specification gap")
+REPRO_KEYS = {
+    "case": {"case", "entry", "sample", "fails_on"},
+    "script": {"script", "args", "fails_on"},
+    "none": {"none"},
+}
+_CONFORMANCE_CASES = None
+
+
+def conformance_cases():
+    """The live conformance registry, without running a case."""
+    global _CONFORMANCE_CASES
+    if _CONFORMANCE_CASES is not None:
+        return _CONFORMANCE_CASES
+    path = ROOT / "paste/tests/conformance.py"
+    spec = importlib.util.spec_from_file_location("paste_conformance_registry", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+        module.load_cases()
+    finally:
+        sys.dont_write_bytecode = previous
+    _CONFORMANCE_CASES = module.CASES
+    return _CONFORMANCE_CASES
+
+
+@lru_cache(maxsize=None)
+def _git_tracked_file(root, relative):
+    result = subprocess.run(
+        ["git", "-C", root, "ls-files", "--error-unmatch", "--", relative],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    return result.returncode == 0
+
+
+def git_tracked_file(relative):
+    if not isinstance(relative, str) or not relative.strip() or Path(relative).is_absolute():
+        return False
+    if not (ROOT / relative).is_file():
+        return False
+    return _git_tracked_file(str(ROOT), relative)
+
+
+def case_entries(spec):
+    return {entry for route in spec["routes"] for entry in spec["entries"](route)}
+
+
+def case_samples(spec):
+    samples = set()
+    for sample in spec["samples"]:
+        if sample is None:
+            continue
+        if isinstance(sample, str):
+            samples.add(sample)
+        elif isinstance(sample, (tuple, list)) and sample and isinstance(sample[0], str):
+            samples.add(sample[0])
+        else:
+            samples.add(str(sample))
+    return samples
+
+
+def validate_repro(record, cases):
+    ident = record["id"]
+    refs = record.get("repro")
+    if not isinstance(refs, list) or not refs:
+        raise ValueError(f"{ident}: repro must be a nonempty array")
+    seen = set()
+    for ref in refs:
+        if not isinstance(ref, dict):
+            raise ValueError(f"{ident}: each repro reference must be a table")
+        kinds = [kind for kind in ("case", "script", "none") if kind in ref]
+        if len(kinds) != 1:
+            raise ValueError(f"{ident}: each repro reference must have exactly one of case, script or none")
+        kind = kinds[0]
+        if unknown := sorted(set(ref) - REPRO_KEYS[kind]):
+            raise ValueError(f"{ident}: repro {kind} reference has unknown key(s): {', '.join(unknown)}")
+        if kind == "none":
+            if len(refs) != 1:
+                raise ValueError(f"{ident}: a repro none reference must be the only reference")
+            reason = ref["none"]
+            if not isinstance(reason, str) or len(reason.strip()) < 20:
+                raise ValueError(f"{ident}: repro none needs a reason of at least 20 characters")
+        else:
+            value = ref[kind]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{ident}: repro {kind} must be nonempty text")
+            if kind == "case":
+                if value not in cases:
+                    raise ValueError(f"{ident}: repro case {value!r} is not in the conformance registry")
+                spec = cases[value]
+                for field, names in (("entry", case_entries(spec)), ("sample", case_samples(spec))):
+                    if field in ref and (not isinstance(ref[field], str) or ref[field] not in names):
+                        raise ValueError(f"{ident}: repro case {value!r} has no {field} {ref[field]!r}")
+            else:
+                if not git_tracked_file(value):
+                    raise ValueError(f"{ident}: repro script {value!r} is not a git-tracked file")
+                if "args" in ref and not isinstance(ref["args"], str):
+                    raise ValueError(f"{ident}: repro script args must be text")
+            if not isinstance(ref.get("fails_on"), str) or not ref["fails_on"].strip():
+                raise ValueError(f"{ident}: repro {kind} {value!r} needs nonempty fails_on")
+        key = tuple(sorted(ref.items()))
+        if key in seen:
+            raise ValueError(f"{ident}: duplicate repro reference")
+        seen.add(key)
 
 
 def page_link(target):
@@ -933,6 +1041,7 @@ def findings_data():
     findings = data["findings"]
     if not findings:
         raise ValueError("the findings ledger has no records")
+    cases = conformance_cases()
     seen = {}
     previous = None
     for record in findings:
@@ -960,6 +1069,7 @@ def findings_data():
                 raise ValueError(f"{ident}: refs must be written as text|url|filed or tracked: {ref!r}")
         if record.get("report"):
             page_link(record["report"])
+        validate_repro(record, cases)
         seen[ident] = record
     for event in data["events"]:
         if event["finding"] not in seen:
@@ -970,6 +1080,35 @@ def findings_data():
         if event.get("url"):
             page_link(event["url"])
     return data
+
+
+def repro_coverage(findings):
+    cases = defaultdict(list)
+    scripts = defaultdict(list)
+    missing = []
+    for record in findings:
+        ident = record["id"]
+        for ref in record["repro"]:
+            if "case" in ref:
+                found = cases[ref["case"]]
+                if ident not in found:
+                    found.append(ident)
+            elif "script" in ref:
+                found = scripts[ref["script"]]
+                if ident not in found:
+                    found.append(ident)
+            else:
+                missing.append([ident, ref["none"]])
+    rows = [[f"Conformance case `{case}`", ", ".join(finding_ids)] for case, finding_ids in sorted(cases.items())]
+    rows.extend([f"[`{script}`]({page_link(script)})", ", ".join(finding_ids)]
+                for script, finding_ids in sorted(scripts.items()))
+    checks = markdown_table(["Check that reproduces it", "Findings"], rows)
+    covered = len(findings) - len(missing)
+    if not missing:
+        return f"All {len(findings)} findings have a check that reproduces them.\n\n" + checks
+    return (f"{covered} of the {len(findings)} findings have a check that reproduces them; "
+            f"the other {len(missing)} say why not yet.\n\n" + checks + "\n\n"
+            + markdown_table(["Finding with no check yet", "Why"], missing))
 
 
 def record_label(url):
@@ -1115,7 +1254,8 @@ def findings_tables():
                        else f" · [{record_label(e['url'])}]({page_link(e['url'])})"), e["finding"]] for e in events])
     return {
         "findings-summary": summary, "ledger": ledger, "provenance": provenance, "aggregates": aggregates,
-        "layer-counts": layer_counts, "adoption": adoption, "timeline": timeline,
+        "layer-counts": layer_counts, "repro-coverage": repro_coverage(findings), "adoption": adoption,
+        "timeline": timeline,
     }, len(findings)
 
 

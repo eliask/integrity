@@ -1,6 +1,6 @@
 # The findings ledger behind docs/from-a-pdf-to-the-kernel.md. The generator in
-# scripts/check-paste-tables.py renders the ledger, its provenance table, the counts, the adoption
-# table and the timeline from this file, in discovery order.
+# scripts/check-paste-tables.py renders the ledger, its provenance table, the counts, the
+# reproduction coverage, the adoption table and the timeline from this file, in discovery order.
 #
 # A finding is one observable discrepancy. Fields:
 #   discovered      date the discrepancy was first recorded in this repository or reported.
@@ -21,6 +21,11 @@
 #   remeasured      whether the behaviour after the upstream change was measured again.
 #   through         the finding that led here, or "incident".
 #   reason          why a fix is blocked or declined, where the sources give one.
+#   repro           how to re-establish the finding, as an array of references. Each reference has
+#                   exactly one of case (with optional entry or sample), script (with optional args)
+#                   or none. A case or script reference also needs fails_on, the build, route or
+#                   platform where it shows the finding. A none reference is the only one in its
+#                   array and gives a substantive reason why no executable check exists.
 
 layers = ["PDF extraction", "Terminal", "Multiplexer", "Shell and line editor", "Linux tty", "BSD kernel"]
 
@@ -62,6 +67,7 @@ basis = "measured"
 status = "merged"
 report = "paste/reports/pdfjs.md"
 ev = ["Incident, from the bracket to U+0003|paste/cases/pdf-to-terminal.md#from--on-the-page-to-u0003-on-the-clipboard", "Extraction comparison|paste/comparisons/text-extraction.md#extracted-text"]
+repro = [{ none = "Measured in Firefox Developer Edition 162.0b5 with pdfjs-dist 6.5.438; no script for it yet." }]
 since_basis = "release"
 since_text = "Observed in Firefox Developer Edition 162.0b5 and pdfjs-dist 6.5.438; older versions not run."
 refs = ["pdf.js #22718|https://github.com/mozilla/pdf.js/issues/22718|filed", "PR #22721|https://github.com/mozilla/pdf.js/pull/22721|tracked"]
@@ -81,6 +87,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/poppler.md"
 ev = ["Extraction comparison|paste/comparisons/text-extraction.md#extracted-text"]
+repro = [{ none = "Measured with Poppler 26.01.0 and 26.12.90; no script for it yet." }]
 since_basis = "release"
 since_text = "Observed on Poppler 26.01.0 and 26.12.90; older versions not run."
 refs = ["Poppler #1892|https://gitlab.freedesktop.org/poppler/poppler/-/work_items/1892|filed", "Poppler #191|https://gitlab.freedesktop.org/poppler/poppler/-/work_items/191|tracked"]
@@ -99,6 +106,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/ghostscript.md"
 ev = ["Patch test|paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710206--tex-delimiters"]
+repro = [{ script = "paste/evidence/ghostscript/check_txtwrite.py", args = "$work/check/outputs", fails_on = "Ghostscript 10.08.1 (txtwrite)" }]
 since_basis = "release"
 since_text = "Observed on Ghostscript 10.08.1; older versions not run."
 refs = ["Bug 710206|https://bugs.ghostscript.com/show_bug.cgi?id=710206|filed"]
@@ -117,6 +125,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/ghostscript.md"
 ev = ["Patch test|paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710207--supplementary-unicode-characters"]
+repro = [{ script = "paste/evidence/ghostscript/check_txtwrite.py", args = "$work/check/outputs", fails_on = "Ghostscript 10.08.1 (txtwrite)" }]
 since_basis = "release"
 since_text = "Observed on Ghostscript 10.08.1; older versions not run."
 refs = ["Bug 710207|https://bugs.ghostscript.com/show_bug.cgi?id=710207|filed"]
@@ -135,6 +144,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/mupdf-pymupdf.md"
 ev = ["Extraction comparison|paste/comparisons/text-extraction.md#extracted-text"]
+repro = [{ none = "Measured with PyMuPDF 2.2; no script for it yet." }]
 since_basis = "release"
 since_text = "Observed on PyMuPDF 2.2; older versions not run."
 refs = ["PyMuPDF #5350|https://github.com/pymupdf/PyMuPDF/issues/5350|filed"]
@@ -154,6 +164,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/mupdf-pymupdf.md"
 ev = ["Extraction comparison|paste/comparisons/text-extraction.md#extracted-text"]
+repro = [{ none = "Measured with mutool from MuPDF 1.27.0; no script for it yet." }]
 since_basis = "release"
 since_text = "Observed on MuPDF 1.27.0; older versions not run."
 remeasured = "No."
@@ -171,6 +182,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/pdfium.md"
 ev = ["Extraction comparison|paste/comparisons/text-extraction.md#extracted-text"]
+repro = [{ none = "Measured with PDFium 159.0.8149.0; no script for it yet." }]
 since_basis = "release"
 since_text = "Observed on PDFium 159.0.8149.0; older versions not run."
 refs = ["Chromium 594838299|https://issues.chromium.org/issues/594838299|filed", "Chromium 42271103|https://issues.chromium.org/issues/42271103|tracked"]
@@ -190,6 +202,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/newtxmath-latex.md"
 ev = ["NewTX and LaTeX report|paste/reports/newtxmath-latex.md"]
+repro = [{ none = "Read from the mappings in a PDF built with newtxmath 1.754; no script for it yet." }]
 since = 2024-09-22
 since_basis = "release"
 since_text = "Observed on newtxmath 1.754, released 2024-09-22; older versions not run."
@@ -210,6 +223,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/wezterm.md"
 ev = ["Terminal captures|paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action", "Incident|paste/cases/pdf-to-terminal.md#from-cat-back-to-bash"]
+repro = [
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 wezterm clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin off", fails_on = "WezTerm 20240203-110809-5046fc22 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 wezterm clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "WezTerm 20240203-110809-5046fc22 (X11)" },
+]
 since = 2024-02-03
 since_basis = "release"
 since_text = "Observed on WezTerm 20240203-110809-5046fc22, built 2024-02-03; older versions not run."
@@ -231,6 +248,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/readline-bash.md"
 ev = ["Which controls run the later line|paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line"]
+repro = [{ case = "signals", fails_on = "Bash 5.3.9 (direct route)" }]
 since_basis = "release"
 since_text = "Observed on Bash 5.3.9; older versions not run."
 remeasured = "Yes, with NOFLSH set the later line ran in none of the trials."
@@ -248,6 +266,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/zsh.md"
 ev = ["Which controls run the later line|paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line", "NOFLSH in ZLE|paste/evidence/2026-12-16-zle-noflsh.md", "NOFLSH and a typeahead scan on master|paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt", "Terminal paste shortcuts into zsh|paste/evidence/2026-12-17-real-terminal-zsh.md"]
+repro = [{ case = "signals", fails_on = "zsh 5.9 (direct route)" }]
 since_basis = "release"
 since_text = "Observed on zsh 5.9; older versions not run."
 remeasured = "Yes, in a patched build."
@@ -266,6 +285,15 @@ basis = "measured"
 status = "merged"
 report = "paste/reports/zellij.md"
 ev = ["Which pastes ran a later line|paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line", "Before and after #6155|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [
+    { case = "signals", fails_on = "Zellij 0.45.1" },
+    { case = "canonical", fails_on = "Zellij 0.45.1" },
+    { case = "flow", fails_on = "Zellij 0.45.1" },
+    { case = "ui-popup", fails_on = "Zellij before #6155" },
+    { case = "ui-answer", fails_on = "Zellij before #6155" },
+    { case = "lifecycle-held", fails_on = "Zellij before #6155" },
+    { script = "paste/evidence/zellij/zj.py", args = "shell --sets eof --runs 1", fails_on = "Zellij 0.45.1" },
+]
 since_basis = "release"
 since_text = "Observed on Zellij 0.45.1 and main 34193e275; older versions not run."
 refs = ["Zellij #6114|https://github.com/zellij-org/zellij/issues/6114|filed", "PR #6155|https://github.com/zellij-org/zellij/pull/6155|tracked"]
@@ -285,6 +313,7 @@ basis = "measured"
 status = "merged"
 report = "paste/reports/tmux.md"
 ev = ["tmux by stage|paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage"]
+repro = [{ case = "signals", fails_on = "tmux 3.6" }]
 since_basis = "release"
 since_text = "Observed on tmux 3.6; older versions not run."
 refs = ["tmux #6003|https://github.com/tmux/tmux/issues/6003|tracked", "PR #6006|https://github.com/tmux/tmux/pull/6006|filed"]
@@ -303,6 +332,7 @@ property = "recipient continuity"
 basis = "measured"
 status = "confirmed"
 ev = ["When the program ends without a signal|paste/evidence/2026-12-10-guard-configurations.md#when-the-program-ends-without-a-signal", "Holding a paste for the foreground job|paste/evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader"]
+repro = [{ script = "paste/evidence/recipient-bound/scripts/run_trials.py", args = "--shells bash,zsh --cases head-n1,read-exit,sleep0.3 --modes plain --runs 20 --out target/recipient-bound.jsonl", fails_on = "Bash 5.3.9 and zsh 5.9 on Linux" }]
 since_basis = "not traced"
 since_text = "Observed on Bash 5.3.9 and zsh 5.9; the stream gives the tty no way to tell which program a paste was for."
 remeasured = "Yes. Line-by-line delivery with two Linux /proc checks stopped later commands in the full-line cases, and the remainder of a partly read line still ran."
@@ -320,6 +350,11 @@ property = "state lifetime"
 basis = "measured"
 status = "confirmed"
 ev = ["Guard results|paste/evidence/2026-12-10-default-guard.md", "Timing limits|paste/evidence/2026-12-10-races.md"]
+repro = [
+    { script = "paste/tests/race-probes.py", args = "matrix bash --guard paste/mitigations/bash/paste-guard.bash --match 'cat split 40 ms'", fails_on = "Bash 5.3.9 with the repository Bash guard" },
+    { script = "paste/tests/race-probes.py", args = "matrix zsh --guard paste/mitigations/zsh/paste-guard.zsh --match 'observed handoff ^C'", fails_on = "zsh 5.9 with the repository zsh guard" },
+    { script = "paste/tests/race-probes.py", args = "matrix bash --guard paste/mitigations/bash/paste-guard.bash --match 'typeahead starts at 0 ms'", fails_on = "Bash 5.3.9 with the repository Bash guard" },
+]
 since_basis = "not traced"
 since_text = "Measured on the guards written here, Bash 5.3.9 and zsh 5.9."
 remeasured = "Yes, the guards were measured in several configurations."
@@ -338,6 +373,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/xtermjs.md"
 ev = ["Browser to Bash|paste/evidence/xtermjs-e2e/README.md#bash-behind-xtermjs"]
+repro = [
+    { script = "paste/evidence/xtermjs-e2e/e2e.mjs", args = "$XTERMJS_PACKAGES $CHROMIUM", fails_on = "xterm.js 6.0.0 (Chromium 153.0.8010.12)" },
+    { script = "paste/evidence/xtermjs-e2e/e2e.mjs", args = "$XTERMJS_PACKAGES $CHROMIUM $scratch/bash", fails_on = "xterm.js 6.0.0 with Bash 5.3.9" },
+]
 since_basis = "release"
 since_text = "Observed on xterm.js 6.0.0; master still forwards all three."
 refs = ["xterm.js #6402|https://github.com/xtermjs/xterm.js/issues/6402|filed", "PR #5716|https://github.com/xtermjs/xterm.js/pull/5716|tracked"]
@@ -356,6 +395,7 @@ basis = "source reading"
 status = "confirmed"
 report = "paste/reports/ghostty-web.md"
 ev = ["Terminal comparison|paste/comparisons/terminals.md#terminals"]
+repro = [{ none = "Read in the ghostty-web source at 835eb274; not run." }]
 since_basis = "not traced"
 since_text = "Read at commit 835eb274; not run."
 refs = ["PR #193|https://github.com/coder/ghostty-web/pull/193|tracked"]
@@ -377,6 +417,11 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/alacritty.md"
 ev = ["Terminal captures|paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action", "Reproduction on master|paste/evidence/alacritty-9131/README.md"]
+repro = [
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 alacritty clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin off", fails_on = "Alacritty 0.15.1-3 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 alacritty clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "Alacritty 0.15.1-3 (X11)" },
+    { script = "paste/evidence/alacritty-9131/repro-x11.sh", args = "/path/to/alacritty /bin/bash", fails_on = "Alacritty master 3eb15387 (Bash)" },
+]
 since_basis = "release"
 since_text = "Observed on Alacritty 0.15.1-3 and master 3eb15387; older versions not run."
 refs = ["Alacritty #9131|https://github.com/alacritty/alacritty/issues/9131|filed", "PR #6729|https://github.com/alacritty/alacritty/pull/6729|tracked"]
@@ -396,6 +441,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/st.md"
 ev = ["Terminal captures|paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action"]
+repro = [
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 stterm primary paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin off", fails_on = "st 0.9.2-1 (X11 selection paste)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 stterm primary paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "st 0.9.2-1 (X11 selection paste)" },
+]
 since_basis = "release"
 since_text = "Observed on st 0.9.2-1; older versions not run."
 remeasured = "No."
@@ -412,6 +461,12 @@ property = "interpretation"
 basis = "measured"
 status = "confirmed"
 ev = ["Terminal captures|paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action", "Terminal settings|paste/mitigations/terminals.md"]
+repro = [
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 xfce4-terminal clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "Xfce Terminal 1.1.4-1 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 xfce4-terminal drop paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "Xfce Terminal 1.1.4-1 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 kitty clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "kitty 0.41.1 with paste_actions replace-dangerous-control-codes" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 kitty drop paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "kitty 0.41.1 with paste_actions replace-dangerous-control-codes" },
+]
 since_basis = "release"
 since_text = "Observed on Xfce Terminal 1.1.4-1 and kitty 0.41.1; kitty 0.46.0 applies its paste actions to drops."
 remeasured = "No."
@@ -428,6 +483,7 @@ property = "interpretation"
 basis = "source reading"
 status = "confirmed"
 ev = ["Terminal paste details|paste/comparisons/terminals.md#terminal-paste-details"]
+repro = [{ none = "Read in the xterm 398 source; not run." }]
 since_basis = "not traced"
 since_text = "Read in the xterm snapshot fe8ad111; not run with a reassigned character."
 remeasured = "No."
@@ -448,6 +504,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Before and after #6155|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155", "Remapped signal attempts|paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line"]
+repro = [{ case = "termios", fails_on = "Zellij main f5cd002b5" }]
 since_basis = "development revision"
 since_text = "Observed on main f5cd002b5; also on 34193e275 before #6155."
 refs = ["PR #6155|https://github.com/zellij-org/zellij/pull/6155|tracked"]
@@ -466,6 +523,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Byte classes by route|paste/evidence/2026-12-14-conformance.md#what-each-route-does-with-each-byte"]
+repro = [
+    { case = "malformed", fails_on = "Zellij 0.45.1 and main f5cd002b5" },
+    { case = "web-malformed", entry = "socket", fails_on = "Zellij main f5cd002b5 (web client)" },
+]
 since_basis = "release"
 since_text = "Observed on Zellij 0.45.1 and main f5cd002b5."
 remeasured = "Yes, eliask/zellij replaces invalid bytes with U+FFFD."
@@ -483,6 +544,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Zellij rows|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [{ case = "web-framing", entry = "browser", fails_on = "Zellij main f5cd002b5 (web client)" }]
 since_basis = "development revision"
 since_text = "Observed on main f5cd002b5."
 refs = ["Zellij #5997|https://github.com/zellij-org/zellij/issues/5997|tracked"]
@@ -501,6 +563,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Zellij rows|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [{ case = "web-mixed-frame", entry = "socket", fails_on = "Zellij main f5cd002b5 (web client)" }]
 since_basis = "development revision"
 since_text = "Observed on main f5cd002b5."
 remeasured = "Yes, eliask/zellij keeps the paste out of other keys' raw bytes."
@@ -518,6 +581,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Zellij rows|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [{ case = "decoding", fails_on = "Zellij main f5cd002b5" }]
 since_basis = "development revision"
 since_text = "Observed on main f5cd002b5."
 remeasured = "Yes, eliask/zellij recognizes the paste first."
@@ -535,6 +599,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Zellij rows|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [{ case = "ui-cli-target", entry = "native", fails_on = "Zellij main f5cd002b5" }]
 since_basis = "development revision"
 since_text = "Introduced by #6155; observed on main f5cd002b5."
 refs = ["PR #6155|https://github.com/zellij-org/zellij/pull/6155|tracked"]
@@ -553,6 +618,12 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zellij.md#what-still-fails"
 ev = ["Zellij rows|paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155"]
+repro = [
+    { case = "completion-missing", fails_on = "Zellij main f5cd002b5" },
+    { case = "completion-partial", fails_on = "Zellij main f5cd002b5" },
+    { case = "completion-sync", fails_on = "Zellij main f5cd002b5" },
+    { case = "completion-overflow", fails_on = "Zellij main f5cd002b5" },
+]
 since_basis = "development revision"
 since_text = "Observed on main f5cd002b5."
 remeasured = "Yes, eliask/zellij reports these cases."
@@ -570,6 +641,13 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/tmux.md"
 ev = ["tmux stage by stage|paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review", "Conformance by stage|paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage"]
+repro = [
+    { case = "ui-submit", fails_on = "tmux master b0b0698d" },
+    { case = "ui-answer", fails_on = "tmux master b0b0698d" },
+    { case = "ui-menu", fails_on = "tmux master b0b0698d" },
+    { case = "lifecycle-held", fails_on = "tmux master b0b0698d" },
+    { case = "decoding", fails_on = "tmux master b0b0698d" },
+]
 since_basis = "development revision"
 since_text = "Observed on master b0b0698d and a2302ae0."
 refs = ["PR #6029|https://github.com/tmux/tmux/pull/6029|filed"]
@@ -588,6 +666,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/tmux.md#later-changes"
 ev = ["tmux stage by stage|paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage"]
+repro = [{ case = "termios", fails_on = "tmux master b0b0698d" }]
 since_basis = "development revision"
 since_text = "Observed on master b0b0698d."
 remeasured = "Yes, a fourth patch in the series refuses such pastes."
@@ -606,6 +685,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/tmux.md#later-changes"
 ev = ["Routes|paste/evidence/2026-12-14-conformance.md#routes", "tmux stage by stage|paste/evidence/2026-12-15-tmux-stages.md"]
+repro = [
+    { case = "recipient-focus", fails_on = "tmux master b0b0698d, Zellij main f5cd002b5 and Screen 5.0.3" },
+    { case = "lifecycle-detach", fails_on = "tmux master b0b0698d and Screen 5.0.3" },
+]
 since_basis = "not traced"
 since_text = "Observed on the builds named."
 remeasured = "Yes, a patch in the tmux series and eliask/zellij keep the paste with its pane."
@@ -624,6 +707,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/tmux.md#what-remains"
 ev = ["Routes|paste/evidence/2026-12-14-conformance.md#routes"]
+repro = [
+    { case = "completion-partial", entry = "native", fails_on = "tmux master b0b0698d" },
+    { case = "completion-dead", entry = "send-keys", fails_on = "tmux master b0b0698d" },
+]
 since_basis = "development revision"
 since_text = "Observed on master b0b0698d."
 remeasured = "No."
@@ -641,6 +728,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/tmux.md#what-remains"
 ev = ["Limits no route can pass|paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass", "tmux stage by stage|paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review"]
+repro = [{ case = "timing-recovery", fails_on = "tmux master b0b0698d" }]
 since_basis = "development revision"
 since_text = "Observed on master b0b0698d."
 refs = ["PR #6029|https://github.com/tmux/tmux/pull/6029|filed"]
@@ -659,6 +747,13 @@ property = "interpretation"
 basis = "measured"
 status = "confirmed"
 ev = ["GNU Screen 5.0.3|paste/evidence/2026-12-14-conformance.md#gnu-screen-503"]
+repro = [
+    { case = "canonical", fails_on = "Screen 5.0.3" },
+    { case = "flow", fails_on = "Screen 5.0.3" },
+    { case = "signals", fails_on = "Screen 5.0.3" },
+    { case = "mux-bindings", fails_on = "Screen 5.0.3" },
+    { case = "framing-native", fails_on = "Screen 5.0.3" },
+]
 since_basis = "release"
 since_text = "Observed on Screen 5.0.3; older versions not run."
 remeasured = "No."
@@ -675,6 +770,11 @@ property = "delivery"
 basis = "measured"
 status = "confirmed"
 ev = ["GNU Screen 5.0.3|paste/evidence/2026-12-14-conformance.md#gnu-screen-503"]
+repro = [
+    { case = "queue", fails_on = "Screen 5.0.3" },
+    { case = "completion-missing", fails_on = "Screen 5.0.3" },
+    { case = "completion-dead", fails_on = "Screen 5.0.3" },
+]
 since_basis = "release"
 since_text = "Observed on Screen 5.0.3; older versions not run."
 remeasured = "No."
@@ -691,6 +791,10 @@ property = "framing"
 basis = "measured"
 status = "confirmed"
 ev = ["dvtm 0.15|paste/evidence/2026-12-14-conformance.md#dvtm-015"]
+repro = [
+    { case = "keybindings", fails_on = "dvtm 0.15" },
+    { case = "framing-native", fails_on = "dvtm 0.15" },
+]
 since_basis = "release"
 since_text = "Observed on dvtm 0.15; older versions not run."
 remeasured = "No."
@@ -707,6 +811,10 @@ property = "delivery"
 basis = "measured"
 status = "confirmed"
 ev = ["herdr 0.9.5|paste/evidence/2026-12-14-conformance.md#herdr-095"]
+repro = [
+    { case = "malformed", fails_on = "herdr 0.9.5" },
+    { case = "complexity", fails_on = "herdr 0.9.5" },
+]
 since_basis = "release"
 since_text = "Observed on herdr 0.9.5; older versions not run."
 refs = ["herdr discussion #6461|https://github.com/herdrdev/herdr/discussions/6461|filed"]
@@ -724,6 +832,11 @@ property = "fidelity"
 basis = "measured"
 status = "merged"
 ev = ["TUIOS 0.13.3|paste/evidence/2026-12-14-conformance.md#tuios-0133"]
+repro = [
+    { case = "split-points", fails_on = "TUIOS 0.13.3" },
+    { case = "decoding", fails_on = "TUIOS 0.13.3" },
+    { case = "byte-classes", fails_on = "TUIOS 0.13.3" },
+]
 since_basis = "release"
 since_text = "Observed on TUIOS 0.13.3; older versions not run."
 refs = ["TUIOS discussion #3145|https://github.com/Gaurav-Gosain/tuios/discussions/3145|filed"]
@@ -743,6 +856,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/tmux.md#what-remains"
 ev = ["Split pastes by route|paste/evidence/2026-12-14-conformance.md#routes"]
+repro = [{ case = "split-points", fails_on = "tmux master b0b0698d, Zellij main f5cd002b5, herdr 0.9.5 and TUIOS 0.13.3" }]
 since_basis = "not traced"
 since_text = "Observed on tmux master, Zellij main, herdr 0.9.5 and TUIOS 0.13.3."
 remeasured = "Yes, eliask/zellij 08276e29a recognizes a marker split after ESC and a bracket; a split right after ESC still fails."
@@ -759,6 +873,7 @@ property = "framing"
 basis = "measured"
 status = "confirmed"
 ev = ["Limits no route can pass|paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass"]
+repro = [{ case = "framing", fails_on = "every route measured" }]
 since = 2002-08-24
 since_basis = "protocol design"
 since_text = "Bracketed paste has had no framing that content cannot forge since xterm introduced it on 2002-08-24; this is a reading of the protocol, not a test of that release."
@@ -778,6 +893,10 @@ property = "observability"
 basis = "measured"
 status = "confirmed"
 ev = ["Limits no route can pass|paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass"]
+repro = [
+    { case = "timing-ambiguity", fails_on = "direct input, tmux master b0b0698d, Screen 5.0.3 and dvtm 0.15" },
+    { case = "timing-recovery", fails_on = "tmux master b0b0698d, Zellij main f5cd002b5, Screen 5.0.3, herdr 0.9.5 and TUIOS 0.13.3" },
+]
 since_basis = "protocol design"
 since_text = "A consequence of bracketed paste as specified; not traced to a release."
 remeasured = "Yes, in the timing cases."
@@ -795,6 +914,7 @@ property = "recipient continuity"
 basis = "measured"
 status = "confirmed"
 ev = ["Limits no route can pass|paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass", "What remains exposed|paste/evidence/2026-12-11-recipient-bound.md#what-remains-exposed"]
+repro = [{ none = "A limit of the delivery model rather than one behaviour: no check can show which program consumed a paste." }]
 since_basis = "protocol design"
 since_text = "A consequence of writing pastes to a tty as bytes; not traced to a release."
 remeasured = "Yes."
@@ -814,6 +934,7 @@ property = "interoperability"
 basis = "measured"
 status = "confirmed"
 ev = ["Edit-line results|paste/evidence/2026-12-15-edit-line.md"]
+repro = [{ case = "edit-line", fails_on = "tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9" }]
 since_basis = "not traced"
 since_text = "Observed on the builds named; Zellij 0.45.1 and main differ."
 remeasured = "Yes, the results cover Zellij 0.45.1 and main."
@@ -832,6 +953,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/kitty.md"
 ev = ["kitty report|paste/reports/kitty.md"]
+repro = [{ none = "Needs kitty 0.41.1's interactive Sanitize and paste dialog, which no script drives yet." }]
 since_basis = "release"
 since_text = "Observed on kitty 0.41.1; older versions not run."
 refs = ["kitty #11116|https://github.com/kovidgoyal/kitty/issues/11116|filed"]
@@ -852,6 +974,7 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
 ev = ["While ZLE runs code|paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code", "A typeahead scan on master|paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt"]
+repro = [{ script = "paste/evidence/zle-noflsh/trials.py", args = "run inside-zle", fails_on = "zsh 5.9 with NOFLSH set in ZLE's settings" }]
 since_basis = "not traced"
 since_text = "Observed in a patched build of zsh 5.9."
 remeasured = "Yes."
@@ -870,6 +993,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
 ev = ["During a command|paste/evidence/2026-12-16-zle-noflsh.md#during-a-command", "Leak and fix on master|paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget"]
+repro = [
+    { script = "paste/evidence/zle-noflsh/trials.py", args = "run command", fails_on = "zsh 5.9" },
+    { script = "paste/evidence/zle-master/trials.py", args = "run leak --work ~/zwp", fails_on = "zsh master of 2026-12-16" },
+]
 since_basis = "release"
 since_text = "Observed on stock zsh 5.9 and on master of 2026-12-16; older versions not run."
 remeasured = "No. The fix works on zsh master but is not an upstream change."
@@ -887,6 +1014,7 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
 ev = ["Bytes the terminal removes|paste/evidence/2026-12-16-zle-noflsh.md#bytes-the-terminal-removes"]
+repro = [{ script = "paste/evidence/zle-noflsh/trials.py", args = "run removed-bytes", fails_on = "zsh 5.9 with NOFLSH set in ZLE's settings" }]
 since_basis = "not traced"
 since_text = "Observed in a patched build of zsh 5.9."
 remeasured = "Yes."
@@ -906,6 +1034,7 @@ property = "implementation"
 basis = "measured"
 status = "confirmed"
 ev = ["Check on the running kernel|paste/evidence/linux-man-pages/check.py", "Linux VLNEXT handling, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825", "termios(3type) VLNEXT entry|https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n637"]
+repro = [{ script = "paste/evidence/linux-man-pages/check.py", fails_on = "Linux 6.18 (termios(3), VLNEXT)" }]
 report = "paste/reports/linux-man-pages.md"
 since_basis = "not traced"
 since_text = "Read in the v6.18 source; earlier versions not read."
@@ -923,6 +1052,7 @@ property = "observability"
 basis = "measured"
 status = "confirmed"
 ev = ["Check on the running kernel|paste/evidence/linux-man-pages/check.py", "Linux pty_set_termios, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272", "TIOCPKT(2const)|https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html"]
+repro = [{ script = "paste/evidence/linux-man-pages/check.py", fails_on = "Linux 6.18 (packet mode)" }]
 report = "paste/reports/linux-man-pages.md"
 since_basis = "not traced"
 since_text = "Read in the v6.18 source; earlier versions not read."
@@ -940,6 +1070,7 @@ property = "implementation"
 basis = "measured"
 status = "confirmed"
 ev = ["Check on the running kernel|paste/evidence/linux-man-pages/check.py", "Linux receive path, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1806-L1845", "termios(3type) noncanonical mode|https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n804"]
+repro = [{ script = "paste/evidence/linux-man-pages/check.py", fails_on = "Linux 6.18 (noncanonical mode)" }]
 report = "paste/reports/linux-man-pages.md"
 since_basis = "not traced"
 since_text = "Read in the v6.18 source; earlier versions not read."
@@ -957,6 +1088,7 @@ property = "delivery"
 basis = "source reading"
 status = "confirmed"
 ev = ["Linux canonical overflow, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1704-L1714", "termios(3)|https://man7.org/linux/man-pages/man3/termios.3.html"]
+repro = [{ case = "om-canonical-overflow", entry = "plain-pty", sample = "4097", fails_on = "Linux 6.18 (canonical mode)" }]
 since_basis = "not traced"
 since_text = "Read in the v6.18 source; the manual describes the same limit."
 remeasured = "No. The measurement on Linux is still running."
@@ -973,6 +1105,7 @@ property = "implementation"
 basis = "source reading"
 status = "confirmed"
 ev = ["Linux 6.2 TIOCSTI|https://github.com/torvalds/linux/blob/v6.2/drivers/tty/tty_io.c#L2277-L2278", "Linux 6.5 TIOCSTI|https://github.com/torvalds/linux/blob/v6.5/drivers/tty/tty_io.c#L2288", "TIOCSTI(2const)|https://man7.org/linux/man-pages/man2/TIOCSTI.2const.html"]
+repro = [{ none = "Read in the Linux 6.2 to 6.5 source; not run." }]
 since_basis = "source history"
 since_text = "Read in the v6.2, v6.5 and v6.18 sources."
 remeasured = "No."
@@ -989,6 +1122,7 @@ property = "implementation"
 basis = "measured"
 status = "confirmed"
 ev = ["NetBSD ptcwrite, remote path|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L748-L781", "NetBSD tty_pty.c revision 1.130|https://cvsweb.netbsd.org/bsdweb.cgi/src/sys/kern/tty_pty.c.diff?r1=1.129&r2=1.130"]
+repro = [{ none = "The NetBSD 10.1 trial program is not published yet." }]
 since = 2011
 since_basis = "source history"
 since_text = "Revision 1.130 of tty_pty.c, from 2011, put the data on the wrong queue, and it is unchanged in 10.1. The failure itself was run on 10.1 only."
@@ -1008,6 +1142,7 @@ property = "delivery"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ptcwrite, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L516-L543", "OpenBSD sentinel test, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L315-L316"]
+repro = [{ none = "The OpenBSD 7.7 trial program is not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1025,6 +1160,7 @@ property = "observability"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ptsread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319", "pty(4), 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/share/man/man4/pty.4#L220-L238"]
+repro = [{ none = "The OpenBSD 7.7 trial program is not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1042,6 +1178,7 @@ property = "implementation"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ttnread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty.c#L1208-L1221"]
+repro = [{ none = "The OpenBSD 7.7 trial program is not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1059,6 +1196,7 @@ property = "delivery"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD remote-mode ioctls, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L847-L853"]
+repro = [{ none = "The OpenBSD 7.7 trial program is not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1077,6 +1215,7 @@ property = "delivery"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ptcwrite size limit, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L519-L522"]
+repro = [{ none = "The OpenBSD 7.7 trial program is not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1094,6 +1233,7 @@ property = "recipient continuity"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ptsread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319"]
+repro = [{ case = "om-successor", entry = "bsd-record", sample = "successor", fails_on = "OpenBSD 7.7 (TIOCREMOTE)" }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7; earlier releases not run."
 remeasured = "No."
@@ -1112,6 +1252,7 @@ property = "observability"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD ptcread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463", "NetBSD ptcread, 10.1|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683"]
+repro = [{ none = "The OpenBSD 7.7 and NetBSD 10.1 trial programs are not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run."
 remeasured = "No."
@@ -1129,6 +1270,7 @@ property = "implementation"
 basis = "measured"
 status = "confirmed"
 ev = ["OpenBSD TIOCEXT, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817", "NetBSD TIOCEXT, 10.1|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093"]
+repro = [{ none = "The OpenBSD 7.7 and NetBSD 10.1 trial programs are not published yet." }]
 since_basis = "release"
 since_text = "Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run."
 remeasured = "No."
@@ -1146,6 +1288,7 @@ property = "fidelity"
 basis = "measured"
 status = "confirmed"
 ev = ["Patch and test summary|https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/"]
+repro = [{ none = "Reproduced by the test posted with the kernel patch, which the finding links." }]
 since_basis = "release"
 since_text = "Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run."
 refs = ["Patch to the TTY maintainers|https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/|filed"]
@@ -1166,6 +1309,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/readline-bash.md"
 ev = ["Bug 1, devel abandons a paste|paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives", "Devel rl_getc() post-processing|https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862"]
+repro = [
+    { script = "paste/evidence/readline-noflsh/trials.py", args = "run split --pair devel-both", fails_on = "Bash devel fbf37032" },
+    { script = "paste/evidence/readline-noflsh/signal-path.py", fails_on = "Bash devel fbf37032 and Readline devel dc3ab2d5" },
+]
 since_basis = "development revision"
 since_text = "Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it."
 remeasured = "No."
@@ -1184,6 +1331,10 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/readline-bash.md"
 ev = ["Bug 2, the lost character|paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character"]
+repro = [
+    { script = "paste/evidence/readline-noflsh/trials.py", args = "run pending --pair 5.3", fails_on = "Bash 5.3 patch 20" },
+    { script = "paste/evidence/readline-noflsh/trials.py", args = "run pending --pair devel-both", fails_on = "Bash devel fbf37032" },
+]
 since_basis = "release"
 since_text = "Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run."
 remeasured = "Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it."

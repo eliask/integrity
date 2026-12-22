@@ -259,6 +259,43 @@ class FindingsTests(unittest.TestCase):
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 self.tables_for(change)
 
+    def test_repro_rejects_each_required_failure(self):
+        def bad(repro):
+            return lambda data: data["findings"][0].update(repro=repro)
+
+        with self.assertRaisesRegex(ValueError, r"F-001.*repro must be a nonempty array"):
+            self.tables_for(lambda data: data["findings"][0].pop("repro"))
+
+        cases = [
+            ("empty", [], "nonempty array"),
+            ("zero kinds", [{}], "exactly one of case, script or none"),
+            ("several kinds", [{"case": "signals", "script": "paste/evidence/linux-man-pages/check.py",
+                                "fails_on": "Bash 5.3.9"}], "exactly one of case, script or none"),
+            ("unknown key", [{"case": "signals", "fails_on": "Bash 5.3.9", "note": "x"}], "unknown key"),
+            ("unknown case", [{"case": "not-a-case", "fails_on": "Bash 5.3.9"}], "not in the conformance registry"),
+            ("unknown entry", [{"case": "signals", "entry": "not-an-entry", "fails_on": "Bash 5.3.9"}],
+             "has no entry"),
+            ("unknown sample", [{"case": "om-canonical-overflow", "entry": "plain-pty", "sample": "4098",
+                                 "fails_on": "Linux 6.18"}], "has no sample"),
+            ("untracked script", [{"script": "paste/evidence/no-such-script.py", "fails_on": "Ghostscript 10.08.1"}],
+             "not a git-tracked file"),
+            ("missing fails_on", [{"case": "signals"}], "needs nonempty fails_on"),
+            ("empty fails_on", [{"script": "paste/evidence/linux-man-pages/check.py", "fails_on": "  "}],
+             "needs nonempty fails_on"),
+            ("none with another reference", [
+                {"none": "This reason is long enough to pass the length check."},
+                {"case": "signals", "fails_on": "Bash 5.3.9"},
+            ], "must be the only reference"),
+            ("short none reason", [{"none": "too short"}], "at least 20 characters"),
+            ("duplicate references", [
+                {"case": "signals", "fails_on": "Bash 5.3.9"},
+                {"case": "signals", "fails_on": "Bash 5.3.9"},
+            ], "duplicate repro reference"),
+        ]
+        for label, repro, message in cases:
+            with self.subTest(label), self.assertRaisesRegex(ValueError, rf"F-001.*{message}"):
+                self.tables_for(bad(repro))
+
     def test_a_private_event_has_no_link_and_a_public_event_has_one(self):
         tables, _ = self.tables_for()
         for line in tables["timeline"].splitlines()[2:]:

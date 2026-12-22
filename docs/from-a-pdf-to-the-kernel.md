@@ -214,6 +214,89 @@ Every finding has one class, so the class rows below add up to the number of fin
 
 <!-- END TABLE: layer-counts -->
 
+## How to reproduce findings
+
+Each finding names a conformance case, a repository script, or the reason no executable check exists. Exact arguments and the build or route where each check shows the finding are in [the findings ledger](../paste/data/findings.toml).
+
+<!-- BEGIN TABLE: repro-coverage -->
+
+44 of the 64 findings have a check that reproduces them; the other 20 say why not yet.
+
+| Check that reproduces it | Findings |
+| --- | --- |
+| Conformance case `byte-classes` | F-038 |
+| Conformance case `canonical` | F-012, F-034 |
+| Conformance case `completion-dead` | F-032, F-035 |
+| Conformance case `completion-missing` | F-028, F-035 |
+| Conformance case `completion-overflow` | F-028 |
+| Conformance case `completion-partial` | F-028, F-032 |
+| Conformance case `completion-sync` | F-028 |
+| Conformance case `complexity` | F-037 |
+| Conformance case `decoding` | F-026, F-029, F-038 |
+| Conformance case `edit-line` | F-043 |
+| Conformance case `flow` | F-012, F-034 |
+| Conformance case `framing` | F-040 |
+| Conformance case `framing-native` | F-034, F-036 |
+| Conformance case `keybindings` | F-036 |
+| Conformance case `lifecycle-detach` | F-031 |
+| Conformance case `lifecycle-held` | F-012, F-029 |
+| Conformance case `malformed` | F-023, F-037 |
+| Conformance case `mux-bindings` | F-034 |
+| Conformance case `om-canonical-overflow` | F-051 |
+| Conformance case `om-successor` | F-059 |
+| Conformance case `queue` | F-035 |
+| Conformance case `recipient-focus` | F-031 |
+| Conformance case `signals` | F-010, F-011, F-012, F-013, F-034 |
+| Conformance case `split-points` | F-038, F-039 |
+| Conformance case `termios` | F-022, F-030 |
+| Conformance case `timing-ambiguity` | F-041 |
+| Conformance case `timing-recovery` | F-033, F-041 |
+| Conformance case `ui-answer` | F-012, F-029 |
+| Conformance case `ui-cli-target` | F-027 |
+| Conformance case `ui-menu` | F-029 |
+| Conformance case `ui-popup` | F-012 |
+| Conformance case `ui-submit` | F-029 |
+| Conformance case `web-framing` | F-024 |
+| Conformance case `web-malformed` | F-023 |
+| Conformance case `web-mixed-frame` | F-025 |
+| [`paste/evidence/alacritty-9131/repro-x11.sh`](../paste/evidence/alacritty-9131/repro-x11.sh) | F-018 |
+| [`paste/evidence/ghostscript/check_txtwrite.py`](../paste/evidence/ghostscript/check_txtwrite.py) | F-003, F-004 |
+| [`paste/evidence/gui-terminals/run-case.sh`](../paste/evidence/gui-terminals/run-case.sh) | F-009, F-018, F-019, F-020 |
+| [`paste/evidence/linux-man-pages/check.py`](../paste/evidence/linux-man-pages/check.py) | F-048, F-049, F-050 |
+| [`paste/evidence/readline-noflsh/signal-path.py`](../paste/evidence/readline-noflsh/signal-path.py) | F-063 |
+| [`paste/evidence/readline-noflsh/trials.py`](../paste/evidence/readline-noflsh/trials.py) | F-063, F-064 |
+| [`paste/evidence/recipient-bound/scripts/run_trials.py`](../paste/evidence/recipient-bound/scripts/run_trials.py) | F-014 |
+| [`paste/evidence/xtermjs-e2e/e2e.mjs`](../paste/evidence/xtermjs-e2e/e2e.mjs) | F-016 |
+| [`paste/evidence/zellij/zj.py`](../paste/evidence/zellij/zj.py) | F-012 |
+| [`paste/evidence/zle-master/trials.py`](../paste/evidence/zle-master/trials.py) | F-046 |
+| [`paste/evidence/zle-noflsh/trials.py`](../paste/evidence/zle-noflsh/trials.py) | F-045, F-046, F-047 |
+| [`paste/tests/race-probes.py`](../paste/tests/race-probes.py) | F-015 |
+
+| Finding with no check yet | Why |
+| --- | --- |
+| F-001 | Measured in Firefox Developer Edition 162.0b5 with pdfjs-dist 6.5.438; no script for it yet. |
+| F-002 | Measured with Poppler 26.01.0 and 26.12.90; no script for it yet. |
+| F-005 | Measured with PyMuPDF 2.2; no script for it yet. |
+| F-006 | Measured with mutool from MuPDF 1.27.0; no script for it yet. |
+| F-007 | Measured with PDFium 159.0.8149.0; no script for it yet. |
+| F-008 | Read from the mappings in a PDF built with newtxmath 1.754; no script for it yet. |
+| F-017 | Read in the ghostty-web source at 835eb274; not run. |
+| F-021 | Read in the xterm 398 source; not run. |
+| F-042 | A limit of the delivery model rather than one behaviour: no check can show which program consumed a paste. |
+| F-044 | Needs kitty 0.41.1's interactive Sanitize and paste dialog, which no script drives yet. |
+| F-052 | Read in the Linux 6.2 to 6.5 source; not run. |
+| F-053 | The NetBSD 10.1 trial program is not published yet. |
+| F-054 | The OpenBSD 7.7 trial program is not published yet. |
+| F-055 | The OpenBSD 7.7 trial program is not published yet. |
+| F-056 | The OpenBSD 7.7 trial program is not published yet. |
+| F-057 | The OpenBSD 7.7 trial program is not published yet. |
+| F-058 | The OpenBSD 7.7 trial program is not published yet. |
+| F-060 | The OpenBSD 7.7 and NetBSD 10.1 trial programs are not published yet. |
+| F-061 | The OpenBSD 7.7 and NetBSD 10.1 trial programs are not published yet. |
+| F-062 | Reproduced by the test posted with the kernel patch, which the finding links. |
+
+<!-- END TABLE: repro-coverage -->
+
 ## What each layer showed
 
 ### PDF extraction
