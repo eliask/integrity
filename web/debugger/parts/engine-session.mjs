@@ -477,7 +477,6 @@ export function createDebuggerSession(options = {}) {
             budget: {
               retained_bytes: "262144",
               serialized_bytes: "262144",
-              events: 0,
               page_items: 16,
             },
           },
@@ -516,11 +515,9 @@ export function createDebuggerSession(options = {}) {
             end,
           },
           query: `q-${sessionId}-${evalSeq}-w${start}`,
-          lenses: ["anatomy", "grapheme", "nfc"],
           budget: {
             retained_bytes: "4194304",
             serialized_bytes: "1048576",
-            events: 0,
             page_items: 256,
           },
         },

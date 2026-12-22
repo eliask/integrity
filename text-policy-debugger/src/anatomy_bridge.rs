@@ -37,6 +37,21 @@ impl SpecimenPayload {
         }
     }
 
+    /// Whether `raw`, as a register request carries it, is exactly this payload: its bytes, or
+    /// its UTF-16 units little-endian.
+    pub(crate) fn has_raw_bytes(&self, raw: &[u8]) -> bool {
+        match self {
+            Self::Bytes(b) => b.as_slice() == raw,
+            Self::Utf16Units(u) => {
+                raw.len() == u.len().saturating_mul(2)
+                    && raw
+                        .chunks_exact(2)
+                        .zip(u)
+                        .all(|(pair, &unit)| pair == unit.to_le_bytes())
+            }
+        }
+    }
+
     pub(crate) fn slice_raw_bytes(&self, start: usize, end: usize) -> Option<Vec<u8>> {
         match self {
             Self::Bytes(b) => b.get(start..end).map(|s| s.to_vec()),
@@ -998,7 +1013,7 @@ pub(crate) fn build_anatomy_page_json(
         write_str(&mut ref_buf, query_id)?;
         ref_buf.write_str(",\"lens\":")?;
         write_str(&mut ref_buf, lens)?;
-        ref_buf.write_str(",\"parameters\":{},\"ranges\":[")?;
+        ref_buf.write_str(",\"ranges\":[")?;
         write_span(
             &mut ref_buf,
             &range.value,
@@ -1173,7 +1188,6 @@ pub(crate) fn write_inspect_range_frame_json(
     key: &ParsedAnalysisKey,
     range: &ParsedSpan,
     query_id: &str,
-    lenses: &[String],
     budget: &ParsedDebugBudget,
     provider: &ProviderConfig,
     page: &BuiltAnatomyPage,
@@ -1219,7 +1233,7 @@ pub(crate) fn write_inspect_range_frame_json(
         out.write_str(",\"status\":\"available\",\"value\":")?;
     }
     out.write_str(&page.page_json)?;
-    out.write_str("},\"buffers\":[],\"comparisons\":{\"reason\":\"not requested\",\"status\":\"not-requested\"},\"counterfactuals\":{\"reason\":\"not requested\",\"status\":\"not-requested\"},\"diagnostic_bindings\":[],\"evaluations\":[],\"evidence_records\":[")?;
+    out.write_str("},\"evidence_records\":[")?;
 
     write_anatomy_evidence_records(
         anat,
@@ -1231,26 +1245,14 @@ pub(crate) fn write_inspect_range_frame_json(
     )?;
     out.write_char(']')?;
 
-    out.write_str(",\"glyphs\":{\"reason\":\"no qualified shaping provider attached\",\"status\":\"unsupported\"}")?;
-    out.write_str(",\"ledgers\":[],\"metadata\":{\"lenses\":[")?;
-    for (idx, l) in lenses.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        write_str(out, l)?;
-    }
-    write!(out, "],\"query\":",)?;
+    out.write_str(",\"metadata\":{\"query\":")?;
     write_str(out, query_id)?;
     write!(
         out,
         ",\"usage\":{{\"debugger_retained_bytes\":\"{}\",\"page_items\":{}}}",
         anat.retained_bytes, budget.page_items
     )?;
-    out.write_str(
-        "},\"normalization\":{\"reason\":\"not-recorded-until-s4\",\"status\":\"unsupported\"}",
-    )?;
-
-    out.write_str(",\"providers\":[")?;
+    out.write_str("},\"providers\":[")?;
     write_provider_identity(provider, out)?;
 
     // Relations: grapheme clusters overlapping the current anatomy page (capped at MAX_PAGE_ITEMS)
@@ -1363,5 +1365,5 @@ pub(crate) fn write_inspect_range_frame_json(
     write_str(out, &anat.grapheme_space_id)?;
     out.write_str(",\"unit\":\"grapheme\",\"value\":")?;
     write_str(out, &anat.orig_val_id)?;
-    out.write_str("}],\"specimens\":[],\"stages\":{\"reason\":\"not-recorded-until-s4\",\"status\":\"unsupported\"},\"values\":[]}")
+    out.write_str("}]}")
 }

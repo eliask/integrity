@@ -301,15 +301,14 @@ test("D17: Relations validate their kinds fail-closed", () => {
 // 4. Protocol validation & fail-closed rejection (S0 / T072 / T011)
 // ============================================================================
 
-test("T072: Protocol rejects unknown versions, required extensions, enums, units, and oversized pages fail-closed", () => {
+test("T072: Protocol rejects unknown versions, enums, units, and oversized pages fail-closed", () => {
   assert.deepEqual(validateSchema(createSchema()), createSchema());
 
   for (const badSchema of [
-    { family: "other", major: 0, minor: 2, required_extensions: [] },
-    { family: "text-policy-debugger", major: 1, minor: 0, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 3, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: ["future-semantic-v2"] },
+    { family: "other", major: 0, minor: 3 },
+    { family: "text-policy-debugger", major: 1, minor: 0 },
+    { family: "text-policy-debugger", major: 0, minor: 2 },
+    { family: "text-policy-debugger", major: 0, minor: 4 },
   ]) {
     assert.throws(() => validateSchema(badSchema), (err) => err instanceof ProtocolError);
   }
@@ -362,8 +361,8 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     reference: {
       id: "pg-1",
       run: "run-1",
-      kind: "stages",
-      query: { id: "q1", lens: "stages", ranges: [], parameters: {} },
+      kind: "anatomy",
+      query: { id: "q1", lens: "anatomy", ranges: [] },
       snapshot: "snap-1",
       specimen: { id: "s1", revision: "1" },
       provider: "prov-1",
@@ -375,26 +374,18 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     coverage: "ev-1",
   };
   assert.throws(
-    () => validatePage(basePage, "stages"),
+    () => validatePage(basePage, "anatomy"),
     (err) => err instanceof ProtocolError && err.code === "page-size-limit-exceeded",
   );
 
   const tooManyItemsPage = {
     ...basePage,
     serialized_bytes: "1024",
-    items: new Array(PROTOCOL_LIMITS.maxPageItems + 1).fill({
-      id: "st",
-      run: "run-1",
-      semantic_stage: "ingress",
-      disposition: "executed",
-      completion: "completed",
-      establishment: "scanned",
-      result: "satisfied",
-      evidence: "ev-1",
-    }),
+    // The count is checked before any item is.
+    items: new Array(PROTOCOL_LIMITS.maxPageItems + 1).fill({}),
   };
   assert.throws(
-    () => validatePage(tooManyItemsPage, "stages"),
+    () => validatePage(tooManyItemsPage, "anatomy"),
     (err) => err instanceof ProtocolError && err.code === "page-item-limit-exceeded",
   );
 
@@ -404,20 +395,13 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     providers: [],
     evidence_records: [],
     buffers: [],
-    specimens: [],
     values: [],
     spaces: [],
     relations: [],
     analysis_runs: [],
     evaluations: [],
-    diagnostic_bindings: [],
     ledgers: [],
-    stages: { status: "unobserved", reason: "S1 stub" },
     anatomy: { status: "unsupported", reason: "S1 stub" },
-    normalization: { status: "unsupported", reason: "S1 stub" },
-    glyphs: { status: "unsupported", reason: "no shaping provider" },
-    comparisons: { status: "not-requested", reason: "primary only" },
-    counterfactuals: { status: "not-requested", reason: "primary only" },
     metadata: { experimental_ui_hint: "compact", nested: [1, 2, 3] },
   };
   assert.equal(validateFrame(validFrame).metadata.experimental_ui_hint, "compact");
@@ -426,7 +410,7 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     () =>
       validateFrame({
         ...validFrame,
-        stages: { status: "maybe-available", reason: "invented status" },
+        anatomy: { status: "maybe-available", reason: "invented status" },
       }),
     (err) => err instanceof ProtocolError && err.code === "unknown-available-status",
   );
@@ -437,11 +421,11 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     provider: createStubProviderIdentity(),
     capabilities: [
       {
-        id: "nfkc",
+        id: "evaluate",
         revision: "0.1",
         status: "unavailable",
-        reason: "No pinned NFKC provider",
-        input_kinds: ["decoded-text"],
+        reason: "WASM policy evaluator not linked",
+        input_kinds: ["bytes", "utf16-units", "decoded-text"],
         algorithm_ids: [],
         limits: {},
       },
@@ -459,7 +443,6 @@ test("T011: Request encoding keeps the interpretation in the run key", () => {
     schema: createSchema(),
     request: "req-eval-1",
     worker_epoch: "1",
-    buffers: [],
     operation: { op: "evaluate", key: keyUtf16Le },
   });
   const decoded = decodeRequest(encoded);
@@ -677,28 +660,16 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
           providers: [createStubProviderIdentity("c".repeat(64), "d".repeat(64))],
           evidence_records: [],
           buffers: [],
-          specimens: [],
           values: [],
           spaces: [],
-          relations: [],
           analysis_runs: [],
           evaluations: [
             {
               key: makeTestRunKey({ specimenRevision: "1" }),
-              host: { kind: "finished" },
               core: { status: "not-requested", reason: "stub" },
-              retained_host_bytes: "0",
-              retired_worker_pages: [],
             },
           ],
-          diagnostic_bindings: [],
           ledgers: [],
-          stages: { status: "unobserved", reason: "stub" },
-          anatomy: { status: "unsupported", reason: "stub" },
-          normalization: { status: "unsupported", reason: "stub" },
-          glyphs: { status: "unsupported", reason: "stub" },
-          comparisons: { status: "not-requested", reason: "stub" },
-          counterfactuals: { status: "not-requested", reason: "stub" },
         },
       },
     }),
@@ -732,20 +703,11 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
           providers: [createStubProviderIdentity("f".repeat(64), "d".repeat(64))], // Mismatched build!
           evidence_records: [],
           buffers: [],
-          specimens: [],
           values: [],
           spaces: [],
-          relations: [],
           analysis_runs: [],
           evaluations: [],
-          diagnostic_bindings: [],
           ledgers: [],
-          stages: { status: "unobserved", reason: "stub" },
-          anatomy: { status: "unsupported", reason: "stub" },
-          normalization: { status: "unsupported", reason: "stub" },
-          glyphs: { status: "unsupported", reason: "stub" },
-          comparisons: { status: "not-requested", reason: "stub" },
-          counterfactuals: { status: "not-requested", reason: "stub" },
         },
       },
     }),
@@ -765,7 +727,6 @@ test("Protocol rejects non-canonical u64, excessive JSON depth (>32), and worker
         schema: createSchema(),
         request: "req-1",
         worker_epoch: "01",
-        buffers: [],
         operation: { op: "capabilities" },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-u64",
@@ -783,7 +744,6 @@ test("Protocol rejects non-canonical u64, excessive JSON depth (>32), and worker
         schema: createSchema(),
         request: "req-2",
         worker_epoch: "1",
-        buffers: [],
         operation: { op: "compile-policy", draft: { limits: deep } },
       }),
     (err) => err instanceof ProtocolError && err.code === "json-depth-exceeded",
@@ -803,7 +763,7 @@ test("Protocol rejects non-canonical u64, excessive JSON depth (>32), and worker
 test("Regression (P2.1): Worker handler sanitizes malformed request error responses so client settles deterministically", async () => {
   const handler = createWorkerHandler();
 
-  // Completely bogus request -> valid Protocol 0.1 error response with normalized fields
+  // Completely bogus request -> valid protocol error response with normalized fields
   const bogusReply = handler({
     request: "",
     worker_epoch: "01",
@@ -819,8 +779,8 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
   // Client receives invalid-request error immediately instead of timing out at watchdog
   const { factory, ports } = createMockPortFactory({
     onPost(msg, port, realHandler) {
-      // Corrupt the outgoing request envelope while preserving the requested op
-      const corrupted = { ...msg, buffers: "not-an-array" };
+      // Corrupt the outgoing request envelope (a retired minor) while preserving the requested op
+      const corrupted = { ...msg, schema: { ...msg.schema, minor: 2 } };
       const reply = realHandler(corrupted);
       queueMicrotask(() => {
         if (!port.terminated) port.emitMessage(reply);
@@ -836,7 +796,7 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
   client.dispose();
 });
 
-test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigInt, inconsistent partial-prefix extent, non-string evidence/binding arrays, and invalid catalogue parameters", () => {
+test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigInt, inconsistent partial-prefix extent, and non-string evidence arrays", () => {
   // Non-plain objects (Date, RegExp) rejected in JSON fields
   for (const nonPlain of [new Date(), /abc/]) {
     assert.throws(
@@ -845,7 +805,6 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
           schema: createSchema(),
           request: "req-np",
           worker_epoch: "1",
-          buffers: [],
           operation: { op: "compile-policy", draft: { limits: nonPlain } },
         }),
       (err) => err instanceof ProtocolError && err.code === "invalid-json",
@@ -865,7 +824,6 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
         schema: createSchema(),
         request: "req-bi",
         worker_epoch: "1",
-        buffers: [],
         operation: { op: "compile-policy", draft: { limits: { big: 1n } } },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-json",
@@ -938,66 +896,6 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
         ],
         status: "ok",
         operation: { op: "release-run", released: { run: "r1", worker_epoch: "1" } },
-      }),
-    (err) => err instanceof ProtocolError && err.code === "invalid-shape",
-  );
-
-  // Non-string items in DiagnosticBinding.compared_fields / missing_fields rejected
-  assert.throws(
-    () =>
-      validateFrame({
-        schema: createSchema(),
-        providers: [],
-        evidence_records: [],
-        buffers: [],
-        specimens: [],
-        values: [],
-        spaces: [],
-        relations: [],
-        analysis_runs: [],
-        evaluations: [],
-        diagnostic_bindings: [
-          {
-            primary_run: "r1",
-            diagnostic_run: "r2",
-            status: "verified-corresponding",
-            comparison_method: "exact",
-            value_correspondence: [],
-            compared_fields: ["verdict", 42],
-            missing_fields: [],
-            evidence: "ev-1",
-          },
-        ],
-        ledgers: [],
-        stages: { status: "unobserved", reason: "none" },
-        anatomy: { status: "unsupported", reason: "none" },
-        normalization: { status: "unsupported", reason: "none" },
-        glyphs: { status: "unsupported", reason: "none" },
-        comparisons: { status: "not-requested", reason: "none" },
-        counterfactuals: { status: "not-requested", reason: "none" },
-      }),
-    (err) => err instanceof ProtocolError && err.code === "invalid-shape",
-  );
-
-  // Invalid rule parameter shape in Catalogue rejected
-  assert.throws(
-    () =>
-      validateCapabilities({
-        schema: createSchema(),
-        provider: createStubProviderIdentity(),
-        capabilities: [],
-        catalogue: {
-          presets: [],
-          packs: [],
-          rules: [
-            {
-              id: "r1",
-              description: "rule",
-              supports_repair: false,
-              parameters: [{ name: "", type: "u64", constraints: {} }],
-            },
-          ],
-        },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-shape",
   );

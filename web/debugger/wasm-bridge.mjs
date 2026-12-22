@@ -286,7 +286,7 @@ export class WasmDemoBridge {
   }
 
   /**
-   * Queries dynamic Protocol 0.2 `Catalogue` directly from `demo_catalogue_json`.
+   * Queries dynamic Protocol 0.3 `Catalogue` directly from `demo_catalogue_json`.
    */
   getCatalogue() {
     this.#assertAlive();
@@ -331,7 +331,7 @@ export class WasmDemoBridge {
   }
 
   /**
-   * Dispatches one Protocol 0.2 JSON request and optional binary payload through
+   * Dispatches one Protocol 0.3 JSON request and optional binary payload through
    * `demo_handle_request`, copying out the parsed JSON response and any owned
    * `OutboundBuffer` payloads (`{ id, bytes }`).
    */

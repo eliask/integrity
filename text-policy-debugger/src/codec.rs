@@ -6,16 +6,14 @@ use crate::json::{JcsObject, JcsValue, ParseLimits, write_jcs_string};
 
 pub const PROTOCOL_FAMILY: &str = "text-policy-debugger";
 pub const PROTOCOL_MAJOR: u64 = 0;
-pub const PROTOCOL_MINOR: u64 = 2;
+pub const PROTOCOL_MINOR: u64 = 3;
 
 pub const MAX_SPECIMEN_BYTES: usize = 1_048_576; // 1 MiB
 pub const MAX_SPECIMEN_UTF16_UNITS: usize = 524_288; // 512 Ki units
 pub const MAX_PAGE_ITEMS: usize = 256;
 pub const MAX_PAGE_BYTES: usize = 262_144; // 256 KiB
 pub const MAX_FRAME_BYTES: usize = 8_388_608; // 8 MiB
-pub const MAX_BUFFERS_PER_ENVELOPE: usize = 64;
 pub const MAX_JSON_DEPTH: usize = 32;
-pub const MAX_TRACE_EVENTS: usize = 4_096;
 /// The caps the debugger announces for evaluations, in the `evaluate` capability's limits: those
 /// text-policy gives an entry point whose largest input is the largest specimen.
 pub const CORE_OPTIONS: text_policy::Options =
@@ -253,7 +251,6 @@ pub(crate) enum BufferResidency {
 pub(crate) struct ParsedBufferRef {
     pub(crate) id: String,
     pub(crate) byte_length: usize,
-    pub(crate) sha256: Option<String>,
     pub(crate) residency: BufferResidency,
 }
 
@@ -263,7 +260,6 @@ pub(crate) struct ParsedSpecimen {
     pub(crate) revision: String,
     pub(crate) kind: SpecimenKind,
     pub(crate) length: usize,
-    pub(crate) content_digest: Option<String>,
     pub(crate) origin: SpecimenOrigin,
     pub(crate) origin_metadata: Option<JcsValue>,
     pub(crate) buffer: ParsedBufferRef,
@@ -309,8 +305,6 @@ pub(crate) struct ParsedCoreOptions {
 pub(crate) struct ParsedDebugBudget {
     pub(crate) retained_bytes: u64,
     pub(crate) serialized_bytes: u64,
-    #[allow(dead_code)]
-    pub(crate) events: usize,
     pub(crate) page_items: usize,
 }
 
@@ -337,8 +331,6 @@ pub(crate) enum PageKind {
     ValueChunks,
     RepairRecords,
     Anatomy,
-    Normalization,
-    Stages,
 }
 
 impl PageKind {
@@ -347,8 +339,6 @@ impl PageKind {
             Self::ValueChunks => "value-chunks",
             Self::RepairRecords => "repair-records",
             Self::Anatomy => "anatomy",
-            Self::Normalization => "normalization",
-            Self::Stages => "stages",
         }
     }
 
@@ -357,8 +347,6 @@ impl PageKind {
             "value-chunks" => Some(Self::ValueChunks),
             "repair-records" => Some(Self::RepairRecords),
             "anatomy" => Some(Self::Anatomy),
-            "normalization" => Some(Self::Normalization),
-            "stages" => Some(Self::Stages),
             _ => None,
         }
     }
@@ -406,7 +394,6 @@ pub(crate) enum RequestOp {
         edition: String,
         range: ParsedSpan,
         query: String,
-        lenses: Vec<String>,
         budget: ParsedDebugBudget,
     },
     ReadValue {
@@ -615,19 +602,6 @@ fn validate_schema(val: &JcsValue, ctx: &ErrorCtx) -> Result<(), RequestError> {
             ),
         ));
     }
-    let Some(exts) = obj.get("required_extensions").and_then(JcsValue::as_array) else {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            "schema.required_extensions must be an array",
-        ));
-    };
-    if let Some(first) = exts.first() {
-        let name = first.as_str().unwrap_or("<non-string>");
-        return Err(ctx.err(
-            RpcErrorCode::UnsupportedCapability,
-            format!("unsupported required extension: {name}"),
-        ));
-    }
     Ok(())
 }
 
@@ -645,15 +619,6 @@ fn parse_buffer_ref(
             format!("{label}.byte_length ({byte_length}) exceeds cap {MAX_FRAME_BYTES}"),
         ));
     }
-    let sha256 = match obj.get("sha256") {
-        None => None,
-        Some(_) => Some(req_sha256_str(
-            obj,
-            "sha256",
-            &format!("{label}.sha256"),
-            ctx,
-        )?),
-    };
     let residency_str = req_str(obj, "residency", &format!("{label}.residency"), ctx)?;
     let residency = match residency_str {
         "host-copy" => BufferResidency::HostCopy,
@@ -672,7 +637,6 @@ fn parse_buffer_ref(
     Ok(ParsedBufferRef {
         id,
         byte_length,
-        sha256,
         residency,
     })
 }
@@ -736,15 +700,6 @@ fn parse_specimen(val: &JcsValue, ctx: &ErrorCtx) -> Result<ParsedSpecimen, Requ
         }
         _ => {}
     }
-    let content_digest = match obj.get("content_digest") {
-        None => None,
-        Some(_) => Some(req_sha256_str(
-            obj,
-            "content_digest",
-            "specimen.content_digest",
-            ctx,
-        )?),
-    };
     let origin_metadata = match obj.get("origin_metadata") {
         None => None,
         Some(v) if v.as_object().is_some() => Some(v.clone()),
@@ -825,7 +780,6 @@ fn parse_specimen(val: &JcsValue, ctx: &ErrorCtx) -> Result<ParsedSpecimen, Requ
         revision,
         kind,
         length,
-        content_digest,
         origin,
         origin_metadata,
         buffer,
@@ -926,13 +880,6 @@ fn parse_debug_budget(
         &format!("{label}.serialized_bytes"),
         ctx,
     )?;
-    let events = req_index_usize(obj, "events", &format!("{label}.events"), ctx)?;
-    if events > MAX_TRACE_EVENTS {
-        return Err(ctx.err(
-            RpcErrorCode::ResourceLimit,
-            format!("{label}.events ({events}) exceeds cap {MAX_TRACE_EVENTS}"),
-        ));
-    }
     let page_items = req_index_usize(obj, "page_items", &format!("{label}.page_items"), ctx)?;
     if page_items > MAX_PAGE_ITEMS {
         return Err(ctx.err(
@@ -943,7 +890,6 @@ fn parse_debug_budget(
     Ok(ParsedDebugBudget {
         retained_bytes,
         serialized_bytes,
-        events,
         page_items,
     })
 }
@@ -992,10 +938,7 @@ fn validate_provider_identity(
     let obj = req_object(val, label, ctx)?;
     let _ = req_non_empty_str(obj, "id", &format!("{label}.id"), ctx)?;
     let kind = req_str(obj, "kind", &format!("{label}.kind"), ctx)?;
-    if !matches!(
-        kind,
-        "pinned-engine" | "browser-observation" | "imported-evidence"
-    ) {
+    if kind != "pinned-engine" {
         return Err(ctx.err(
             RpcErrorCode::InvalidRequest,
             format!("unsupported provider kind: {kind}"),
@@ -1195,20 +1138,6 @@ fn parse_page_query(
     for (i, r) in raw_ranges.iter().enumerate() {
         ranges.push(parse_span(r, &format!("{label}.ranges[{i}]"), ctx)?);
     }
-    if let Some(tv) = obj.get("target_value")
-        && tv.as_str().is_none_or(str::is_empty)
-    {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.target_value must be a non-empty string"),
-        ));
-    }
-    if obj.get("parameters").is_none() {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.parameters is required"),
-        ));
-    }
     Ok(ParsedPageQuery { id, lens, ranges })
 }
 
@@ -1245,12 +1174,6 @@ fn parse_page_ref(
     let specimen = parse_specimen_ref(spec_val, &format!("{label}.specimen"), ctx)?;
     let provider =
         req_non_empty_str(obj, "provider", &format!("{label}.provider"), ctx)?.to_owned();
-    let _total_val = obj.get("total").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidPage,
-            format!("{label}.total is required"),
-        )
-    })?;
     let next = match obj.get("next") {
         None => None,
         Some(_) => Some(req_str(obj, "next", &format!("{label}.next"), ctx)?.to_owned()),
@@ -1341,25 +1264,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
     let request_id = req_non_empty_str(root_obj, "request", "request.request", &ctx)?.to_owned();
     let (_, worker_epoch) = req_u64_str(root_obj, "worker_epoch", "request.worker_epoch", &ctx)?;
 
-    let Some(raw_buffers) = root_obj.get("buffers").and_then(JcsValue::as_array) else {
-        return Err(ctx.err(
-            RpcErrorCode::InvalidRequest,
-            "request.buffers must be an array",
-        ));
-    };
-    if raw_buffers.len() > MAX_BUFFERS_PER_ENVELOPE {
-        return Err(ctx.err(
-            RpcErrorCode::ResourceLimit,
-            format!(
-                "request.buffers length {} exceeds cap {MAX_BUFFERS_PER_ENVELOPE}",
-                raw_buffers.len()
-            ),
-        ));
-    }
-    for (i, b) in raw_buffers.iter().enumerate() {
-        let _ = parse_buffer_ref(b, &format!("request.buffers[{i}]"), &ctx)?;
-    }
-
     let op_val = root_obj.get("operation").ok_or_else(|| {
         ctx.err(
             RpcErrorCode::InvalidRequest,
@@ -1427,25 +1331,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             })?;
             let range = parse_span(range_val, "operation.range", &ctx)?;
             let query = req_non_empty_str(op_obj, "query", "operation.query", &ctx)?.to_owned();
-            let Some(raw_lenses) = op_obj.get("lenses").and_then(JcsValue::as_array) else {
-                return Err(ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    "operation.lenses must be an array",
-                ));
-            };
-            let mut lenses = Vec::new();
-            lenses
-                .try_reserve_exact(raw_lenses.len())
-                .map_err(|_| ctx.err(RpcErrorCode::ResourceLimit, "lenses allocation failed"))?;
-            for item in raw_lenses {
-                let Some(s) = item.as_str().filter(|s| !s.is_empty()) else {
-                    return Err(ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        "operation.lenses[] must be non-empty strings",
-                    ));
-                };
-                lenses.push(s.to_owned());
-            }
             let budget_val = op_obj.get("budget").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
             })?;
@@ -1455,7 +1340,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 edition,
                 range,
                 query,
-                lenses,
                 budget,
             }
         }
@@ -1538,7 +1422,7 @@ pub(crate) fn write_str(out: &mut FallibleString, s: &str) -> fmt::Result {
 pub(crate) fn write_schema(out: &mut FallibleString) -> fmt::Result {
     write!(
         out,
-        "{{\"family\":\"{PROTOCOL_FAMILY}\",\"major\":{PROTOCOL_MAJOR},\"minor\":{PROTOCOL_MINOR},\"required_extensions\":[]}}"
+        "{{\"family\":\"{PROTOCOL_FAMILY}\",\"major\":{PROTOCOL_MAJOR},\"minor\":{PROTOCOL_MINOR}}}"
     )
 }
 
@@ -1584,7 +1468,6 @@ pub(crate) fn write_buffer_ref(
     out: &mut FallibleString,
     id: &str,
     byte_length: usize,
-    sha256: Option<&str>,
     worker_epoch: Option<&str>,
 ) -> fmt::Result {
     write!(out, "{{\"byte_length\":{byte_length},\"id\":")?;
@@ -1596,10 +1479,6 @@ pub(crate) fn write_buffer_ref(
             write_str(out, epoch)?;
         }
     }
-    if let Some(digest) = sha256 {
-        out.write_str(",\"sha256\":")?;
-        write_str(out, digest)?;
-    }
     out.write_char('}')
 }
 
@@ -1609,19 +1488,12 @@ pub(crate) fn write_specimen_json(
     revision: &str,
     kind: SpecimenKind,
     length: usize,
-    content_digest: Option<&str>,
     origin: SpecimenOrigin,
     origin_metadata: Option<&JcsValue>,
     buffer: &ParsedBufferRef,
     serialization: SpecimenSerialization,
 ) -> fmt::Result {
-    out.write_char('{')?;
-    if let Some(digest) = content_digest {
-        out.write_str("\"content_digest\":")?;
-        write_str(out, digest)?;
-        out.write_char(',')?;
-    }
-    out.write_str("\"id\":")?;
+    out.write_str("{\"id\":")?;
     write_str(out, id)?;
     out.write_str(",\"kind\":")?;
     write_str(out, kind.as_str())?;
@@ -1636,13 +1508,7 @@ pub(crate) fn write_specimen_json(
         BufferResidency::HostCopy => None,
         BufferResidency::WorkerHandle { worker_epoch } => Some(worker_epoch.as_str()),
     };
-    write_buffer_ref(
-        out,
-        &buffer.id,
-        buffer.byte_length,
-        buffer.sha256.as_deref(),
-        epoch,
-    )?;
+    write_buffer_ref(out, &buffer.id, buffer.byte_length, epoch)?;
     out.write_str(",\"serialization\":")?;
     write_str(out, serialization.as_str())?;
     out.write_str("},\"revision\":")?;

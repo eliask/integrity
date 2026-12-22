@@ -26,7 +26,7 @@ pub const DEMO_STATUS_INTERNAL_ERROR: u32 = 4;
 #[repr(align(8))]
 struct Align8;
 
-/// Opaque single-owner Protocol 0.2 debugger engine handle.
+/// Opaque single-owner Protocol 0.3 debugger engine handle.
 pub struct DemoEngineHandle {
     engine: DemoEngine,
     last_reply: EngineReply,
@@ -214,7 +214,7 @@ pub unsafe extern "C" fn demo_set_adapter_identity(
     .unwrap_or(DEMO_STATUS_INTERNAL_ERROR)
 }
 
-/// Dispatch one Protocol 0.2 JSON request (and optional binary payload) against `engine`.
+/// Dispatch one Protocol 0.3 JSON request (and optional binary payload) against `engine`.
 ///
 /// # Safety
 /// - `engine` must be non-null and uniquely borrowed.
@@ -410,7 +410,7 @@ pub unsafe extern "C" fn demo_last_error_len(engine: *const DemoEngineHandle) ->
     handle.last_error.len()
 }
 
-/// Write dynamically generated Protocol 0.2 `Catalogue` JSON into `out_buf`.
+/// Write dynamically generated Protocol 0.3 `Catalogue` JSON into `out_buf`.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.

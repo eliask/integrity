@@ -1115,12 +1115,9 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           end: spec.length,
         },
         query: `q-${ex.id}`,
-        lenses: ["anatomy", "grapheme", "nfc"],
         budget: {
-          work: "524288",
           retained_bytes: "4194304",
           serialized_bytes: "1048576",
-          events: 0,
           page_items: 256,
         },
       });

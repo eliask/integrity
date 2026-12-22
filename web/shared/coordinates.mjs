@@ -1,6 +1,6 @@
 /**
  * U64 and index checks, coordinate units, and validators for half-open spans and
- * relations in the text-policy debugger (Protocol 0.2).
+ * relations in the text-policy debugger (Protocol 0.3).
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */

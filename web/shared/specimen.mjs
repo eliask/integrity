@@ -439,7 +439,7 @@ class ImmutableSpecimen {
   /**
    * Produces a Specimen contract descriptor + disposable ArrayBuffer payload.
    */
-  toProtocolRecord(bufferId = `buf-${this.#id}-r${this.#revision}`, contentDigest = undefined) {
+  toProtocolRecord(bufferId = `buf-${this.#id}-r${this.#revision}`) {
     const payloadBytes = this.serializePayloadBytes();
     const record = {
       id: this.#id,
@@ -456,9 +456,6 @@ class ImmutableSpecimen {
         serialization: this.serialization,
       },
     };
-    if (contentDigest !== undefined) {
-      record.content_digest = contentDigest;
-    }
     if (this.#originMetadata !== undefined) {
       record.origin_metadata = this.#originMetadata;
     }
