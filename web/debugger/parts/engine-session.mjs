@@ -14,7 +14,6 @@ import {
 import { DebuggerWorkerClient } from "../../shared/worker-client.mjs";
 import { deriveEvaluationViewModel } from "../evaluation.mjs";
 import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
-import { locationSpans } from "../present.mjs";
 import {
   detectEncodingFromBytes,
   spliceBackingUnits,
@@ -24,7 +23,6 @@ import {
   catalogueStateFromProtocol,
   createInitialState,
   deriveFirstScreenViewModel,
-  ledgerCount,
   reduce,
 } from "../state.mjs";
 
@@ -252,14 +250,13 @@ export function createDebuggerSession(options = {}) {
   };
 
   /**
-   * The draft of policy `p` (state's policy fields), optionally with another repertoire or rule
-   * actions for a probe. It lists only the rules whose action differs from the preset's.
+   * The draft of policy `p` (state's policy fields). It lists only the rules whose action
+   * differs from the preset's.
    */
-  const policyDraft = (p, { repertoire = p.repertoire, actions = null } = {}) => {
+  const policyDraft = (p) => {
     const rules = {};
     for (const [ruleId, presetAction] of Object.entries(p.baseRules)) {
-      const current = p.ruleOverrides[ruleId] ?? presetAction;
-      const action = actions ? actions(ruleId, current) : current;
+      const action = p.ruleOverrides[ruleId] ?? presetAction;
       if (action !== presetAction) rules[ruleId] = action;
     }
     return {
@@ -267,8 +264,8 @@ export function createDebuggerSession(options = {}) {
       preset: p.baseFieldId,
       rules,
       repertoire:
-        repertoire?.mode === "pack-union" && repertoire.packs?.length > 0
-          ? { mode: "packs", packs: [...repertoire.packs] }
+        p.repertoire?.mode === "pack-union" && p.repertoire.packs?.length > 0
+          ? { mode: "packs", packs: [...p.repertoire.packs] }
           : { mode: "unrestricted" },
       limits: p.limits,
       bom: p.bom,
@@ -433,19 +430,6 @@ export function createDebuggerSession(options = {}) {
             anatomyFrame,
             acceptedText,
           });
-
-          // What a changed policy would do about the first violation: its rule permitted, or any
-          // writing system allowed.
-          const first = evaluationVm.refusal?.violations[0]?.reason ?? null;
-          const probedRuleId = first?.rule ?? null;
-          const subjectKind =
-            first?.kind === "repertoire" ? "repertoire" : probedRuleId ? "rule" : null;
-          if (subjectKind) {
-            void runAlternativeRuleProbe(targetSpecimen, probedRuleId, subjectKind, targetSeq);
-          }
-          if (evaluationVm.verdictKind === "refuse") {
-            void runPermitProbe(targetSpecimen, targetSeq);
-          }
         } catch (err) {
           if (disposed || targetSeq !== state.evalSeq) continue;
           dispatch({
@@ -547,189 +531,6 @@ export function createDebuggerSession(options = {}) {
       return settled.response.operation.frame;
     }
     return null;
-  };
-
-  const runAlternativeRuleProbe = async (specimen, ruleId, subjectKind, evalSeq) => {
-    try {
-      const compiled = await compileDraft(
-        policyDraft(state, {
-          repertoire:
-            subjectKind === "repertoire" ? { mode: "unrestricted" } : state.repertoire,
-          actions: (rid, current) =>
-            subjectKind === "rule" && rid === ruleId ? "permit" : current,
-        }),
-      );
-      if (disposed || evalSeq !== state.evalSeq || !compiled) return;
-
-      const altSettled = await enqueueWorkerTask(client, () =>
-        client.runSecondary(
-          {
-            op: "evaluate",
-            key: {
-              run: `${sessionId}-alt-${client.workerEpoch}-${evalSeq}`,
-              worker_epoch: client.workerEpoch,
-              specimen: { id: specimen.id, revision: specimen.revision },
-              interpretation: specimen.defaultInterpretation,
-              provider: capabilities.provider,
-              analysis_options: {},
-              policy: compiled.pinned,
-              core_options: coreOptions(),
-              report_options: {},
-            },
-          },
-          { ignoreCurrentContext: true },
-        ),
-      );
-      if (disposed || evalSeq !== state.evalSeq) return;
-
-      const vm = deriveEvaluationViewModel({
-        settled: altSettled,
-        expectedContext: {
-          specimenId: specimen.id,
-          specimenRevision: specimen.revision,
-          interpretation: specimen.defaultInterpretation,
-          policy: compiled.pinned,
-          providerBuild: capabilities.provider.adapter.build_id,
-        },
-        policyIsStale: false,
-        workerEpoch: client.workerEpoch,
-      });
-      if (!vm || vm.status !== "evaluated") {
-        dispatch({
-          type: "ALT_PROBE_SETTLED",
-          evalSeq,
-          probe: Object.freeze({
-            ruleId,
-            subjectKind,
-            incomplete: true,
-          }),
-        });
-        return;
-      }
-
-      const ledgerItems = vm.frame?.ledgers?.[0]?.items ?? [];
-      const { shown, found: repairCount } = ledgerCount(vm);
-      // The repairing rules are named only when the ledger page holds every repair.
-      const repairRuleIds = [];
-      for (const item of shown === repairCount ? ledgerItems : []) {
-        if (item.rule && !repairRuleIds.includes(item.rule)) {
-          repairRuleIds.push(item.rule);
-        }
-      }
-      // The rule of the changed policy's first violation, when one refuses it.
-      const nextRefusalRuleId = vm.refusal?.violations[0]?.reason.rule ?? null;
-      dispatch({
-        type: "ALT_PROBE_SETTLED",
-        evalSeq,
-        probe: Object.freeze({
-          ruleId,
-          subjectKind,
-          verdictKind: vm.verdictKind,
-          nextRefusalRuleId,
-          repairCount,
-          repairRuleIds: Object.freeze(repairRuleIds),
-          incomplete: false,
-        }),
-      });
-    } catch {
-      if (disposed || evalSeq !== state.evalSeq) return;
-      dispatch({
-        type: "ALT_PROBE_SETTLED",
-        evalSeq,
-        probe: Object.freeze({
-          ruleId,
-          subjectKind,
-          incomplete: true,
-        }),
-      });
-    }
-  };
-
-  // A permitted rule does not override the others. Evaluate once with every permitted rule
-  // refusing, and record which other refusers (rules or the packs) overlap its matches.
-  const runPermitProbe = async (specimen, evalSeq) => {
-    const effectiveAction = (rid) => state.ruleOverrides[rid] ?? state.baseRules[rid];
-    const permitted = new Set(
-      Object.keys(state.baseRules).filter((rid) => effectiveAction(rid) === "permit"),
-    );
-    // Settles with no overlaps when the probe cannot run, so permitted rules keep their plain line.
-    const settle = (refusedBy = {}) => {
-      if (disposed || evalSeq !== state.evalSeq) return;
-      dispatch({ type: "PERMIT_PROBE_SETTLED", evalSeq, probe: Object.freeze({ refusedBy }) });
-    };
-    if (permitted.size === 0) {
-      settle();
-      return;
-    }
-    try {
-      const compiled = await compileDraft(
-        policyDraft(state, {
-          actions: (rid, current) => (permitted.has(rid) ? "reject" : current),
-        }),
-      );
-      if (disposed || evalSeq !== state.evalSeq) return;
-      if (!compiled) {
-        settle();
-        return;
-      }
-
-      const settled = await enqueueWorkerTask(client, () =>
-        client.runSecondary(
-          {
-            op: "evaluate",
-            key: {
-              run: `${sessionId}-permit-${client.workerEpoch}-${evalSeq}`,
-              worker_epoch: client.workerEpoch,
-              specimen: { id: specimen.id, revision: specimen.revision },
-              interpretation: specimen.defaultInterpretation,
-              provider: capabilities.provider,
-              analysis_options: {},
-              policy: compiled.pinned,
-              core_options: coreOptions(),
-              report_options: {},
-            },
-          },
-          { ignoreCurrentContext: true },
-        ),
-      );
-      if (disposed || evalSeq !== state.evalSeq) return;
-      const vm = deriveEvaluationViewModel({
-        settled,
-        expectedContext: {
-          specimenId: specimen.id,
-          specimenRevision: specimen.revision,
-          interpretation: specimen.defaultInterpretation,
-          policy: compiled.pinned,
-          providerBuild: capabilities.provider.adapter.build_id,
-        },
-        policyIsStale: false,
-        workerEpoch: client.workerEpoch,
-      });
-      if (!vm || vm.status !== "evaluated") {
-        settle();
-        return;
-      }
-
-      // Each kept rule or repertoire match, by what refuses it: its rule, or "repertoire".
-      const matches = (vm.refusal?.violations ?? []).flatMap(({ reason, location }) => {
-        const who =
-          reason.kind === "rule" ? reason.rule : reason.kind === "repertoire" ? "repertoire" : null;
-        return who ? locationSpans(location).map((span) => ({ who, span })) : [];
-      });
-      const refusedBy = {};
-      for (const f of matches) {
-        if (!permitted.has(f.who)) continue;
-        for (const g of matches) {
-          if (permitted.has(g.who)) continue;
-          if (g.span.start >= f.span.end || f.span.start >= g.span.end) continue;
-          const list = (refusedBy[f.who] ??= []);
-          if (!list.includes(g.who)) list.push(g.who);
-        }
-      }
-      settle(refusedBy);
-    } catch {
-      settle();
-    }
   };
 
   const nextRevision = () => {

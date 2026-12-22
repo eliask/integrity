@@ -106,11 +106,10 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   assert.equal(st.phase, "checking");
   assert.equal(st.ruleOverrides["bidi-controls@1"], "permit");
 
-  // Delayed old evalSeq and altProbe must be dropped
+  // A delayed result for the old evalSeq must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
   assert.equal(st.phase, "checking");
-  st = reduce(st, { type: "ALT_PROBE_SETTLED", evalSeq: 2, probe: { ruleId: "bidi-controls@1", subjectKind: "rule", verdictKind: "pass" } });
-  assert.equal(st.alternativeProbe, null);
+  assert.equal(st.evaluationVm, null);
 
   st = reduce(st, { type: "SET_ACTIVE_LINE", lineIndex: 2 });
   assert.equal(st.activeLineIndex, 2);
@@ -216,7 +215,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     const readyCheckFor = (id) =>
       id === "zwsp-inside-word" || id === "decomposed-accent"
         ? "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')"
-        : "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('.itd-result-alternative') !== null";
+        : "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')";
 
     for (const id of EXAMPLE_IDS) {
       await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
@@ -248,7 +247,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await setViewport(1280, 800);
     await selectExampleAndWait(
       "bidi-override-filename",
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('.itd-result-alternative') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')",
     );
     await checkInvariantsAtViewport("F01 1280x800");
     const f01State = await cdp.evaluate(`({
@@ -261,7 +260,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     assert.match(f01State.result, /Two rules refuse this character: Direction controls and Invisible characters\./);
     assert.match(f01State.result, /Stored as "txt\.exe", but most viewers display it as "exe\.txt"\./);
     assert.doesNotMatch(f01State.result, /override enabled/i);
-    assert.match(f01State.result, /Permitting Direction controls alone still leaves this text refused by Invisible characters\./);
+    assert.match(f01State.result, /Also refused:Invisible characters: U\+202E RIGHT-TO-LEFT OVERRIDE/);
     assert.equal(f01State.hasStored, false);
     assert.equal(f01State.hasCopy, false);
     assert.match(f01State.markerClass, /is-refuse/);
@@ -276,7 +275,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await checkInvariantsAtViewport("F01 390x844");
     await capture("increment-b-f01-390x844");
 
-    // Live toggle Direction controls to Permit on F01 at 1280x800
+    // Permitting Direction controls alone still leaves the text refused by Invisible characters:
+    // permit does not override the other rule.
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
@@ -284,13 +284,12 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Permitting Invisible characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('A direction override changes how the following text reads (refused by Invisible characters).')",
       "F01 live refusal shift to Invisible characters",
     );
-    // Permit does not override other rules: the card names what still refuses the override.
-    await cdp.waitFor(
-      "() => document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent === 'Permitted by this rule; refused by Invisible characters.'",
-      "F01 permitted Direction controls names Invisible characters",
+    assert.equal(
+      await cdp.evaluate("document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent"),
+      "Permits these characters.",
     );
     const f01BidiOff = await captureNormalizedDom();
     assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls set to Permit/);
@@ -300,6 +299,26 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     );
     await checkInvariantsAtViewport("F01 bidi-off 1280x800");
     await capture("increment-b-f01-bidi-off-1280x800");
+
+    // Permitting Invisible characters as well accepts the text unchanged.
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      sel.value = 'permit';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "F01 accepted with both rules permitted",
+    );
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      sel.value = 'reject';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('(refused by Invisible characters)')",
+      "F01 refused again by Invisible characters",
+    );
 
     // Switch back to ZWSP with Direction controls still off: zero F01 refusal trace!
     await selectExampleAndWait(
@@ -320,7 +339,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // --- 2. Hidden control (U+0003) & live toggle ---
     await selectExampleAndWait(
       "hidden-control-copied",
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Permitting Control characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')",
     );
     await checkInvariantsAtViewport("Ctrl 1280x800");
     await capture("increment-b-ctrl-1280x800");
@@ -343,7 +362,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // --- 3. Dense 4-line example (8 marked items, non-overlap, grouped list, active-line switch, result stays in viewport) ---
     await selectExampleAndWait(
       "dense-pasted-excerpt",
-      "() => document.querySelectorAll('.itd-text-marker').length === 7 && document.querySelector('.itd-result-alternative') !== null",
+      "() => document.querySelectorAll('.itd-text-marker').length === 7 && document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')",
     );
 
     for (const [w, h] of [[1900, 1850], [1280, 800], [390, 844]]) {

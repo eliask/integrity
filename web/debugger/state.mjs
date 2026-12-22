@@ -96,8 +96,6 @@ export function createInitialState(initial = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
-    alternativeProbe: null,
-    permitProbe: null,
     // The index of the refusal's violation the decision explains: the first, until the reader
     // picks another.
     selectedViolation: 0,
@@ -211,8 +209,6 @@ function nextEvalState(state, evalSeq, patch = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
-    alternativeProbe: null,
-    permitProbe: null,
     selectedViolation: 0,
     selectedMarkerId: specimenChanged ? null : state.selectedMarkerId,
     activeLineIndex: nextActiveLine,
@@ -264,24 +260,6 @@ export function reduce(state, action) {
         errorMessage: null,
       });
 
-    case "ALT_PROBE_SETTLED":
-      if (action.evalSeq !== state.evalSeq) {
-        return state;
-      }
-      return Object.freeze({
-        ...state,
-        alternativeProbe: action.probe ?? null,
-      });
-
-    case "PERMIT_PROBE_SETTLED":
-      if (action.evalSeq !== state.evalSeq) {
-        return state;
-      }
-      return Object.freeze({
-        ...state,
-        permitProbe: action.probe ?? null,
-      });
-
     case "EVAL_FAILED":
       if (action.evalSeq !== state.evalSeq) {
         return state;
@@ -294,8 +272,6 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
-        alternativeProbe: null,
-        permitProbe: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
@@ -307,8 +283,6 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
-        alternativeProbe: null,
-        permitProbe: null,
         errorMessage: action.message || "Could not open this input.",
       });
 
@@ -374,8 +348,6 @@ export function reduce(state, action) {
         policyLinkError: null,
         evaluationVm: null,
         acceptedText: null,
-        alternativeProbe: null,
-        permitProbe: null,
         errorMessage: null,
       });
 
@@ -421,8 +393,6 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
-        alternativeProbe: null,
-        permitProbe: null,
         selectedMarkerId: null,
         errorMessage: null,
       });
@@ -721,7 +691,7 @@ function unlistedRepairsSentence(repairList) {
 
 // An evaluation carries the first page of its repair ledger; the page's reference counts every
 // repair the engine made.
-export function ledgerCount(evaluationVm) {
+function ledgerCount(evaluationVm) {
   const page = evaluationVm?.frame?.ledgers?.[0] ?? null;
   const shown = Array.isArray(page?.items) ? page.items.length : 0;
   return Object.freeze({ shown, found: Number(page?.reference?.total?.value ?? shown) });
@@ -1294,69 +1264,6 @@ function buildMarkedGroups(markers) {
   );
 }
 
-// The probe permits the rule of the refusal's first violation, or allows any writing system for a
-// repertoire violation. Its answer applies to the violations of that rule or of the repertoire.
-function probeAppliesTo(probe, violation) {
-  if (!probe || !violation) return false;
-  return probe.subjectKind === "repertoire"
-    ? violation.reason.kind === "repertoire"
-    : violation.reason.rule === probe.ruleId;
-}
-
-function formatAlternativeSentence(probe, catalogueRules = null) {
-  if (!probe) return null;
-  if (probe.subjectKind === "repertoire") {
-    if (probe.incomplete) {
-      return "Could not finish checking what happens when Allowed characters is switched to Any writing system.";
-    }
-    if (probe.verdictKind === "refuse") {
-      if (probe.nextRefusalRuleId) {
-        const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
-        return `Switching Allowed characters to Any writing system still results in refusal by ${nextTitle}.`;
-      }
-      return "Switching Allowed characters to Any writing system still results in refusal.";
-    }
-    if (probe.verdictKind === "pass") {
-      if (probe.repairCount === 0) {
-        return "Switching Allowed characters to Any writing system would accept this text unchanged.";
-      }
-      const repairNames = (probe.repairRuleIds ?? []).map(
-        (rid) => presentRule(rid, catalogueRules).name,
-      );
-      if (repairNames.length > 0) {
-        return `Switching Allowed characters to Any writing system would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
-      }
-      return `Switching Allowed characters to Any writing system would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
-    }
-    return null;
-  }
-
-  const ruleTitle = presentRule(probe.ruleId, catalogueRules).name;
-  if (probe.incomplete) {
-    return `Could not finish checking what happens when ${ruleTitle} is permitted.`;
-  }
-  if (probe.verdictKind === "refuse") {
-    if (probe.nextRefusalRuleId) {
-      const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
-      return `Permitting ${ruleTitle} alone still leaves this text refused by ${nextTitle}.`;
-    }
-    return `Permitting ${ruleTitle} alone still leaves this text refused.`;
-  }
-  if (probe.verdictKind === "pass") {
-    if (probe.repairCount === 0) {
-      return `Permitting ${ruleTitle} would accept this text unchanged.`;
-    }
-    const repairNames = (probe.repairRuleIds ?? []).map(
-      (rid) => presentRule(rid, catalogueRules).name,
-    );
-    if (repairNames.length > 0) {
-      return `Permitting ${ruleTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
-    }
-    return `Permitting ${ruleTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
-  }
-  return null;
-}
-
 function formatLineLogicalPreview(sourceMap, line) {
   const raw = sourceMap.decodeNativeSlice(line.nativeStart, line.nativeEnd);
   let out = "";
@@ -1383,7 +1290,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
-      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1400,7 +1306,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
-      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1417,7 +1322,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
-      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1434,7 +1338,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
-      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1455,7 +1358,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
-      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1561,9 +1463,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       violationsNote: violationsTruncated ? unlistedViolationsSentence(refusal) : null,
       incompleteNotice:
         laterChecksSentence(refusal, state.policy, state.catalogueRules) ?? obsNotice,
-      alternativeSentence: probeAppliesTo(state.alternativeProbe, selected)
-        ? formatAlternativeSentence(state.alternativeProbe, state.catalogueRules)
-        : null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1615,7 +1514,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     refusalLocation: null,
     overlapSentence: null,
     incompleteNotice: passIncompleteNotice,
-    alternativeSentence: null,
     beforeSegments,
     afterText: diffPreview.afterPreview,
     copyText: acceptedText,
@@ -1796,25 +1694,6 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const addId = (id) => {
     if (id && !orderedRuleIds.includes(id)) orderedRuleIds.push(id);
   };
-  // Permitted rules whose characters here are refused anyway. They do not change the
-  // outcome, so they stay where they are; their card names what refuses them.
-  const permitRefusers = new Map();
-  const packLabels = (state.repertoire?.packs ?? []).map(
-    (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
-  );
-  for (const [ruleId, refuserIds] of Object.entries(state.permitProbe?.refusedBy ?? {})) {
-    const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
-    if (effAct !== "permit" || refuserIds.length === 0) continue;
-    permitRefusers.set(
-      ruleId,
-      refuserIds.map((id) =>
-        id === "repertoire"
-          ? `Allowed characters (${formatListPlain(packLabels)})`
-          : presentRule(id, state.catalogueRules).name,
-      ),
-    );
-  }
-
   // Refusing rules first, in the order of their first violation, then those the list left out.
   for (const violation of refusal?.violations ?? []) addId(violation.reason.rule);
   for (const rid of refusedCounts.keys()) addId(rid);
@@ -1840,8 +1719,6 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       effectLine = repairsTruncated
         ? `Repairs this text in at least ${places(cnt)}.`
         : `Repairs this text in ${places(cnt)}.`;
-    } else if (permitRefusers.has(ruleId)) {
-      effectLine = `Permitted by this rule; refused by ${formatListPlain(permitRefusers.get(ruleId))}.`;
     } else if (observedRelevantRules.has(ruleId)) {
       effectLine = "Repairs are not shown because this text is refused.";
     } else if (currentAction === "reject") {

@@ -147,15 +147,6 @@ export function createDecisionView(container, callbacks = {}) {
           }),
         );
       }
-      if (dec.alternativeSentence) {
-        children.push(
-          el("p", {
-            className: "itd-result-alternative",
-            "data-role": "result-alternative",
-            textContent: dec.alternativeSentence,
-          }),
-        );
-      }
 
       if (dec.showStoredPreview) {
         const beforeNode = el("div", { className: "itd-diff-value", "data-role": "before-text" });

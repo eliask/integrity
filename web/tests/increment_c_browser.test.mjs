@@ -864,7 +864,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     await setViewport(1280, 800);
     await cdp.waitFor("() => window.__EMBED_READY__ === true", "Multi-instance embed page ready");
     await cdp.waitFor(
-      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('Permitting Invisible characters')",
+      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('(refused by Invisible characters)')",
       "Both embedded instances settled independently",
     );
 
@@ -884,7 +884,11 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     assert.notEqual(embedCheck.partBtnBg, "rgb(255, 0, 255)", "Host button CSS must not leak into part");
     assert.deepEqual(embedCheck.idsInParts, [], "No document-global IDs inside mounted parts");
     assert.match(embedCheck.decA, /Accepted with 1 repair/);
-    assert.match(embedCheck.decB, /Permitting Invisible characters would accept this text unchanged\./);
+    // Instance B permits Direction controls, so Invisible characters alone refuses the override.
+    assert.match(
+      embedCheck.decB,
+      /A direction override changes how the following text reads \(refused by Invisible characters\)\./,
+    );
 
     // Mutate Instance A independently -> Instance B must stay completely unchanged!
     await cdp.evaluate(`(() => {
