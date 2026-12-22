@@ -82,7 +82,10 @@ function itemNode(item) {
   return node;
 }
 
-/** Details of one inspected text: loud items, the scripts, quiet items, then layout. */
+/**
+ * Details of one inspected text: why an incomplete check stopped, loud items, the scripts,
+ * quiet items, layout, then the numbers behind a stop.
+ */
 function detailsNode(view) {
   const box = el("div");
   if (view.incomplete) {
@@ -102,6 +105,9 @@ function detailsNode(view) {
   }
   if (layout.length > 0) {
     box.append(el("p", { class: "muted" }, `Spacing: ${layout.map(itemName).join(", ")}`));
+  }
+  if (view.technical) {
+    box.append(el("p", { class: "muted" }, view.technical));
   }
   return box;
 }

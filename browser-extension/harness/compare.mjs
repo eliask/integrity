@@ -2,8 +2,8 @@
 // Usage: node browser-extension/harness/compare.mjs target/extension-harness/results-1280.json
 // For each fixture it checks the clipboard against the selection (read independently by the
 // driver), the badge against the expected loudness, the tooltip against the expected headline
-// and against this engine's description of the clipboard text, the popup's accessible text,
-// and the paste box.
+// and against this engine's description of the clipboard text, the popup's accessible text
+// and any lines the fixture expects in it, and the paste box.
 import { readFile } from "node:fs/promises";
 
 const PACKAGE = new URL("../../target/extension/", import.meta.url);
@@ -64,6 +64,11 @@ for (const fixture of ran) {
       const popup = (record.popup ?? []).join("\n");
       if (tooltip && !popup.includes(tooltip)) {
         problems.push("popup text does not include the tooltip headline");
+      }
+      for (const line of fixture.popup ?? []) {
+        if (!popup.includes(line)) {
+          problems.push(`popup text does not include "${shown(line)}"`);
+        }
       }
     }
     record.summary = `${relation}, badge "${badge}", "${shown(tooltip)}"`;

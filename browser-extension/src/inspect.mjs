@@ -3,15 +3,21 @@
  *
  * One inspection of the original text gives everything the description needs: the matches of
  * each rule the extension shows, with their UTF-16 ranges, kinds and character names; the
- * Script_Extensions values the text uses, with how many characters have each; and which
- * characters those are. Findings whose ranges overlap become one spot, and each spot counts
- * toward one item. The scripts of single letters, in a mixed-script word or beside a non-joiner,
- * are read from that list of characters.
+ * Script_Extensions values the text uses, with how many characters have each; and the edition's
+ * facts about each different character of the text: its General_Category, whether it is
+ * White_Space and its Script_Extensions value. Findings whose ranges overlap become one spot, and
+ * each spot counts toward one item. Whether a character beside a styled letter or a non-joiner
+ * is a letter, mark, punctuation, format character or space, whether a styled character is a
+ * digit, which scripts a letter has and whether a text is only white space all come from those
+ * facts, never from the browser's regular expressions, whose Unicode version can differ.
  *
  * Repairs are never enabled, so the text is classified as it is, not as a repair left it. The
  * call gets the caps for the longest text inspected. A call that needs more than its caps, or
  * findings or characters the inspection did not keep in full, gives status "incomplete" rather
- * than an ordinary description.
+ * than an ordinary description. When rule matches were left out, the result lists the rules
+ * that matched instead of spots: several rules can match one character, so the number of
+ * matches is not a number of spots, and the left-out matches can join spots, change their
+ * names or change whether they are ordinary typography.
  *
  * Pure ES module: pass in the loaded text-policy binding and the generated catalogue.
  */
@@ -21,15 +27,20 @@
  * edition (EDITION_FEATURE in scripts/build-extension.py).
  */
 export const EDITION = "u18.0.0-e18.0-cldr49-r1";
+/** The inspection result format this inspector reads; it refuses a binding that reads another. */
+export const INSPECTION_FORMAT = "inspection-experimental-2";
 /** Longest text inspected, in UTF-16 code units: 1 MiB of UTF-16 storage. */
 export const MAX_UNITS = 524_288;
-/** Findings kept per inspection; more than this makes the inspection incomplete. */
+/**
+ * Rule matches kept per inspection; more make the inspection incomplete. Several rules can match
+ * the same character: 32,769 zero-width spaces are 65,538 matches.
+ */
 export const FINDINGS_CAP = 65_536;
 /**
- * Different characters with a script of their own listed per inspection. A text with more
- * makes the inspection incomplete only where a letter's script is needed and was not listed.
+ * Different characters whose facts an inspection lists, lowest code points first. A text with
+ * more makes the inspection incomplete only where the facts of one it did not list are needed.
  */
-export const CHARACTERS_CAP = 65_536;
+export const SCALARS_CAP = 65_536;
 /** Mixed-script words longer than this get no per-letter detail. */
 const WORD_PROBE_UNITS = 256;
 /** Mixed-script words that get per-letter detail. */
@@ -129,39 +140,52 @@ function findingSpan(finding) {
   return finding.location.span;
 }
 
-const LETTER = /^\p{L}$/u;
-const MARK = /^\p{M}$/u;
+/** Tests of a character's facts (see scalarFacts) by General_Category and White_Space. */
+const isLetter = (facts) => facts.category.startsWith("L");
+const isMark = (facts) => facts.category.startsWith("M");
+/** Any number, such as ² or Ⅻ, not only a decimal digit. */
+const isNumber = (facts) => facts.category.startsWith("N");
 /**
  * What may lie between a non-joiner and the letter beside it: marks, format characters, spaces
  * and punctuation.
  */
-const PASSED = /^[\p{M}\p{Cf}\p{White_Space}\p{P}]$/u;
+const passed = (facts) => isMark(facts) || facts.category === "Cf" || facts.whiteSpace || facts.category.startsWith("P");
 
-/** The character that ends at `index`. */
-function charBefore(text, index) {
+/** The code point that ends at `index`. */
+function codePointBefore(text, index) {
   const low = text.charCodeAt(index - 1);
   const pair = index > 1 && low >= 0xdc00 && low <= 0xdfff && (text.charCodeAt(index - 2) & 0xfc00) === 0xd800;
-  return text.slice(index - (pair ? 2 : 1), index);
+  return pair ? text.codePointAt(index - 2) : low;
 }
 
-/** Whether the nearest character before `start` or from `end`, past combining marks, is a letter. */
-function letterBeside(text, start, end) {
+/** UTF-16 code units of a code point. */
+function units(cp) {
+  return cp > 0xffff ? 2 : 1;
+}
+
+/**
+ * Whether the nearest character before `start` or from `end`, past combining marks, is a letter.
+ * `factsOf` gives a character's facts.
+ */
+function letterBeside(text, start, end, factsOf) {
   for (let index = start; index > 0; ) {
-    const char = charBefore(text, index);
-    if (!MARK.test(char)) {
-      if (LETTER.test(char)) {
+    const cp = codePointBefore(text, index);
+    const facts = factsOf(cp);
+    if (!isMark(facts)) {
+      if (isLetter(facts)) {
         return true;
       }
       break;
     }
-    index -= char.length;
+    index -= units(cp);
   }
   for (let index = end; index < text.length; ) {
-    const char = String.fromCodePoint(text.codePointAt(index));
-    if (!MARK.test(char)) {
-      return LETTER.test(char);
+    const cp = text.codePointAt(index);
+    const facts = factsOf(cp);
+    if (!isMark(facts)) {
+      return isLetter(facts);
     }
-    index += char.length;
+    index += units(cp);
   }
   return false;
 }
@@ -171,45 +195,47 @@ function letterBeside(text, start, end) {
  * a styled letter standing alone, as ℝ or a mathematical italic x does in a formula. A styled
  * letter beside another letter, such as a bold a in "paypal", is not.
  */
-function ordinaryTypography(finding, text, span) {
+function ordinaryTypography(finding, text, span, factsOf) {
   const { scalar, tag } = finding.match;
   if (ruleOf(finding) !== STYLED || scalar === undefined) {
     return false;
   }
-  const char = String.fromCodePoint(scalar);
-  if (/^\p{N}$/u.test(char)) {
+  const facts = factsOf(scalar);
+  if (isNumber(facts)) {
     return ORDINARY_STYLES.has(tag);
   }
-  return LETTER.test(char) && !letterBeside(text, span[0], span[1]);
+  return isLetter(facts) && !letterBeside(text, span[0], span[1], factsOf);
 }
 
 /**
- * The nearest letters before `start` and from `end`, each looked for past at most
+ * The facts of the nearest letters before `start` and from `end`, each looked for past at most
  * NON_JOINER_REACH marks, format characters, spaces and punctuation.
  */
-function lettersBeside(text, start, end) {
+function lettersBeside(text, start, end, factsOf) {
   const letters = [];
-  for (let index = start, passed = 0; index > 0 && passed <= NON_JOINER_REACH; passed += 1) {
-    const char = charBefore(text, index);
-    if (LETTER.test(char)) {
-      letters.push(char.codePointAt(0));
+  for (let index = start, seen = 0; index > 0 && seen <= NON_JOINER_REACH; seen += 1) {
+    const cp = codePointBefore(text, index);
+    const facts = factsOf(cp);
+    if (isLetter(facts)) {
+      letters.push(facts);
       break;
     }
-    if (!PASSED.test(char)) {
+    if (!passed(facts)) {
       break;
     }
-    index -= char.length;
+    index -= units(cp);
   }
-  for (let index = end, passed = 0; index < text.length && passed <= NON_JOINER_REACH; passed += 1) {
-    const char = String.fromCodePoint(text.codePointAt(index));
-    if (LETTER.test(char)) {
-      letters.push(char.codePointAt(0));
+  for (let index = end, seen = 0; index < text.length && seen <= NON_JOINER_REACH; seen += 1) {
+    const cp = text.codePointAt(index);
+    const facts = factsOf(cp);
+    if (isLetter(facts)) {
+      letters.push(facts);
       break;
     }
-    if (!PASSED.test(char)) {
+    if (!passed(facts)) {
       break;
     }
-    index += char.length;
+    index += units(cp);
   }
   return letters;
 }
@@ -220,20 +246,20 @@ function lettersBeside(text, start, end) {
  * keyboards leave it. Every rule's finding on that character is quiet, such as detached-marks@1
  * on one after a comma. Beside or between Latin letters it still warns.
  */
-function quietNonJoiner(text, span, debris, scriptsOf) {
+function quietNonJoiner(text, span, debris, factsOf) {
   if (span[1] !== span[0] + 1 || !debris.has(span[0])) {
     return false;
   }
-  const letters = lettersBeside(text, span[0], span[1]);
-  return letters.length > 0 && letters.every((cp) => scriptsOf(cp).includes("Arabic"));
+  const letters = lettersBeside(text, span[0], span[1], factsOf);
+  return letters.length > 0 && letters.every((facts) => facts.scripts.includes("Arabic"));
 }
 
 /**
  * Merge findings whose ranges overlap into spots, in text order. A spot is ordinary typography
  * when every finding in it is: a styled character that ordinaryTypography accepts, or a quiet
- * non-joiner. `scriptsOf` gives a character's scripts.
+ * non-joiner. `factsOf` gives a character's facts.
  */
-function mergeIntoSpots(text, findings, scriptsOf) {
+function mergeIntoSpots(text, findings, factsOf) {
   const debris = new Set();
   for (const finding of findings) {
     if (ruleOf(finding) === PASTE_DEBRIS && finding.match.scalar === NON_JOINER) {
@@ -242,7 +268,7 @@ function mergeIntoSpots(text, findings, scriptsOf) {
   }
   const located = findings.map((finding) => {
     const span = findingSpan(finding);
-    const ordinary = ordinaryTypography(finding, text, span) || quietNonJoiner(text, span, debris, scriptsOf);
+    const ordinary = ordinaryTypography(finding, text, span, factsOf) || quietNonJoiner(text, span, debris, factsOf);
     return { start: span[0], end: span[1], rule: ruleOf(finding), ordinary };
   });
   located.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -284,12 +310,17 @@ function scriptCounts(counts) {
 
 /**
  * Build an inspector bound to one loaded binding and catalogue. `options.maxUnits`,
- * `options.findingsCap` and `options.charactersCap` lower the caps, for tests.
+ * `options.findingsCap` and `options.scalarsCap` lower the caps, for tests.
  */
 export function createInspector(tp, catalogue, options = {}) {
   const maxUnits = options.maxUnits ?? MAX_UNITS;
   const findingsCap = options.findingsCap ?? FINDINGS_CAP;
-  const charactersCap = options.charactersCap ?? CHARACTERS_CAP;
+  const scalarsCap = options.scalarsCap ?? SCALARS_CAP;
+
+  // The binding checks that the engine writes the format it reads.
+  if (tp.INSPECTION_FORMAT !== INSPECTION_FORMAT) {
+    throw new Error(`the engine's binding reads inspection format ${tp.INSPECTION_FORMAT}, not ${INSPECTION_FORMAT}`);
+  }
 
   const edition = tp.editions().find((installed) => installed.id === EDITION);
   if (!edition) {
@@ -323,7 +354,7 @@ export function createInspector(tp, catalogue, options = {}) {
         packs: false,
         occurrences: findingsCap,
         occurrencesPerFeature: findingsCap,
-        scriptCharacters: charactersCap,
+        scalars: scalarsCap,
       });
     } catch (error) {
       if (error instanceof tp.TextPolicyError && capacityStatuses.has(error.status)) {
@@ -338,55 +369,99 @@ export function createInspector(tp, catalogue, options = {}) {
   }
 
   /**
-   * The rule matches `inspection` kept, and how many it counted. The exemptions of invisibles@1
-   * are kept beside them but are not findings, so the findings are complete only when the kept
-   * ones reach the count.
+   * The rule matches `inspection` kept, and each rule's exact count of matches. The exemptions
+   * of invisibles@1 are kept beside them but are not findings, so the findings are complete only
+   * when the kept ones reach the total count.
    */
   function findingsOf(inspection) {
     const isRule = (feature) => feature.startsWith("rule/");
+    const counts = new Map(
+      inspection.features
+        .filter((entry) => isRule(entry.feature) && entry.count > 0)
+        .map((entry) => [entry.feature.slice("rule/".length), entry.count]),
+    );
     return {
       findings: inspection.occurrences.items.filter((occurrence) => isRule(occurrence.feature)),
-      total: inspection.features
-        .filter((entry) => isRule(entry.feature))
-        .reduce((sum, entry) => sum + entry.count, 0),
+      counts,
+      total: [...counts.values()].reduce((sum, count) => sum + count, 0),
     };
-  }
-
-  /** Findings the inspection did not keep in full stop the inspection. */
-  function requireComplete(selected) {
-    if (selected.findings.length < selected.total) {
-      throw new Incomplete("too-many-findings", {
-        shown: selected.findings.length,
-        omitted: selected.total - selected.findings.length,
-      });
-    }
   }
 
   /**
-   * The scripts of one character, from the characters `inspection` listed under each
-   * Script_Extensions value: none for Common, Inherited and unassigned characters, which it
-   * does not list. A character missing from a list the inspection cut short stops it.
+   * For findings the inspection did not keep in full: one item per rule that matched, from the
+   * exact counts, the most serious first, with no count and never ordinary. Its samples are
+   * its own kept matches, which can be none; its spots are those of them that no earlier item
+   * kept, so characters two rules match are quoted once.
    */
-  function scriptLookup(inspection) {
-    const listed = new Map();
-    let complete = true;
-    for (const entry of inspection.scripts) {
-      const names = entry.scripts.map((script) => script.name);
-      for (const cp of entry.characters.items) {
-        listed.set(cp, names);
-      }
-      complete &&= !entry.characters.truncated;
+  function kindsFound(text, selected) {
+    const kept = new Map([...selected.counts.keys()].map((rule) => [rule, []]));
+    for (const finding of selected.findings) {
+      kept.get(ruleOf(finding)).push(findingSpan(finding));
     }
+    const earlier = new Set();
+    return [...selected.counts.keys()]
+      .sort((a, b) => seriousness(a) - seriousness(b) || precedence.get(a) - precedence.get(b))
+      .map((rule) => {
+        const ranges = kept.get(rule);
+        const spots = ranges
+          .filter(([start, end]) => !earlier.has(`${start},${end}`))
+          .slice(0, SPOTS_KEPT)
+          .map(([start, end]) => ({ start, end, rules: [rule] }));
+        for (const [start, end] of ranges) {
+          earlier.add(`${start},${end}`);
+        }
+        return {
+          rule,
+          ordinary: false,
+          count: null,
+          samples:
+            rule === MIXED_SCRIPT_WORDS
+              ? []
+              : distinctSamples(text, ranges, SAMPLES_KEPT).map((sample) => ({ text: sample.text, count: null })),
+          spots,
+        };
+      });
+  }
+
+  /**
+   * The edition's facts about one character of the text, from the table of its different
+   * characters in `inspection`: { category, whiteSpace, scripts }, with its two-letter
+   * General_Category, whether it is White_Space, and the UCD names of its Script_Extensions
+   * value, none for a character that is Common, Inherited or unassigned. A character missing
+   * from a table the inspection cut short stops the inspection.
+   */
+  function scalarFacts(inspection) {
+    const { items, truncated } = inspection.scalars;
+    const scripts = inspection.scripts.map((entry) => entry.scripts.map((script) => script.name));
+    const table = new Map(
+      items.map((item) => [
+        item.scalar,
+        { category: item.category, whiteSpace: item.white_space, scripts: item.script_set === null ? [] : scripts[item.script_set] },
+      ]),
+    );
     return (cp) => {
-      const found = listed.get(cp);
-      if (found) {
-        return found;
+      const facts = table.get(cp);
+      if (facts) {
+        return facts;
       }
-      if (!complete) {
-        throw new Incomplete("too-many-characters", { shown: listed.size });
+      if (truncated) {
+        throw new Incomplete("too-many-characters", { listed: items.length });
       }
-      return [];
+      throw new Error(`the inspection has no facts for U+${cp.toString(16).toUpperCase()}, which the text contains`);
     };
+  }
+
+  /**
+   * Whether every character of the text is White_Space. A table cut short that lists only
+   * white space leaves it unknown, which stops the inspection.
+   */
+  function onlyWhiteSpace(inspection) {
+    const { items, truncated } = inspection.scalars;
+    const only = items.every((item) => item.white_space);
+    if (only && truncated) {
+      throw new Incomplete("too-many-characters", { listed: items.length });
+    }
+    return only;
   }
 
   /** Unicode names of the characters findings name, kept for display. */
@@ -403,7 +478,7 @@ export function createInspector(tp, catalogue, options = {}) {
    * For a mixed-script word, the script most of its letters can belong to, and the letters
    * that cannot. Characters with no script of their own, such as many accents, belong anywhere.
    */
-  function describeWord(scriptsOf, text, spot) {
+  function describeWord(factsOf, text, spot) {
     const word = text.slice(spot.start, spot.end);
     if (word.length > WORD_PROBE_UNITS) {
       return { start: spot.start, end: spot.end, majority: null, odd: [] };
@@ -411,7 +486,7 @@ export function createInspector(tp, catalogue, options = {}) {
     const letters = [];
     for (let offset = 0; offset < word.length; ) {
       const cp = word.codePointAt(offset);
-      letters.push({ offset, cp, scripts: scriptsOf(cp) });
+      letters.push({ offset, cp, scripts: factsOf(cp).scripts });
       offset += cp > 0xffff ? 2 : 1;
     }
     const tally = new Map();
@@ -492,25 +567,29 @@ export function createInspector(tp, catalogue, options = {}) {
     const base = { units: text.length, maxUnits };
     const names = new Map();
     if (text.length === 0) {
-      return { ...base, status: "complete", items: [], scripts: [], names };
+      return { ...base, status: "complete", items: [], scripts: [], whiteSpaceOnly: false, names };
     }
     let items = [];
     try {
       const inspection = inspectText(text);
-      const scriptsOf = scriptLookup(inspection);
       const selected = findingsOf(inspection);
-      const spots = mergeIntoSpots(text, selected.findings, scriptsOf);
-      items = buildItems(text, spots);
       recordNames(names, selected.findings);
-      requireComplete(selected);
+      if (selected.findings.length < selected.total) {
+        items = kindsFound(text, selected);
+        throw new Incomplete("too-many-findings", { matches: selected.total, limit: findingsCap });
+      }
+      const factsOf = scalarFacts(inspection);
+      const spots = mergeIntoSpots(text, selected.findings, factsOf);
+      items = buildItems(text, spots);
 
       const wordItem = items.find((item) => item.rule === MIXED_SCRIPT_WORDS);
       if (wordItem) {
         wordItem.words = wordItem.spots
           .slice(0, WORD_DETAIL_LIMIT)
-          .map((spot) => describeWord(scriptsOf, text, spot));
+          .map((spot) => describeWord(factsOf, text, spot));
       }
-      return { ...base, status: "complete", items, scripts: scriptCounts(inspection.scripts), names };
+      const whiteSpaceOnly = onlyWhiteSpace(inspection);
+      return { ...base, status: "complete", items, scripts: scriptCounts(inspection.scripts), whiteSpaceOnly, names };
     } catch (error) {
       if (!(error instanceof Incomplete)) {
         throw error;
