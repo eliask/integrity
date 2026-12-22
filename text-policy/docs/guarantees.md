@@ -51,24 +51,24 @@
 Size caps with `Options::for_max_input(max_input_bytes)` using your application's **configured maximum accepted input byte length**, counting two bytes per UTF-16 code unit, never the length of an untrusted input (passing `input.len()` defeats the bound). For `max`, `Options::for_max_input(max)` sets:
 
 - `input_bytes = max` and `output_bytes = 4 * max`
-- `storage_bytes = 160 * max + 65_536`
+- `storage_bytes = 72 * max + 65_536`
 
 Retained detail needs no storage. A refusal keeps its first 64 violations (`WITNESSES`) with exact counts of all of them, and the refused text only when `Options::with_diagnostic` asks for it; an inspection keeps the occurrences and characters its `DetailRequest` asks for. [`Refused` in admission.rs](../src/admission.rs) · [`DetailRequest` in inspection.rs](../src/inspection.rs)
 
 ### Storage per input byte
 
-Storage grows linearly with the repairs a text needs, mostly one ledger record per repair. The default allows 160 bytes per input byte because the densest repairs measured need up to 147: a space, tab or no-break space before every CR, where each byte is one repair. These are the classes of the worst-case suites at 512 KiB of UTF-8, as UTF-8 and as UTF-16, keeping a refusal's diagnostic, under the policy that needs the most storage:
+Storage grows linearly with the repairs a text needs, mostly one 36-byte ledger record per repair. The default allows 72 bytes per input byte, 1.5 times what the densest repairs measured need: a space or tab before every CR, where each byte is one repair, needs 46.8. These are the densest classes at 512 KiB of UTF-8, as UTF-8 and as UTF-16, keeping a refusal's diagnostic, under the policy that needs the most storage:
 
 | Class | UTF-8 storage (bytes per input byte) | UTF-16 storage (bytes per input byte) |
 | --- | ---: | ---: |
-| A space before every CR | 76,546,272 (146.0) | 77,070,720 (73.5) |
-| A run of CRs | 50,288,096 (95.9) | 50,812,544 (48.5) |
-| `a` and NO-BREAK SPACE repeated | 26,040,195 (49.7) | 47,536,003 (68.0) |
-| Decomposed `é` and a space repeated | 20,185,743 (38.5) | 41,681,551 (53.0) |
-| A CRLF or a trailing space on every line | 26,040,195 (49.7) | 26,564,643 (25.3) |
-| ZERO WIDTH SPACE repeated | 13,214,544 (25.2) | 13,738,992 (39.3) |
+| A space or tab before every CR | 24,539,072 (46.8) | 25,325,504 (24.2) |
+| A no-break space before every CR | 23,872,200 (45.5) | 24,658,632 (35.3) |
+| One or two spaces before every CR | 19,631,416 (37.4) | 20,417,848 (19.5) |
+| A CR and a soft hyphen repeated | 15,914,992 (30.4) | 16,701,424 (23.9) |
+| `a` and NO-BREAK SPACE repeated | 8,569,595 (16.3) | 9,356,027 (13.4) |
+| A run of CRs | 1,049,584 (2.0) | 1,836,016 (1.8) |
 
-Every other class needs at most 31 bytes per input byte, and no run needs more output than 1.5 times its input. Adjacent edits in the same repair pass coalesce into a single `RepairRecord`, but structural validation and the engine's correspondence map still record each elementary edit, so a run of 10,000 CRs needs 763,376 bytes even with one ledger record. [Worst-case suite](../tests/worst_case.rs)
+Every other class measured needs at most 34 bytes per input byte, and no run needs more output than 1.5 times its input. Adjacent edits in the same repair pass coalesce into one record, which keeps a repeated edit once, so a run of CRs needs about 2 bytes per input byte, almost all of it text. [Worst-case suite](../tests/worst_case.rs)
 
 ### Observed `--release` measurements
 
@@ -76,11 +76,11 @@ Measured via `CARGO_HOME="$PWD/target/gate/cargo" cargo run -p text-policy --loc
 
 | Scenario | Input bytes | Outcome | `RepairLedger::len()` | Storage needed (bytes) | `for_max_input(len)` storage headroom |
 | --- | ---: | --- | ---: | ---: | ---: |
-| 1. Clean ASCII prose (`prose@1` + `latin@1`) | 34 | `Pass` | 0 | 0 | `+70,976` |
-| 2. Multilingual NFD + CJK (`prose@1` + `MULTILINGUAL_LIMITED`) | 58 | `Pass` | 2 | 930 | `+73,886` |
-| 3a. Non-adjacent `"a\r"` x 100 | 200 | `Pass` | 100 | 15,040 | `+82,496` |
-| 3b. Non-adjacent `"a\r"` x 1,000 | 2,000 | `Pass` | 1,000 | 146,432 | `+239,104` |
-| 3c. Non-adjacent `"a\r"` x 10,000 | 20,000 | `Pass` | 10,000 | 1,473,152 | `+1,792,384` |
-| 3d. Coalesced `"\r"` x 10,000 | 10,000 | `Pass` | 1 | 763,376 | `+902,160` |
-| 4. Combining-mark flood (`"a"` + U+0301 x 4,096) | 8,193 | `Refuse` (`excessive-marks@1`) | n/a | 0 | `+1,376,416`; one byte over the input cap is not evaluated |
-| 5. UTF-16LE BOM + NFC (`prose@1` + `strip_encoded_signature`) | 18 | `Pass` | 1 | 818 | `+67,598` |
+| 1. Clean ASCII prose (`prose@1` + `latin@1`) | 34 | `Pass` | 0 | 0 | `+67,984` |
+| 2. Multilingual NFD + CJK (`prose@1` + `MULTILINGUAL_LIMITED`) | 58 | `Pass` | 2 | 1,200 | `+68,512` |
+| 3a. Non-adjacent `"a\r"` x 100 | 200 | `Pass` | 100 | 5,624 | `+74,312` |
+| 3b. Non-adjacent `"a\r"` x 1,000 | 2,000 | `Pass` | 1,000 | 47,624 | `+161,912` |
+| 3c. Non-adjacent `"a\r"` x 10,000 | 20,000 | `Pass` | 10,000 | 458,456 | `+1,047,080` |
+| 3d. Coalesced `"\r"` x 10,000 | 10,000 | `Pass` | 1 | 33,688 | `+751,848` |
+| 4. Combining-mark flood (`"a"` + U+0301 x 4,096) | 8,193 | `Refuse` (`repertoire@1`) | n/a | 0 | `+655,432`; one byte over the input cap is not evaluated |
+| 5. UTF-16LE BOM + NFC (`prose@1` + `strip_encoded_signature`) | 18 | `Pass` | 1 | 1,032 | `+65,800` |

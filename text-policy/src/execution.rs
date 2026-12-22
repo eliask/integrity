@@ -17,9 +17,9 @@ pub(crate) enum Exhaustion {
 }
 
 /// Mandatory storage bytes [`Options::for_max_input`] allows per input byte, on top of
-/// [`BASE_STORAGE_BYTES`]. The densest repairs measured, a space before every CR, need about
-/// 147 bytes per input byte, mostly for one ledger record per byte.
-const STORAGE_PER_INPUT_BYTE: u64 = 160;
+/// [`BASE_STORAGE_BYTES`]: 1.5 times the 46.8 that the densest repairs measured need, a space
+/// before every CR, mostly for one 36-byte ledger record per byte.
+const STORAGE_PER_INPUT_BYTE: u64 = 72;
 /// Mandatory storage bytes [`Options::for_max_input`] allows whatever the input size.
 const BASE_STORAGE_BYTES: u64 = 65_536;
 /// The largest input and output caps: the engine addresses text with 32-bit offsets.
@@ -58,8 +58,8 @@ pub struct Options {
 
 impl Options {
     /// Caps for an entry point whose inputs are at most `max_input_bytes` long: that many input
-    /// bytes, four times as many output bytes, and 160 bytes of storage per input byte plus
-    /// 64 KiB, which every input class measured needs no more than.
+    /// bytes, four times as many output bytes, and 72 bytes of storage per input byte plus
+    /// 64 KiB, at least 1.5 times what any input class measured needs.
     ///
     /// Pass the largest input the entry point accepts, never the length of the input at hand.
     pub const fn for_max_input(max_input_bytes: u64) -> Self {
