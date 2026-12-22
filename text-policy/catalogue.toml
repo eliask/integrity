@@ -120,7 +120,7 @@ id = "latin@1"
 title = "Latin writing system"
 short_label = "Latin"
 summary = "Latin-script letters with precomposed spellings, ASCII digits, and shared punctuation."
-description = "Admits precomposed-canonical Latin letters plus shared ASCII digits, symbols, and curly quotes; excludes non-Latin letters, emoji, and multi-scalar Latin letters such as Yoruba e\\u0323\\u0301."
+description = "Admits precomposed-canonical Latin letters plus shared ASCII digits, symbols, curly quotes, and typographic spaces and hyphens; excludes non-Latin letters, emoji, and multi-scalar Latin letters such as Yoruba e\\u0323\\u0301."
 doc_target = "text-policy/docs/policies.md#writing-system-packs"
 
 [[packs.examples]]

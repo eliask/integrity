@@ -900,18 +900,35 @@ fn line_breaking_characters_follow_the_field_and_their_own_rules() {
         "10 000 10 000 10 000 Jean-Pierre co-op"
     );
 
-    // A pack that lacks these characters now refuses them in prose, where the old repairs
-    // turned them into ASCII first. Labels still fold them.
+    // Every pack admits them, so prose keeps them under a pack as well, and labels still fold
+    // them before the pack check.
     let latin = "10\u{00A0}000 10\u{202F}000 co\u{2010}op Jean\u{2011}Pierre hand\u{00AD}book";
-    assert_eq!(
-        describe(&refuse(&field(PresetId::PROSE_V1), latin)),
-        "candidate: repertoire@1 [2,4), repertoire@1 [10,13), repertoire@1 [19,22), \
-         repertoire@1 [29,32), repertoire@1 [43,45)"
-    );
+    assert_eq!(accepted(&field(PresetId::PROSE_V1), latin).as_str(), latin);
     assert_eq!(
         accepted(&field(PresetId::LABEL_V1), latin).as_str(),
         "10 000 10 000 co-op Jean-Pierre handbook"
     );
+    let typeset = "10\u{00A0}000 10\u{202F}000 10\u{2007}000 1\u{2009}2 1\u{205F}2 \
+                   1\u{2010}2 1\u{2011}2 1\u{00AD}2";
+    for &pack in PackId::ALL {
+        let with_pack = |preset: PresetId| {
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::packs(pack.into()))
+                .build()
+                .unwrap()
+        };
+        assert_eq!(
+            accepted(&with_pack(PresetId::PROSE_V1), typeset).as_str(),
+            typeset,
+            "prose@1 with {pack}"
+        );
+        assert_eq!(
+            accepted(&with_pack(PresetId::LABEL_V1), typeset).as_str(),
+            "10 000 10 000 10 000 1 2 1 2 1-2 1-2 12",
+            "label@1 with {pack}"
+        );
+    }
 }
 
 /// The required-name minimum and the `maxlength` maximum compose, and the pinned string keeps

@@ -684,7 +684,7 @@ tests = [
     { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "space-variants@1", scalar = "U+00A0" },
 ]
 incidents = []
-gaps = "With a writing-system pack, prose@1 refuses them. text-policy does not build the comparison copy."
+gaps = "text-policy does not build the comparison copy."
 
 [[classes]]
 family = "Controls and layout"
@@ -698,7 +698,7 @@ tests = [
     { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "hyphen-variants@1", scalar = "U+2011" },
 ]
 incidents = []
-gaps = "Folding removes the nonbreaking behavior of U+2011. With a writing-system pack, prose@1 refuses them."
+gaps = "Folding removes the nonbreaking behavior of U+2011."
 
 [[classes]]
 family = "Controls and layout"

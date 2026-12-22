@@ -296,8 +296,8 @@ Each field has a set of *deleted scalars*: U+2060 and U+FEFF for `prose@1`, and 
 | Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with an unrestricted repertoire. |
 | Both | `"caf\u{00E9}"` and `"cafe\u{0301}"` | Yes. Canonically equivalent. Both pass with `latin@1`. |
 | Label | `"a\u{2011}b"` and `"a-b"` | Yes. A label spells the listed hyphen as a hyphen-minus. |
-| Prose | `"a\u{2011}b"` and `"a-b"` | No. Prose keeps the nonbreaking hyphen, which `latin@1` refuses. |
-| Prose | `"hand\u{00AD}book"` and `"handbook"` | No. Prose keeps the soft hyphen, which `latin@1` refuses. |
+| Prose | `"a\u{2011}b"` and `"a-b"` | No. Prose keeps the nonbreaking hyphen. |
+| Prose | `"hand\u{00AD}book"` and `"handbook"` | No. Prose keeps the soft hyphen. |
 | Label | `"hand\u{00AD}book"` and `"handbook"` | Yes. A label removes the soft hyphen. |
 | Prose | `"a\r \nb"` and `"a\n\nb"` | Yes. The middle body loses its trailing SPACE and two breaks remain. |
 | Prose | `"a\r \nb"` and `"a\r\nb"` | No. The second spelling has one CRLF token. |
@@ -310,6 +310,6 @@ Each field has a set of *deleted scalars*: U+2060 and U+FEFF for `prose@1`, and 
 
 The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are canonically equivalent, but the Latin source-spelling guard rejects the former. Structural conflicts can also exclude a spelling, as with `"a\u{200B}\u{0301}"` and `"a\u{0301}"`. [Field rendering assumptions and rules](../docs/policies.md)
 
-The table pairs were checked with the current inspector, with `latin@1` and with an unrestricted repertoire, using `--write` to compare accepted output bytes. With `latin@1`, the first input of the two prose rows that keep a character returned a `repertoire@1` refusal, and the last label row returned a `repeated-spaces@1` refusal for the first input.
+The table pairs were checked with the current inspector, with `latin@1` and with an unrestricted repertoire, using `--write` to compare accepted output bytes. With `latin@1`, the last label row returned a `repeated-spaces@1` refusal for the first input.
 
 The policy string vectors spell `prose@1` and `label@1` with unrestricted and pack repertoires, alongside edited presets and policies built rule by rule, all in the edition with digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Independent vectors](vectors/vectors.json)

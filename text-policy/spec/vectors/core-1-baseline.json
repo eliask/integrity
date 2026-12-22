@@ -278,11 +278,11 @@
       "expected": {"output_relation": "same"}
     },
     {
-      "id": "prose-hyphen-outside-latin",
+      "id": "prose-hyphen",
       "first_input_hex": "61e2809162",
       "second_input_hex": "612d62",
       "policies": [{"field": "prose@1", "packs": ["latin@1"]}],
-      "expected": {"first_refusal": {"outcome": "rule", "matcher": "repertoire", "source_ranges": [[1, 4]]}}
+      "expected": {"output_relation": "different"}
     },
     {
       "id": "prose-cr-sp-lf",

@@ -509,9 +509,22 @@ pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), B
     Ok(())
 }
 
+/// What every pack admits besides its own letters: LF, ASCII space, digits, punctuation and
+/// symbols, the listed quotes, dashes and signs, and the typography `prose@1` keeps.
 fn shared(scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
         || "‘’‚“”„«»‹›–—…¿¡€£°§·".contains(scalar)
+        || is_kept_typography(scalar)
+}
+
+/// The no-break and typographic spaces, the hyphens U+2010 and U+2011 and the soft hyphen,
+/// which `prose@1` keeps, so a pack does not refuse correct typography such as French no-break
+/// and thin spaces.
+const fn is_kept_typography(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{00A0}' | '\u{00AD}' | '\u{2010}' | '\u{2011}' | '\u{202F}' | '\u{205F}'
+    ) || matches!(scalar, '\u{2000}'..='\u{200A}')
 }
 
 fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {

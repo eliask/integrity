@@ -548,7 +548,7 @@ fn equivalence_pairs() {
         "both-zwsp",
         "both-nfc",
         "label-hyphen",
-        "prose-hyphen-outside-latin",
+        "prose-hyphen",
         "prose-cr-sp-lf",
         "prose-cr-sp-lf-vs-crlf",
         "prose-cr-zwsp-lf",

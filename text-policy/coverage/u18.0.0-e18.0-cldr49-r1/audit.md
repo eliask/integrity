@@ -88,10 +88,10 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/excessive-marks@1` | 0 | 0 |  |
 | `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
-| `repertoire/cjk-limited@1` | 1,077,302 | 3,035 | Cn 801,723, Co 137,468, Lo 118,722, So 7,560 |
-| `repertoire/cyrillic-limited@1` | 1,111,823 | 31 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/greek-limited@1` | 1,111,911 | 28 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/latin@1` | 1,110,680 | 47 | Cn 801,723, Lo 153,377, Co 137,468, So 7,560 |
+| `repertoire/cjk-limited@1` | 1,077,285 | 3,040 | Cn 801,723, Co 137,468, Lo 118,722, So 7,560 |
+| `repertoire/cyrillic-limited@1` | 1,111,806 | 36 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
+| `repertoire/greek-limited@1` | 1,111,894 | 33 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
+| `repertoire/latin@1` | 1,110,663 | 52 | Cn 801,723, Lo 153,377, Co 137,468, So 7,560 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |

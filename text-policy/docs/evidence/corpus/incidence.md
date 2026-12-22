@@ -18,7 +18,7 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 **Normalization.** `non-nfc@1` matched 297 Yoruba sentences (30%), with 1,985 segments that spell a tone mark or the dot below as a separate combining character, such as n followed by U+0300 COMBINING GRAVE ACCENT. It matched 90 Hindi sentences (9%). Of their 131 segments, 129 use a precomposed nukta letter such as U+095E DEVANAGARI LETTER FA, which NFC decomposes, and 2 type the nukta after the virama. In Arabic it matched 10 sentences that type SHADDA (U+0651) before FATHA or KASRA, the reverse of canonical order. These are ordinary spellings, and both field profiles repair this rule rather than refuse it.
 
-**Writing-system packs.** `latin@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses 146 French sentences (15%) because of U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE, which French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches the same 263 spaces. `cjk-limited@1` refuses 124 Japanese sentences (12%), almost all for Latin letters such as HIV, which a field allowing both packs would accept.
+**Writing-system packs.** `latin@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses no French sentence: every pack admits the U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE that French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches those 263 spaces in 146 sentences. `cjk-limited@1` refuses 124 Japanese sentences (12%), almost all for Latin letters such as HIV, which a field allowing both packs would accept.
 
 **Stray marks and spaces.** `detached-marks@1` found combining marks after a space or at the start of a sentence: 8 Yoruba sentences, 2 Arabic tanwin marks, 1 Hindi vowel sign and 1 Thai tone mark. These are typing errors in the source text, so the warnings are correct. 219 Thai sentences (22%) end in a space, as do 19 Arabic and 13 Hindi sentences. `repeated-spaces@1` found double spaces in English (1), French (4), Hindi (7) and Thai (1).
 
@@ -62,7 +62,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `repertoire/cjk-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 124 | 1000 | 1000 |
 | `repertoire/cyrillic-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/greek-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
-| `repertoire/latin@1` | · | 146 | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
+| `repertoire/latin@1` | · | · | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 1 | · |
 | `exempt/invisibles@1/joining-zwnj` | · | · | · | 715 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 1 | · | · | · | · | · |
@@ -85,10 +85,10 @@ Matches per million scalars, for features with at least one match.
 | `rule/repeated-spaces@1` | 8 | 27 | 8 | · | · | · | 72 | · |
 | `rule/detached-marks@1` | · | · | 8 | 176 | 18 | · | 8 | 74 |
 | `rule/mixed-script-words@1` | · | · | · | 8 | · | · | · | · |
-| `repertoire/cjk-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 12386 | 757487 | 782879 |
-| `repertoire/cyrillic-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
-| `repertoire/greek-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
-| `repertoire/latin@1` | · | 1768 | 903085 | 786322 | 813668 | 964086 | 755581 | 33675 |
+| `repertoire/cjk-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 12386 | 757487 | 782879 |
+| `repertoire/cyrillic-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
+| `repertoire/greek-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
+| `repertoire/latin@1` | · | · | 903085 | 786322 | 813668 | 964086 | 755581 | 33675 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 8 | · |
 | `exempt/invisibles@1/joining-zwnj` | · | · | · | 14073 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 17 | · | · | · | · | · |
@@ -204,13 +204,13 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | --- | ---: | ---: | ---: |
 | Sentences | 997 | 997 | 997 |
 | **`prose@1`** | | | |
-| Passed unchanged | 997 | 851 | 204 |
+| Passed unchanged | 997 | 995 | 204 |
 | Passed with repairs | · | 2 | 2 |
 | Repaired by `non-nfc@1` | · | · | 2 |
 | Repaired by `line-end-whitespace@1` | · | 2 | · |
-| Refused | · | 144 | 791 |
+| Refused | · | · | 791 |
 | Violates `detached-marks@1` | · | · | 8 |
-| Violates `repertoire@1` | · | 144 | 791 |
+| Violates `repertoire@1` | · | · | 791 |
 | **`label@1`** | | | |
 | Passed unchanged | 996 | 847 | 203 |
 | Passed with repairs | · | 146 | 3 |
@@ -223,7 +223,7 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Violates `repertoire@1` | · | · | 791 |
 <!-- END TABLE: decisions-latin -->
 
-`latin@1` changes no decision for English. Under `prose@1` it refuses 144 French sentences (14%): `prose@1` keeps their no-break and thin spaces, and `latin@1` includes neither, while `label@1` replaces them with ordinary spaces before the repertoire check and accepts the same sentences. It also refuses 783 Yoruba sentences (79%) that pass with any writing system. A prose field that may receive French or Yoruba should allow any writing system.
+`latin@1` changes no decision for English or French: `prose@1` keeps the French no-break and thin spaces, which every pack admits, and `label@1` replaces them with ordinary spaces. It refuses 783 Yoruba sentences (79%) that pass with any writing system, so a field that may receive Yoruba should allow any writing system.
 
 ## What the extension shows
 

@@ -116,10 +116,11 @@ A decomposed spelling of Renée occupies six UTF-16 units before composition and
 | En and em dash and ellipsis `…` | Ranges, interruptions and omitted text. |
 | Inverted `¿ ¡` | Opening marks in Spanish. |
 | `€ £ ° § ·` | Currency, degrees, section references and middle-dot orthography. |
+| No-break and typographic spaces (U+00A0, U+2000–U+200A, U+202F, U+205F), the hyphens U+2010 and U+2011, and U+00AD SOFT HYPHEN | Typography that `prose@1` keeps, such as the no-break and thin spaces of French. `label@1` folds or removes them before the pack check. |
 
 TAB is outside the shared set because HTML collapses it like a space. CR is outside the shared set because `cr@1` repairs CRLF and lone CR to LF. Other digits, emoji and additional Common symbols are candidates for later packs. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
-No pack lists the no-break and typographic spaces (U+00A0, U+2000–U+200A, U+202F and U+205F), the hyphens U+2010 and U+2011, or U+00AD SOFT HYPHEN. `label@1` folds or removes them before the pack check; `prose@1` keeps them, so `prose@1` with a pack refuses them. With `latin@1`, `prose@1` refuses 144 of the 997 French sentences in the multilingual sample for their no-break and thin spaces, which it accepts unchanged with an unrestricted repertoire. Choose an unrestricted repertoire for such prose, or select the `space-variants@1` and `hyphen-variants@1` repairs where the field can give up those distinctions. [What fields decide](evidence/corpus/incidence.md#what-fields-decide)
+With `latin@1`, `prose@1` makes the same decision for each of the 997 French sentences in the multilingual sample as with an unrestricted repertoire, and keeps their no-break and thin spaces. [What fields decide](evidence/corpus/incidence.md#what-fields-decide)
 
 | Additional members of `latin@1` | Reason |
 | --- | --- |
@@ -261,7 +262,7 @@ A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries o
 
 ### Hidden channels in whitespace
 
-A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `cjk-limited@1` admits U+3000 immediately beside a single CJK pack letter or listed CJK punctuation, while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日`) while refusing U+3000 runs without a CJK neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `prose@1` keeps the typographic spaces, hyphens and soft hyphens, with any repertoire, so each space can take several spellings that look alike; a field that needs the bound also repairs `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1`, as `label@1` does. `cjk-limited@1` admits U+3000 immediately beside a single CJK pack letter or listed CJK punctuation, while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日`) while refusing U+3000 runs without a CJK neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 

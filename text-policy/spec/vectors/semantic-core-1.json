@@ -2820,6 +2820,156 @@
       }
     },
     {
+      "id": "pack-typography-prose-latin",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
+      "input": {
+        "kind": "str",
+        "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook",
+        "accepted": {
+          "counts": {
+            "bytes": 49,
+            "graphemes": 39,
+            "scalars": 39,
+            "utf16_units": 39
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
+    },
+    {
+      "id": "pack-typography-label-latin",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:6d627ba23169c063",
+      "input": {
+        "kind": "str",
+        "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "10 000 \u20ac, Jean-Pierre, co-op, handbook",
+        "accepted": {
+          "counts": {
+            "bytes": 40,
+            "graphemes": 38,
+            "scalars": 38,
+            "utf16_units": 38
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                43,
+                45
+              ],
+              "impact": "layout",
+              "replacement": "",
+              "rule": "soft-hyphens@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  43,
+                  45
+                ]
+              },
+              "surviving": null
+            },
+            {
+              "before": [
+                2,
+                4
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  2,
+                  4
+                ]
+              },
+              "surviving": [
+                2,
+                3
+              ]
+            },
+            {
+              "before": [
+                7,
+                10
+              ],
+              "impact": "layout",
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  7,
+                  10
+                ]
+              },
+              "surviving": [
+                6,
+                7
+              ]
+            },
+            {
+              "before": [
+                16,
+                19
+              ],
+              "impact": "layout",
+              "replacement": "-",
+              "rule": "hyphen-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  19,
+                  22
+                ]
+              },
+              "surviving": [
+                16,
+                17
+              ]
+            },
+            {
+              "before": [
+                29,
+                32
+              ],
+              "impact": "layout",
+              "replacement": "-",
+              "rule": "hyphen-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  32,
+                  35
+                ]
+              },
+              "surviving": [
+                27,
+                28
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "tiebreak-line-end-mark-conflict",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:884a6cef731c30a4",
       "input": {
