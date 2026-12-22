@@ -277,6 +277,8 @@ With the patch, `^C` while Readline's settings are in force discards less of the
 
 <!-- END TABLE: readline-output -->
 
+With the patch, the kernel discarded none of Readline's echo. Counting what Bash wrote, in 5 more runs per build: when `^C` ended the line, Bash had written 18,447 bytes to the terminal on both builds, 17,983 of them the paste's echo. The patched terminal received all 18,447 in every run. The stock terminal received 8,430 in most runs, and more in a few, because the kernel discarded what it had not yet read. Neither build wrote the rest of the echo, since `^C` ends the line it belongs to. Rerun with `trials.py run output --pair 5.3 --count-writes wchar`.
+
 The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's settings, and the terminal received the same 4,032 bytes on both builds.
 
 ### What it does not cover
