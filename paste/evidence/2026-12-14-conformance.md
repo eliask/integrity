@@ -520,7 +520,11 @@ In all three builds, CR LF did exactly what CR CR did: each line ending became t
 
 zsh master `9f2a94f1a` of December 21, 2026 ran `interrupt-residue` and `terminal-state`, stock and with [`leak-fix.patch`](zle-master/patches/leak-fix.patch), the `zle -I` fix proposed on zsh-workers. [`zle-master/build.sh`](zle-master/build.sh) built both. 0 is the correct count in every row. [Rows and environment](conformance/2026-12-22-zsh-master/)
 
-Master still drops the first character typed after `^C` in the same write. In all 20 attempts it showed `cho CF_RESIDUE`, and Enter ran that, as on zsh 5.9. After a widget ran `zle -M hi; zle -I`, the next command on master got INLCR and lost the quit, suspend, discard and literal-next characters in 3 of 3 attempts, the same five changes as on zsh 5.9. With the leak fix, the next command got the settings the command before the widget got, in 3 of 3.
+Master still drops the first character typed after `^C` in the same write. In all 20 attempts it showed `cho CF_RESIDUE`, and Enter ran that, as on zsh 5.9.
+
+gdb shows where the `e` goes, on a `-g -O0` build of the same commit that still ran `cho CF_RESIDUE` in 3 of 3 traced attempts. SIGINT arrived while ZLE waited in `read()` in `raw_getbyte()`, and `zhandler()` set `errflag`. The `read()` then returned the `e` rather than failing. `selfinsert()` put it in the edit line, `zlecore()` stopped on `errflag`, and `zleread()` dropped that line ([`zle_main.c`, lines 1388–1389][zle-drop]). [`residue-path.py`](zle-master/residue-path.py)
+
+After a widget ran `zle -M hi; zle -I`, the next command on master got INLCR and lost the quit, suspend, discard and literal-next characters in 3 of 3 attempts, the same five changes as on zsh 5.9. With the leak fix, the next command got the settings the command before the widget got, in 3 of 3.
 
 <!-- BEGIN TABLE: shell-zsh-master -->
 
@@ -655,3 +659,4 @@ A zsh build moved away from where it was installed also needs `PASTE_ZSH_<NAME>_
 [route-rows]: conformance/2026-12-14/
 [zellij-rows]: conformance/
 [tmux-rows]: conformance/2026-12-14/
+[zle-drop]: https://github.com/zsh-users/zsh/blob/9f2a94f1a97441a55382926b33c4ffc47bb68d7a/Src/Zle/zle_main.c#L1388-L1389
