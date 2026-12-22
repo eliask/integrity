@@ -9,67 +9,106 @@ extern "C" {
 #endif
 
 /*
- * text-policy C11 ABI (version 2)
+ * text-policy C11 ABI
  *
- * Two operations: admission (`tp_admit_*`) asks whether a policy accepts a
- * text, and gives the accepted text or every violation at the first stage
- * that fails; inspection (`tp_inspect_*`) counts what a text contains under
- * one edition, with no policy. Each takes bytes in a declared encoding or
- * native UTF-16 code units, and gives an owned result handle.
+ * Two interfaces with separate versions:
  *
- * Design invariants:
- * - Zero C `enum` types: all status, outcome, encoding, action, unit, BOM and
- *   policy error discriminants use fixed-width `uint32_t` typedefs with
- *   explicit `#define` constants. Zero values fail closed: an outcome of `0`
- *   is invalid, a zero action, unit or BOM mode is
- *   `TP_STATUS_INVALID_ARGUMENT`, and a zeroed `tp_options_t` returns
- *   `TP_STATUS_INPUT_TOO_LARGE` for any non-empty input.
- * - Resource caps: `tp_options_t` caps the input, the output and the working
- *   storage of one call. An input longer than its cap (counting 2 bytes per
- *   UTF-16 code unit) is not read: the call returns
- *   `TP_STATUS_INPUT_TOO_LARGE` before decoding or copying anything. A call
- *   that needs more output or storage than its cap returns
- *   `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` and no result;
- *   a failed allocation returns `TP_STATUS_ALLOCATION_FAILED`. A call that
- *   returns `TP_STATUS_OK` has read the whole input.
- * - Result handles give their outcome, and an admission that passes its
- *   accepted UTF-8 bytes, directly. Everything else comes from one JSON
- *   export per handle (`tp_admission_json()`, `tp_inspection_json()`), whose
- *   records are the ones the inspector and the debugger write too
- *   (`text-policy/src/records.rs`): canonical JSON (RFC 8785) with keys in
- *   sorted order, and locations as half-open `[start,end]` pairs in the
- *   input's own units: bytes, or UTF-16 code units for `tp_*_utf16()`.
- * - JSON writers measure their output before writing it: a buffer too small
- *   for all of it gets `TP_STATUS_BUFFER_TOO_SMALL`, the needed length in
- *   `*out_len` and no bytes. They allocate nothing.
- * - Pointer-and-length inputs allow embedded NUL bytes. Output byte slices and
- *   UTF-8 buffers are exact byte ranges without implicit NUL termination.
- * - Thread safety:
- *   - `TpPolicy` is immutable and safe to share across threads (`Send + Sync`),
- *     provided `tp_policy_free()` is called only after all concurrent uses
- *     complete.
- *   - `TpPolicyBuilder` is a single-owner mutable handle; do not use one
- *     builder from several threads at once.
- *   - `TpAdmission` and `TpInspection` are single-owner read-only handles; do
- *     not free one concurrently with accessors, and do not share one across
- *     threads without external synchronization.
- * - Borrowed slice lifetimes:
- *   - Pointers returned by `tp_policy_string()` remain valid until
- *     `tp_policy_free(policy)`.
- *   - Pointers returned by `tp_admission_accepted_utf8()` remain valid until
- *     `tp_admission_free(admission)`.
- *   - Caller input buffers need only remain valid for the duration of the
- *     call; result handles own their text independently of the input and of
- *     the policy.
- * - WebAssembly linear memory:
- *   - `tp_wasm_alloc()` returns an 8-byte aligned pointer (or a valid
- *     non-null 8-byte aligned sentinel for `size == 0`) and returns `NULL` on
- *     overflow or allocation failure without aborting.
- *   - Hosts must re-read WASM linear-memory views after any call that may grow
- *     WASM memory.
+ * - Admission, the stable ABI (`TP_ABI_VERSION`, 4): parse or build a pinned
+ *   policy, admit a text under it, and read the accepted text, the refusal or
+ *   the repair ledger. Within one ABI version, functions, structs, constants
+ *   and the meaning of every record member stay as written here.
+ * - Inspection, experimental (`TP_INSPECTION_ABI_VERSION`, 1, and the format
+ *   tag `tp_inspection_format()` returns): count what a text contains under one
+ *   edition, with no policy. Its request layout and its results can change in
+ *   any release; a new layout gets a new `TP_INSPECTION_ABI_VERSION` and a new
+ *   result shape a new format tag.
+ *
+ * Check before use: `tp_abi_version()` must return the `TP_ABI_VERSION` this
+ * header defines, before any other call. Before inspecting, also check
+ * `tp_inspection_abi_version()` and `tp_inspection_format()`. The library
+ * reads only the `version` member of an inspection request until it knows the
+ * layout, and refuses any other version with `TP_STATUS_UNSUPPORTED`.
+ *
+ * Ownership and lifetimes:
+ *
+ *   What                          Owner   Valid until                  Free with
+ *   TpPolicy *                    caller  freed                        tp_policy_free()
+ *   TpPolicyBuilder *             caller  freed                        tp_policy_builder_free()
+ *   TpAdmission *                 caller  freed                        tp_admission_free()
+ *   TpInspection *                caller  freed                        tp_inspection_free()
+ *   tp_policy_string() bytes      policy  tp_policy_free(policy)       (borrowed)
+ *   tp_admission_accepted_utf8()  result  tp_admission_free(result)    (borrowed)
+ *   tp_inspection_format() bytes  library the library is unloaded      (borrowed)
+ *   JSON written by *_json()      caller  (the caller's buffer)        (caller's)
+ *   input buffers                 caller  the call returns             (caller's)
+ *
+ * A result handle owns its text independently of the input and of the policy,
+ * so both can be freed or reused once the call returns. `NULL` is a safe no-op
+ * for every free function. A borrowed byte range is exact: no NUL terminator.
+ * Inputs are pointer-and-length and may contain NUL bytes. A pointer may be
+ * `NULL` only when its length is zero.
+ *
+ * Statuses: every fallible call returns a `tp_status_t`.
+ *
+ *   TP_STATUS_OK                 done; out-parameters are set
+ *   TP_STATUS_INVALID_ARGUMENT   a NULL or misaligned pointer, an unknown constant
+ *   TP_STATUS_POLICY_ERROR       a refused policy string or builder settings
+ *   TP_STATUS_UNSUPPORTED        an edition, rule, pack or preset ID this build
+ *                                does not know, a native-UTF-16 encoding
+ *                                passed to *_bytes(), the accepted text of a
+ *                                refusal, or an inspection request version
+ *                                this library does not implement
+ *   TP_STATUS_INPUT_TOO_LARGE    the input is longer than the input cap; it was
+ *                                not read
+ *   TP_STATUS_OUTPUT_CAPACITY    a text the call produces is longer than the
+ *                                output cap
+ *   TP_STATUS_STORAGE_CAPACITY   the call needs more working storage than the
+ *                                storage cap
+ *   TP_STATUS_ALLOCATION_FAILED  an allocation failed
+ *   TP_STATUS_BUFFER_TOO_SMALL   a JSON writer's buffer is too small; nothing was
+ *                                written and `*out_len` holds the size needed
+ *   TP_STATUS_INTERNAL_ERROR     an internal consistency check failed
+ *
+ * Only `TP_STATUS_OK` from `tp_admit_*()` carries a decision. Every other
+ * status from an admission means no decision was made: withhold the text. A
+ * refusal is `TP_STATUS_OK` with the outcome `TP_OUTCOME_REFUSE`.
+ *
+ * Discriminants are `uint32_t` constants, never C enums. Zero is never a
+ * valid value: an outcome of 0 is invalid, a zero action, unit or BOM mode is
+ * `TP_STATUS_INVALID_ARGUMENT`, and a zeroed `tp_options_t` refuses every
+ * non-empty input with `TP_STATUS_INPUT_TOO_LARGE`.
+ *
+ * Caps: `tp_options_t` caps one call's input (bytes supplied, two per UTF-16
+ * code unit), output (the UTF-8 length of each text the call produces) and
+ * working storage. Input and output caps above 4294967295 count as 4294967295,
+ * the most this implementation addresses; a larger input is refused before it
+ * is read. `tp_options_for_max_input(M)` with `B = min(M, 4294967295)` gives
+ * input `B`, output `min(4B, 4294967295)` and storage `72B + 65536`. A cap is
+ * not part of a policy: any caps that let a call finish give the same result.
+ *
+ * Records: `tp_admission_json()` and `tp_inspection_json()` write canonical
+ * JSON (RFC 8785): keys in sorted order, no insignificant whitespace, strings
+ * in UTF-8. The text-policy FFI guide gives the complete grammar. Locations are
+ * half-open `[start,end]` pairs in the input's own units: bytes, or UTF-16 code
+ * units for `tp_*_utf16()`. Within one ABI version an admission record keeps
+ * every member, type and value listed here; a reader must ignore members it
+ * does not know, which a later release may add.
+ *
+ * JSON writers measure their output before writing it, write all of it or
+ * nothing, and allocate nothing.
+ *
+ * Thread safety: a `TpPolicy` is immutable and may be shared across threads;
+ * free it only after every concurrent use has returned. A builder, an
+ * admission and an inspection are single-owner handles: don't use one from two
+ * threads at once without your own locking.
+ *
+ * WebAssembly: `tp_wasm_alloc()` returns 8-byte aligned memory (a non-null
+ * aligned sentinel for size 0) or `NULL`; free it with `tp_wasm_dealloc()` and
+ * the same size. Re-read linear-memory views after any call, since a call can
+ * grow memory.
  */
 
-#define TP_ABI_VERSION UINT32_C(3)
+#define TP_ABI_VERSION UINT32_C(4)
 
 typedef uint32_t tp_status_t;
 #define TP_STATUS_OK UINT32_C(0)
@@ -88,12 +127,6 @@ typedef uint32_t tp_outcome_t;
 #define TP_OUTCOME_INVALID UINT32_C(0)
 #define TP_OUTCOME_PASS UINT32_C(1)
 #define TP_OUTCOME_REFUSE UINT32_C(2)
-
-/* The outcome of an inspection: counted, or nothing counted because the input is malformed. */
-typedef uint32_t tp_inspection_outcome_t;
-#define TP_INSPECTION_INVALID UINT32_C(0)
-#define TP_INSPECTION_COMPLETE UINT32_C(1)
-#define TP_INSPECTION_INVALID_ENCODING UINT32_C(2)
 
 typedef uint32_t tp_encoding_t;
 #define TP_ENCODING_UTF8 UINT32_C(1)
@@ -164,43 +197,9 @@ typedef struct tp_policy_error_t {
     uint64_t end;
 } tp_policy_error_t;
 
-/*
- * What an inspection counts and keeps besides its counts. Scalar properties
- * and scripts are always counted. The matches of a rule are counted when
- * `every_rule` is nonzero, or when the `rules_len` bytes at `rules` list its
- * ID, comma-separated as in `controls@1,bidi-controls@1`; `invisibles@1` also
- * counts its exemptions. `packs` nonzero counts each pack's repertoire
- * matches. A rule ID this build does not know gives `TP_STATUS_UNSUPPORTED`,
- * and `every_rule` with a list `TP_STATUS_INVALID_ARGUMENT`. Each matcher
- * selected runs over the whole text.
- *
- * The occurrences of the counted rules, packs and exemptions can be kept: at
- * most `occurrences` in all, the first by feature in vocabulary order (rules,
- * then packs, then exemptions) and then by location, and at most
- * `occurrences_per_feature` of each feature. `characters` keeps that many
- * characters with an inspection class, in text order; `skip_plain_whitespace`
- * nonzero leaves U+0020 and U+000A out of them. `script_characters` nonzero
- * lists, under each Script_Extensions value, its distinct scalars, keeping the
- * lowest `script_characters` of the whole text. A zeroed request counts
- * properties and scripts only and keeps no detail. Counts never depend on what
- * is kept.
- */
-typedef struct tp_inspection_request_t {
-    const uint8_t *rules;
-    size_t rules_len;
-    uint32_t occurrences;
-    uint32_t occurrences_per_feature;
-    uint32_t characters;
-    uint32_t script_characters;
-    uint8_t every_rule;
-    uint8_t packs;
-    uint8_t skip_plain_whitespace;
-} tp_inspection_request_t;
-
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;
 typedef struct TpAdmission TpAdmission;
-typedef struct TpInspection TpInspection;
 
 /* Return the ABI version implemented by this library (`TP_ABI_VERSION`). */
 uint32_t tp_abi_version(void);
@@ -324,8 +323,8 @@ tp_status_t tp_policy_builder_repertoire_pack(
 
 /*
  * Set the inclusive length bounds for `unit`: `min` applies when `has_min` is
- * nonzero and `max` when `has_max` is nonzero. Neither removes the limit; an
- * explicit zero stays a bound. Bounds above 9007199254740991 or a minimum above
+ * nonzero and `max` when `has_max` is nonzero. With both flags zero the call
+ * removes the unit's limit; an explicit zero is a bound. Bounds above 9007199254740991 or a minimum above
  * the maximum are refused when building.
  */
 tp_status_t tp_policy_builder_limit(
@@ -427,11 +426,14 @@ tp_status_t tp_admission_accepted_utf8(
  * - `I`, the input's form: `{"consumed_signature":[S,E]|null,
  *   "encoding":"utf-8"|"utf-16le"|"utf-16be"|"utf-16",
  *   "offset_unit":"bytes"|"utf16_units"}`.
- * - Each repair in repair order: `{"before":[S,E],"impact":"spelling"|"layout"|
- *   "discarded_whitespace","replacement":"...","rule":"cr@1","source":L,
- *   "surviving":[S,E]|null}`. `before` counts UTF-8 bytes of the repair pass's
- *   input, `surviving` UTF-8 bytes of the accepted text, and `source` locates
- *   what it replaced in the input.
+ * - Each repair in repair order: `{"before":[S,E],"replacement":"...",
+ *   "rule":"cr@1","source":L,"surviving":[S,E]|null}`. `before` counts UTF-8
+ *   bytes of the repair pass's input (the decoded input for the first pass,
+ *   the previous pass's output after it), `surviving` UTF-8 bytes of the
+ *   accepted text, and `source` locates what it replaced in the input; a
+ *   repair's `source` is `exact`, `disjoint` or `covering`, never
+ *   `whole_field`. `surviving` is null when the bytes that survive do not form
+ *   one nonempty range, as for a deletion.
  *
  * A refusal is `{"at":P,"counts":[{"count":N,"subject":S},...],"diagnostic":D,
  * "violations":{"items":[V,...],"total":N,"truncated":false}}`:
@@ -457,9 +459,9 @@ tp_status_t tp_admission_accepted_utf8(
  *   description of the kind.
  *
  * A location `L` is `{"kind":"exact","span":[S,E]}`,
- * `{"kind":"disjoint","spans":[[S,E],...]}`, `{"kind":"covering","span":[S,E]}`
- * or `{"kind":"whole_field"}`; a repair's source can also be an insertion,
- * `{"affinity":"left"|"right","kind":"inserted","offset":O}`.
+ * `{"kind":"disjoint","spans":[[S,E],...]}` (two or more spans, in order, with
+ * gaps between them; a violation lists at most 16 and reports more as `covering`), `{"kind":"covering","span":[S,E]}` (a conservative range) or
+ * `{"kind":"whole_field"}` (a length limit).
  * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with the required length in `*out_len`)
  * and no bytes if `out_cap < *out_len`.
  */
@@ -471,13 +473,79 @@ tp_status_t tp_admission_json(
 );
 
 /*
+ * Experimental inspection
+ *
+ * Negotiate before use: `tp_inspection_abi_version()` must equal the
+ * `TP_INSPECTION_ABI_VERSION` this header defines, and `tp_inspection_format()`
+ * the format tag the caller reads. Set `version` in every request.
+ */
+
+#define TP_INSPECTION_ABI_VERSION UINT32_C(1)
+
+/* The outcome of an inspection: counted, or nothing counted because the input is malformed. */
+typedef uint32_t tp_inspection_outcome_t;
+#define TP_INSPECTION_INVALID UINT32_C(0)
+#define TP_INSPECTION_COMPLETE UINT32_C(1)
+#define TP_INSPECTION_INVALID_ENCODING UINT32_C(2)
+
+/*
+ * What an inspection counts and keeps besides its counts. `version` must be
+ * `TP_INSPECTION_ABI_VERSION`; the library reads it first and refuses any other
+ * value with `TP_STATUS_UNSUPPORTED` without reading the rest.
+ *
+ * Scalar properties and scripts are always counted. The matches of a rule are
+ * counted when `every_rule` is nonzero, or when the `rules_len` bytes at
+ * `rules` list its ID, comma-separated as in `controls@1,bidi-controls@1`;
+ * `invisibles@1` also counts its exemptions. `packs` nonzero counts each pack's
+ * repertoire matches. A rule ID this build does not know gives
+ * `TP_STATUS_UNSUPPORTED`, and `every_rule` with a list
+ * `TP_STATUS_INVALID_ARGUMENT`. Each selected matcher runs over the whole text.
+ *
+ * Detail kept besides the counts, each list with its exact total:
+ * - `occurrences` in all and `occurrences_per_feature` of each feature: the
+ *   first by feature in vocabulary order (rules, then packs, then exemptions)
+ *   and then by location.
+ * - `characters`: characters with an inspection class, in text order;
+ *   `skip_plain_whitespace` nonzero leaves U+0020 and U+000A out of them.
+ * - `scalars`: the facts of the text's distinct scalars, lowest code points
+ *   first, at most `scalars` of them. Zero asks for no table.
+ * A request with only `version` set counts properties and scripts and keeps no
+ * detail. Counts never depend on what is kept.
+ */
+typedef struct tp_inspection_request_t {
+    uint32_t version;
+    uint32_t occurrences;
+    uint32_t occurrences_per_feature;
+    uint32_t characters;
+    uint32_t scalars;
+    uint8_t every_rule;
+    uint8_t packs;
+    uint8_t skip_plain_whitespace;
+    const uint8_t *rules;
+    size_t rules_len;
+} tp_inspection_request_t;
+
+typedef struct TpInspection TpInspection;
+
+/* Return the inspection ABI version implemented by this library (`TP_INSPECTION_ABI_VERSION`). */
+uint32_t tp_inspection_abi_version(void);
+
+/*
+ * Borrow the format tag of this library's inspection results, such as
+ * `inspection-experimental-2`. Every inspection result carries the same tag in
+ * its `format` member. Valid until the library is unloaded.
+ */
+tp_status_t tp_inspection_format(const uint8_t **out_ptr, size_t *out_len);
+
+/*
  * Inspect raw encoded bytes under the installed edition whose ID is the
  * `edition_len` bytes at `edition_ptr`: count what the strictly decoded text
  * contains, with no repairs and no policy. Encodings and `input_ptr` follow
  * `tp_admit_bytes()`. `request` says what to count and keep, and `options`
  * caps the call with the statuses of an admission. Returns
- * `TP_STATUS_UNSUPPORTED` for an edition this build does not install or a rule
- * ID it does not know. On success, `*out_inspection` receives an owned handle.
+ * `TP_STATUS_UNSUPPORTED` for a request version this library does not
+ * implement, an edition this build does not install or a rule ID it does not
+ * know. On success, `*out_inspection` receives an owned handle.
  */
 tp_status_t tp_inspect_bytes(
     const uint8_t *edition_ptr,
@@ -508,30 +576,17 @@ void tp_inspection_free(TpInspection *inspection);
 tp_inspection_outcome_t tp_inspection_outcome(const TpInspection *inspection);
 
 /*
- * Write the inspection as canonical JSON into `out_buf`.
+ * Write the inspection as canonical JSON into `out_buf`. The FFI guide gives
+ * the grammar of the format this library's tag names.
  *
  * A complete inspection is `{"characters":D,"counts":C,"features":[F,...],
- * "ingress":I,"occurrences":D,"scripts":[{"scalars":N,"scripts":[{"code":"Arab",
- * "name":"Arabic"},...]},...]}`,
- * with `C`, `I`, `L` and `M` as in `tp_admission_json()`:
- * - `features` lists each counted feature with a nonzero count,
- *   `{"count":N,"feature":"rule/invisibles@1"}`, by its stable ID in vocabulary
- *   order.
- * - `scripts` has one entry per whole `Script_Extensions` value, most scalars
- *   first: a character several scripts share, such as the Arabic comma, counts
- *   once under the set of them. Each script gives its ISO 15924 `code` and its
- *   UCD `name`. Common, Inherited and Unknown scalars are not counted.
- * - A detail list `D` is `{"items":[...],"total":N,"truncated":false}`: what
- *   the request kept, how many there are in all, and whether some were left
- *   out. An occurrence is `{"feature":"rule/id","location":L,"match":M|null}`
- *   (`null` for an exemption) and a character
- *   `{"classes":["Cf",...],"location":L,"name":"ZERO WIDTH SPACE","scalar":8203}`.
- *
- * An input malformed in its encoding is `{"error":E,"location":L}`, where `E`
- * is `invalid_utf8`, `unpaired_high_surrogate`, `unpaired_low_surrogate` or
- * `odd_utf16_byte_length` and `L` locates the first malformed subsequence.
- * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with the required length in `*out_len`)
- * and no bytes if `out_cap < *out_len`.
+ * "format":T,"ingress":I,"occurrences":D,"scalars":D|null,"scripts":[S,...]}`
+ * and a malformed input `{"error":E,"format":T,"location":L}`, where `T` is the
+ * format tag, `E` is `invalid_utf8`, `unpaired_high_surrogate`,
+ * `unpaired_low_surrogate` or `odd_utf16_byte_length` and `L` locates the
+ * first malformed code unit or subsequence. Returns
+ * `TP_STATUS_BUFFER_TOO_SMALL` (with the required length in `*out_len`) and no
+ * bytes if `out_cap < *out_len`.
  */
 tp_status_t tp_inspection_json(
     const TpInspection *inspection,

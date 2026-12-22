@@ -1,13 +1,29 @@
 /**
- * Zero-dependency ES module WebAssembly bindings for text-policy (ABI version 2).
+ * Zero-dependency ES module bindings for the text-policy WebAssembly module.
  * Works in Node 18+ and browsers with no bundler or external packages.
  *
- * Two operations: `policy.admit` says whether a policy accepts a text, and `inspect` counts what
- * a text contains under one edition. Each returns a plain object: the records of the C
- * library's JSON (described in `text_policy.h`) with an `outcome`.
+ * `policy.admit` says whether a policy accepts a text: the stable admission ABI, version
+ * `ABI_VERSION`. Loading a module of another ABI version throws STATUS_UNSUPPORTED before any
+ * other call.
+ *
+ * `inspect` counts what a text contains under one edition. It is experimental: before each
+ * inspection the binding checks that the module implements inspection ABI
+ * `INSPECTION_ABI_VERSION` and writes results in the format `INSPECTION_FORMAT`, and throws
+ * STATUS_UNSUPPORTED otherwise, without calling the module's inspection.
+ *
+ * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
+ * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
+ * in them, the indices `text.slice(start, end)` uses; a Uint8Array is located in bytes. A
+ * repair's `surviving` is a range of UTF-16 code units of the accepted text; its `before` counts
+ * UTF-8 bytes of the repair pass's input.
  */
 
-export const ABI_VERSION = 3;
+/** The admission ABI version this binding is written for: `TP_ABI_VERSION`. */
+export const ABI_VERSION = 4;
+/** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
+export const INSPECTION_ABI_VERSION = 1;
+/** The inspection result format this binding reads, which every inspection result carries. */
+export const INSPECTION_FORMAT = "inspection-experimental-2";
 
 export const STATUS_OK = 0;
 export const STATUS_INVALID_ARGUMENT = 1;
@@ -50,8 +66,37 @@ export const POLICY_ERROR_FEATURE_DISABLED = 13;
 
 const OPTIONS_STRUCT_SIZE = 24;
 const POLICY_ERROR_STRUCT_SIZE = 24;
-// wasm32 layout: rules pointer and length, four u32 counts, then three u8 flags.
-const INSPECTION_REQUEST_STRUCT_SIZE = 28;
+
+/**
+ * The C layout of a struct on wasm32, where pointers and `size_t` take 4 bytes: each member at
+ * the next multiple of its size, and the whole padded to its largest member.
+ */
+function wasm32Layout(members) {
+  const offsets = {};
+  let size = 0;
+  let align = 1;
+  for (const [name, bytes] of members) {
+    size = Math.ceil(size / bytes) * bytes;
+    offsets[name] = size;
+    size += bytes;
+    align = Math.max(align, bytes);
+  }
+  return { offsets, size: Math.ceil(size / align) * align };
+}
+
+/** `tp_inspection_request_t` of inspection ABI `INSPECTION_ABI_VERSION`. */
+const INSPECTION_REQUEST = wasm32Layout([
+  ["version", 4],
+  ["occurrences", 4],
+  ["occurrences_per_feature", 4],
+  ["characters", 4],
+  ["scalars", 4],
+  ["every_rule", 1],
+  ["packs", 1],
+  ["skip_plain_whitespace", 1],
+  ["rules", 4],
+  ["rules_len", 4],
+]);
 
 // Builder constants of the C ABI, by the names the policy string uses.
 const ACTIONS = { permit: 1, reject: 2, repair: 3 };
@@ -59,6 +104,8 @@ const UNITS = { bytes: 1, scalars: 2, utf16: 3, graphemes: 4 };
 const BOMS = { text: 1, strip: 2 };
 
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+// Input and output caps above this count as this: the most the library addresses.
+const CAP_CEILING = 0xffff_ffffn;
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([0x0001]).buffer)[0] === 1;
 
@@ -212,7 +259,8 @@ function requireOptions(options, context) {
 /**
  * How `input` reaches the library: as native UTF-16 code units (a JS string, or a Uint8Array
  * declared `utf-16-native`) or as bytes in `encoding`. An input longer than the input cap of
- * `options` throws STATUS_INPUT_TOO_LARGE before anything copies it into WASM memory.
+ * `options`, or than 4294967295 bytes whatever the cap, throws STATUS_INPUT_TOO_LARGE before
+ * anything copies it into WASM memory.
  */
 function inputForm(input, encoding, options) {
   let byteLength;
@@ -238,7 +286,8 @@ function inputForm(input, encoding, options) {
   } else {
     throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
   }
-  const cap = toU64BigInt(options.inputBytes, "inputBytes");
+  const given = toU64BigInt(options.inputBytes, "inputBytes");
+  const cap = given < CAP_CEILING ? given : CAP_CEILING;
   if (BigInt(byteLength) > cap) {
     throw new TextPolicyError(
       STATUS_INPUT_TOO_LARGE,
@@ -246,6 +295,35 @@ function inputForm(input, encoding, options) {
     );
   }
   return { units: enc === ENCODING_UTF16_NATIVE, enc };
+}
+
+/**
+ * Rewrite in place each repair's `surviving`, which the library counts in UTF-8 bytes of the
+ * accepted text `utf8`, as UTF-16 code units of the string it decodes to: the indices `slice`
+ * takes. `before` counts UTF-8 bytes of a repair pass's input, which the caller never holds, and
+ * stays as it is. One pass over the bytes, up to the last offset.
+ */
+function survivingInUtf16Units(repairs, utf8) {
+  const slots = [];
+  for (const { surviving } of repairs) {
+    if (surviving !== null) {
+      slots.push([surviving[0], surviving, 0], [surviving[1], surviving, 1]);
+    }
+  }
+  slots.sort((a, b) => a[0] - b[0]);
+  let byte = 0;
+  let units = 0;
+  for (const [offset, span, i] of slots) {
+    while (byte < offset) {
+      const lead = utf8[byte];
+      byte += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      units += lead < 0xf0 ? 1 : 2;
+    }
+    if (byte !== offset) {
+      throw new TextPolicyError(STATUS_INTERNAL_ERROR, `surviving offset ${offset} splits a character`);
+    }
+    span[i] = units;
+  }
 }
 
 class WasmRuntime {
@@ -259,7 +337,33 @@ class WasmRuntime {
     if (ver !== ABI_VERSION) {
       throw new TextPolicyError(
         STATUS_UNSUPPORTED,
-        `ABI version mismatch: expected ${ABI_VERSION}, got ${ver}`,
+        `the module implements text-policy ABI ${ver}; this binding needs ABI ${ABI_VERSION}`,
+      );
+    }
+  }
+
+  /**
+   * Throw STATUS_UNSUPPORTED unless the module takes the inspection request this binding writes
+   * and writes the format it reads.
+   */
+  checkInspection() {
+    const version = this.exports.tp_inspection_abi_version() >>> 0;
+    if (version !== INSPECTION_ABI_VERSION) {
+      throw new TextPolicyError(
+        STATUS_UNSUPPORTED,
+        `the module implements inspection ABI ${version}; this binding writes ${INSPECTION_ABI_VERSION}`,
+      );
+    }
+    const tag = lossyUtf8Decoder.decode(
+      this.readBorrowedBytes(
+        (outPtr, outLen) => this.exports.tp_inspection_format(outPtr, outLen),
+        "tp_inspection_format",
+      ),
+    );
+    if (tag !== INSPECTION_FORMAT) {
+      throw new TextPolicyError(
+        STATUS_UNSUPPORTED,
+        `the module writes inspection format ${JSON.stringify(tag)}; this binding reads ${JSON.stringify(INSPECTION_FORMAT)}`,
       );
     }
   }
@@ -599,6 +703,7 @@ class WasmRuntime {
           (outPtr, outLen) => this.exports.tp_admission_accepted_utf8(handle, outPtr, outLen),
           "tp_admission_accepted_utf8",
         );
+        survivingInUtf16Units(record.repairs, accepted);
         return { outcome, text: utf8Decoder.decode(accepted), ...record };
       }
       if (outcome === OUTCOME_REFUSE) {
@@ -611,6 +716,7 @@ class WasmRuntime {
   }
 
   inspect(edition, input, options, request) {
+    this.checkInspection();
     requireOptions(options, "inspect");
     const {
       encoding,
@@ -620,28 +726,32 @@ class WasmRuntime {
       occurrencesPerFeature = 0,
       characters = 0,
       skipPlainWhitespace = false,
-      scriptCharacters = 0,
+      scalars = 0,
     } = request;
-    const counts = [
-      toU32(occurrences, "occurrences"),
-      toU32(occurrencesPerFeature, "occurrencesPerFeature"),
-      toU32(characters, "characters"),
-      toU32(scriptCharacters, "scriptCharacters"),
-    ];
+    const counts = {
+      occurrences: toU32(occurrences, "occurrences"),
+      occurrences_per_feature: toU32(occurrencesPerFeature, "occurrencesPerFeature"),
+      characters: toU32(characters, "characters"),
+      scalars: toU32(scalars, "scalars"),
+    };
     if (rules !== null && !(Array.isArray(rules) && rules.every((rule) => typeof rule === "string"))) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "rules must be an array of rule ID strings or null");
     }
     const { units, enc } = inputForm(input, encoding, options);
-    const handle = this.withAlloc(INSPECTION_REQUEST_STRUCT_SIZE, (requestPtr) =>
+    const { offsets, size } = INSPECTION_REQUEST;
+    const handle = this.withAlloc(size, (requestPtr) =>
       this.withId((rules ?? []).join(","), "rules", (rulesPtr, rulesLen) => {
-        new Uint8Array(this.memory.buffer, requestPtr, INSPECTION_REQUEST_STRUCT_SIZE).fill(0);
+        new Uint8Array(this.memory.buffer, requestPtr, size).fill(0);
         const dv = this.view();
-        dv.setUint32(requestPtr, rulesPtr, true);
-        dv.setUint32(requestPtr + 4, rulesLen, true);
-        counts.forEach((count, i) => dv.setUint32(requestPtr + 8 + 4 * i, count, true));
-        dv.setUint8(requestPtr + 24, rules === null ? 1 : 0);
-        dv.setUint8(requestPtr + 25, packs ? 1 : 0);
-        dv.setUint8(requestPtr + 26, skipPlainWhitespace ? 1 : 0);
+        dv.setUint32(requestPtr + offsets.version, INSPECTION_ABI_VERSION, true);
+        for (const [name, count] of Object.entries(counts)) {
+          dv.setUint32(requestPtr + offsets[name], count, true);
+        }
+        dv.setUint8(requestPtr + offsets.every_rule, rules === null ? 1 : 0);
+        dv.setUint8(requestPtr + offsets.packs, packs ? 1 : 0);
+        dv.setUint8(requestPtr + offsets.skip_plain_whitespace, skipPlainWhitespace ? 1 : 0);
+        dv.setUint32(requestPtr + offsets.rules, rulesPtr, true);
+        dv.setUint32(requestPtr + offsets.rules_len, rulesLen, true);
         return this.withOptions(options, (optionsPtr) =>
           this.withId(edition, "edition", (edPtr, edLen) =>
             this.withInput(input, units, (inPtr, len) =>
@@ -714,11 +824,15 @@ class WasmPolicy {
 
   /**
    * Admit `input` within the caps in `options`: `admit(input, options, { encoding, diagnostic })`.
-   * A JS string passes as UTF-16 code units, and its locations count them; a Uint8Array is UTF-8
-   * unless `encoding` says otherwise. Returns a pass, `{ outcome: OUTCOME_PASS, text, counts,
-   * ingress, repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations:
-   * { items, total, truncated }, diagnostic }`, where `diagnostic` is the refused text at the
-   * failing stage when `diagnostic: true` asked for it, else null. An input longer than its cap
+   * A JS string passes as its UTF-16 code units, so a lone surrogate is refused at ingress, and
+   * its ranges into it (violation locations, repair `source`) count them; a Uint8Array is UTF-8
+   * unless `encoding` says otherwise, located in bytes, or in code units for "utf-16-native".
+   * Repair `surviving` is a range of UTF-16 code units of the accepted `text` whatever the
+   * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: OUTCOME_PASS, text, counts, ingress,
+   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations: { items,
+   * total, truncated }, diagnostic }`, where `diagnostic` is the refused text at the failing
+   * stage when `diagnostic: true` asked for it, else null; it is never accepted text. Only these
+   * two carry a decision: on any thrown error, withhold the text. An input longer than its cap
    * throws STATUS_INPUT_TOO_LARGE before it is copied; a call that needs more output or storage
    * than its cap throws STATUS_OUTPUT_CAPACITY or STATUS_STORAGE_CAPACITY.
    */
@@ -757,7 +871,7 @@ async function instantiateWasm(wasmSource) {
 
   let source = wasmSource;
   if (source === undefined || source === null) {
-    source = new URL("../../../target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", import.meta.url);
+    source = new URL("./text_policy_ffi.wasm", import.meta.url);
   }
 
   if (typeof process !== "undefined" && process.versions?.node) {
@@ -785,7 +899,10 @@ async function instantiateWasm(wasmSource) {
 }
 
 /**
- * Instantiate the text-policy WebAssembly module and return the bound API surface.
+ * Instantiate the text-policy WebAssembly module and return the bound API surface. With no
+ * argument, load `text_policy_ffi.wasm` beside this module; otherwise pass its bytes (a
+ * Uint8Array or ArrayBuffer), a WebAssembly.Module, a fetch Response, or a path or URL. A module
+ * of another ABI version is refused with STATUS_UNSUPPORTED.
  */
 export async function loadTextPolicy(wasmSource) {
   const instance = await instantiateWasm(wasmSource);
@@ -801,6 +918,8 @@ export async function loadTextPolicy(wasmSource) {
   return {
     abiVersion: ABI_VERSION,
     ABI_VERSION,
+    INSPECTION_ABI_VERSION,
+    INSPECTION_FORMAT,
     STATUS_OK,
     STATUS_INVALID_ARGUMENT,
     STATUS_POLICY_ERROR,
@@ -863,19 +982,19 @@ export async function loadTextPolicy(wasmSource) {
     /**
      * Count what `input` contains under the installed `edition`, with no policy:
      * `inspect(edition, input, options, { encoding, rules, packs, occurrences,
-     * occurrencesPerFeature, characters, skipPlainWhitespace, scriptCharacters })`. Scalar
-     * properties and scripts are always counted. `rules` names the rules whose matches are
-     * counted, such as `["controls@1"]`; null (the default) counts every rule and `[]` none.
-     * `packs` (true unless false) also counts each pack's repertoire matches. Each rule and pack
-     * counted runs a matcher over the text. The detail counts keep that many occurrences in all
-     * and of each feature, and that many characters with an inspection class. Returns `{ outcome:
-     * INSPECTION_COMPLETE, characters, counts, features, ingress, occurrences, scripts }`, where
-     * `scripts` has one entry per Script_Extensions value; `scriptCharacters` adds to each entry
-     * `characters: { items, total, truncated }`, its distinct scalars as code points, keeping the
-     * lowest `scriptCharacters` of the whole text. Or it returns `{ outcome:
-     * INSPECTION_INVALID_ENCODING, error, location }` for a malformed input. An edition the
-     * library does not install or a rule ID it does not know throws STATUS_UNSUPPORTED; the
-     * caps throw as in `admit`.
+     * occurrencesPerFeature, characters, skipPlainWhitespace, scalars })`. Experimental: the
+     * result has the format `INSPECTION_FORMAT`. Scalar properties and scripts are always
+     * counted. `rules` names the rules whose matches are counted, such as `["controls@1"]`; null
+     * (the default) counts every rule and `[]` none. `packs` (true unless false) also counts each
+     * pack's repertoire matches. Each rule and pack counted runs a matcher over the text. The
+     * detail counts keep that many occurrences in all and of each feature, that many characters
+     * with an inspection class, and the facts of the lowest `scalars` distinct scalars. Returns
+     * `{ outcome: INSPECTION_COMPLETE, characters, counts, features, format, ingress,
+     * occurrences, scalars, scripts }`, with `scalars` null unless asked for, or `{ outcome:
+     * INSPECTION_INVALID_ENCODING, error, format, location }` for a malformed input. Locations
+     * count as in `admit`. Throws STATUS_UNSUPPORTED when the module's inspection ABI or format
+     * is not the one this binding reads (before calling its inspection), for an edition it does
+     * not install or a rule ID it does not know; the caps throw as in `admit`.
      */
     inspect(edition, input, options, request = {}) {
       return rt.inspect(edition, input, options, request);

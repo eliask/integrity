@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  ABI_VERSION,
+  INSPECTION_ABI_VERSION,
   INSPECTION_COMPLETE,
+  INSPECTION_FORMAT,
   INSPECTION_INVALID_ENCODING,
   OUTCOME_PASS,
   OUTCOME_REFUSE,
@@ -67,14 +70,24 @@ function refusalRecord({ at, counts, diagnostic, violations }) {
 const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
 
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
-  assert.equal(tp.abiVersion, 3);
+  assert.deepEqual(
+    [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
+    [4, 1, "inspection-experimental-2"],
+  );
+  assert.deepEqual(
+    [tp.abiVersion, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT],
+    [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
+  );
+  assert.equal(tp.wasm.exports.tp_abi_version(), ABI_VERSION);
+  assert.equal(tp.wasm.exports.tp_inspection_abi_version(), INSPECTION_ABI_VERSION);
 
-  // Also verify loadTextPolicy() default path and WebAssembly.Module instantiation.
-  const tpDefault = await loadTextPolicy();
-  assert.equal(tpDefault.abiVersion, 3);
+  // With no argument the binding loads text_policy_ffi.wasm beside itself, where a package puts
+  // it; this source directory has none.
+  await assert.rejects(loadTextPolicy(), (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi.wasm"));
+  assert.equal((await loadTextPolicy(WASM_URL)).abiVersion, 4);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.abiVersion, 3);
+  assert.equal(tpFromModule.abiVersion, 4);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -140,24 +153,15 @@ test("inspect counts each Script_Extensions value once", () => {
     ["Arabic", "Garay", "Nko", "Hanifi_Rohingya", "Syriac", "Thaana", "Yezidi"],
   );
   assert.deepEqual(result.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
+  assert.deepEqual([result.format, result.scalars], [INSPECTION_FORMAT, null]);
   assert.ok(!result.features.some((f) => f.feature.startsWith("rule/")));
   const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { rules: [], packs: false });
   assert.deepEqual([fromBytes.scripts, fromBytes.counts], [result.scripts, result.counts]);
-  // Each value can list its distinct characters, lowest first, up to a count over all values.
-  assert.ok(result.scripts.every((entry) => !("characters" in entry)));
-  const listed = tp.inspect(EDITION_ID, text, options, { rules: [], packs: false, scriptCharacters: 6 });
-  assert.deepEqual(
-    listed.scripts.map((entry) => entry.characters),
-    [
-      { items: [], total: 6, truncated: true },
-      { items: [0x627, 0x628, 0x62d, 0x631, 0x645], total: 5, truncated: false },
-      { items: [0x60c], total: 1, truncated: false },
-    ],
-  );
 
   assert.deepEqual(tp.inspect(EDITION_ID, "a\u{DC00}", options), {
     outcome: INSPECTION_INVALID_ENCODING,
     error: "unpaired_low_surrogate",
+    format: INSPECTION_FORMAT,
     location: { kind: "exact", span: [1, 2] },
   });
   assert.throws(() => tp.inspect(EDITION_ID, text, {}), TextPolicyError);
@@ -175,6 +179,52 @@ test("inspect counts each Script_Extensions value once", () => {
     assert.throws(() => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options), TextPolicyError);
   }
   assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
+});
+
+test("inspect keeps the lowest distinct scalars with their facts", () => {
+  const options = tp.Options.forMaxInput(4096);
+  // Two Latin a's, a digit, a space, VARIATION SELECTOR-1 (Inherited and nothing else), ROMAN
+  // NUMERAL EIGHT (Latin, Nl), SUPERSCRIPT TWO (Common, No), an unassigned scalar, the Arabic
+  // comma (Common, with seven Script_Extensions), a Thai letter and the combining acute accent
+  // (Inherited, with eight Script_Extensions).
+  const text = "aa1 \u{FE00}\u{2167}\u{B2}\u{378}\u{60C}\u{E01}\u{301}";
+  const request = { rules: [], packs: false, scalars: 64 };
+  const full = tp.inspect(EDITION_ID, text, options, request);
+  const arabicComma = ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"];
+  const acute = ["Cher", "Cyrl", "Grek", "Latn", "Osge", "Sunu", "Tale", "Todr"];
+  const scriptsOf = (item) =>
+    item.script_set === null ? null : full.scripts[item.script_set].scripts.map((script) => script.code);
+  assert.deepEqual(
+    full.scalars.items.map((item) => [item.scalar, item.category, item.white_space, scriptsOf(item)]),
+    [
+      [0x20, "Zs", true, null],
+      [0x31, "Nd", false, null],
+      [0x61, "Ll", false, ["Latn"]],
+      [0xb2, "No", false, null],
+      [0x301, "Mn", false, acute],
+      [0x378, "Cn", false, null],
+      [0x60c, "Po", false, arabicComma],
+      [0xe01, "Lo", false, ["Thai"]],
+      [0x2167, "Nl", false, ["Latn"]],
+      [0xfe00, "Mn", false, null],
+    ],
+  );
+  assert.deepEqual([full.scalars.total, full.scalars.truncated], [10, false]);
+  assert.deepEqual(
+    full.scripts.map((entry) => entry.scalars),
+    [3, 1, 1, 1],
+  );
+  // Keeping fewer keeps the lowest, with the exact total, and changes no count.
+  const four = tp.inspect(EDITION_ID, text, options, { ...request, scalars: 4 });
+  assert.deepEqual(four.scalars, { items: full.scalars.items.slice(0, 4), total: 10, truncated: true });
+  assert.deepEqual([four.counts, four.features, four.scripts], [full.counts, full.features, full.scripts]);
+  assert.deepEqual(tp.inspect(EDITION_ID, text, options, { ...request, scalars: 10 }).scalars, full.scalars);
+  assert.deepEqual(tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, request).scalars, full.scalars);
+  assert.deepEqual(tp.inspect(EDITION_ID, "", options, { scalars: 4 }).scalars, { items: [], total: 0, truncated: false });
+  assert.throws(
+    () => tp.inspect(EDITION_ID, text, options, { scalars: 2 ** 32 }),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
+  );
 });
 
 test("inspect counts only the rules and packs it asks for", () => {
@@ -223,6 +273,62 @@ test("inspect locates occurrences and characters in the input's units", () => {
   const counted = tp.inspect(EDITION_ID, text, options);
   assert.deepEqual(counted.features, tp.inspect(EDITION_ID, text, options, detail).features);
   assert.deepEqual(counted.characters, { items: [], total: 1, truncated: true });
+  // A JS string is located in its own code units: the indices `slice` takes.
+  assert.equal(text.slice(3, 4), "\u{200B}");
+  // skipPlainWhitespace leaves U+0020 and U+000A out of the characters kept.
+  const spaced = "a b\nc\u{A0}";
+  const kept = (skipPlainWhitespace) =>
+    tp.inspect(EDITION_ID, spaced, options, { characters: 8, skipPlainWhitespace }).characters.items.map((c) => c.scalar);
+  assert.deepEqual([kept(false), kept(true)], [[0x20, 0x0a, 0xa0], [0xa0]]);
+});
+
+test("a JS string is located in the UTF-16 code units that slice it", () => {
+  const options = tp.Options.forMaxInput(1024);
+  // Two supplementary code points: four UTF-16 units.
+  const astral = "\u{1D400}\u{1F600}";
+  const actions = { "space-variants@1": "reject", "bidi-controls@1": "reject" };
+  withPolicy({ ...NO_RULES, actions }, (policy) => {
+    const text = `${astral}a\u{A0}b${astral}\u{202E}`;
+    const spans = policy.admit(text, options).violations.items.map((item) => item.location.span);
+    assert.deepEqual(spans, [[5, 6], [11, 12]]);
+    assert.deepEqual(spans.map(([start, end]) => text.slice(start, end)), ["\u{A0}", "\u{202E}"]);
+  });
+  withPolicy({ ...NO_RULES, actions: { "space-variants@1": "repair" } }, (policy) => {
+    const text = `${astral}a\u{A0}b`;
+    const repaired = policy.admit(text, options);
+    assert.deepEqual(repaired.repairs, [
+      {
+        before: [9, 11],
+        replacement: " ",
+        rule: "space-variants@1",
+        source: { kind: "exact", span: [5, 6] },
+        surviving: [5, 6],
+      },
+    ]);
+    assert.deepEqual([text.slice(5, 6), repaired.text.slice(5, 6)], ["\u{A0}", " "]);
+    // From bytes, the source counts bytes and `surviving` still the accepted string's units;
+    // `before` counts UTF-8 bytes of the pass input either way.
+    const [fromBytes] = policy.admit(new TextEncoder().encode(text), options).repairs;
+    assert.deepEqual([fromBytes.before, fromBytes.source.span, fromBytes.surviving], [[9, 11], [9, 11], [5, 6]]);
+  });
+  // Several repairs, in pass order, each surviving where it says in the accepted text.
+  withPolicy(LABEL_ANY, (policy) => {
+    const accepted = policy.admit("  \u{20BB7}\u{20BB7}\u{E9}e\u{301} x  ", options);
+    assert.equal(accepted.outcome, OUTCOME_PASS);
+    for (const repair of accepted.repairs.filter((r) => r.surviving !== null)) {
+      assert.equal(accepted.text.slice(...repair.surviving), repair.replacement, JSON.stringify(repair));
+    }
+    assert.ok(accepted.repairs.some((r) => JSON.stringify(r.surviving) === "[5,6]"));
+  });
+  withPolicy({ ...NO_RULES, actions: { "paste-debris@1": "repair" } }, (policy) => {
+    const text = `${astral}e\u{200B}\u{301}`;
+    const { location } = policy.admit(text, options).violations.items[0];
+    assert.deepEqual(location, { kind: "disjoint", spans: [[4, 5], [6, 7]] });
+    assert.deepEqual(location.spans.map(([start, end]) => text.slice(start, end)), ["e", "\u{301}"]);
+  });
+  const lone = `a${astral}\u{DC00}`;
+  assert.deepEqual(tp.inspect(EDITION_ID, lone, options).location, { kind: "exact", span: [5, 6] });
+  assert.equal(lone.slice(5, 6), "\u{DC00}");
 });
 
 test("Policy.build refuses what it cannot make", () => {
@@ -499,9 +605,52 @@ test("label@1 unrestricted multilingual display names and prose@1", () => {
   });
 });
 
-/** `record` without what counts the input: its locations and its ingress. */
-function locatedElsewhere(record) {
-  return Object.fromEntries(Object.entries(record).filter(([key]) => !["location", "source", "ingress"].includes(key)));
+/** The UTF-16 code unit index of each UTF-8 byte offset of `text` that starts or ends a code point. */
+function unitsOfBytes(text) {
+  const index = new Map([[0, 0]]);
+  let bytes = 0;
+  let units = 0;
+  for (const ch of text) {
+    bytes += new TextEncoder().encode(ch).length;
+    units += ch.length;
+    index.set(bytes, units);
+  }
+  return (offset) => {
+    assert.ok(index.has(offset), `offset ${offset} of ${JSON.stringify(text)}`);
+    return index.get(offset);
+  };
+}
+
+const same = (offset) => offset;
+
+/**
+ * `record` with every range into the input moved through `inputs` and each `surviving` range
+ * through `outputs`; `before`, which counts UTF-8 bytes of a repair pass's input, is left as it is.
+ */
+function relocated(record, inputs, outputs = same) {
+  if (Array.isArray(record)) {
+    return record.map((item) => relocated(item, inputs, outputs));
+  }
+  if (record === null || typeof record !== "object") {
+    return record;
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => {
+      if ((key === "span" || key === "consumed_signature") && value !== null) {
+        return [key, value.map(inputs)];
+      }
+      if (key === "spans") {
+        return [key, value.map((span) => span.map(inputs))];
+      }
+      if (key === "surviving" && value !== null) {
+        return [key, value.map(outputs)];
+      }
+      if (key === "before") {
+        return [key, value];
+      }
+      return [key, relocated(value, inputs, outputs)];
+    }),
+  );
 }
 
 test("full semantic parity across all vectors in semantic-core-1.json", async () => {
@@ -526,7 +675,8 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
     if (exp.outcome === "pass") {
       assert.equal(result.outcome, OUTCOME_PASS, ctx);
       assert.equal(result.text, exp.output, ctx);
-      assert.deepEqual(acceptedRecord(result), exp.accepted, ctx);
+      // Locations count the input's bytes or units, and `surviving` the accepted string's units.
+      assert.deepEqual(acceptedRecord(result), relocated(exp.accepted, same, unitsOfBytes(exp.output)), ctx);
     } else {
       assert.equal(result.outcome, OUTCOME_REFUSE, ctx);
       assert.deepEqual(refusalRecord(result), exp.refusal, ctx);
@@ -541,22 +691,19 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
       if (input.kind !== "str") {
         continue;
       }
-      // A JS string passes as native UTF-16: the same decision, text, repairs and reasons,
-      // located in code units.
+      // A JS string passes as UTF-16 and is located in its code units: the same record, with
+      // each UTF-8 location moved to the code unit it starts or ends.
       const native = policy.admit(input.text, options, { diagnostic: true });
+      const inputs = unitsOfBytes(input.text);
       if (expected.outcome === "pass") {
+        assert.equal(native.outcome, OUTCOME_PASS, id);
         assert.equal(native.text, expected.output, id);
-        assert.equal(native.ingress.encoding, "utf-16", id);
-        assert.deepEqual(native.counts, expected.accepted.counts, id);
-        assert.deepEqual(native.repairs.map(locatedElsewhere), expected.accepted.repairs.map(locatedElsewhere), id);
+        const want = relocated(expected.accepted, inputs, unitsOfBytes(expected.output));
+        want.ingress = { ...want.ingress, encoding: "utf-16", offset_unit: "utf16_units" };
+        assert.deepEqual(acceptedRecord(native), want, id);
       } else {
-        const want = expected.refusal;
-        assert.deepEqual(
-          [native.at, native.counts, native.diagnostic],
-          [want.at, want.counts, want.diagnostic ?? null],
-          id,
-        );
-        assert.deepEqual(native.violations.items.map(locatedElsewhere), want.violations.items.map(locatedElsewhere), id);
+        assert.equal(native.outcome, OUTCOME_REFUSE, id);
+        assert.deepEqual(refusalRecord(native), relocated(expected.refusal, inputs), id);
       }
     } finally {
       policy.dispose();
@@ -672,5 +819,147 @@ test("output and storage caps stop a call with their status and no result", () =
       () => tp.inspect(EDITION_ID, "\u{E20}\u{E32}", new Options({ ...caps, storageBytes: 0 })),
       (err) => err instanceof TextPolicyError && err.status === STATUS_STORAGE_CAPACITY,
     );
+  });
+});
+
+/** Unsigned LEB128, which also encodes these small `i32.const` values. */
+function leb(value) {
+  const out = [];
+  let rest = value;
+  do {
+    let byte = rest & 0x7f;
+    rest >>>= 7;
+    if (rest !== 0) {
+      byte |= 0x80;
+    }
+    out.push(byte);
+  } while (rest !== 0);
+  return out;
+}
+
+const vec = (items) => [...leb(items.length), ...items.flat()];
+const wasmName = (text) => vec([...new TextEncoder().encode(text)].map((byte) => [byte]));
+const wasmSection = (id, body) => [id, ...leb(body.length), ...body];
+
+/**
+ * A WebAssembly module with one page of memory, a data segment at 1024, and the given exports:
+ * `name -> [parameter count, instructions]`, each taking i32 parameters and returning one i32.
+ */
+function stubModule(functions, data) {
+  const entries = Object.entries(functions);
+  const types = entries.map(([, [params]]) => [0x60, ...vec(Array(params).fill([0x7f])), 1, 0x7f]);
+  const bodies = entries.map(([, [, code]]) => {
+    const body = [0, ...code, 0x0b];
+    return [...leb(body.length), ...body];
+  });
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    ...wasmSection(1, vec(types)),
+    ...wasmSection(3, vec(entries.map((_, i) => leb(i)))),
+    ...wasmSection(5, vec([[0, 1]])),
+    ...wasmSection(
+      7,
+      vec([[...wasmName("memory"), 2, 0], ...entries.map(([name], i) => [...wasmName(name), 0, ...leb(i)])]),
+    ),
+    ...wasmSection(10, vec(bodies)),
+    ...wasmSection(11, vec([[0, 0x41, ...leb(1024), 0x0b, ...vec([...data].map((byte) => [byte]))]])),
+  ]);
+}
+
+const i32 = (value) => [0x41, ...leb(value)];
+const UNREACHABLE = [0x00];
+
+/**
+ * A module of ABI `abi` whose inspection reports `inspectionAbi` and the format `tag`, and whose
+ * inspection entry points trap when called.
+ */
+function stubLibrary(abi, inspectionAbi, tag) {
+  const bytes = new TextEncoder().encode(tag);
+  // local.get 0; i32.const 1024; i32.store; local.get 1; i32.const len; i32.store; i32.const 0
+  const lend = [0x20, 0, ...i32(1024), 0x36, 2, 0, 0x20, 1, ...i32(bytes.length), 0x36, 2, 0, ...i32(0)];
+  return stubModule(
+    {
+      tp_abi_version: [0, i32(abi)],
+      tp_inspection_abi_version: [0, i32(inspectionAbi)],
+      tp_inspection_format: [2, lend],
+      tp_wasm_alloc: [1, i32(2048)],
+      tp_wasm_dealloc: [2, i32(0)],
+      tp_inspect_bytes: [8, UNREACHABLE],
+      tp_inspect_utf16: [7, UNREACHABLE],
+    },
+    bytes,
+  );
+}
+
+const unsupported = (message) => (err) =>
+  err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED && err.message === message;
+
+test("a module of another ABI is refused when it loads", async () => {
+  for (const abi of [3, 5, 0]) {
+    await assert.rejects(
+      loadTextPolicy(stubLibrary(abi, INSPECTION_ABI_VERSION, INSPECTION_FORMAT)),
+      unsupported(`the module implements text-policy ABI ${abi}; this binding needs ABI 4`),
+    );
+  }
+});
+
+test("inspection of another version or format is refused before the module inspects", async () => {
+  const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
+  for (const [inspectionAbi, tag, message] of [
+    [2, INSPECTION_FORMAT, "the module implements inspection ABI 2; this binding writes 1"],
+    [
+      INSPECTION_ABI_VERSION,
+      "inspection-experimental-3",
+      'the module writes inspection format "inspection-experimental-3"; this binding reads "inspection-experimental-2"',
+    ],
+  ]) {
+    const stub = await loadTextPolicy(stubLibrary(ABI_VERSION, inspectionAbi, tag));
+    for (const input of ["a", new Uint8Array([0x61])]) {
+      assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
+    }
+  }
+  // A compatible stub gets as far as its inspection entry point, which traps.
+  const compatible = await loadTextPolicy(stubLibrary(ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT));
+  assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
+  // The real module reports what the binding reads, and every result carries the format.
+  assert.equal(tp.inspect(EDITION_ID, "a", caps).format, INSPECTION_FORMAT);
+});
+
+test("caps stop at the most the library addresses", () => {
+  const ceiling = 2 ** 32 - 1;
+  for (const [maximum, input, output] of [
+    [2n ** 64n - 1n, ceiling, ceiling],
+    [2n ** 32n, ceiling, ceiling],
+    [ceiling, ceiling, ceiling],
+    [2 ** 30, 2 ** 30, ceiling],
+    [2 ** 30 - 1, 2 ** 30 - 1, 4 * (2 ** 30 - 1)],
+    [0, 0, 0],
+  ]) {
+    const options = tp.Options.forMaxInput(maximum);
+    assert.deepEqual(
+      [options.inputBytes, options.outputBytes, options.storageBytes],
+      [input, output, 72 * input + 65_536],
+      String(maximum),
+    );
+  }
+  assert.throws(
+    () => tp.Options.forMaxInput(2n ** 64n),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
+  );
+
+  // A cap above the ceiling counts as the ceiling: an input one byte longer is refused before
+  // the binding reads or copies it. The array claims a length it does not have.
+  class Unbacked extends Uint8Array {
+    get byteLength() {
+      return ceiling + 1;
+    }
+  }
+  const unlimited = new Options({ inputBytes: 2n ** 64n - 1n, outputBytes: 2n ** 64n - 1n, storageBytes: 2n ** 64n - 1n });
+  withPolicy(PROSE_STRIP, (policy) => {
+    for (const encoding of ["utf-8", "utf-16-le", "utf-16-native"]) {
+      const huge = unreadable(new Unbacked(0));
+      assert.throws(() => policy.admit(huge, unlimited, { encoding }), tooLarge, encoding);
+      assert.throws(() => tp.inspect(EDITION_ID, huge, unlimited, { encoding }), tooLarge, encoding);
+    }
   });
 });

@@ -1,5 +1,6 @@
-//! Versioned C ABI and WebAssembly exports for `text-policy`: admission and inspection, each over
-//! bytes in a declared encoding or native UTF-16 code units.
+//! C ABI and WebAssembly exports for `text-policy`. Admission is the stable ABI that
+//! [`TP_ABI_VERSION`] names. Inspection is experimental and negotiated on its own: its request
+//! carries [`TP_INSPECTION_ABI_VERSION`] and its results carry the inspection format tag.
 #![allow(unsafe_code)]
 #![deny(
     unsafe_op_in_unsafe_fn,
@@ -24,7 +25,7 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::inspection::{
-    self, DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest,
+    self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
 };
 use text_policy::{
     Action, Admission, BomMode, BuildError, Edition, Input, LimitBounds, OperationError, Options,
@@ -35,7 +36,12 @@ use text_policy::{
 use json::{Clipped, Sink};
 use records::Style;
 
-pub const TP_ABI_VERSION: u32 = 3;
+/// The stable admission ABI: policies, builders, editions, caps, admission and its records.
+pub const TP_ABI_VERSION: u32 = 4;
+
+/// The experimental inspection call interface: the layout of [`tp_inspection_request_t`] and the
+/// `tp_inspect_*` entry points. The results' meaning is the inspection format tag's.
+pub const TP_INSPECTION_ABI_VERSION: u32 = 1;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -111,32 +117,36 @@ pub struct tp_policy_error_t {
     pub end: u64,
 }
 
+/// An inspection request. `version` comes first in every layout, so the library reads it before
+/// anything else and refuses a layout it does not know without reading the rest.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_inspection_request_t {
-    pub rules: *const u8,
-    pub rules_len: usize,
+    pub version: u32,
     pub occurrences: u32,
     pub occurrences_per_feature: u32,
     pub characters: u32,
-    pub script_characters: u32,
+    pub scalars: u32,
     pub every_rule: u8,
     pub packs: u8,
     pub skip_plain_whitespace: u8,
+    pub rules: *const u8,
+    pub rules_len: usize,
 }
 
 impl Default for tp_inspection_request_t {
     fn default() -> Self {
         Self {
-            rules: ptr::null(),
-            rules_len: 0,
+            version: TP_INSPECTION_ABI_VERSION,
             occurrences: 0,
             occurrences_per_feature: 0,
             characters: 0,
-            script_characters: 0,
+            scalars: 0,
             every_rule: 0,
             packs: 0,
             skip_plain_whitespace: 0,
+            rules: ptr::null(),
+            rules_len: 0,
         }
     }
 }
@@ -175,8 +185,10 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_options_t>() == 24);
-    // The rule list's pointer and length, four counts and three flags, padded to a pointer.
-    assert!(size_of::<tp_inspection_request_t>() == 3 * size_of::<usize>() + 16);
+    // The version, four counts and three flags padded to 24 bytes, then the rule list's pointer
+    // and length.
+    assert!(size_of::<tp_inspection_request_t>() == 24 + 2 * size_of::<usize>());
+    assert!(std::mem::offset_of!(tp_inspection_request_t, version) == 0);
 };
 
 #[repr(align(8))]
@@ -393,6 +405,29 @@ unsafe fn free_handle<T>(handle: *mut T) {
             free_boxed(handle);
         }
     }));
+}
+
+/// Return the experimental inspection ABI version implemented by this library: the layout of
+/// `tp_inspection_request_t` and the `tp_inspect_*` calls.
+#[unsafe(no_mangle)]
+pub extern "C" fn tp_inspection_abi_version() -> u32 {
+    TP_INSPECTION_ABI_VERSION
+}
+
+/// Borrow the inspection format tag of this library's inspection results, which every result
+/// also carries. Valid for the life of the library.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_inspection_format(
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Caller guarantees the out pointers are `NULL` or writable.
+        unsafe { borrow_bytes(Ok(INSPECTION_FORMAT.as_bytes()), out_ptr, out_len) }
+    })
 }
 
 /// Return the ABI version implemented by this library.
@@ -1092,7 +1127,21 @@ unsafe fn inspect(
     request: *const tp_inspection_request_t,
     options: *const tp_options_t,
 ) -> Result<*mut TpInspection, TpStatus> {
-    // SAFETY: Upheld by the caller.
+    // Only the version is read until it is known: a request of another layout may be shorter or
+    // less strictly aligned, so only the leading `uint32_t` needs to be readable and aligned.
+    let version = request.cast::<u32>();
+    if version.is_null() || !version.is_aligned() {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
+    // SAFETY: `version` is non-null and aligned, and the caller guarantees the request is readable
+    // for at least its leading `uint32_t`, which every layout has.
+    if unsafe { version.read() } != TP_INSPECTION_ABI_VERSION {
+        return Err(TP_STATUS_UNSUPPORTED);
+    }
+    if !request.is_aligned() {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
+    // SAFETY: Upheld by the caller, and the version says the layout is this one.
     let (Some(request), Some(options)) = (unsafe { request.as_ref() }, unsafe { options.as_ref() })
     else {
         return Err(TP_STATUS_INVALID_ARGUMENT);
@@ -1103,17 +1152,16 @@ unsafe fn inspect(
     // SAFETY: Upheld by the caller.
     let features = unsafe { feature_selection(request) }?;
     let kept = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
-    let request = InspectionRequest {
-        edition,
-        features,
-        detail: DetailRequest {
-            occurrences: kept(request.occurrences),
-            occurrences_per_feature: kept(request.occurrences_per_feature),
-            characters: kept(request.characters),
-            skip_plain_whitespace: request.skip_plain_whitespace != 0,
-            script_characters: kept(request.script_characters),
-        },
-    };
+    let request = InspectionRequest::new(edition).features(features).detail(
+        DetailRequest::NONE
+            .occurrences(
+                kept(request.occurrences),
+                kept(request.occurrences_per_feature),
+            )
+            .characters(kept(request.characters))
+            .skip_plain_whitespace(request.skip_plain_whitespace != 0)
+            .scalars(kept(request.scalars)),
+    );
     let outcome = inspection::inspect(input, &request, &options_from_ffi(options))
         .map_err(operation_status)?;
     try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
