@@ -135,4 +135,3 @@ await writeFile(args.out, `${lines.join("\n")}\n`, "utf8");
 for (const policy of policies.values()) {
   policy.dispose();
 }
-inspector.dispose();
