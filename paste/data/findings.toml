@@ -974,7 +974,10 @@ basis = "measured"
 status = "disputed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
 ev = ["While ZLE runs code|paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code", "A typeahead scan on master|paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt"]
-repro = [{ script = "paste/evidence/zle-noflsh/trials.py", args = "run inside-zle", fails_on = "zsh 5.9 with NOFLSH set in ZLE's settings" }]
+repro = [
+    { case = "interrupt-typeahead", fails_on = "zsh@release-noflsh (zsh 5.9 with NOFLSH set in ZLE's settings), direct input" },
+    { script = "paste/evidence/zle-noflsh/trials.py", args = "run inside-zle", fails_on = "zsh 5.9 with NOFLSH set in ZLE's settings" },
+]
 since_basis = "not traced"
 since_text = "Observed in a patched build of zsh 5.9."
 remeasured = "Yes."
@@ -986,14 +989,15 @@ id = "F-046"
 discovered = 2026-12-16
 layer = "Shell and line editor"
 component = "zsh 5.9"
-finding = "A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z and Ctrl+backslash."
+finding = "A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z, Ctrl+backslash and the discard and literal-next characters, and get INLCR."
 classification = "defect"
 property = "state lifetime"
 basis = "measured"
 status = "confirmed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
-ev = ["During a command|paste/evidence/2026-12-16-zle-noflsh.md#during-a-command", "Leak and fix on master|paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget"]
+ev = ["During a command|paste/evidence/2026-12-16-zle-noflsh.md#during-a-command", "Leak and fix on master|paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget", "Settings after the editor ran code|paste/evidence/2026-12-14-conformance.md#shell-builds"]
 repro = [
+    { case = "terminal-state", sample = "message then zle -I", fails_on = "zsh@release (zsh 5.9), direct input" },
     { script = "paste/evidence/zle-noflsh/trials.py", args = "run command", fails_on = "zsh 5.9" },
     { script = "paste/evidence/zle-master/trials.py", args = "run leak --work ~/zwp", fails_on = "zsh master of 2026-12-16" },
 ]
@@ -1310,7 +1314,7 @@ status = "confirmed"
 report = "paste/reports/readline-bash.md"
 ev = ["Bug 1, devel abandons a paste|paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives", "Devel rl_getc() post-processing|https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862"]
 repro = [
-    { script = "paste/evidence/readline-noflsh/trials.py", args = "run split --pair devel-both", fails_on = "Bash devel fbf37032" },
+    { case = "signals", entry = "host-split", sample = "^C", fails_on = "bash@devel (Bash devel fbf37032), direct input" },
     { script = "paste/evidence/readline-noflsh/signal-path.py", fails_on = "Bash devel fbf37032 and Readline devel dc3ab2d5" },
 ]
 since_basis = "development revision"
@@ -1331,14 +1335,30 @@ basis = "measured"
 status = "confirmed"
 report = "paste/reports/readline-bash.md"
 ev = ["Bug 2, the lost character|paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character"]
-repro = [
-    { script = "paste/evidence/readline-noflsh/trials.py", args = "run pending --pair 5.3", fails_on = "Bash 5.3 patch 20" },
-    { script = "paste/evidence/readline-noflsh/trials.py", args = "run pending --pair devel-both", fails_on = "Bash devel fbf37032" },
-]
+repro = [{ case = "interrupt-residue", fails_on = "bash@release (Bash 5.3 patch 20) and bash@devel (Bash devel fbf37032), direct input" }]
 since_basis = "release"
 since_text = "Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run."
 remeasured = "Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it."
 through = "F-010"
+unreported = true
+
+[[findings]]
+id = "F-065"
+discovered = 2026-12-22
+layer = "Shell and line editor"
+component = "zsh 5.9"
+finding = "A ^C followed by more input in one write costs the next command its first character: ZLE drops it from the edit line, and Enter runs the line as shown."
+classification = "defect"
+property = "fidelity"
+basis = "measured"
+status = "confirmed"
+report = "paste/reports/zsh.md"
+ev = ["Text typed after ^C, across shell builds|paste/evidence/2026-12-14-conformance.md#shell-builds"]
+repro = [{ case = "interrupt-residue", fails_on = "zsh@release (zsh 5.9) and zsh@release-noflsh, direct input" }]
+since_basis = "release"
+since_text = "Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings; older versions not run."
+remeasured = "No."
+through = "F-064"
 unreported = true
 
 # ---------------------------------------------------------------- upstream events

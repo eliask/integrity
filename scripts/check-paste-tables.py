@@ -1109,6 +1109,9 @@ def findings_data():
     findings = data["findings"]
     if not findings:
         raise ValueError("the findings ledger has no records")
+    stated = re.search(r"\*\*What it found\.\*\* (\d+) findings so far", (ROOT / "README.md").read_text())
+    if not stated or int(stated[1]) != len(findings):
+        raise ValueError(f"README.md must say \"{len(findings)} findings so far\" under **What it found.**")
     cases = conformance_cases()
     seen = {}
     previous = None

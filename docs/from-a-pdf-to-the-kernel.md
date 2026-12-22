@@ -6,7 +6,7 @@ A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+
 
 <!-- BEGIN TABLE: findings-summary -->
 
-This page lists 64 findings in 40 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 9, Linux tty 6, BSD kernel 9.
+This page lists 65 findings in 40 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 10, Linux tty 6, BSD kernel 9.
 
 <!-- END TABLE: findings-summary -->
 
@@ -81,7 +81,7 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-043 | 2026-12-15 | Multiplexer | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | A shell and a multiplexer count the columns of emoji sequences, flags and Devanagari conjuncts differently, so the screen can show a different command from the one the shell runs. | specification gap | interoperability | confirmed | [Edit-line results](../paste/evidence/2026-12-15-edit-line.md) |
 | F-044 | 2026-12-15 | Terminal | kitty 0.41.1 | Sanitized paste shows DEL as U+247F, which reads as a number, instead of U+2421. | defect | observability | [confirmed](../paste/reports/kitty.md) | [kitty report](../paste/reports/kitty.md) |
 | F-045 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | While ZLE runs a widget, completion function or hook, a line typed ahead of Ctrl+C survives and runs, where stock zsh discards it. | trade-off | state lifetime | [disputed](../paste/reports/zsh.md#what-the-change-leaves-open) | [While ZLE runs code](../paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code) · [A typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt) |
-| F-046 | 2026-12-16 | Shell and line editor | zsh 5.9 | A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z and Ctrl+backslash. | defect | state lifetime | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [During a command](../paste/evidence/2026-12-16-zle-noflsh.md#during-a-command) · [Leak and fix on master](../paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget) |
+| F-046 | 2026-12-16 | Shell and line editor | zsh 5.9 | A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z, Ctrl+backslash and the discard and literal-next characters, and get INLCR. | defect | state lifetime | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [During a command](../paste/evidence/2026-12-16-zle-noflsh.md#during-a-command) · [Leak and fix on master](../paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget) · [Settings after the editor ran code](../paste/evidence/2026-12-14-conformance.md#shell-builds) |
 | F-047 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | NOFLSH stops the discard but not the signal: the tty still removes Ctrl+C before ZLE reads it, so ESC, a bracket, Ctrl+C and 201~ inside a paste still ends the paste early. | limitation | framing | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [Bytes the terminal removes](../paste/evidence/2026-12-16-zle-noflsh.md#bytes-the-terminal-removes) |
 | F-048 | 2026-12-17 | Linux tty | Linux 6.18 (termios(3), VLNEXT) | termios(3type) says VLNEXT is recognized when IEXTEN is set, without the ICANON condition its IEXTEN entry states; Linux honours it only in canonical mode, where OpenBSD, FreeBSD and XNU honour it in both. | defect | implementation | [confirmed](../paste/reports/linux-man-pages.md) | [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux VLNEXT handling, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825) · [termios(3type) VLNEXT entry](https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n637) |
 | F-049 | 2026-12-17 | Linux tty | Linux 6.18 (packet mode) | TIOCPKT_IOCTL is a bare change signal that fires only when EXTPROC is set and carries no settings, and TIOCPKT(2const) documents neither it nor EXTPROC. | specification gap | observability | [confirmed](../paste/reports/linux-man-pages.md) | [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux pty_set_termios, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272) · [TIOCPKT(2const)](https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html) |
@@ -100,6 +100,7 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-062 | 2026-12-17 | Linux tty | Linux v6.18 and v7.4-rc7 (n_tty, external processing) | With ICANON and EXTPROC set, n_tty keeps only 4,096 bytes of a longer write without a newline and overwrites input it has already handed to the reader; after a full buffer is drained, clearing EXTPROC or toggling ICANON makes later reads return stale buffer contents repeatedly. | defect | fidelity | confirmed | [Patch and test summary](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) |
 | F-063 | 2026-12-21 | Shell and line editor | Bash devel fbf37032 and Readline devel dc3ab2d5 | A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs; Bash 5.3 keeps reading the paste. | defect | framing | [confirmed](../paste/reports/readline-bash.md) | [Bug 1, devel abandons a paste](../paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives) · [Devel rl_getc() post-processing](https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862) |
 | F-064 | 2026-12-21 | Shell and line editor | Bash 5.3 patch 20 and Bash devel fbf37032 (Readline) | A ^C followed by more input in one write costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps. | defect | fidelity | [confirmed](../paste/reports/readline-bash.md) | [Bug 2, the lost character](../paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character) |
+| F-065 | 2026-12-22 | Shell and line editor | zsh 5.9 | A ^C followed by more input in one write costs the next command its first character: ZLE drops it from the edit line, and Enter runs the line as shown. | defect | fidelity | [confirmed](../paste/reports/zsh.md) | [Text typed after ^C, across shell builds](../paste/evidence/2026-12-14-conformance.md#shell-builds) |
 
 <!-- END TABLE: ledger -->
 
@@ -171,6 +172,7 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-062 | Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run. | Observed on a release | [Patch to the TTY maintainers](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | Yes, in a patched v7.4-rc7 build. | F-051 |
 | F-063 | Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it. | Observed on a development revision | — | No. | F-010 |
 | F-064 | Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run. | Observed on a release | — | Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it. | F-010 |
+| F-065 | Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings; older versions not run. | Observed on a release | — | No. | F-064 |
 
 <!-- END TABLE: provenance -->
 
@@ -183,8 +185,8 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Measure | Count | Findings |
 | --- | --- | --- |
 | Components investigated | 40 |  |
-| Independent findings | 64 |  |
-| Confirmed implementation defects (measured) | 46 |  |
+| Independent findings | 65 |  |
+| Confirmed implementation defects (measured) | 47 |  |
 | Defects read from source only | 2 | F-017, F-052 |
 | Architectural limitations | 8 | F-014, F-015, F-021, F-047, F-051, F-057, F-059, F-060 |
 | Specification gaps | 7 | F-040, F-041, F-042, F-043, F-049, F-055, F-058 |
@@ -208,7 +210,7 @@ Every finding has one class, so the class rows below add up to the number of fin
 | PDF extraction | 10 | 8 | 8 | 0 | 0 | 0 |
 | Terminal | 17 | 8 | 7 | 1 | 0 | 0 |
 | Multiplexer | 6 | 24 | 20 | 0 | 0 | 4 |
-| Shell and line editor | 2 | 9 | 5 | 3 | 1 | 0 |
+| Shell and line editor | 2 | 10 | 6 | 3 | 1 | 0 |
 | Linux tty | 1 | 6 | 4 | 1 | 0 | 1 |
 | BSD kernel | 4 | 9 | 4 | 3 | 0 | 2 |
 
@@ -220,7 +222,7 @@ Each finding names a conformance case, a repository script, or the reason no exe
 
 <!-- BEGIN TABLE: repro-coverage -->
 
-44 of the 64 findings have a check that reproduces them; the other 20 say why not yet.
+45 of the 65 findings have a check that reproduces them; the other 20 say why not yet.
 
 | Check that reproduces it | Findings |
 | --- | --- |
@@ -237,6 +239,8 @@ Each finding names a conformance case, a repository script, or the reason no exe
 | Conformance case `flow` | F-012, F-034 |
 | Conformance case `framing` | F-040 |
 | Conformance case `framing-native` | F-034, F-036 |
+| Conformance case `interrupt-residue` | F-064, F-065 |
+| Conformance case `interrupt-typeahead` | F-045 |
 | Conformance case `keybindings` | F-036 |
 | Conformance case `lifecycle-detach` | F-031 |
 | Conformance case `lifecycle-held` | F-012, F-029 |
@@ -246,8 +250,9 @@ Each finding names a conformance case, a repository script, or the reason no exe
 | Conformance case `om-successor` | F-059 |
 | Conformance case `queue` | F-035 |
 | Conformance case `recipient-focus` | F-031 |
-| Conformance case `signals` | F-010, F-011, F-012, F-013, F-034 |
+| Conformance case `signals` | F-010, F-011, F-012, F-013, F-034, F-063 |
 | Conformance case `split-points` | F-038, F-039 |
+| Conformance case `terminal-state` | F-046 |
 | Conformance case `termios` | F-022, F-030 |
 | Conformance case `timing-ambiguity` | F-041 |
 | Conformance case `timing-recovery` | F-033, F-041 |
@@ -264,7 +269,6 @@ Each finding names a conformance case, a repository script, or the reason no exe
 | [`paste/evidence/gui-terminals/run-case.sh`](../paste/evidence/gui-terminals/run-case.sh) | F-009, F-018, F-019, F-020 |
 | [`paste/evidence/linux-man-pages/check.py`](../paste/evidence/linux-man-pages/check.py) | F-048, F-049, F-050 |
 | [`paste/evidence/readline-noflsh/signal-path.py`](../paste/evidence/readline-noflsh/signal-path.py) | F-063 |
-| [`paste/evidence/readline-noflsh/trials.py`](../paste/evidence/readline-noflsh/trials.py) | F-063, F-064 |
 | [`paste/evidence/recipient-bound/scripts/run_trials.py`](../paste/evidence/recipient-bound/scripts/run_trials.py) | F-014 |
 | [`paste/evidence/xtermjs-e2e/e2e.mjs`](../paste/evidence/xtermjs-e2e/e2e.mjs) | F-016 |
 | [`paste/evidence/zellij/zj.py`](../paste/evidence/zellij/zj.py) | F-012 |
@@ -453,7 +457,7 @@ The states below come from the status column of the ledger. A reason is shown wh
 | No upstream report linked | F-043 | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either. |
 | No upstream report linked | F-047 | zsh 5.9 with NOFLSH set in ZLE's settings | The tty acts on the byte before any user-space program sees it. |
 | Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062 |  |  |
-| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061, F-063, F-064 |  |  |
+| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061, F-063, F-064, F-065 |  |  |
 | No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052 |  |  |
 
 <!-- END TABLE: adoption -->
