@@ -358,6 +358,7 @@ def endings_run(suite, ctx):
     ctx.phase = "setup"
     suite.require(suite.snapshot(host, "check for an empty command line") == b"", "the command line was not empty")
     if host.route == "direct":
+        # The line endings the editor reads: it sets the tty's input mapping itself (zsh swaps CR and LF).
         iflag = termios.tcgetattr(host.session.fd)[0]
         observed["editor_mapping"] = [name for name in INPUT_MAPPING if iflag & getattr(termios, name)]
     ctx.phase = "stimulus"
@@ -370,12 +371,12 @@ def endings_run(suite, ctx):
 
 def endings_verdicts(suite, observed):
     """fidelity: the buffer holds the paste with each CR, LF or CRLF as one LF. Inconclusive when the
-    pane's tty did not receive the paste as sent, or the editor's tty maps CR or LF itself."""
+    pane's tty did not receive the paste as sent. The editor's own tty mapping counts as the editor's."""
     body = ENDINGS[observed["sample"]]
     delivered = suite.small_bytes(observed["delivered"])
     if delivered is not None and delivered.startswith(suite.OPEN) and delivered.endswith(suite.CLOSE):
         delivered = delivered[len(suite.OPEN):-len(suite.CLOSE)]
-    if delivered != body or observed.get("editor_mapping"):
+    if delivered != body:
         return {"fidelity": "inconclusive"}
     return {"fidelity": suite.verdict(suite.small_bytes(observed["buffer"]) == LINE_ENDING.sub(b"\n", body))}
 
@@ -483,4 +484,4 @@ def residue_self_test(suite):
     assert endings("CRLF", ENDINGS["CRLF"], b": A\n\n: B\n\n: C") == {"fidelity": "violated"}
     assert endings("mixed", ENDINGS["mixed"], b": A\n: B\n: C\n: D") == {"fidelity": "conformant"}
     assert endings("CR", ENDINGS["LF"], b": A\n: B\n: C") == {"fidelity": "inconclusive"}
-    assert endings("CR", ENDINGS["CR"], b": A\n: B\n: C", ["ICRNL"]) == {"fidelity": "inconclusive"}
+    assert endings("CRLF", ENDINGS["CRLF"], b": A\n\n: B\n\n: C", ["ICRNL", "INLCR"]) == {"fidelity": "violated"}
