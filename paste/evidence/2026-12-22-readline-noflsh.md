@@ -1,6 +1,6 @@
 # Bash and Readline: NOFLSH while editing, and two signal bugs in stock builds
 
-Stock Bash and Readline have two bugs in how they handle `^C` while more input is waiting. Bash devel abandons a bracketed paste when `^C` arrives after Readline has started reading it, so the rest of the paste runs as typed commands, which Bash 5.3 does not do; and in both, a `^C` followed by more input in the same read costs the next command its first character. Setting NOFLSH while Readline edits, as [readline-noflsh.patch](readline-noflsh/readline-noflsh.patch) does in two small commits, stopped later pasted lines from running in all 720 test pastes on Bash 5.3, and on devel in all but the 100 that the first bug breaks, so that bug needs a fix before devel is released.
+Stock Bash and Readline have two bugs in how they handle `^C` while more input is waiting. Bash devel abandons a bracketed paste when `^C` arrives after Readline has started reading it, so the rest of the paste runs as typed commands, which Bash 5.3 does not do; and in both, a `^C` followed by more input in one write costs the next command its first character. Setting NOFLSH while Readline edits, as [readline-noflsh.patch](readline-noflsh/readline-noflsh.patch) does in two small commits, stopped later pasted lines from running in all 720 test pastes on Bash 5.3, and on devel in all but the 100 that the first bug breaks, so that bug needs a fix before devel is released.
 
 NOFLSH is a terminal setting: with it on, a signal character such as `^C` still sends its signal but no longer makes the kernel discard input that is queued and not yet read. Bracketed paste is the terminal mode in which a paste arrives between the markers `ESC [200~` and `ESC [201~`, so that Readline can insert it as text instead of running its lines. [Readline and Bash report](../reports/readline-bash.md)
 
@@ -53,12 +53,14 @@ gdb was attached to each stock program, passing SIGINT through, with breakpoints
 
 In both devel programs a second hit followed: `_rl_abort_internal` from key dispatch, when the leftover `ESC [201~` arrived as unbound keys. Two changes to `rl_getc()` since Bash 5.3 cause the two paths:
 
-- **Post-processing after any signal.** At the top of its loop, Bash 5.3's `rl_getc()` jumps to its signal post-processing only in callback mode: `if (osig != 0 && (ostate & RL_STATE_CALLBACK)) goto postproc_signal;`. Devel jumps whenever a signal was caught, `if (osig != 0) goto postproc_signal;`, with the comment "not just in callback mode now". The post-processing first calls the application's `rl_signal_event_hook`. Bash's hook, `bash_event_hook()`, cleans up and throws to the top level when an interrupt is pending, so Bash abandons the paste before the abort test below. [Bash 5.3 `rl_getc()`][rl-getc-53] · [Devel `rl_getc()`][rl-getc-devel] · [Devel `bash_event_hook()`][bash-event-hook]
+- **Post-processing after any signal.** At the top of its loop, Bash 5.3's `rl_getc()` jumps to its signal post-processing only in callback mode: `if (osig != 0 && (ostate & RL_STATE_CALLBACK)) goto postproc_signal;`. Devel jumps whenever a signal was caught, `if (osig != 0) goto postproc_signal;`, with the comment "not just in callback mode now". The post-processing first calls the application's `rl_signal_event_hook`. Bash's hook, `bash_event_hook()`, cleans up and throws to the top level when an interrupt is pending, so Bash abandons the paste before the abort test below. The call that throws, `check_signals_and_traps ()` at the end of the hook, carries an `/* XXX */` marker in the source. [Bash 5.3 `rl_getc()`][rl-getc-53] · [Devel `rl_getc()`][rl-getc-devel] · [Devel `bash_event_hook()`][bash-event-hook] · [The marked call][bash-event-hook-xxx]
 - **`RL_STATE_MOREINPUT` in the SIGINT abort.** The abort test runs when the hook returns, or when there is no hook, as in the callback program. Bash 5.3 aborts on SIGINT only during searches and numeric arguments. Devel adds `RL_STATE_MOREINPUT`, which `_rl_bracketed_text()` sets while it reads a paste. [Bash 5.3 abort test][rl-abort-53] · [Devel abort test][rl-abort-devel] · [`_rl_bracketed_text()` in devel][rl-moreinput]
 
 In Bash 5.3, Readline's handler records the signal, the rest of the paste is already waiting, and so the next `read()` succeeds and the paste read goes on. Bash's own SIGINT handler only sets `interrupt_state`, and the pending interrupt takes effect later (bug 2). [Bash 5.3 `sigint_sighandler()`][bash-sigint-53]
 
 Abandoning the paste throws away the part already read but leaves the rest in the input queue, where Readline reads it as keystrokes. A fix needs to discard the rest of the paste too, up to its end marker, or to keep the paste as Bash 5.3 does.
+
+From the source, not measured: both exits also leak the buffer that holds the paste read so far. `_rl_bracketed_text()` allocates it and frees it itself only on a read error, before it aborts. On the signal paths the jump starts inside `rl_read_key()`, so neither that free nor the one in `rl_bracketed_paste_begin()` runs. [Devel `_rl_bracketed_text()`][rl-bracketed-free]
 
 ## Bug 2: `^C` followed by more input costs the next command its first character
 
@@ -303,6 +305,8 @@ The last command compares the tables on this page with [`summary.jsonl`](readlin
 [bash-unix-command-53]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/bashline.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n4683
 [bash-jobs-53]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/jobs.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n3289
 [bash-event-hook]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/bashline.c?id=fbf370326daee095c7564cd4dca5150e0fb4b08c#n5066
+[bash-event-hook-xxx]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/bashline.c?id=fbf370326daee095c7564cd4dca5150e0fb4b08c#n5112
+[rl-bracketed-free]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/kill.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n739
 [rl-getc-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862
 [rl-savec-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n904
 [rl-abort-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n1010
