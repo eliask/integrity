@@ -85,6 +85,8 @@ The last row writes a whole bracketed paste at once, `ESC [200~ echo one ^C CR e
 
 <!-- END TABLE: readline-pending -->
 
+The conformance suite's `interrupt-residue` case repeats the first row with `echo CF_RESIDUE`, 20 times per build, and agrees: stock Bash 5.3 showed `echo CF_RESIDUE` and ran `cho CF_RESIDUE`, stock devel showed and ran `cho CF_RESIDUE`, patched devel ran `echo CF_RESIDUE`, and patched 5.3 showed `echo CF_RESIDUE` and ran `cho CF_RESIDUE`, in 20 of 20 each. [Shell builds in the conformance results](2026-12-14-conformance.md#shell-builds)
+
 Bash 5.3 in the first row, with a line break where Enter was pressed:
 
 ```text
@@ -277,7 +279,7 @@ With the patch, `^C` while Readline's settings are in force discards less of the
 
 <!-- END TABLE: readline-output -->
 
-With the patch, the kernel discarded none of Readline's echo. Counting what Bash wrote, in 10 more runs per build, 5 of them under strace: the patched build wrote 18,447 bytes before `^C` ended the line, 17,983 of them the paste's echo, and the terminal received all 18,447 in 10 of 10 runs. Stock wrote the same 18,447 bytes in 9 of 10 runs and the whole echo, 20,464 bytes, in the other; its terminal received 8,430 in 7 of 10 runs, and 12,525 or 18,700 in the other 3, because the kernel discarded what it had not yet read. Where Bash stopped short, it never wrote the rest of the echo, since `^C` ends the line it belongs to. Rerun with `trials.py run output --pair 5.3 --count-writes wchar`.
+With the patch, the kernel discarded none of Readline's echo. Counting what Bash wrote, in 10 more runs per build, 5 of them under strace: the patched build wrote 18,447 bytes before `^C` ended the line, 17,983 of them the paste's echo, and the terminal received all 18,447 in 10 of 10 runs. Stock wrote the same 18,447 bytes in 9 of 10 runs and the whole echo, 20,464 bytes, in the other; its terminal received 8,430 (7,966 of them echo) in 7 of 10 runs, and 12,525 or 18,700 in the other 3, because the kernel discarded what it had not yet read. Where Bash stopped short, it never wrote the rest of the echo, since `^C` ends the line it belongs to. Rerun with `trials.py run output --pair 5.3 --count-writes wchar`.
 
 The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's settings, and the terminal received the same 4,032 bytes on both builds.
 
