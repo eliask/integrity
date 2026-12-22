@@ -1,6 +1,6 @@
 # Bash paste guard
 
-Use the guard to help Bash keep pasted text in the editor and discard queued input after an interrupt. With the guard on, a later line ran in 6/20 trials when a 64 KiB paste containing Ctrl+C was sent in one chunk to `cat` through tmux. Wait for the prompt before typing again, since the guard can discard keystrokes. [64 KiB tmux results](../../evidence/2026-12-10-default-guard.md#large-pastes) · [Keystroke results](../../evidence/2026-12-10-default-guard.md#typeahead)
+Use the guard to help Bash 5.3 keep pasted text in the editor and discard queued input after an interrupt. It was measured on Bash 5.3.9 only; later Bash releases change how Readline handles signals, so it may not protect them. With the guard on, a later line ran in 6/20 trials when a 64 KiB paste containing Ctrl+C was sent in one chunk to `cat` through tmux. Wait for the prompt before typing again, since the guard can discard keystrokes. [64 KiB tmux results](../../evidence/2026-12-10-default-guard.md#large-pastes) · [Keystroke results](../../evidence/2026-12-10-default-guard.md#typeahead)
 
 ## Install
 
