@@ -24,7 +24,7 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 **Zero-width spaces.** Thai puts no character between words, and these sentences contain only 4 U+200B ZERO WIDTH SPACE. 2 sit between Thai words and pass. The other 2 come at the end of a sentence or before a space, and `invisibles@1` and `paste-debris@1` flag both. Hindi has 14 in 7 sentences, always as a pair after a space: debris, correctly flagged. This corpus cannot test the Thai word-break exception.
 
-**No matches.** No sentence matched controls, bidirectional controls, tag characters, emoji, private-use or unassigned scalars, styled alphanumerics, line breaks, hyphen variants, nonstandard separators, excessive marks or blank text. That is expected for edited translations. Real pasted text needs a different corpus.
+**No matches.** No sentence matched controls, bidirectional controls, tag characters, emoji, private-use or unassigned scalars, styled alphanumerics, line breaks, soft hyphens, hyphen variants, nonstandard separators, excessive marks or blank text. That is expected for edited translations. Real pasted text needs a different corpus.
 
 ## Incidence by language
 
@@ -47,6 +47,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/non-nfc@1` | · | · | · | · | 10 | · | 90 | 298 |
 | `rule/cr@1` | · | · | · | · | · | · | · | · |
 | `rule/line-breaks@1` | · | · | · | · | · | · | · | · |
+| `rule/soft-hyphens@1` | · | · | · | · | · | · | · | · |
 | `rule/paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
 | `rule/space-variants@1` | · | 146 | · | · | · | · | · | · |
 | `rule/hyphen-variants@1` | · | · | · | · | · | · | · | · |
@@ -147,7 +148,7 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `altered/unregistered-vs` | `invisibles@1` |
 | `altered/latin-zwsp` | `invisibles@1`, `paste-debris@1` |
 | `altered/bom-start` | `invisibles@1`, `paste-debris@1` |
-| `altered/soft-hyphen` | `invisibles@1`, `paste-debris@1` |
+| `altered/soft-hyphen` | `soft-hyphens@1` |
 | `altered/private-use` | `private-use@1` |
 | `altered/fullwidth` | none |
 | `altered/replacement` | none |
@@ -174,11 +175,10 @@ Each sentence was checked as it stands under `prose@1` and `label@1` with any wr
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
 | **`prose@1`** | | | | | | | | |
-| Passed unchanged | 997 | 851 | 775 | 963 | 967 | 997 | 887 | 698 |
-| Passed with repairs | · | 146 | 221 | 34 | 28 | · | 109 | 291 |
+| Passed unchanged | 997 | 995 | 775 | 963 | 967 | 997 | 887 | 698 |
+| Passed with repairs | · | 2 | 221 | 34 | 28 | · | 109 | 291 |
 | Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 89 | 291 |
 | Repaired by `paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
-| Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
 | Repaired by `line-end-whitespace@1` | · | 2 | 219 | · | 19 | · | 13 | · |
 | Refused | · | · | 1 | · | 2 | · | 1 | 8 |
 | Violates `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
@@ -205,13 +205,12 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Sentences | 997 | 997 | 997 |
 | **`prose@1`** | | | |
 | Passed unchanged | 997 | 851 | 204 |
-| Passed with repairs | · | 146 | 2 |
+| Passed with repairs | · | 2 | 2 |
 | Repaired by `non-nfc@1` | · | · | 2 |
-| Repaired by `space-variants@1` | · | 146 | · |
 | Repaired by `line-end-whitespace@1` | · | 2 | · |
-| Refused | · | · | 791 |
+| Refused | · | 144 | 791 |
 | Violates `detached-marks@1` | · | · | 8 |
-| Violates `repertoire@1` | · | · | 791 |
+| Violates `repertoire@1` | · | 144 | 791 |
 | **`label@1`** | | | |
 | Passed unchanged | 996 | 847 | 203 |
 | Passed with repairs | · | 146 | 3 |
@@ -224,7 +223,7 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Violates `repertoire@1` | · | · | 791 |
 <!-- END TABLE: decisions-latin -->
 
-`latin@1` changes no decision for English and French, because `space-variants@1` repairs the French no-break and thin spaces before the repertoire check, but it refuses 783 Yoruba sentences (79%) that pass with any writing system, so a field that may receive Yoruba should allow any writing system.
+`latin@1` changes no decision for English. Under `prose@1` it refuses 144 French sentences (14%): `prose@1` keeps their no-break and thin spaces, and `latin@1` includes neither, while `label@1` replaces them with ordinary spaces before the repertoire check and accepts the same sentences. It also refuses 783 Yoruba sentences (79%) that pass with any writing system. A prose field that may receive French or Yoruba should allow any writing system.
 
 ## What the extension shows
 
@@ -311,7 +310,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: variation selector-16 · U+FE0F` |
 | `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
 | `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width no-break space · U+FEFF` |
-| `altered/soft-hyphen` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: soft hyphen · U+00AD` |
+| `altered/soft-hyphen` | passes | repairs `soft-hyphens@1` | names: `Latin text · 1 soft hyphen` |
 | `altered/private-use` | refuses: `private-use@1` | refuses: `private-use@1` | names: `Latin text · 1 private use` |
 | `altered/fullwidth` | passes | passes | names: `Latin text` |
 | `altered/replacement` | passes | passes | names: `Latin text` |
@@ -329,7 +328,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/myanmar-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
 <!-- END TABLE: fixture-outcomes -->
 
-Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 23 altered fixtures, including `altered/bold-letter` and `altered/zalgo`, whose stack of eight marks it names as excessive marks although `non-nfc@1` also matches it, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` without a warning, as it does every private-use character.
+Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 3 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` keeps the soft hyphen in `altered/soft-hyphen`, and `label@1` deletes it. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 22 altered fixtures, including `altered/bold-letter` and `altered/zalgo`, whose stack of eight marks it names as excessive marks although `non-nfc@1` also matches it, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` and `altered/soft-hyphen` without a warning, as it does every private-use character and soft hyphen.
 
 ## Sources and reproduction
 

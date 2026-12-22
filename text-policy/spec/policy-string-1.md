@@ -63,10 +63,10 @@ A policy holds no preset. `prose@1` and `label@1` are expansions that a builder,
 
 | Preset | `repair` | `reject` |
 | --- | --- | --- |
-| `prose@1` | `cr@1`, `hyphen-variants@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1`, `space-variants@1` | `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1` |
-| `label@1` | `cr@1`, `hyphen-variants@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `space-variants@1` | `bidi-controls@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
+| `prose@1` | `cr@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1` | `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1` |
+| `label@1` | `cr@1`, `hyphen-variants@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` | `bidi-controls@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
 
-Spelled out, `prose@1` with `any` is 392 bytes and `label@1` with `any` is 508.
+Spelled out, `prose@1` with `any` is 343 bytes and `label@1` with `any` is 530.
 
 ## Write the pinned string
 

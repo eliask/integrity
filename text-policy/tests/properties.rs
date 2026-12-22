@@ -688,8 +688,9 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
 }
 
 /// The repair passes in `core-1.md` "Repair priority" order.
-const REPAIR_ORDER: [RuleId; 7] = [
+const REPAIR_ORDER: [RuleId; 8] = [
     RuleId::CR_V1,
+    RuleId::SOFT_HYPHENS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
@@ -1634,7 +1635,13 @@ fn is_horiz_ws(ch: char) -> bool {
     is_edition_ws(ch) && !is_hard_break_scalar(ch)
 }
 
-fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
+/// The scalars a field's declared equivalence identifies with the empty spelling outright.
+/// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
+fn declared_empty(preset: PresetId, ch: char) -> bool {
+    matches!(ch, '\u{2060}' | '\u{FEFF}') || (preset == PresetId::LABEL_V1 && ch == '\u{00AD}')
+}
+
+fn is_se_asian_zwsp(preset: PresetId, prev: Option<char>, rest: &str) -> Result<bool, String> {
     let se_asian = Edition::U18_0_2026
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts in Edition::U18_0_2026".to_owned())?;
@@ -1651,7 +1658,7 @@ fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
     }
     Ok(rest
         .chars()
-        .find(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+        .find(|&ch| !declared_empty(preset, ch))
         .is_some_and(|next| {
             Edition::U18_0_2026
                 .letter_scripts(next)
@@ -1660,14 +1667,13 @@ fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
 }
 
 /// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
-/// marks, U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is
-/// `White_Space` or punctuation, or the body ends there.
-fn is_declared_empty_zwnj(before: &str, after: &str) -> bool {
+/// marks, the scalars the field declares empty, U+200B and U+200C, the nearest scalar on either
+/// side is `White_Space` or punctuation, or the body ends there.
+fn is_declared_empty_zwnj(preset: PresetId, before: &str, after: &str) -> bool {
     let skipped = |ch: char| {
-        matches!(
-            ch,
-            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' | '\u{200B}' | '\u{200C}'
-        ) || Edition::U18_0_2026.major_category(ch) == MajorCategory::Mark
+        declared_empty(preset, ch)
+            || matches!(ch, '\u{200B}' | '\u{200C}')
+            || Edition::U18_0_2026.major_category(ch) == MajorCategory::Mark
     };
     let separates = |nearest: Option<char>| {
         nearest.is_none_or(|ch| {
@@ -1679,15 +1685,18 @@ fn is_declared_empty_zwnj(before: &str, after: &str) -> bool {
         || separates(after.chars().find(|&ch| !skipped(ch)))
 }
 
-fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
+/// A body with the field's declared spellings substituted. Only `label@1` folds the space and
+/// hyphen variants.
+fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, String> {
+    let folds = preset == PresetId::LABEL_V1;
     let mut out = String::with_capacity(raw.len());
     let mut prev = None;
     let mut chars = raw.char_indices();
     while let Some((at, ch)) = chars.next() {
         match ch {
-            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => continue,
+            _ if declared_empty(preset, ch) => continue,
             '\u{200B}' => {
-                if is_se_asian_zwsp(prev, chars.as_str())? {
+                if is_se_asian_zwsp(preset, prev, chars.as_str())? {
                     out.push(ch);
                 }
             }
@@ -1695,12 +1704,12 @@ fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
                 let before = raw
                     .get(..at)
                     .ok_or_else(|| "body slice failed".to_owned())?;
-                if !is_declared_empty_zwnj(before, chars.as_str()) {
+                if !is_declared_empty_zwnj(preset, before, chars.as_str()) {
                     out.push(ch);
                 }
             }
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => out.push(' '),
-            '\u{2010}' | '\u{2011}' => out.push('-'),
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if folds => out.push(' '),
+            '\u{2010}' | '\u{2011}' if folds => out.push('-'),
             other => out.push(other),
         }
         prev = Some(ch);
@@ -1726,7 +1735,7 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(body)?));
+            segments.push(RefSegment::Body(substitute_declared_spellings(preset, body)?));
             segments.push(RefSegment::Break(RefBreak::Line));
             i += 2;
             body_start = i;
@@ -1734,7 +1743,7 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(body)?));
+            segments.push(RefSegment::Body(substitute_declared_spellings(preset, body)?));
             let brk = if ch == '\r' || ch == '\n' {
                 RefBreak::Line
             } else {
@@ -1750,7 +1759,7 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
     let tail = input
         .get(body_start..)
         .ok_or_else(|| "tail slice failed".to_owned())?;
-    segments.push(RefSegment::Body(substitute_declared_spellings(tail)?));
+    segments.push(RefSegment::Body(substitute_declared_spellings(preset, tail)?));
 
     // Step 2: Apply profile renderer equation.
     match preset {
@@ -2781,10 +2790,15 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     let se_asian = Edition::U18_0_2026
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts".to_owned())?;
-    let strip_other_debris_first = |input: &str| -> String {
+    // Strip what the selected passes delete unconditionally, then keep each U+200B that stands
+    // directly between Southeast Asian letters. A soft hyphen stays, and counts as a neighbour,
+    // unless soft-hyphens@1 removed it first.
+    let strip_first = |input: &str, soft_hyphens: bool| -> String {
         let stripped: String = input
             .chars()
-            .filter(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+            .filter(|&ch| {
+                !matches!(ch, '\u{2060}' | '\u{FEFF}') && !(soft_hyphens && ch == '\u{00AD}')
+            })
             .collect();
         let mut out = String::with_capacity(stripped.len());
         let mut prev: Option<char> = None;
@@ -2815,52 +2829,71 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         out
     };
 
+    // The paste repair alone, as prose@1 selects it, and after the soft-hyphen repair, as
+    // label@1 selects them.
     let paste_only = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
+    let shy_then_paste = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    let passes = [
+        (&paste_only, false, PresetId::PROSE_V1),
+        (&shy_then_paste, true, PresetId::LABEL_V1),
+    ];
 
     for input in &all_strings {
-        let admission = admit(&paste_only, input.as_str())?;
-        let Admission::Pass(acc) = &admission else {
-            return Err(format!("paste-debris@1 failed on {input:?}: {admission:?}"));
-        };
-        let actual = acc.as_str();
-        let reference = strip_other_debris_first(input);
-        let declared = substitute_declared_spellings(input)?;
-        assert_eq!(
-            actual, reference,
-            "simultaneous vs strip-first disagreement on {input:?}"
-        );
-        assert_eq!(
-            actual, declared,
-            "simultaneous vs declared equivalence disagreement on {input:?}"
-        );
+        for (policy, soft_hyphens, field) in passes {
+            let admission = admit(policy, input.as_str())?;
+            let Admission::Pass(acc) = &admission else {
+                return Err(format!("{policy} failed on {input:?}: {admission:?}"));
+            };
+            let actual = acc.as_str();
+            let reference = strip_first(input, soft_hyphens);
+            let declared = substitute_declared_spellings(field, input)?;
+            assert_eq!(
+                actual, reference,
+                "{field}: simultaneous vs strip-first disagreement on {input:?}"
+            );
+            assert_eq!(
+                actual, declared,
+                "{field}: simultaneous vs declared equivalence disagreement on {input:?}"
+            );
 
-        let re_acc = accepted(&paste_only, actual)?
-            .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
-        assert_eq!(re_acc.as_str(), actual);
-        assert!(
-            re_acc.repairs().is_empty(),
-            "non-empty ledger on idempotence re-entry for {input:?} -> {actual:?}"
-        );
+            let re_acc = accepted(policy, actual)?
+                .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
+            assert_eq!(re_acc.as_str(), actual);
+            assert!(
+                re_acc.repairs().is_empty(),
+                "non-empty ledger on idempotence re-entry for {input:?} -> {actual:?}"
+            );
+        }
     }
 
-    // Explicit U+2060 interaction checks alongside U+00AD and U+FEFF.
-    for (input, expected) in [
-        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
-        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{200B}ข", "กข"),
-        ("ก\u{200B}\u{2060}\u{200B}ข", "กข"),
+    // Explicit U+2060 interaction checks alongside U+00AD and U+FEFF: the soft hyphen kept, then
+    // removed first.
+    for (input, kept, removed) in [
+        ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{200B}ข", "กข", "กข"),
+        ("ก\u{200B}\u{2060}\u{200B}ข", "กข", "กข"),
     ] {
-        let out = accepted(&paste_only, input)?
-            .ok_or_else(|| format!("unexpected refusal on {input:?}"))?
-            .into_cow()
-            .into_owned();
-        assert_eq!(out, expected, "{input:?}");
-        assert_eq!(strip_other_debris_first(input), expected, "{input:?}");
+        for (policy, soft_hyphens, expected) in
+            [(&paste_only, false, kept), (&shy_then_paste, true, removed)]
+        {
+            let out = accepted(policy, input)?
+                .ok_or_else(|| format!("unexpected refusal on {input:?}"))?
+                .into_cow()
+                .into_owned();
+            assert_eq!(out, expected, "{input:?}");
+            assert_eq!(strip_first(input, soft_hyphens), expected, "{input:?}");
+        }
     }
 
     for &preset in PresetId::ALL {

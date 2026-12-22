@@ -147,6 +147,10 @@ fn specimen(unit: &str) -> Vec<u8> {
     unit.repeat(MAX_SPECIMEN_BYTES / unit.len()).into_bytes()
 }
 
+/// `prose@1` with the space variants repair, which `prose@1` alone leaves out, so that no-break
+/// spaces fill the ledger.
+const POLICY: &str = "prose@1:latin@1:space-variants@1=repair";
+
 /// Specimens at the largest size whose runs keep the most: repairs fill the ledger, and
 /// characters the page marks fill the violations and the characters.
 const CLASSES: [(&str, &str); 5] = [
@@ -183,7 +187,7 @@ fn held_bytes_cover_what_a_run_keeps() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut engine = DemoEngine::new();
     let provider = provider(&mut engine);
-    let policy = compile(&mut engine, "prose@1:latin@1");
+    let policy = compile(&mut engine, POLICY);
     for (name, unit) in CLASSES {
         register(&mut engine, name, &specimen(unit));
         let run = format!("run-{name}");
@@ -209,7 +213,7 @@ fn runs_past_the_byte_ceiling_evict_the_oldest() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut engine = DemoEngine::new();
     let provider = provider(&mut engine);
-    let policy = compile(&mut engine, "prose@1:latin@1");
+    let policy = compile(&mut engine, POLICY);
     register(&mut engine, "nbsp", &specimen("a\u{A0}"));
     assert_eq!(
         evaluate(&mut engine, &provider, &policy, "nbsp", "run-0"),

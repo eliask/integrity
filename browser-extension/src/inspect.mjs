@@ -81,6 +81,7 @@ export const QUIET_RULES = new Set([
   "cr@1",
   "space-variants@1",
   "hyphen-variants@1",
+  "soft-hyphens@1",
 ]);
 export const LAYOUT_RULES = new Set([
   "controls@1",

@@ -202,9 +202,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l2.len();
 
-    // 3. P, "a\u{00A0}\u{200B}\u{2009}\r" -> "a\n" (4 records)
-    let disjoint_3 =
-        Attribution::Disjoint(SpanSet::new(vec![span(orig, 1, 3), span(orig, 6, 9)]).unwrap());
+    // 3. P, "a\u{00A0}\u{200B}\u{2009}\r" -> "a\n" (3 records)
     let l3 = assert_ledger_table(
         &prose_latin(),
         "a\u{00A0}\u{200B}\u{2009}\r",
@@ -227,19 +225,13 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::SPACE_VARIANTS_V1,
-                RepairImpact::Layout,
-                1..6,
-                "  ",
-                disjoint_3.clone(),
-                None,
-            ),
-            (
                 RuleId::LINE_END_WHITESPACE_V1,
                 RepairImpact::DiscardedWhitespace,
-                1..3,
+                1..6,
                 "",
-                disjoint_3,
+                Attribution::Disjoint(
+                    SpanSet::new(vec![span(orig, 1, 3), span(orig, 6, 9)]).unwrap(),
+                ),
                 None,
             ),
         ],
@@ -298,7 +290,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l4.len();
 
-    // 5. P, "a\u{00A0}\r \u{202F}\r\n" -> "a\n\n" (6 records)
+    // 5. P, "a\u{00A0}\r \u{202F}\r\n" -> "a\n\n" (4 records)
     let l5 = assert_ledger_table(
         &prose_latin(),
         "a\u{00A0}\r \u{202F}\r\n",
@@ -321,25 +313,9 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(2..3),
             ),
             (
-                RuleId::SPACE_VARIANTS_V1,
-                RepairImpact::Layout,
-                1..3,
-                " ",
-                Attribution::Exact(span(orig, 1, 3)),
-                None,
-            ),
-            (
-                RuleId::SPACE_VARIANTS_V1,
-                RepairImpact::Layout,
-                5..8,
-                " ",
-                Attribution::Exact(span(orig, 5, 8)),
-                None,
-            ),
-            (
                 RuleId::LINE_END_WHITESPACE_V1,
                 RepairImpact::DiscardedWhitespace,
-                1..2,
+                1..3,
                 "",
                 Attribution::Exact(span(orig, 1, 3)),
                 None,
@@ -347,7 +323,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
             (
                 RuleId::LINE_END_WHITESPACE_V1,
                 RepairImpact::DiscardedWhitespace,
-                3..5,
+                4..8,
                 "",
                 Attribution::Exact(span(orig, 4, 8)),
                 None,
@@ -425,7 +401,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l8.len();
 
-    assert_eq!(total_records, 28);
+    assert_eq!(total_records, 25);
 }
 
 #[test]
@@ -751,8 +727,11 @@ fn ledger_exhaustion_never_returns_pass() {
 
 #[test]
 fn slice_c_heavy_repair_stress_replay() {
+    // prose@1 keeps typographic spaces, so the space variants repair is selected as well to
+    // stress one more pass.
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
         .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
         .build()
         .unwrap();
@@ -863,8 +842,11 @@ fn slice_c_heavy_repair_stress_replay() {
 
 #[test]
 fn slice_c_storage_monotonicity_multipass_sweep() {
+    // prose@1 keeps typographic spaces, so the space variants repair is selected as well to
+    // sweep one more pass.
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
         .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
         .build()
         .unwrap();

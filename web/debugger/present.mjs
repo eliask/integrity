@@ -189,7 +189,7 @@ export const SPECIAL_SCALARS = Object.freeze({
 export const REPAIR_RULE_BY_SCALAR = Object.freeze({
   0x000d: "cr@1",
   0x00a0: "space-variants@1",
-  0x00ad: "paste-debris@1",
+  0x00ad: "soft-hyphens@1",
   0x200b: "paste-debris@1",
   0x2060: "paste-debris@1",
   0xfeff: "paste-debris@1",

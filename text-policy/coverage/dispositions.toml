@@ -161,14 +161,15 @@ relation = "exact"
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "subset"
+relation = "overlap"
+note = "U+00AD has its own rule, soft-hyphens@1."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "subset"
-note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches."
+relation = "overlap"
+note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
@@ -192,9 +193,16 @@ relation = "subset"
 [[disposition]]
 predicate = "prop/gc/Cf@1"
 kind = "rule"
+definition = "soft-hyphens@1"
+relation = "superset"
+note = "Only U+00AD."
+
+[[disposition]]
+predicate = "prop/gc/Cf@1"
+kind = "rule"
 definition = "paste-debris@1"
 relation = "superset"
-note = "U+00AD, U+200B, U+200C, U+2060 and U+FEFF."
+note = "U+200B, U+200C, U+2060 and U+FEFF."
 
 [[disposition]]
 predicate = "prop/gc/Cf@1"

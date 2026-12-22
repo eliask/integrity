@@ -6,8 +6,8 @@ use super::context::{
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
 
-/// Every U+00AD, U+2060 and U+FEFF, U+200B outside a word break and U+200C beside a space,
-/// punctuation or an end of the text.
+/// Every U+2060 and U+FEFF, U+200B outside a word break and U+200C beside a space, punctuation
+/// or an end of the text.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,

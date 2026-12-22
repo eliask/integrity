@@ -97,9 +97,10 @@ test("lists cut at the report limits say they are incomplete", async () => {
     );
     assert.equal(refused.panelNote, null);
 
-    // 300 no-break spaces, each repaired: more special characters than the engine keeps and more
-    // repairs than one page of the repair ledger holds. The count is the engine's, not the page's.
-    const accepted = await check("\u00A0a".repeat(300), "Accepted with 300 repairs", "accepted");
+    // 300 zero-width spaces, each repaired: more special characters than the engine keeps and
+    // more repairs than one page of the repair ledger holds. The count is the engine's, not the
+    // page's.
+    const accepted = await check("\u200Ba".repeat(300), "Accepted with 300 repairs", "accepted");
     assert.equal(accepted.marked, "64 marked (may be incomplete):");
     assert.equal(accepted.scope, SCOPE);
     assert.equal(

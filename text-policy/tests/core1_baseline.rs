@@ -499,10 +499,9 @@ fn worked_ledgers() {
                     let expected_l3_ledger = vec![
                         (RuleId::CR_V1, Attribution::Exact(span(9, 10))),
                         (RuleId::PASTE_DEBRIS_V1, Attribution::Exact(span(3, 6))),
-                        (RuleId::SPACE_VARIANTS_V1, disjoint_3.clone()),
                         (RuleId::LINE_END_WHITESPACE_V1, disjoint_3),
                     ];
-                    assert_eq!(acc.repairs().len(), 4, "{id}");
+                    assert_eq!(acc.repairs().len(), 3, "{id}");
                     for (rec, (exp_rule, exp_attr)) in acc.repairs().iter().zip(&expected_l3_ledger)
                     {
                         assert_eq!(rec.rule(), *exp_rule, "{id}");
@@ -548,7 +547,8 @@ fn equivalence_pairs() {
     let expected_ids: BTreeSet<&str> = [
         "both-zwsp",
         "both-nfc",
-        "both-hyphen",
+        "label-hyphen",
+        "prose-hyphen-outside-latin",
         "prose-cr-sp-lf",
         "prose-cr-sp-lf-vs-crlf",
         "prose-cr-zwsp-lf",

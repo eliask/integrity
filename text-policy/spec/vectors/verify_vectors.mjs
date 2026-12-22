@@ -279,6 +279,7 @@ const CATALOGUE_RULES = {
     "non-nfc@1": true,
     "cr@1": true,
     "line-breaks@1": false,
+    "soft-hyphens@1": true,
     "paste-debris@1": true,
     "space-variants@1": true,
     "hyphen-variants@1": true,

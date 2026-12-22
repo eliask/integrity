@@ -122,14 +122,40 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 6] = [
+pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 7] = [
     RuleId::CR_V1,
+    RuleId::SOFT_HYPHENS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
     RuleId::LINE_END_WHITESPACE_V1,
     RuleId::OUTER_WHITESPACE_V1,
 ];
+
+// The preliminary passes are every repairable rule but NFC, in descriptor repair priority, and
+// NFC runs last, so this order and the descriptors cannot disagree.
+const _: () = {
+    let mut repairable = 0;
+    let mut rules = RuleId::ALL;
+    while let [rule, rest @ ..] = rules {
+        if rule.descriptor().is_repairable() {
+            repairable += 1;
+        }
+        rules = rest;
+    }
+    assert!(repairable == PRELIMINARY_REPAIR_ORDER.len() + 1);
+    let mut passes: &[RuleId] = &PRELIMINARY_REPAIR_ORDER;
+    let mut position = 0;
+    while let [rule, rest @ ..] = passes {
+        position += 1;
+        assert!(matches!(rule.descriptor().repair_priority(), Some(p) if p as usize == position));
+        passes = rest;
+    }
+    assert!(matches!(
+        RuleId::NON_NFC_V1.descriptor().repair_priority(),
+        Some(p) if p as usize == PRELIMINARY_REPAIR_ORDER.len() + 1
+    ));
+};
 
 /// Every matcher in `core@1` priority order: each catalogue rule at its descriptor's priority
 /// and the repertoire at its own.

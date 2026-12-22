@@ -31,7 +31,7 @@ fn exact(start: u64, end: u64) -> Location {
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
-    assert_eq!(RuleId::ALL.len(), 24);
+    assert_eq!(RuleId::ALL.len(), 25);
     assert_eq!(RuleId::from_id("repertoire@1"), None);
     assert_eq!(RuleId::from_id("unknown@1"), None);
     assert_eq!(RuleId::from_id(""), None);
@@ -100,6 +100,7 @@ fn rule_descriptors_match_core_1() {
 
     let expected_repairs = [
         (RuleId::CR_V1, RepairImpact::Spelling),
+        (RuleId::SOFT_HYPHENS_V1, RepairImpact::Layout),
         (RuleId::PASTE_DEBRIS_V1, RepairImpact::Layout),
         (RuleId::SPACE_VARIANTS_V1, RepairImpact::Layout),
         (RuleId::HYPHEN_VARIANTS_V1, RepairImpact::Layout),
@@ -243,7 +244,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         all_rules = all_rules.action(rule, Action::Reject);
     }
     let all_rules = all_rules.build().unwrap();
-    assert_eq!(all_rules.rules().count(), 24);
+    assert_eq!(all_rules.rules().count(), 25);
     assert!(
         all_rules
             .rules()

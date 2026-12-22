@@ -678,13 +678,13 @@ class = "Nonbreaking spaces"
 description = "A space controls where a renderer can break a line."
 example = "10\\u{00A0}000"
 consequence = "Text can wrap differently from an ordinary-space spelling."
-handling = "With text-policy, repair space-variants@1 where no-break behavior can be discarded."
+handling = "With text-policy, prose@1 keeps no-break spaces in displayed text, and label@1 repairs space-variants@1 for compact labels. Fold a comparison copy where the application treats them as ordinary spaces."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+00A0" },
+    { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "space-variants@1", scalar = "U+00A0" },
 ]
 incidents = []
-gaps = "French punctuation, grouped numbers and other text can require that behavior."
+gaps = "With a writing-system pack, prose@1 refuses them. text-policy does not build the comparison copy."
 
 [[classes]]
 family = "Controls and layout"
@@ -692,28 +692,29 @@ class = "Hyphen variants"
 description = "Hyphen spellings can differ in line-breaking behavior."
 example = "a\\u{2011}b versus a-b"
 consequence = "Lookalike values can compare unequal or wrap differently."
-handling = "With text-policy, repair hyphen-variants@1 where an ASCII hyphen is sufficient."
+handling = "With text-policy, prose@1 keeps U+2010 and U+2011 in displayed text, and label@1 repairs hyphen-variants@1. Fold a comparison copy where an ASCII hyphen is equivalent."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "hyphen-variants@1", scalar = "U+2011" },
+    { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "hyphen-variants@1", scalar = "U+2011" },
 ]
 incidents = []
-gaps = "Folding removes the nonbreaking behavior of U+2011."
+gaps = "Folding removes the nonbreaking behavior of U+2011. With a writing-system pack, prose@1 refuses them."
 
 [[classes]]
 family = "Controls and layout"
 class = "Paste debris"
 description = "Formatting hints remain when text is copied into a plain field."
-example = "hy\\u{00AD}phen, \\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
+example = "\\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
 consequence = "A hidden scalar can propagate into storage or comparison."
-handling = "With text-policy, repair paste-debris@1 to delete soft hyphens, word joiners, BOMs, U+200B outside Southeast Asian word-break contexts, and U+200C beside a space or punctuation."
+handling = "With text-policy, repair paste-debris@1 to delete word joiners, BOMs, U+200B outside Southeast Asian word-break contexts, and U+200C beside a space or punctuation. Select soft-hyphens@1 separately where discretionary breaks are unwanted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "soft-hyphens@1", scalar = "U+00AD" },
     { test = "text-policy/tests/core_rules.rs::a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris", rule = "paste-debris@1", scalar = "U+200C" },
 ]
 incidents = []
-gaps = "Deletion can remove deliberate hyphenation, break hints or word-joining behavior."
+gaps = "Deletion can remove deliberate break hints or word-joining behavior."
 
 [[classes]]
 family = "Hidden whitespace"
@@ -736,14 +737,14 @@ class = "Trailing whitespace"
 description = "Spaces are present before a break or at field end."
 example = "a\\u{0020}\\u{0020}\\nb"
 consequence = "An invisible suffix can carry data or alter display."
-handling = "With text-policy, prose@1 repairs line-end-whitespace@1 for renderers that discard it."
+handling = "With text-policy, prose@1 repairs line-end-whitespace@1 in plain fields whose renderer discards it. Permit line-end-whitespace@1 in CommonMark source, where two trailing spaces can make a hard line break."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::line_end_whitespace_matches_every_hard_break_and_field_end", rule = "line-end-whitespace@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "prose@1", rule = "line-end-whitespace@1" },
 ]
 incidents = [{ label = "Sucuri analysis of trailing tabs and spaces", url = "https://blog.sucuri.net/2021/02/whitespace-steganography-conceals-web-shell-in-php-malware.html" }]
-gaps = "Markdown can use this space to encode a hard break. HTML may keep some spacing visible."
+gaps = "Permitted trailing spaces stay in the stored source, where they can carry data. HTML may keep some spacing visible."
 
 [[classes]]
 family = "Hidden whitespace"
@@ -765,7 +766,7 @@ class = "Interchangeable space variants"
 description = "Different space characters can look alike in one renderer."
 example = "a\\u{2009}b versus a\\u{0020}b"
 consequence = "The spelling can carry extra data or compare unequal."
-handling = "With text-policy, repair space-variants@1 for the enumerated variants."
+handling = "With text-policy, prose@1 keeps the variants in displayed text. Repair space-variants@1 for the enumerated variants in labels or in a comparison copy."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+2009" },
@@ -809,13 +810,14 @@ class = "Blank-only fields"
 description = "A field contains only whitespace and blank pattern characters such as Braille Pattern Blank."
 example = "\\u{2800}"
 consequence = "An apparently empty label can pass non-empty display checks."
-handling = "With text-policy, label@1 rejects blank@1 after trimming outer whitespace. Pair with min_limit for non-empty labels."
+handling = "With text-policy, label@1 rejects blank@1, non-empty text that only looks blank, after trimming outer whitespace. For a required label add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "blank@1", scalar = "U+2800" },
+    { test = "text-policy/tests/field_profiles.rs::a_minimum_and_a_utf16_maximum_compose_and_round_trip", id = "label@1" },
 ]
 incidents = []
-gaps = "The empty string does not match blank@1; set min_limit on graphemes or bytes when required."
+gaps = "The empty string does not match blank@1, so a required field needs the minimum."
 
 [[classes]]
 family = "Length and boundaries"
@@ -823,10 +825,11 @@ class = "Counting unit mismatch"
 description = "Bytes, Unicode scalars, UTF-16 units and graphemes can differ."
 example = "\\u{1F469}\\u{200D}\\u{1F52C} → 11, 3, 5, 1"
 consequence = "A value accepted by one unit can exceed another limit."
-handling = "With text-policy, measure or set separate limits in the destination’s units."
+handling = "With text-policy, set the limit in the destination’s unit and check the accepted candidate before anything shortens it, such as `utf16=..5` before an HTML `maxlength=\"5\"` field."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", scalar = "U+1F52C" },
+    { test = "text-policy/tests/field_profiles.rs::a_minimum_and_a_utf16_maximum_compose_and_round_trip", scalar = "U+1F4BB" },
 ]
 incidents = [{ label = "WordPress comment truncation at database byte capacity (CVE-2015-3440)", url = "https://klikki.fi/wordpress-4-2-core-stored-xss/" }]
 gaps = "Grapheme counts do not measure display width, and byte limits do not establish storage behavior."

@@ -106,7 +106,7 @@ text-inspect --print-policy-string --field prose@1 --allow latin@1 > prose-latin
 text-inspect --policy prose-latin.txt copied.txt
 ```
 
-The string spells out every rule, so `prose@1` with `latin@1` is 396 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,…,unassigned@1=reject:2cac4230670e2171`. Reports label a policy `prose@1` or `label@1` when its rules are exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise.
+The string spells out every rule, so `prose@1` with `latin@1` is 347 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,…,unassigned@1=reject:884a6cef731c30a4`. Reports label a policy `prose@1` or `label@1` when its rules are exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise.
 
 You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. A short form uses the newest edition in this build, so `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin@1:`. Keep that string, because the same short form can mean a different policy after an edition upgrade. Policy reports from `--json` include the `tp1:` string as `policy.policy_string`.
 

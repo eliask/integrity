@@ -35,8 +35,9 @@ const HORIZONTAL: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 7] = [
+const ALL_REPAIRS: [RuleId; 8] = [
     RuleId::CR_V1,
+    RuleId::SOFT_HYPHENS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
@@ -331,7 +332,7 @@ fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
     });
     let next_ok = rest
         .chars()
-        .find(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+        .find(|&ch| !matches!(ch, '\u{2060}' | '\u{FEFF}'))
         .is_some_and(|ch| {
             edition
                 .letter_scripts(ch)
@@ -346,14 +347,14 @@ fn independent_paste_debris_matches(input: &str) -> Vec<Range<usize>> {
     let mut chars = input.char_indices();
     while let Some((at, ch)) = chars.next() {
         let is_match = match ch {
-            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => true,
+            '\u{2060}' | '\u{FEFF}' => true,
             '\u{200B}' => !is_se_asian_zwsp_context(prev, chars.as_str()),
             _ => false,
         };
         if is_match {
             out.push(at..at + ch.len_utf8());
         }
-        if !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') {
+        if !matches!(ch, '\u{2060}' | '\u{FEFF}') {
             prev = Some(ch);
         }
     }
@@ -430,6 +431,9 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
     }
     if rule == RuleId::HYPHEN_VARIANTS_V1 {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
+    }
+    if rule == RuleId::SOFT_HYPHENS_V1 {
+        return scalar_findings(|c| c == '\u{00AD}');
     }
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
         return independent_line_ends(input)
@@ -622,6 +626,8 @@ impl ReferenceField {
             })
         } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
             independent_scalar_matches(input, |c| matches!(c, '\u{2010}' | '\u{2011}'))
+        } else if rule == RuleId::SOFT_HYPHENS_V1 {
+            independent_scalar_matches(input, |c| c == '\u{00AD}')
         } else if rule == RuleId::LINE_END_WHITESPACE_V1 {
             independent_line_ends(input)
         } else if rule == RuleId::OUTER_WHITESPACE_V1 {
@@ -719,6 +725,7 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
 
     for rule in [
         RuleId::CR_V1,
+        RuleId::SOFT_HYPHENS_V1,
         RuleId::PASTE_DEBRIS_V1,
         RuleId::SPACE_VARIANTS_V1,
         RuleId::HYPHEN_VARIANTS_V1,
@@ -849,6 +856,7 @@ fn reference_single_field_matches_compiled_evaluator() {
         PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
             .action(RuleId::CR_V1, Action::Repair)
+            .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
             .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
             .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
             .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
@@ -1117,7 +1125,8 @@ fn repairs_preflight_output_capacity_before_materialization() {
         (RuleId::NON_NFC_V1, expanding.as_str(), 1u64),
         (RuleId::NON_NFC_V1, generated.as_str(), 8u64),
         (RuleId::CR_V1, "\ra\r", 2u64),
-        (RuleId::PASTE_DEBRIS_V1, "a\u{00AD}bc\u{FEFF}", 2u64),
+        (RuleId::SOFT_HYPHENS_V1, "a\u{00AD}bc\u{00AD}", 2u64),
+        (RuleId::PASTE_DEBRIS_V1, "a\u{2060}bc\u{FEFF}", 2u64),
         (RuleId::SPACE_VARIANTS_V1, "\u{00A0}abc\u{2003}", 3u64),
         (RuleId::HYPHEN_VARIANTS_V1, "\u{2010}abc\u{2011}", 3u64),
         (RuleId::LINE_END_WHITESPACE_V1, "a \nb ", 2u64),
@@ -1306,6 +1315,7 @@ fn mandatory_refusal_evidence_precedes_optional_reporting() {
 #[test]
 fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     let rules = [
+        RuleId::SOFT_HYPHENS_V1,
         RuleId::PASTE_DEBRIS_V1,
         RuleId::SPACE_VARIANTS_V1,
         RuleId::HYPHEN_VARIANTS_V1,
@@ -1334,8 +1344,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(
         ledger_pairs,
         [
+            (RuleId::SOFT_HYPHENS_V1, "\u{00AD}"),
             (RuleId::PASTE_DEBRIS_V1, "\u{FEFF}"),
-            (RuleId::PASTE_DEBRIS_V1, "\u{00AD}"),
             (RuleId::PASTE_DEBRIS_V1, "\u{2060}"),
             (RuleId::SPACE_VARIANTS_V1, "\u{00A0}"),
             (RuleId::SPACE_VARIANTS_V1, "\u{2009}"),
@@ -1353,7 +1363,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         witnesses(&refused),
         [
             "paste-debris@1 E[0,3)",
-            "paste-debris@1 E[7,9)",
+            "soft-hyphens@1 E[7,9)",
             "paste-debris@1 E[18,21)",
             "space-variants@1 E[25,27)",
             "space-variants@1 E[36,39)",
@@ -2277,8 +2287,8 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
     }
     assert_eq!(checked.len(), 6);
 
-    // Ensure all 7 repair rules appear in ALL_REPAIRS constant.
-    assert_eq!(ALL_REPAIRS.len(), 7);
+    // Ensure all 8 repair rules appear in ALL_REPAIRS constant.
+    assert_eq!(ALL_REPAIRS.len(), 8);
 }
 
 #[test]
@@ -2734,23 +2744,45 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         );
     }
 
-    // Soft hyphen, word joiner, BOM are still deleted even in Thai text,
-    // while skipping them when testing U+200B neighbor context.
+    // Word joiners and BOMs are deleted even in Thai text, and the U+200B context looks past
+    // them. A soft hyphen is not paste debris: it stays, and beside a U+200B it is the
+    // neighbour, so that U+200B is no word break.
     assert_eq!(
         accept(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข").as_str(),
-        "สคกข"
+        "ส\u{00AD}คกข"
     );
-    for (input, expected) in [
-        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
-        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{00AD}\u{200B}ข", "กข"),
+    // With soft-hyphens@1 repaired as well, its pass runs first, so the paste repair sees the
+    // Thai letters on both sides of the U+200B.
+    let shy_first = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
+    for (input, kept, removed) in [
+        ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "กข"),
     ] {
-        assert_eq!(accept(&combined, input).as_str(), expected, "{input:?}");
+        assert_eq!(accept(&combined, input).as_str(), kept, "{input:?}");
+        assert_eq!(accept(&shy_first, input).as_str(), removed, "{input:?}");
     }
-    // invisibles@1 refuses the soft hyphen and only it: the U+200B is a Thai word break.
+    // invisibles@1 does not match the soft hyphen, which leaves the U+200B outside a word break.
     let ref_shy_zwsp = refuse(&invis, "ก\u{00AD}\u{200B}ข");
-    assert_eq!(witnesses(&ref_shy_zwsp), ["invisibles@1 E[3,5)"]);
+    assert_eq!(witnesses(&ref_shy_zwsp), ["invisibles@1 E[5,8)"]);
+    // Refusing soft hyphens as well refuses both, in text order.
+    let strict = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Reject)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(&strict, "ก\u{00AD}\u{200B}ข")),
+        ["soft-hyphens@1 E[3,5)", "invisibles@1 E[5,8)"]
+    );
 
     // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
     let conflict = refuse(&debris, "ส\u{200B}\u{0E35}");
@@ -2817,8 +2849,8 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         ("\u{200C}\u{0645}", &[(0, 3)], true, "\u{0645}"),
         // Every non-joiner and deletable character in a run beside a space goes in one pass.
         (
-            "\u{0628}\u{200C}\u{00AD}\u{200C}\u{200B} \u{0628}",
-            &[(2, 5), (5, 7), (7, 10), (10, 13)],
+            "\u{0628}\u{200C}\u{2060}\u{200C}\u{200B} \u{0628}",
+            &[(2, 5), (5, 8), (8, 11), (11, 14)],
             true,
             "\u{0628} \u{0628}",
         ),
@@ -2844,6 +2876,22 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         assert_eq!(!passes(&detached, input), detached_before, "{input:?}");
         assert_eq!(accept(&prose, input).as_str(), repaired, "{input:?}");
     }
+
+    // A kept soft hyphen is a neighbour like any other character, so a non-joiner before it is
+    // no debris: prose@1, which keeps soft hyphens, refuses the non-joiner as an invisible.
+    // label@1 removes the soft hyphen in an earlier pass and then deletes the non-joiner.
+    let shy = "\u{0628}\u{200C}\u{00AD} \u{0628}";
+    assert!(passes(&debris, shy));
+    assert_eq!(
+        witnesses(&refuse(&prose, shy)),
+        ["invisibles@1 E[2,5)"]
+    );
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    assert_eq!(accept(&label, shy).as_str(), "\u{0628} \u{0628}");
 
     // Between letters, or beside anything but a space or punctuation, it is not debris.
     for input in [

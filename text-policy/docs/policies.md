@@ -2,12 +2,56 @@
 
 Choose a configuration for the field you’re adding.
 
-| Field | Configuration |
+| Field | Default configuration |
 | --- | --- |
-| Multiline body text such as comments, posts and descriptions | `prose@1` with `Repertoire::unrestricted()` or writing-system packs. |
-| One-line titles, tags and labels | `label@1` with `Repertoire::unrestricted()` or writing-system packs. |
-| A display name | `label@1` with `Repertoire::unrestricted()`. |
-| Anything else | `PolicyBuilder::new(edition)` with the rules the field needs. |
+| Plain multiline body | `prose@1:any` |
+| CommonMark body | `prose@1:any:line-end-whitespace@1=permit` |
+| Required display name | `label@1:any:graphemes=1..` |
+| Optional single-line label where empty is valid | `label@1:any` |
+| Required name with HTML `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5`, applied before entry. [Length limits](#length-limits) |
+| Other fields | Select the rules, repertoire and limits the receiver requires. |
+
+Choose the field configuration for the way the destination interprets and displays text. A required field needs a minimum on the accepted value. A format such as CommonMark needs its significant whitespace intact. A destination that shortens text needs a matching length check before it receives the text.
+
+In Chromium and two CommonMark parsers, the plain, CommonMark and required-name configurations delivered every case measured for their kind of field, and so did a UTF-16 maximum checked before a `maxlength` field took the text. The configurations are short forms: `text-inspect --policy-string` expands one to its pinned `tp1:` string, which is the one to store, since a short form follows the newest Unicode edition. [Destination results](../../destinations/README.md) · [Policy strings](inspector.md#policy-strings)
+
+In Rust, a required display name is:
+
+```rust
+PolicyBuilder::new(edition)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::unrestricted())
+    .limit(
+        Unit::Graphemes,
+        LimitBounds {
+            min: Some(1),
+            max: None,
+        },
+    )
+    .build()
+```
+
+A CommonMark body is:
+
+```rust
+PolicyBuilder::new(edition)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::unrestricted())
+    .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
+    .build()
+```
+
+For `maxlength="5"`, add a maximum in UTF-16 units:
+
+```rust
+.limit(
+    Unit::Utf16Units,
+    LimitBounds {
+        min: None,
+        max: Some(5),
+    },
+)
+```
 
 Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
 
@@ -17,19 +61,20 @@ On refusal, show the user which character or span of text was refused and where 
 
 Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_V1).repertoire(Repertoire::unrestricted()).build()`, or pass `Repertoire::packs(PackId::LATIN_V1.into())` or another pack union as the repertoire. A preset fills the rule map with its rules and actions, which the table below lists. `action(rule, Action::Reject)` or `Action::Repair` then changes one rule, and `Action::Permit` removes it. To cap or require length, use `limit(Unit::Graphemes, LimitBounds { min: None, max: Some(80) })`. `Policy::into_builder()` gives a builder holding the policy's settings. The policy keeps no record of its preset: the inspector and debugger label a policy `prose@1` or `label@1` when its rule map is exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise. [Presets](../spec/policy-string-1.md#presets)
 
-`prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+`prose@1` assumes each line feed (LF) produces a line break and trailing whitespace is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens. For CommonMark bodies, permit `line-end-whitespace@1`. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. It folds the space and hyphen variants to ASCII, removes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
 <!-- BEGIN TABLE: field-rules -->
 | Rule | Action | What it stops |
 | --- | --- | --- |
 | `cr@1` | Repairs | Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds. Repair converts each to a line feed (LF). |
-| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks and zero-width spaces that copying leaves inside text, where they split words for search and matching, and zero-width non-joiners beside a space or punctuation, where they do nothing. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
-| `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. Repair replaces each with an ordinary space. |
-| `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers, which give the same visible text another spelling. Repair replaces each with an ordinary hyphen (-). |
+| `soft-hyphens@1` | Repairs, labels only | Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison. Repair removes them. |
+| `paste-debris@1` | Repairs | Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
+| `space-variants@1` | Repairs, labels only | Spaces that differ in width or prevent a line break, and can give text another spelling for comparison. Repair replaces each with an ordinary space. |
+| `hyphen-variants@1` | Repairs, labels only | Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line. Repair replaces each with an ordinary hyphen (-). |
 | `non-nfc@1` | Repairs | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. |
-| `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split a word so a filter misses it. Joiners that emoji and some scripts need still pass. |
+| `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule. |
 | `controls-except-lf@1` | Refuses | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
@@ -47,6 +92,12 @@ Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_
 <!-- END TABLE: field-rules -->
 
 `prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
+
+## Length limits
+
+**Check length before a destination can shorten the text.** HTML `maxlength` counts UTF-16 code units. For `maxlength="5"`, set a maximum of five `Unit::Utf16Units`. Check the complete proposed value, the existing text with the edit applied, before insertion, and insert the accepted text rather than the original spelling. Repeat validation on the server.
+
+A decomposed spelling of Renée occupies six UTF-16 units before composition and five afterwards, so it fits once `non-nfc@1` repairs it. The name `Li \u{1F469}\u{200D}\u{1F4BB}`, a woman technologist emoji after `Li `, has four graphemes and eight UTF-16 units: a grapheme maximum admits a value the field cannot hold. A check of the submitted value cannot recover text the browser already removed. The measurement pasted names into one field in Chromium; other browsers and typed input were not measured. [Length results](../../destinations/README.md#names-in-a-field-with-maxlength)
 
 ## Writing-system packs
 
@@ -67,6 +118,8 @@ Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_
 | `€ £ ° § ·` | Currency, degrees, section references and middle-dot orthography. |
 
 TAB is outside the shared set because HTML collapses it like a space. CR is outside the shared set because `cr@1` repairs CRLF and lone CR to LF. Other digits, emoji and additional Common symbols are candidates for later packs. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+
+No pack lists the no-break and typographic spaces (U+00A0, U+2000–U+200A, U+202F and U+205F), the hyphens U+2010 and U+2011, or U+00AD SOFT HYPHEN. `label@1` folds or removes them before the pack check; `prose@1` keeps them, so `prose@1` with a pack refuses them. With `latin@1`, `prose@1` refuses 144 of the 997 French sentences in the multilingual sample for their no-break and thin spaces, which it accepts unchanged with an unrestricted repertoire. Choose an unrestricted repertoire for such prose, or select the `space-variants@1` and `hyphen-variants@1` repairs where the field can give up those distinctions. [What fields decide](evidence/corpus/incidence.md#what-fields-decide)
 
 | Additional members of `latin@1` | Reason |
 | --- | --- |
@@ -112,9 +165,9 @@ The rule does not catch a Thai, Lao, Khmer or Myanmar lookalike at the very star
 
 ## First-principles rules
 
-Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `min_limit(unit, min)` and `max_limit(unit, max)` to set length bounds. Build errors identify missing repertoire selections, rules without repairs and out-of-range or inverted limits. [`build` in policy.rs](../src/policy.rs)
+Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Set inclusive length bounds with `limit(unit, LimitBounds { min, max })`. Use `Some(n)` for a bound and `None` for an unrestricted end. Calling `limit` again for the same unit replaces both bounds, so set a minimum and a maximum for one unit in the same call. Two `None` values remove that unit's limit. Limits in different units apply together. Build errors identify missing repertoire selections, rules without repairs and out-of-range or inverted limits. [`build` and `limit` in policy.rs](../src/policy.rs)
 
-After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused) and `blank@1` evaluates the post-repair candidate (so `"   "` trimmed to `""` passes `blank@1` and is enforced via `min_limit`). The output after NFC must pass every rule. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr@1` through `soft-hyphens@1`, `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused). `blank@1` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank@1`. For a required label, set a final minimum of one grapheme. Keep `blank@1` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
 
 At each check, every rule that matches reports its findings, and the refusal names one of them. Which rule it names is not part of the contract.
 
@@ -126,7 +179,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `emoji@1` | Emoji sequences and emoji presentation scalars outside registered text-presentation pairs |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `bidi-controls@1` | Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text |  | Unicode 18.0.0 |
-| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR |  | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF |  | Unicode 18.0.0 |
 | `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C |  | Unicode 18.0.0 |
@@ -136,7 +189,8 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Rewrites each in its composed form (NFC) | Unicode 18.0.0 |
 | `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF | Converts each to a line feed (LF) | Fixed scalar set |
 | `line-breaks@1` | Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS) |  | Fixed scalar set |
-| `paste-debris@1` | Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text | Removes them | Unicode 18.0.0 |
+| `soft-hyphens@1` | Each U+00AD SOFT HYPHEN | Removes them | Fixed scalar |
+| `paste-debris@1` | Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text | Removes them | Unicode 18.0.0 |
 | `space-variants@1` | Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F) | Replaces each with an ordinary space | Fixed scalar set |
 | `hyphen-variants@1` | Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Replaces each with an ordinary hyphen (-) | Fixed scalar set |
 | `nonstandard-separators@1` | U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007 |  | Unicode 18.0.0 |
@@ -185,17 +239,19 @@ Matching is bounded by the grapheme cluster, the group of characters Unicode tre
 
 ## Copy-paste repairs and spacing
 
-`paste-debris@1` matches U+00AD SOFT HYPHEN, U+2060 WORD JOINER, U+FEFF ZERO WIDTH NO-BREAK SPACE (also used as a byte-order mark), and U+200B ZERO WIDTH SPACE except when U+200B sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts. When checking U+200B neighbors, it skips over unconditionally-deleted U+00AD, U+2060, and U+FEFF scalars on both sides, while not skipping U+200B itself (so `ก\u{00AD}\u{200B}ข` and `ก\u{200B}\u{00AD}ข` preserve U+200B and repair to `ก\u{200B}ข`, whereas `ก\u{200B}\u{200B}ข` deletes both). Soft hyphens carry hyphenation points, zero-width space marks word breaks in Thai, Khmer, Lao, and Myanmar, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
+Preserve line-breaking and spacing instructions in text that readers see. For search or comparison, derive a separate spelling when the application considers those distinctions equivalent. `prose@1` preserves typographic spaces, hyphen variants and soft hyphens. `label@1` folds the space and hyphen variants and removes soft hyphens for compact single-line display. [Destination results](../../destinations/README.md#no-break-spaces-and-hyphens-in-narrow-columns)
 
-`paste-debris@1` also matches U+200C ZERO WIDTH NON-JOINER where the nearest character on either side is a space or punctuation, or the text ends, as after the Arabic comma in `،\u{200C} `. It looks past combining marks, further non-joiners and the four characters above, which it deletes in the same pass. There the non-joiner cannot change how letters join, and `invisibles@1` refuses it too. Elsewhere it stays, and `invisibles@1` decides whether it passes. [Invisibles and format characters](#invisibles-and-format-characters)
+U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally shows nothing when the word fits. Permit `soft-hyphens@1` to keep that instruction, repair it to remove the instruction, or reject it to refuse the alternative spelling. To keep soft hyphens while refusing other paste debris, reject `paste-debris@1` and `invisibles@1` and permit `soft-hyphens@1`. In Chromium, `Donaudampfschiff\u{00AD}fahrt` breaks at its soft hyphen in a 160-pixel column, with a hyphen, and overflows the column without it. [CSS Text Level 3, hyphenation](https://www.w3.org/TR/css-text-3/#hyphens-property)
 
-`space-variants@1` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. Enable it when the field can give up spacing widths and non-breaking behavior, including the no-break space in `10\u{00A0}000`. U+3000 IDEOGRAPHIC SPACE keeps its full width under this rule.
+`paste-debris@1` matches U+2060 WORD JOINER, U+FEFF ZERO WIDTH NO-BREAK SPACE (also used as a byte-order mark), and U+200B ZERO WIDTH SPACE except when U+200B sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts. When checking U+200B neighbors, it skips the U+2060 and U+FEFF scalars it deletes on both sides, but not U+200B itself, so `ก\u{2060}\u{200B}ข` repairs to `ก\u{200B}ข` whereas `ก\u{200B}\u{200B}ข` deletes both. A soft hyphen is a neighbor like any letter: `prose@1` keeps the one in `ก\u{00AD}\u{200B}ข`, so the U+200B is no word break and `prose@1` repairs the text to `ก\u{00AD}ข`, while `label@1` removes the soft hyphen first and keeps the U+200B, giving `ก\u{200B}ข`. Zero-width space marks word breaks in Thai, Khmer, Lao, and Myanmar, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
 
-`hyphen-variants@1` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Enable it when the field accepts ASCII hyphens and can give up the non-breaking behavior of U+2011, as in some pasted phone numbers.
+`paste-debris@1` also matches U+200C ZERO WIDTH NON-JOINER where the nearest character on either side is a space or punctuation, or the text ends, as after the Arabic comma in `،\u{200C} `. It looks past combining marks, further non-joiners and the three characters above, which it deletes in the same pass. There the non-joiner cannot change how letters join, and `invisibles@1` refuses it too. Elsewhere it stays, and `invisibles@1` decides whether it passes. [Invisibles and format characters](#invisibles-and-format-characters)
+
+`space-variants@1` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. `hyphen-variants@1` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Select them where the field can give up spacing widths and line-breaking behavior, as `label@1` does. U+00A0 NO-BREAK SPACE and U+2011 NON-BREAKING HYPHEN prevent a line break where they stand: in Chromium, folding them let the quantity `10\u{00A0}000` split across lines at 6 of 16 column widths and the name `Jean\u{2011}Pierre` at 11. Unicode gives U+202F NARROW NO-BREAK SPACE the same no-break line-breaking class (GL); it was not measured. U+3000 IDEOGRAPHIC SPACE keeps its full width under `space-variants@1`. [Unicode 18.0.0 line-break classes](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt)
 
 Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
-`line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark prose, two or more trailing spaces can create a hard line break. Reject `line-end-whitespace@1` for Markdown fields so the author can decide how to preserve the break. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks)
+`line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace@1`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
 
 `outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of Unicode `White_Space`, including U+3000. A field made entirely of whitespace has one match.
 
@@ -213,10 +269,10 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 ## Invisibles and format characters
 
-`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
+`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, byte-order marks and combining grapheme joiner. U+00AD SOFT HYPHEN has its own rule. To refuse it along with other invisible formatting characters, reject both `soft-hyphens@1` and `invisibles@1`. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
 - Listed Emoji 18 spellings, registered emoji variation pairs (`U+FE0F`, such as `U+203C U+FE0F`), registered text-presentation pairs (`U+FE0E`), and valid flag tag sequences must each cover the whole grapheme cluster to qualify. Sanctioned two-scalar non-emoji variation sequences from [StandardizedVariants.txt](../../bounded-unicode/tools/ucd-18.0.0/StandardizedVariants.txt) (such as `U+0030 U+FE00`, `U+2018 U+FE00`, and `U+1820 U+180B`) and [IVD_Sequences.txt](../../bounded-unicode/tools/ucd-18.0.0/IVD_Sequences.txt) (such as `U+3402 U+E0100`) also pass `invisibles@1` and `detached-marks@1` under unrestricted repertoires when the variation selector immediately follows its registered base scalar without intervening marks or chained selectors; restricted packs (`latin@1`, `cjk-limited@1`, and siblings) still admit only pack-defined spellings. The check still refuses bare selectors, unregistered bases, chained selectors, unlisted emoji chains, and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
-- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between two letters that share a cursive script, whatever their joining types, looking past combining marks such as Arabic vowel marks on either side. A cursive script has a letter of `Joining_Type` Dual, Left or Right, as Arabic, Syriac, N'Ko and Mongolian do. For example, Persian `می\u{200C}خواهم` and the plural `کار\u{200C}ها` pass, although REH never joins the letter after it. ZWNJ inside the Latin `pay\u{200C}pal`, between letters of different scripts, after a digit or inside an emoji or tag sequence is refused. ZWNJ beside a space, punctuation or an end of the text cannot affect shaping and is refused, even after a virama, as other paste debris is; `paste-debris@1` deletes it first when the field repairs that rule. U+200B ZERO WIDTH SPACE passes directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts, skipping U+00AD, U+2060, and U+FEFF on both sides (though those three scalars themselves are still refused unless deleted by `paste-debris@1`). [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
+- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between two letters that share a cursive script, whatever their joining types, looking past combining marks such as Arabic vowel marks on either side. A cursive script has a letter of `Joining_Type` Dual, Left or Right, as Arabic, Syriac, N'Ko and Mongolian do. For example, Persian `می\u{200C}خواهم` and the plural `کار\u{200C}ها` pass, although REH never joins the letter after it. ZWNJ inside the Latin `pay\u{200C}pal`, between letters of different scripts, after a digit or inside an emoji or tag sequence is refused. ZWNJ beside a space, punctuation or an end of the text cannot affect shaping and is refused, even after a virama, as other paste debris is; `paste-debris@1` deletes it first when the field repairs that rule. U+200B ZERO WIDTH SPACE passes directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts, skipping U+2060 and U+FEFF on both sides (though those two scalars themselves are still refused unless `paste-debris@1` deletes them). A soft hyphen beside it is a neighbor like any other character, so `ก\u{00AD}\u{200B}ข` refuses the U+200B unless `soft-hyphens@1` removes the soft hyphen first. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
 
 Reject `emoji@1` if the field also refuses emoji.
 

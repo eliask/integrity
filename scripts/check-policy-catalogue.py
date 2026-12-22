@@ -50,6 +50,7 @@ REPERTOIRE_DOC_KEYS = RULE_KEYS | {"docs_field_action"}
 # repertoire. The actions come from the field rule lists in policy.rs.
 FIELD_TABLE_ORDER = [
     "cr@1",
+    "soft-hyphens@1",
     "paste-debris@1",
     "space-variants@1",
     "hyphen-variants@1",

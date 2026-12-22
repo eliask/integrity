@@ -10,7 +10,7 @@ When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 co
 | --- | --- | --- |
 | Byte, scalar, UTF-16, or grapheme bounds | `PolicyBuilder::limit` | Measured on final output `y`. |
 | Multiline body text | `PresetId::PROSE_V1` with `Repertoire` | Repairs CR and line-end whitespace; checks rejected rules and optional repertoire before NFC; `prose@1` accepts `Unrestricted` or packs. |
-| Compact single-line labels and display names | `PresetId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
+| Compact single-line labels and display names | `PresetId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, deletes soft hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
 
 ## Adapter-specific checks
 

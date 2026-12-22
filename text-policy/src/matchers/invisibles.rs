@@ -47,8 +47,9 @@ impl InvisibleExemption {
     }
 }
 
-/// Each format or default-ignorable scalar that no exemption passes, a run of tag payload
-/// scalars inside one cluster as one occurrence, and each exempted scalar with its exemption.
+/// Each format or default-ignorable scalar other than U+00AD that no exemption passes, a run of
+/// tag payload scalars inside one cluster as one occurrence, and each exempted scalar with its
+/// exemption.
 pub(super) fn invisibles(
     edition: Edition,
     text: &str,
@@ -85,7 +86,10 @@ pub(super) fn invisibles(
             if !tag_payload && let Some(start) = payload_start.take() {
                 emit(Event::complete(start..at, MatchKind::TagPayload))?;
             }
-            if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
+            // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`.
+            if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
+                || scalar == '\u{00AD}'
+            {
                 continue;
             }
             // Paste debris matches here too, as U+200B outside a word break does, so a policy
