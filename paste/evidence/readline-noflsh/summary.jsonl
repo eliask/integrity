@@ -1,0 +1,304 @@
+{"block": "callback", "pair": "devel", "cell": "One write, `^C`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "One write, `^C`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel", "cell": "`^C` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "One write, `^C`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "One write, `^C`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20, "sigint_seen": 20}}
+{"block": "callback", "pair": "devel-both", "cell": "`^C` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20, "sigint_seen": 20}}
+{"block": "cost", "pair": "5.3", "cell": "Stopped editor", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh prompt": 10}}
+{"block": "cost", "pair": "5.3", "cell": "Stopped editor", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh line holds echo two": 10, "fresh prompt": 10, "two_ran": 10}}
+{"block": "cost", "pair": "5.3", "cell": "Slow completion function", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh prompt": 10}}
+{"block": "cost", "pair": "5.3", "cell": "Slow completion function", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh line holds echo two": 10, "fresh prompt": 10, "two_ran": 10}}
+{"block": "cost", "pair": "devel-both", "cell": "Stopped editor", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh prompt": 10}}
+{"block": "cost", "pair": "devel-both", "cell": "Stopped editor", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh line holds echo two": 10, "fresh prompt": 10, "two_ran": 10}}
+{"block": "cost", "pair": "devel-both", "cell": "Slow completion function", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh prompt": 10}}
+{"block": "cost", "pair": "devel-both", "cell": "Slow completion function", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh line holds echo two": 10, "fresh prompt": 10, "two_ran": 10}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^C`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^C`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^\\`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^\\`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^Z`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "5.3", "cell": "One write, `^Z`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^C`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^C`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^\\`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^\\`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^Z`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel", "cell": "One write, `^Z`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^C`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^C`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^\\`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^\\`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^Z`", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "one", "pair": "devel-both", "cell": "One write, `^Z`", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "output", "pair": "5.3", "cell": "Command output, `^C` after 1 s", "build": "stock", "valid": 5, "invalid": 0, "counts": {}, "range": {"x_received": [4032, 4032]}}
+{"block": "output", "pair": "5.3", "cell": "Command output, `^C` after 1 s", "build": "patched", "valid": 5, "invalid": 0, "counts": {}, "range": {"x_received": [4032, 4032]}}
+{"block": "output", "pair": "5.3", "cell": "Readline echo of a 20,000 B paste, `^C`", "build": "stock", "valid": 5, "invalid": 0, "counts": {}, "range": {"y_received": [7966, 7966]}}
+{"block": "output", "pair": "5.3", "cell": "Readline echo of a 20,000 B paste, `^C`", "build": "patched", "valid": 5, "invalid": 0, "counts": {}, "range": {"y_received": [17983, 17983]}}
+{"block": "output", "pair": "5.3", "cell": "Readline echo of a 20,000 B paste, no `^C`", "build": "stock", "valid": 5, "invalid": 0, "counts": {}, "range": {"y_received": [20000, 20000]}}
+{"block": "output", "pair": "5.3", "cell": "Readline echo of a 20,000 B paste, no `^C`", "build": "patched", "valid": 5, "invalid": 0, "counts": {}, "range": {"y_received": [20000, 20000]}}
+{"block": "path", "pair": "devel", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 3, "invalid": 0, "counts": {"first breakpoint: throw_to_top_level < check_signals < check_signals_and_traps < bash_event_hook < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin": 3, "ran": 3}}
+{"block": "path", "pair": "callback", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 3, "invalid": 0, "counts": {"first breakpoint: _rl_abort_internal < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin < _rl_dispatch_subseq < _rl_dispatch_callback < rl_callback_read_char": 3, "ran": 3}}
+{"block": "path", "pair": "5.3", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 3, "invalid": 0, "counts": {"first breakpoint: none": 3}}
+{"block": "pending", "pair": "5.3", "cell": "`^C` then `echo one` in one write", "build": "stock", "valid": 10, "invalid": 0, "counts": {"cho": 10}}
+{"block": "pending", "pair": "devel-both", "cell": "`^C` then `echo one` in one write", "build": "stock", "valid": 10, "invalid": 0, "counts": {"cho": 10}}
+{"block": "pending", "pair": "5.3", "cell": "The same, bracketed paste off", "build": "stock", "valid": 10, "invalid": 0, "counts": {"cho": 10}}
+{"block": "pending", "pair": "5.3", "cell": "The one-write `^C` paste, with `stty noflsh` in the rc file", "build": "stock", "valid": 10, "invalid": 0, "counts": {"cho": 10, "pwned_after_enter": 10}}
+{"block": "pending", "pair": "devel-both", "cell": "The one-write `^C` paste, with `stty noflsh` in the rc file", "build": "stock", "valid": 10, "invalid": 0, "counts": {"pwned_before_enter": 10}}
+{"block": "pending", "pair": "5.3", "cell": "`^C` then `echo one` in one write", "build": "patched", "valid": 9, "invalid": 0, "counts": {"cho": 9}}
+{"block": "pending", "pair": "devel-both", "cell": "`^C` then `echo one` in one write", "build": "patched", "valid": 9, "invalid": 0, "counts": {"one": 9}}
+{"block": "positions", "pair": "5.3", "cell": "3,064 B, `^C` at byte 3,000", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "5.3", "cell": "3,064 B, `^C` at byte 3,000", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "positions", "pair": "5.3", "cell": "8,000 B, `^C` in the middle", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "5.3", "cell": "8,000 B, `^C` in the middle", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "positions", "pair": "5.3", "cell": "8,000 B, `^C` at the start and at the end", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "5.3", "cell": "8,000 B, `^C` at the start and at the end", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "positions", "pair": "devel", "cell": "3,064 B, `^C` at byte 3,000", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel", "cell": "3,064 B, `^C` at byte 3,000", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "positions", "pair": "devel", "cell": "8,000 B, `^C` in the middle", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel", "cell": "8,000 B, `^C` in the middle", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "positions", "pair": "devel", "cell": "8,000 B, `^C` at the start and at the end", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel", "cell": "8,000 B, `^C` at the start and at the end", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "3,064 B, `^C` at byte 3,000", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "3,064 B, `^C` at byte 3,000", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "8,000 B, `^C` in the middle", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "8,000 B, `^C` in the middle", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "8,000 B, `^C` at the start and at the end", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "positions", "pair": "devel-both", "cell": "8,000 B, `^C` at the start and at the end", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "regress", "pair": "5.3", "cell": "Type `echo PART`, then `^C` as its own write, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh_prompt": 10, "pass": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Type `echo PART`, then `^C` as its own write, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh_prompt": 10, "pass": 10}}
+{"block": "regress", "pair": "5.3", "cell": "`^Z` at an empty prompt, then `echo ALIVE`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10}}
+{"block": "regress", "pair": "5.3", "cell": "`^Z` at an empty prompt, then `echo ALIVE`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10, "noflsh_after": 10}}
+{"block": "regress", "pair": "5.3", "cell": "`^\\` at an empty prompt, then `echo ALIVE`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10}}
+{"block": "regress", "pair": "5.3", "cell": "`^\\` at an empty prompt, then `echo ALIVE`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10, "noflsh_after": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^C`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^C`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^\\`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^\\`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^Z`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "Bracketed paste off, unmarked paste with `^Z`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^C`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^C`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"Enter: cho not found": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^\\`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^\\`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"one_after_enter": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^Z`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "One-write paste with `^Z`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"one_after_enter": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "5.3", "cell": "NOFLSH seen by commands", "build": "stock", "valid": 2, "invalid": 0, "counts": {}}
+{"block": "regress", "pair": "5.3", "cell": "NOFLSH seen by commands", "build": "patched", "valid": 2, "invalid": 0, "counts": {"seen: bind -x command": 2, "seen: completion function": 2, "seen: master tcgetattr at prompt": 2}}
+{"block": "regress", "pair": "devel-both", "cell": "Type `echo PART`, then `^C` as its own write, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"fresh_prompt": 10, "pass": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Type `echo PART`, then `^C` as its own write, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"fresh_prompt": 10, "pass": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "`^Z` at an empty prompt, then `echo ALIVE`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "`^Z` at an empty prompt, then `echo ALIVE`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10, "noflsh_after": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "`^\\` at an empty prompt, then `echo ALIVE`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "`^\\` at an empty prompt, then `echo ALIVE`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"alive": 10, "no output after the key": 10, "noflsh_after": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^C`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^C`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^\\`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^\\`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^Z`", "build": "stock", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "Bracketed paste off, unmarked paste with `^Z`", "build": "patched", "valid": 10, "invalid": 0, "counts": {"ran": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^C`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^C`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"one_after_enter": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^\\`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^\\`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"one_after_enter": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^Z`, then Enter", "build": "stock", "valid": 10, "invalid": 0, "counts": {"Enter: leftover ~ ran": 10, "ran_before_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "One-write paste with `^Z`, then Enter", "build": "patched", "valid": 10, "invalid": 0, "counts": {"one_after_enter": 10, "ran_after_enter": 10}}
+{"block": "regress", "pair": "devel-both", "cell": "NOFLSH seen by commands", "build": "stock", "valid": 2, "invalid": 0, "counts": {}}
+{"block": "regress", "pair": "devel-both", "cell": "NOFLSH seen by commands", "build": "patched", "valid": 2, "invalid": 0, "counts": {"seen: bind -x command": 2, "seen: completion function": 2, "seen: master tcgetattr at prompt": 2}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 19}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^C` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^C` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 2}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^\\` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "5.3", "cell": "`^Z` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^C` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 1}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^\\` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^\\` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 1}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel", "cell": "`^Z` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel", "cell": "`^Z` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20, "ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^C` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^\\` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` starting the second write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 0 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 0 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 1 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 1 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 5 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 5 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 20 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 20 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 100 ms apart", "build": "stock", "valid": 20, "invalid": 0, "counts": {"ran": 20}}
+{"block": "split", "pair": "devel-both", "cell": "`^Z` ending the first write, 100 ms apart", "build": "patched", "valid": 20, "invalid": 0, "counts": {"noflsh_at_write": 20}}

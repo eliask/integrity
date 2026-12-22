@@ -1,0 +1,113 @@
+From 7619001213e4ffa4cf2eb594e73555fdccae3b36 Mon Sep 17 00:00:00 2001
+From: Elias Kunnas <elias@kunnas.com>
+Date: Mon, 21 Dec 2026 21:48:55 +0000
+Subject: [PATCH 1/2] rltty.c: keep queued input on a tty signal while
+ bracketed paste is on
+
+A signal character (^C, ^\, ^Z) inside a bracketed paste makes the tty
+driver flush unread input when NOFLSH is clear.  The flush can discard
+the paste-start sequence before readline reads it, so the lines after
+the signal character arrive as typed input and an accepted line runs.
+
+prepare_terminal_settings now sets NOFLSH when bracketed paste is
+enabled.  The signal is still delivered; the queued input stays and
+readline reads it after the signal is handled.  rl_deprep_terminal
+restores the saved settings, so commands run with the user's own
+setting.
+---
+ rltty.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/rltty.c b/rltty.c
+index 2d10efd..49894cf 100644
+--- a/rltty.c
++++ b/rltty.c
+@@ -546,6 +546,14 @@ prepare_terminal_settings (int meta_flag, TIOTYPE oldtio, TIOTYPE *tiop)
+   tiop->c_lflag &= ~ISIG;
+ #else
+   tiop->c_lflag |= ISIG;
++#  if defined (NOFLSH)
++  /* Keep queued input when the tty driver sends a signal, so a signal
++     character inside a bracketed paste cannot discard the start of the
++     paste before readline reads it.  rl_deprep_terminal restores the
++     saved settings. */
++  if (_rl_enable_bracketed_paste)
++    tiop->c_lflag |= NOFLSH;
++#  endif
+ #endif
+ 
+   tiop->c_cc[VMIN] = 1;
+-- 
+2.47.3
+
+
+From eba5869a82b05cc71bebda78b168db88fe083343 Mon Sep 17 00:00:00 2001
+From: Elias Kunnas <elias@kunnas.com>
+Date: Mon, 21 Dec 2026 22:17:54 +0000
+Subject: [PATCH 2/2] input.c: keep a character read together with a signal
+ across a longjmp
+
+rl_getc defers a character that read() returned in the same pass as a
+caught signal, so the signal is handled first.  The character was held
+in a local variable, so it was lost when handling the signal longjmped
+out of rl_getc (Bash's SIGINT event hook, or _rl_abort_internal).
+With NOFLSH set this is the common case for a signal character inside a
+bracketed paste: the lost character is the ESC that starts the paste, so
+the rest of the paste is read as typed input and its lines run.
+
+Push the character back into readline's input buffer instead, which
+survives the longjmp, and return it from there.
+---
+ input.c | 20 +++++++++-----------
+ 1 file changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/input.c b/input.c
+index d22c853..ae0c854 100644
+--- a/input.c
++++ b/input.c
+@@ -843,8 +843,8 @@ int
+ rl_getc (FILE *stream)
+ {
+   int result, ostate, osig;
+-  unsigned char c, savec;
+-  int fd;
++  unsigned char c;
++  int fd, savec, key;
+ #if defined (HAVE_PSELECT) || defined (HAVE_SELECT)
+   sigset_t empty_set;
+   fd_set readfds;
+@@ -870,12 +870,9 @@ rl_getc (FILE *stream)
+ 
+       /* We know at this point that _rl_caught_signal == 0 */
+ 
+-      if (savec > 0)
+-	{
+-	  c = savec;
+-	  savec = 0;
+-	  return c;
+-	}
++      if (savec && rl_get_char (&key))
++	return key;
++      savec = 0;
+ 
+ #if defined (__MINGW32__)
+       if (isatty (fd))
+@@ -905,11 +902,12 @@ rl_getc (FILE *stream)
+ 	 (result == 1) and receive a signal (_rl_caught_signal != 0). We
+ 	 know we have a signal we're interested in, since readline's handler
+ 	 was called, so we want to handle it below and defer returning the
+-	 character we read until the next time through the loop. */
++	 character we read until the next time through the loop.  Push it
++	 back into the input buffer rather than a local variable, so it is
++	 not lost if handling the signal longjmps out of this function. */
+       if (result > 0 && _rl_caught_signal != 0)
+ 	{
+-	  if (c > 0)	/* if result == 1 we assume that c is valid */
+-	    savec = c;	/* one level of pushback */
++	  savec = _rl_unget_char (c);
+ 	  result = -1;
+ 	  errno = EINTR;
+ 	}
+-- 
+2.47.3
+

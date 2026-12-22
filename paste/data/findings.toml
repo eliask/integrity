@@ -1152,6 +1152,44 @@ refs = ["Patch to the TTY maintainers|https://lore.kernel.org/all/20261218000214
 remeasured = "Yes, in a patched v7.4-rc7 build."
 through = "F-051"
 
+# ---------------------------------------------------------------- 2026-12-21: Readline NOFLSH patch
+
+[[findings]]
+id = "F-063"
+discovered = 2026-12-21
+layer = "Shell and line editor"
+component = "Bash devel fbf37032 and Readline devel dc3ab2d5"
+finding = "A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs; Bash 5.3 keeps reading the paste."
+classification = "defect"
+property = "framing"
+basis = "measured"
+status = "confirmed"
+report = "paste/reports/readline-bash.md"
+ev = ["Bug 1, devel abandons a paste|paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives", "Devel rl_getc() post-processing|https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862"]
+since_basis = "development revision"
+since_text = "Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it."
+remeasured = "No."
+through = "F-010"
+unreported = true
+
+[[findings]]
+id = "F-064"
+discovered = 2026-12-21
+layer = "Shell and line editor"
+component = "Bash 5.3 patch 20 and Bash devel fbf37032 (Readline)"
+finding = "A ^C followed by more input in the same read costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps."
+classification = "defect"
+property = "fidelity"
+basis = "measured"
+status = "confirmed"
+report = "paste/reports/readline-bash.md"
+ev = ["Bug 2, the lost character|paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character"]
+since_basis = "release"
+since_text = "Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run."
+remeasured = "Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it."
+through = "F-010"
+unreported = true
+
 # ---------------------------------------------------------------- upstream events
 
 [[events]]

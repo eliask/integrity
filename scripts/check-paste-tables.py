@@ -551,6 +551,148 @@ def zle_noflsh_tables():
     return tables
 
 
+def readline_noflsh_tables():
+    """Stock Bash and Readline against builds with readline-noflsh.patch, from the per-cell counts
+    that readline-noflsh/trials.py and signal-path.py saved in summary.jsonl. Each pair compares
+    one stock build with one patched build: Bash 5.3 with the rltty.c commit, Bash devel with the
+    rltty.c commit, and Bash devel (or the callback program on Readline devel) with both commits."""
+    cells = {}
+    for row in json_rows(EVIDENCE / "readline-noflsh/summary.jsonl"):
+        key = (row["block"], row["pair"], row["cell"], row["build"])
+        if key in cells:
+            raise ValueError(f"readline-noflsh: duplicate row for {key}")
+        cells[key] = row
+    used = set()
+
+    def get(block, pair, cell, build):
+        key = (block, pair, cell, build)
+        used.add(key)
+        return cells.get(key)
+
+    def rate(row, field):
+        return f"{row['counts'].get(field, 0)}/{row['valid']}"
+
+    def ran(row):
+        if row is None:
+            return "not run"
+        return rate(row, "ran") + (f" ({row['invalid']} invalid)" if row["invalid"] else "")
+
+    def labels(block, pair="5.3"):
+        return list(dict.fromkeys(cell for b, p, cell, _ in cells if b == block and p == pair))
+
+    def versus(block, pair, cell):
+        return f"{ran(get(block, pair, cell, 'stock'))} → {ran(get(block, pair, cell, 'patched'))}"
+
+    bash_builds = [("5.3", "stock"), ("5.3", "patched"), ("devel-both", "stock"), ("devel-both", "patched")]
+    bash_headers = ["Bash 5.3 stock", "Bash 5.3 patched", "Bash devel stock", "Bash devel, both commits"]
+
+    def outcome(row, parts):
+        if row is None:
+            return "not run"
+        shown = [f"{text} {rate(row, field)}" for field, text, *always in parts
+                 if row["counts"].get(field) or always]
+        return "; ".join(shown) or f"none of these {row['valid']} runs"
+
+    def total(pair, build, blocks):
+        rows = [row for (b, p, _, bu), row in cells.items() if b in blocks and p == pair and bu == build]
+        return (f"{sum(row['counts'].get('ran', 0) for row in rows)}/{sum(row['valid'] for row in rows)}")
+
+    split_before = [cell for cell in labels("split") if cell.startswith("`^C` starting") and " 0 ms" not in cell]
+    pair_headers = ["Bash 5.3", "Bash devel, `rltty.c` only", "Bash devel, both commits"]
+    pairs = ["5.3", "devel", "devel-both"]
+    paste_blocks = ("one", "positions", "split")
+
+    tables = {
+        "readline-abandon": markdown_table(
+            ["Paste", "Bash 5.3 stock", "Bash devel stock", "Bash devel, both commits",
+             "Callback program, stock", "Callback program, both commits"],
+            [[cell, ran(get("split", "5.3", cell, "stock")), ran(get("split", "devel-both", cell, "stock")),
+              ran(get("split", "devel-both", cell, "patched")), ran(get("callback", "devel-both", cell, "stock")),
+              ran(get("callback", "devel-both", cell, "patched"))] for cell in split_before]),
+        "readline-path": markdown_table(
+            ["Stock program", "First breakpoint hit, innermost frame first", "Later line ran"],
+            [[name, "; ".join(
+                f"`{key.removeprefix('first breakpoint: ')}` {rate(row, key)}" if key != "first breakpoint: none"
+                else f"neither breakpoint {rate(row, key)}"
+                for key in row["counts"] if key.startswith("first breakpoint: ")), ran(row)]
+             for name, pair in (("Bash devel", "devel"), ("Callback program, Readline devel", "callback"),
+                                ("Bash 5.3", "5.3"))
+             for row in [get("path", pair, labels("path", pair)[0], "stock")]]),
+        "readline-pending": markdown_table(
+            ["One write, then Enter", *bash_headers],
+            [[cell, *[outcome(get("pending", pair, cell, build),
+                              [("cho", "`cho: command not found`"), ("one", "`echo one` ran"),
+                               ("pwned_before_enter", "later line ran before Enter"),
+                               ("pwned_after_enter", "later line ran after Enter")])
+                      for pair, build in bash_builds]]
+             for cell in labels("pending")]),
+        "readline-one-write": markdown_table(
+            ["Paste in one write", *pair_headers],
+            [[cell, *[versus(block, pair, cell) for pair in pairs]]
+             for block in ("one", "positions") for cell in labels(block)]),
+        "readline-split": markdown_table(
+            ["Paste in two writes", *pair_headers],
+            [[cell, *[versus("split", pair, cell) for pair in pairs]] for cell in labels("split")]
+            + [["All 720 pastes in both tables",
+                *[f"{total(pair, 'stock', paste_blocks)} → {total(pair, 'patched', paste_blocks)}"
+                  for pair in pairs]]]),
+        "readline-callback": markdown_table(
+            ["Paste", "Stock", "`rltty.c` only", "Stock, second run", "Both commits"],
+            [[cell, ran(get("callback", "devel", cell, "stock")), ran(get("callback", "devel", cell, "patched")),
+              ran(get("callback", "devel-both", cell, "stock")), ran(get("callback", "devel-both", cell, "patched"))]
+             for cell in labels("callback", "devel")]),
+        "readline-regress": markdown_table(
+            ["Check", *bash_headers],
+            [[cell, *[outcome(get("regress", pair, cell, build),
+                              [("pass", "line cancelled, fresh prompt"), ("alive", "`ALIVE` ran"),
+                               ("no output after the key", "no output after the key"),
+                               ("ran", "later line ran"),
+                               *([("noflsh_at_prompt", "NOFLSH at the prompt", "always")]
+                                 if cell.startswith("Bracketed paste off") else []),
+                               ("ran_before_enter", "later line ran before Enter"),
+                               ("Enter: leftover ~ ran", "Enter ran the leftover `~`"),
+                               ("Enter: cho not found", "Enter: `cho: command not found`"),
+                               ("one_after_enter", "Enter ran `echo one`"),
+                               ("ran_after_enter", "Enter ran the later line")])
+                      for pair, build in bash_builds]]
+             for cell in labels("regress") if cell != "NOFLSH seen by commands"]),
+        "readline-seen": markdown_table(
+            ["Where NOFLSH was read", *bash_headers],
+            [[label, *[f"`noflsh` {rate(row, 'seen: ' + probe)}"
+                       for pair, build in bash_builds
+                       for row in [get("regress", pair, "NOFLSH seen by commands", build)]]]
+             for probe, label in (
+                 ("master tcgetattr at prompt", "At the prompt, from the PTY master"),
+                 ("inside sh -c 'stty -a; exec cat'", "`stty -a` in `sh -c '…; exec cat'`"),
+                 ("master tcgetattr while cat runs", "While that `cat` runs, from the PTY master"),
+                 ("bind -x command", "A `bind -x` command"),
+                 ("completion function", "A `complete -F` completion function"),
+                 ("command after a ^C paste", "A command after a `^C` paste"),
+                 ("command after ^Z on cat", "A command after `^Z` stopped `cat`"))]),
+        "readline-cost": markdown_table(
+            ["Case", *bash_headers],
+            [[cell, *[outcome(get("cost", pair, cell, build),
+                              [("fresh prompt", "fresh prompt"),
+                               ("fresh line holds echo two", "`echo two` on the fresh line"),
+                               ("two_ran", "Enter ran `echo two`", "always")])
+                      for pair, build in bash_builds]]
+             for cell in labels("cost")]),
+        "readline-output": markdown_table(
+            ["Case", "Bytes received, Bash 5.3 stock", "Bytes received, Bash 5.3 patched", "Runs each"],
+            [[cell, *[byte_range(get("output", "5.3", cell, build)) for build in ("stock", "patched")],
+              str(get("output", "5.3", cell, "stock")["valid"])]
+             for cell in labels("output")]),
+    }
+    if unused := set(cells) - used:
+        raise ValueError(f"readline-noflsh: rows outside the tables: {sorted(unused)}")
+    return tables
+
+
+def byte_range(row):
+    low, high = next(iter(row["range"].values()))
+    return f"{low:,}" if low == high else f"{low:,}–{high:,}"
+
+
 def zle_master_tables():
     """zsh master with each zle -I fix, and with NOFLSH and the typeahead scan, from the per-cell
     counts that zle-master/trials.py saved in the run1 and run2 summary.jsonl files. The scan
@@ -1059,6 +1201,7 @@ def main():
             "paste/evidence/2026-12-15-edit-line.md": edit_line_tables(),
             "paste/evidence/2026-12-16-zle-noflsh.md": zle_noflsh_tables(),
             "paste/evidence/2026-12-17-zle-master.md": zle_master_tables(),
+            "paste/evidence/2026-12-22-readline-noflsh.md": readline_noflsh_tables(),
             "docs/from-a-pdf-to-the-kernel.md": findings[0],
         }
         updates = {}

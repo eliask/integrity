@@ -6,6 +6,8 @@ A pasted interrupt, quit or suspend character can make the kernel terminal devic
 
 Set the flag in `prepare_terminal_settings()` in `rltty.c` and restore the saved settings in `rl_deprep_terminal()` when editing ends. Ctrl+C would still deliver the signal and leave queued keystrokes and pending output intact. Account for an opening marker already read and for callers that reenter Readline after a signal. [Terminal setup][rl-tty] · [Restoration][rl-restore] · [Signal handling][rl-signals]
 
+This change is now built and measured as [readline-noflsh.patch](../evidence/readline-noflsh/readline-noflsh.patch). On Bash 5.3 its `rltty.c` commit stopped later pasted lines from running in all 720 test pastes, against 481 of 720 on stock. Readline devel also needs the patch’s `input.c` commit, which keeps a character read together with a signal across Bash’s longjmp; without it, devel loses the paste’s ESC. Two gaps remain: a paste into a running program such as `cat`, since commands keep the user’s settings, and a devel bug that abandons a paste Readline is already reading when SIGINT arrives, so the rest runs as typed input. [NOFLSH patch results and two stock bugs](../evidence/2026-12-22-readline-noflsh.md)
+
 tcsh’s `setty` already lets users keep queued input on a signal during editing while retaining separate settings for command execution. [Paste safety history](../docs/prior-art.md#timeline)
 
 Readline treats a bracketed paste as one string once it reads the opening marker. In Bash 5.3.9, a later line ran in 5/5 bracketed pastes per control (`^C`, `^\`, `^Z`), and in 0/5 per control with `stty noflsh`. [Readline manual][rl-paste] · [Kernel queue flush][linux-flush] · [Bash results][bash-evidence]
