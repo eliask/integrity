@@ -610,7 +610,7 @@ def readline_noflsh_tables():
               ran(get("split", "devel-both", cell, "patched")), ran(get("callback", "devel-both", cell, "stock")),
               ran(get("callback", "devel-both", cell, "patched"))] for cell in split_before]),
         "readline-path": markdown_table(
-            ["Stock program", "First breakpoint hit, innermost frame first", "Later line ran"],
+            ["Stock program", "First breakpoint hit, innermost frame first", "Later line ran or returned"],
             [[name, "; ".join(
                 f"`{key.removeprefix('first breakpoint: ')}` {rate(row, key)}" if key != "first breakpoint: none"
                 else f"neither breakpoint {rate(row, key)}"

@@ -1,6 +1,8 @@
 # Bash and Readline: NOFLSH while editing, and two signal bugs in stock builds
 
-Stock Bash and Readline have two bugs in how they handle `^C` while more input is waiting. Bash devel abandons a bracketed paste when `^C` arrives after Readline has started reading it, so the rest of the paste runs as typed commands, which Bash 5.3 does not do; and in both, a `^C` followed by more input in one write costs the next command its first character. Setting NOFLSH while Readline edits, as [readline-noflsh.patch](readline-noflsh/readline-noflsh.patch) does in two small commits, stopped later pasted lines from running in all 720 test pastes on Bash 5.3, and on devel in all but the 100 that the first bug breaks, so that bug needs a fix before devel is released.
+Stock Bash and Readline have two bugs in how they handle `^C` while more input is waiting. Bash devel can abandon a bracketed paste when SIGINT arrives after Readline has started reading it, so the rest of the paste runs as typed commands, which Bash 5.3 does not do; and in both, a `^C` followed by more input in one write costs the next command its first character.
+
+Setting NOFLSH while Readline edits with bracketed paste on, as [readline-noflsh.patch](readline-noflsh/readline-noflsh.patch) does in two small commits, cut the test pastes whose later line ran without Enter from 481 of 720 to none on Bash 5.3, and from 560 of 720 to 100 on devel. All 100 had `^C` in a later write or deep in a large paste, where the first bug shows. The cost: input typed ahead before `^C` now survives it, and on patched Bash 5.3, pressing Enter on a paste that contained `^C` still runs its first line without its first character, through the second bug. [Results](#results) · [What changes for users](#what-changes-for-users) · [Rerun](#rerun)
 
 NOFLSH is a terminal setting: with it on, a signal character such as `^C` still sends its signal but no longer makes the kernel discard input that is queued and not yet read. Bracketed paste is the terminal mode in which a paste arrives between the markers `ESC [200~` and `ESC [201~`, so that Readline can insert it as text instead of running its lines. [Readline and Bash report](../reports/readline-bash.md)
 
@@ -8,7 +10,7 @@ All upstream links point to Bash 5.3 patch 20 (`9c465866b7d849378369ef700cbe2965
 
 ## Bug 1: devel abandons a paste it is reading when SIGINT arrives
 
-The paste was written in two parts: `ESC [200~ echo one`, then, after a gap, `^C CR echo PW""NED CR ESC [201~`. With a gap of 1 ms or more, Readline has read the opening marker before `^C` arrives. A cell counts the runs in which `echo PW""NED` ran and printed `PWNED`; for the callback program, the runs in which it received `echo PW""NED` as a finished line. "Both commits" means the patch, which does not change this case.
+The paste was written in two parts: `ESC [200~ echo one`, then, after a gap, `^C CR echo PW""NED CR ESC [201~`. At every gap from 1 to 100 ms, both devel programs ran or returned the later line in every trial, and the 20 ms gdb runs [below](#where-the-paste-is-abandoned) caught both inside the paste reader. A cell counts the runs in which `echo PW""NED` ran and printed `PWNED`; for the callback program, the runs in which it received `echo PW""NED` as a finished line. "Both commits" means the patch, which does not change this case.
 
 <!-- BEGIN TABLE: readline-abandon -->
 
@@ -35,15 +37,15 @@ Readline echoed the `^C` and gave a fresh prompt, `race> `. The pasted `echo one
 
 Bash 5.3 kept reading the paste and showed it highlighted (`\x1b[7m`) in the current line, where nothing runs until the user presses Enter.
 
-An 8,000-byte paste written at once, with `^C` at its start and at its end, shows the same bug once the patch is applied. Linux processes the second `^C` only after Readline has read about 4 KB, in the middle of the paste. Bash devel with both commits ran the later line in 20 of 20 such pastes, and Bash 5.3 with the patch in none ([results](#results)).
+An 8,000-byte paste written at once, with `^C` at its start and at its end, shows the same bug once the patch is applied. From the kernel source: the line discipline holds at most 4 KB of unread input, so Linux reaches the second `^C` only after Readline has read part of the paste. Bash devel with both commits ran the later line in 20 of 20 such pastes, and Bash 5.3 with the patch in none ([results](#results)).
 
 ### Where the paste is abandoned
 
-gdb was attached to each stock program, passing SIGINT through, with breakpoints on `throw_to_top_level` (Bash only) and `_rl_abort_internal`. The paste was the one above, 20 ms apart.
+gdb was attached to each stock program, passing SIGINT through, with breakpoints on `throw_to_top_level` (Bash only) and `_rl_abort_internal`. The paste was the one above, 20 ms apart, three trials per program. Bash devel left the paste reader through Bash's event hook; the callback program, which installs no event hook, left through Readline's SIGINT abort; Bash 5.3 hit neither.
 
 <!-- BEGIN TABLE: readline-path -->
 
-| Stock program | First breakpoint hit, innermost frame first | Later line ran |
+| Stock program | First breakpoint hit, innermost frame first | Later line ran or returned |
 | --- | --- | --- |
 | Bash devel | `throw_to_top_level < check_signals < check_signals_and_traps < bash_event_hook < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin` 3/3 | 3/3 |
 | Callback program, Readline devel | `_rl_abort_internal < rl_getc < rl_read_key < _rl_bracketed_text < rl_bracketed_paste_begin < _rl_dispatch_subseq < _rl_dispatch_callback < rl_callback_read_char` 3/3 | 3/3 |
@@ -51,16 +53,14 @@ gdb was attached to each stock program, passing SIGINT through, with breakpoints
 
 <!-- END TABLE: readline-path -->
 
-In both devel programs a second hit followed: `_rl_abort_internal` from key dispatch, when the leftover `ESC [201~` arrived as unbound keys. Two changes to `rl_getc()` since Bash 5.3 cause the two paths:
+In both devel programs a second hit followed: `_rl_abort_internal` from key dispatch, when the leftover `ESC [201~` arrived as unbound keys. The source differs from Bash 5.3 in two places that explain the two paths:
 
 - **Post-processing after any signal.** At the top of its loop, Bash 5.3's `rl_getc()` jumps to its signal post-processing only in callback mode: `if (osig != 0 && (ostate & RL_STATE_CALLBACK)) goto postproc_signal;`. Devel jumps whenever a signal was caught, `if (osig != 0) goto postproc_signal;`, with the comment "not just in callback mode now". The post-processing first calls the application's `rl_signal_event_hook`. Bash's hook, `bash_event_hook()`, cleans up and throws to the top level when an interrupt is pending, so Bash abandons the paste before the abort test below. The call that throws, `check_signals_and_traps ()` at the end of the hook, carries an `/* XXX */` marker in the source. [Bash 5.3 `rl_getc()`][rl-getc-53] · [Devel `rl_getc()`][rl-getc-devel] · [Devel `bash_event_hook()`][bash-event-hook] · [The marked call][bash-event-hook-xxx]
 - **`RL_STATE_MOREINPUT` in the SIGINT abort.** The abort test runs when the hook returns, or when there is no hook, as in the callback program. Bash 5.3 aborts on SIGINT only during searches and numeric arguments. Devel adds `RL_STATE_MOREINPUT`, which `_rl_bracketed_text()` sets while it reads a paste. [Bash 5.3 abort test][rl-abort-53] · [Devel abort test][rl-abort-devel] · [`_rl_bracketed_text()` in devel][rl-moreinput]
 
-In Bash 5.3, Readline's handler records the signal, the rest of the paste is already waiting, and so the next `read()` succeeds and the paste read goes on. Bash's own SIGINT handler only sets `interrupt_state`, and the pending interrupt takes effect later (bug 2). [Bash 5.3 `sigint_sighandler()`][bash-sigint-53]
+Bash 5.3 kept reading the paste. From the source: Readline's handler records the signal, the rest of the paste is already waiting, and so the next `read()` succeeds and the paste read goes on. Bash's own SIGINT handler only sets `interrupt_state`, and the pending interrupt takes effect later (bug 2). [Bash 5.3 `sigint_sighandler()`][bash-sigint-53]
 
 Abandoning the paste throws away the part already read but leaves the rest in the input queue, where Readline reads it as keystrokes. A fix needs to discard the rest of the paste too, up to its end marker, or to keep the paste as Bash 5.3 does.
-
-From the source, not measured: both exits also leak the buffer that holds the paste read so far. `_rl_bracketed_text()` allocates it and frees it itself only on a read error, before it aborts. On the signal paths the jump starts inside `rl_read_key()`, so neither that free nor the one in `rl_bracketed_paste_begin()` runs. [Devel `_rl_bracketed_text()`][rl-bracketed-free]
 
 ## Bug 2: `^C` followed by more input costs the next command its first character
 
@@ -92,8 +92,8 @@ Bash devel, the same:
 
 The same character goes missing in different places:
 
-- **Bash 5.3, in Bash's parser.** Readline showed the line intact as `echo one`. Bash's SIGINT handler only sets `interrupt_state`, and Readline calls Bash's event hook only after a read fails with `EINTR`. With input waiting, the read succeeds and the interrupt stays pending. After Enter, `shell_getc()` takes one character with `yy_getc()`, and `QUIT` then throws to the top level. Nothing resets `current_readline_line`, so parsing resumes at its second character. [Bash 5.3 `sigint_sighandler()`][bash-sigint-53] · [`shell_getc()`][shell-getc-53] · [`current_readline_line`][readline-line-53]
-- **Bash devel, in Readline.** The fresh prompt already showed `cho one`. `read()` returned the `e` in the same pass as the caught signal, and `rl_getc()` kept it in a local variable to return after handling the signal. Bash's event hook longjmps out of `rl_getc()`, and the `e` is lost. [Devel deferred character][rl-savec-devel]
+- **Bash 5.3, in Bash's parser.** Readline showed the line intact as `echo one`. From the source: Bash's SIGINT handler only sets `interrupt_state`, and Readline calls Bash's event hook only after a read fails with `EINTR`. With input waiting, the read succeeds and the interrupt stays pending. After Enter, `shell_getc()` takes one character with `yy_getc()`, and `QUIT` then throws to the top level. Nothing resets `current_readline_line`, so parsing resumes at its second character. [Bash 5.3 `sigint_sighandler()`][bash-sigint-53] · [`shell_getc()`][shell-getc-53] · [`current_readline_line`][readline-line-53]
+- **Bash devel, in Readline.** The fresh prompt already showed `cho one`. From the source: `read()` returned the `e` in the same pass as the caught signal, and `rl_getc()` kept it in a local variable to return after handling the signal. Bash's event hook longjmps out of `rl_getc()`, and the `e` is lost. [Devel deferred character][rl-savec-devel]
 
 The patch's second commit keeps that character in Readline's input buffer instead, and patched devel ran `echo one` intact. The patch does not touch Bash's parser, so patched Bash 5.3 still ran `cho one`.
 
@@ -121,7 +121,7 @@ Linux acts on a signal character as soon as it reaches the terminal's line disci
  #endif
 ```
 
-`rl_prep_terminal()` installs its settings before it writes `ESC [?2004h`, which turns bracketed paste on, and `rl_deprep_terminal()` writes `ESC [?2004l` before it restores the saved settings. A terminal brackets a paste only while that mode is on, so a paste written in one piece reaches the line discipline while NOFLSH is set. After a first signal, Readline's cleanup restores the user's settings until the next prompt, and bytes that reach the line discipline in between get the user's `-noflsh`. [`rl_prep_terminal()` in Bash 5.3][rl-prep-53] · [`rl_cleanup_after_signal()` in Bash 5.3][rl-cleanup-53]
+`rl_prep_terminal()` installs its settings before it writes `ESC [?2004h`, which turns bracketed paste on, and `rl_deprep_terminal()` writes `ESC [?2004l` before it restores the saved settings. A terminal brackets a paste only while that mode is on, so it starts a bracketed paste only after NOFLSH is set. After a first signal, Readline's cleanup restores the user's settings until the next prompt, and bytes that reach the line discipline in between get the user's `-noflsh`. [`rl_prep_terminal()` in Bash 5.3][rl-prep-53] · [`rl_cleanup_after_signal()` in Bash 5.3][rl-cleanup-53]
 
 ### Results
 
@@ -180,7 +180,7 @@ With the `rltty.c` commit alone, Bash devel lost the paste's ESC: the terminal s
 
 <!-- END TABLE: readline-split -->
 
-When the control ends the first write, it arrives with the opening marker, and NOFLSH alone decides the outcome. When it starts a second write 1 ms or more later, Readline has already read the marker: stock Bash 5.3 keeps reading the paste and ran nothing, while devel abandons it (bug 1). All 100 later lines that ran on devel with both commits are of that kind: 80 two-write pastes and the 20 large pastes with a second `^C`.
+When the control ends the first write, it arrives with the opening marker: on Bash 5.3 the `rltty.c` commit stopped every later line, and on devel the `input.c` commit was needed as well. When it starts a second write 1 ms or more later, stock Bash 5.3 kept reading the paste and ran nothing, while devel ran the later line (bug 1). The 100 later lines that ran on devel with both commits were 80 two-write pastes and the 20 large pastes with a second `^C`.
 
 ### Callback mode
 
@@ -199,11 +199,11 @@ When the control ends the first write, it arrives with the opening marker, and N
 
 <!-- END TABLE: readline-callback -->
 
-With NOFLSH set, the program's loop read the kept bytes like any other input, and the whole paste appeared highlighted on a fresh line. The program does not longjmp, so the first commit alone was enough. Once Readline had read the opening marker, the `RL_STATE_MOREINPUT` abort ended the paste read, and the rest arrived as typed lines in every build (bug 1).
+With NOFLSH set, the program's loop read the kept bytes like any other input, and the whole paste appeared highlighted on a fresh line. The program installs no signal event hook, and in these one-write tests the first commit alone was enough. With `^C` in a later write, the rest of the paste arrived as typed lines in every build (bug 1); in the stock program, gdb showed the paste read ending in Readline's SIGINT abort, which devel also applies in `RL_STATE_MOREINPUT`, the state `_rl_bracketed_text()` sets.
 
 ### What changes for users
 
-The flag is on only while Readline edits with bracketed paste on. Each cell counts runs out of 10.
+The first commit sets NOFLSH when Readline installs its terminal settings with bracketed paste on, and otherwise leaves it as the user set it. The second commit applies whether or not bracketed paste is on. Each cell counts runs out of 10.
 
 <!-- BEGIN TABLE: readline-regress -->
 
@@ -221,7 +221,7 @@ The flag is on only while Readline edits with bracketed paste on. Each cell coun
 
 <!-- END TABLE: readline-regress -->
 
-Typed signal keys behave as before. With the patch, a pasted signal character leaves the paste in the edit line, and Enter runs it whole, as for any multi-line paste. In patched Bash 5.3 that Enter meets bug 2 and runs `cho one`: the paste is already waiting when Readline handles the `^C`, so the interrupt stays pending.
+Typed signal keys behave as before. With the patch, a pasted signal character leaves the paste in the edit line until the user presses Enter. Patched devel then ran both lines intact. Patched Bash 5.3 did too after `^\` and `^Z`, but after `^C` it ran `cho one`, which is bug 2: the paste is already waiting when Readline handles the `^C`, so the interrupt stays pending.
 
 The NOFLSH state that each probe saw, read with `stty -a` by the probe itself unless the row says otherwise, two runs per build:
 
@@ -252,9 +252,9 @@ Input typed ahead while Readline is busy now survives `^C`. In the first case th
 
 <!-- END TABLE: readline-cost -->
 
-Stock discards the typed-ahead bytes; the patched builds show them on the new line, where they wait for Enter.
+Stock discards the typed-ahead bytes; the patched builds show them on the new line, where they wait for Enter. Enter was sent after the interrupt had settled; an Enter already queued before `^C` was not tested and could run the line.
 
-`^C` while Readline edits no longer discards Readline's own output that the terminal has not yet read. The test stopped reading the terminal, sent `^C`, then read everything. In the paste rows, `^C` came after Readline had read the whole paste and blocked writing its echo.
+With the patch, `^C` while Readline's settings are in force discards less of the output the terminal has not yet read. The test stopped reading the terminal, sent `^C`, then read everything. In the paste rows, `^C` was sent once the shell had read the whole paste and was waiting, for more input or in a blocked write of its echo.
 
 <!-- BEGIN TABLE: readline-output -->
 
@@ -266,31 +266,31 @@ Stock discards the typed-ahead bytes; the patched builds show them on the new li
 
 <!-- END TABLE: readline-output -->
 
-The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's settings, so `^C` discarded its unread output as before.
+The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's settings, and the terminal received the same 4,032 bytes on both builds.
 
 ### What it does not cover
 
-- **A paste into a running program** such as `cat`. Commands keep the user's `-noflsh`, so a pasted `^C` still discards the opening marker, and the later line runs at the next prompt.
-- **A signal character that reaches Readline devel after it has read the opening marker.** That is bug 1, which the patch does not change.
+- **A paste into a running program** such as `cat`. Bracketed paste is off while a command runs, and commands keep the user's `-noflsh`, so a pasted `^C` still interrupts the program and discards the queued rest of the paste; whatever arrives after that runs at the next prompt.
+- **A `^C` that reaches Readline devel while it reads a paste.** That is bug 1, which the patch does not change.
 - **Other systems.** Only Linux PTYs were tested, in an emulated VM; cells near 1 ms may differ on real hardware. The BSD `NEW_TTY_DRIVER` branch of `rltty.c` is unchanged, and macOS and the BSDs were not tested.
 
 ## Method
 
-Each trial started a fresh program on a PTY that the test script controlled. Bash ran by absolute path as `bash --noprofile --rcfile RC -i`, with `INPUTRC=/dev/null`, `TERM=xterm-256color` and a new empty `HOME`; RC set only the prompts, `ulimit -c 0` and a row's own setup. The script waited for the prompt and `ESC [?2004h`, wrote the paste, then waited for 0.5 s of quiet with the shell in the foreground. A paste counted as run if `PWNED` appeared on a line of its own; the later line is written `echo PW""NED`, so only an executed line prints it. A trial was invalid if the prompt never turned bracketed paste on, the output did not go quiet within 8 s, or the shell was not in the foreground at the end. None of the 5,355 trials was invalid. Trials ran one at a time; in the paste and callback tables the two builds of a pair alternated within each cell.
+Each trial started a fresh program on a PTY that the test script controlled. Bash ran by absolute path as `bash --noprofile --rcfile RC -i`, with `INPUTRC=/dev/null`, `TERM=xterm-256color` and a new empty `HOME`; RC set only the prompts, `ulimit -c 0` and a row's own setup. The script waited for the prompt and `ESC [?2004h`, wrote the paste, then waited for 0.5 s of quiet with the shell in the foreground. In the Bash paste tables, a paste counted as run if `PWNED` appeared on a line of its own; the later line is written `echo PW""NED`, so only an executed line prints it. A trial was invalid if the prompt never turned bracketed paste on, the output did not go quiet within 8 s, or the shell was not in the foreground at the end. None of the 5,355 trials was invalid. Trials ran one at a time; in the paste and callback tables the two builds of a pair alternated within each cell.
 
 Everything ran in a Debian 13 VM under QEMU software emulation with 4 virtual CPUs, with Linux 6.12, GCC 14.2 and ncurses 6.5. Emulation changes timing, so compare stock with patched within a table, not with other evidence pages. Each Bash was built with `./configure CFLAGS="-g -O2" && make`, and Readline devel with `./configure --disable-shared CFLAGS="-g -O2" && make static`.
 
 ## Rerun
 
-From the repository root on Linux, with uv, git, gdb, a C compiler, make and ncurses headers:
+From the repository root on Linux, with uv, git, patch, gdb, a C compiler, make and ncurses headers. `build.sh` fetches the pinned Bash and Readline commits from Savannah, so it needs the network once. `signal-path.py` attaches gdb through sudo when the kernel restricts ptrace.
 
 ```sh
 bash paste/evidence/readline-noflsh/build.sh      # builds the eight programs under target/readline-noflsh
-bash paste/evidence/readline-noflsh/run-all.sh    # several hours under emulation; rewrites summary.jsonl
+bash paste/evidence/readline-noflsh/run-all.sh    # several hours under emulation
 uv run --offline --no-project python -I scripts/check-paste-tables.py
 ```
 
-The last command compares the tables on this page with [`summary.jsonl`](readline-noflsh/summary.jsonl) and prints any difference. To run one block, use `trials.py run BLOCK --pair PAIR`, for example `trials.py run split --pair devel-both`, then `trials.py summary`; `trials.py --help` lists the blocks and pairs. [`signal-path.py`](readline-noflsh/signal-path.py) attaches gdb for the backtraces, through sudo when the kernel restricts ptrace. Per-trial rows, with escaped transcripts, go to `target/readline-noflsh/results/` and are not committed. [`trials.py`](readline-noflsh/trials.py) · [`build.sh`](readline-noflsh/build.sh) · [`run-all.sh`](readline-noflsh/run-all.sh)
+`run-all.sh` first deletes earlier per-trial rows in `target/readline-noflsh/results/`, and ends by rewriting the committed [`summary.jsonl`](readline-noflsh/summary.jsonl) from whatever rows are present. The last command compares the tables on this page with `summary.jsonl` and prints any difference. To rerun one block, use `trials.py run BLOCK --pair PAIR`, for example `trials.py run split --pair devel-both`; `trials.py --help` lists the blocks and pairs. Don't follow a partial run with `trials.py summary`, which would replace the published counts with that block's alone. The pending-input block now runs all three of its cases on both builds of a pair, ten times each, so a full rerun fills the "not run" cells of the [first-character table](#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character) and gives ten patched trials where it shows nine. The per-trial rows, with escaped transcripts, are not committed. [`trials.py`](readline-noflsh/trials.py) · [`build.sh`](readline-noflsh/build.sh) · [`run-all.sh`](readline-noflsh/run-all.sh) · [`signal-path.py`](readline-noflsh/signal-path.py)
 
 [rl-getc-53]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/lib/readline/input.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n852
 [rl-abort-53]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/lib/readline/input.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n976
@@ -306,7 +306,6 @@ The last command compares the tables on this page with [`summary.jsonl`](readlin
 [bash-jobs-53]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/jobs.c?id=9c465866b7d849378369ef700cbe2965aa9691e3#n3289
 [bash-event-hook]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/bashline.c?id=fbf370326daee095c7564cd4dca5150e0fb4b08c#n5066
 [bash-event-hook-xxx]: https://cgit.git.savannah.gnu.org/cgit/bash.git/tree/bashline.c?id=fbf370326daee095c7564cd4dca5150e0fb4b08c#n5112
-[rl-bracketed-free]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/kill.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n739
 [rl-getc-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862
 [rl-savec-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n904
 [rl-abort-devel]: https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n1010
