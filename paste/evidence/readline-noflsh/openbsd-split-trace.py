@@ -35,14 +35,15 @@ continue
 """
 
 spec = importlib.util.spec_from_file_location(
-    "race", Path(__file__).resolve().parents[2] / "tests/race-probes.py")
-race = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(race)
+    "process_probe", Path(__file__).resolve().parents[2] / "tests/process_probe.py")
+probe = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(probe)
+race = probe.race
 
 work = Path(sys.argv[2])
 work.mkdir(exist_ok=True)
 (work / "trace.gdb").write_text(GDB)
-shell = race.Shell({"shell": "bash", "executable": sys.argv[1], "rc": [], "env": {}}, Path(tempfile.mkdtemp()))
+shell = probe.Shell({"shell": "bash", "executable": sys.argv[1], "rc": [], "env": {}}, Path(tempfile.mkdtemp()))
 shell.prompt()
 (work / "pid.txt").write_text(str(shell.pid))
 deadline = time.monotonic() + 60

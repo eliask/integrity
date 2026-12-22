@@ -301,17 +301,17 @@ def ambiguity_verdicts(observed):
 
 # -- the pane's processes ----------------------------------------------------------------------------
 
-race = None  # the suite's race-probes module, which reads processes on Linux and the BSDs; set by cases()
+probe = None  # the suite's process_probe module, which reads processes on Linux and the BSDs; set by cases()
 LINE_READERS = ()  # the suite's line readers, such as rlcb; set by cases()
 
 
 def process(pid):
     """'running', 'stopped' or 'ended', without reaping."""
-    return race.process_state(pid)
+    return probe.process_state(pid)
 
 
 def foreground_cat(pid):
-    stat = race.process_stat(pid)
+    stat = probe.process_stat(pid)
     return stat is not None and stat["comm"] == "cat" and stat["pgid"] == stat["tpgid"]
 
 
@@ -379,7 +379,7 @@ def start_cat(suite, host, stty=b""):
     host.wait(lambda: text(pid_file).strip(), "cat did not start")
     pid = int(text(pid_file))
     host.wait(lambda: foreground_cat(pid), "cat did not lead the foreground of its terminal")
-    ignored = ignored_names(race.ignored_signals(pid))
+    ignored = ignored_names(probe.ignored_signals(pid))
     suite.require(not ignored, f"cat ignores {', '.join(ignored)}, so a signal could not show")
     host.observe(0.05)
     return pid
@@ -394,7 +394,7 @@ def end_cat(host):
     state = process(pid)
     if state == "ended":
         return
-    own = race.environment_holds(pid, f"HOME={host.home}")
+    own = probe.environment_holds(pid, f"HOME={host.home}")
     generation = host.prompt_generation()
     if own:
         os.kill(pid, signal.SIGKILL)
@@ -547,7 +547,7 @@ def settled(suite, host, fd):
             return True
         try:
             host.pump(0.02)
-        except race.Invalid:  # the program closed its terminal
+        except suite.race.Invalid:  # the program closed its terminal
             if host.row["shell"] in LINE_READERS and ended(host):
                 return False
             raise
@@ -608,7 +608,7 @@ def split_signal(suite, ctx):
         # write does not mean the shell read them; its read count does. On OpenBSD and NetBSD, which keep
         # no read count, the master's write puts the bytes in the tty's queue before it returns, so there
         # an empty queue does mean the shell read them.
-        before = race.bytes_read(session.pid)
+        before = probe.bytes_read(session.pid)
         observed["read_by"] = "empty queue" if before is None else "read count"
         if before is None:
             observed["queued_at_once"] = queued_at_once()
@@ -616,7 +616,7 @@ def split_signal(suite, ctx):
                           "returned, so an empty queue cannot show that the shell read the start")
         written = session.write(first)[1]
         deadline = written + suite.patience(2)
-        while before is not None and race.bytes_read(session.pid) - before < len(first) or waiting(fd):
+        while before is not None and probe.bytes_read(session.pid) - before < len(first) or waiting(fd):
             suite.require(time.monotonic() < deadline, "the shell did not read the start of the paste")
             session.pump(0.0002)
         read = time.monotonic()
@@ -641,7 +641,7 @@ def split_signal(suite, ctx):
 
 def sleeping_child(shell):
     """A sleep that the shell started, or None."""
-    found = race.children(shell, "sleep")
+    found = probe.children(shell, "sleep")
     return found[0] if found else None
 
 
@@ -739,7 +739,7 @@ def quiet(suite, host):
 def foreground(host):
     """The foreground process group of the shell's tty, and its leader's command name."""
     group = os.tcgetpgrp(host.session.fd)
-    stat = race.process_stat(group)
+    stat = probe.process_stat(group)
     return group, stat["comm"] if stat else None
 
 
@@ -750,14 +750,14 @@ def echo_trial(suite, host, fd, size, interrupt):
     paste until then."""
     session = host.session
     start, generation = len(host.output), host.prompt_generation()
-    before = race.bytes_written(session.pid)
+    before = probe.bytes_written(session.pid)
     body = ECHO_BYTE * size
     host.row["sent"].append({"action": "paste", "label": f"{size} B with the terminal not reading",
                              "body": suite.describe(body), "framing": "marked"})
     write_unread(suite, session, OPEN + body + CLOSE)
     since, deadline = None, time.monotonic() + suite.patience(10)
     while True:
-        kind, name = race.blocked_in(session.pid)
+        kind, name = probe.blocked_in(session.pid)
         if kind == "input" and not waiting(fd):
             since = since or time.monotonic()
             if time.monotonic() - since >= suite.patience(1.0):
@@ -768,7 +768,7 @@ def echo_trial(suite, host, fd, size, interrupt):
         time.sleep(0.02)
     trial = {"waiting": name, "noflsh": bool(tty_attrs(host)[3] & termios.NOFLSH)}
     if before is not None:
-        trial["written"] = race.bytes_written(session.pid) - before
+        trial["written"] = probe.bytes_written(session.pid) - before
     if interrupt:
         host.row["sent"].append({"action": "keys", "label": "^C with the terminal not reading", "wire": {"hex": "03"}})
         os.write(session.fd, b"\x03")
@@ -819,7 +819,7 @@ def output_run(suite, ctx):
     observed["capacity"] = output_capacity()
     size = observed["bytes"] = observed["capacity"] // 3
     # Linux keeps what the master's side has buffered, up to 4,095 bytes, when ^C discards output.
-    suite.require(not race.LINUX or size > suite.N_TTY_RAW_CAPACITY,
+    suite.require(not probe.LINUX or size > suite.N_TTY_RAW_CAPACITY,
                   f"{size} bytes fit in what Linux keeps on the master's side, so a discard could not show")
     command(host, "record prompts and the tty", SETUP[shell])
     termios.tcsetwinsize(host.session.fd, OUTPUT_WINDOW)
@@ -893,7 +893,7 @@ def reader_quiet(suite, host):
             return not ended(host, 0)
         try:
             session.pump(0.02)
-        except race.Invalid:  # the program closed its terminal
+        except suite.race.Invalid:  # the program closed its terminal
             if ended(host):
                 return False
             raise
@@ -927,7 +927,7 @@ def reader_trial(suite, ctx, control, char):
     ctx.phase = "stimulus"
     try:
         refused = paste_signal(suite, host, f"{control} at the prompt", char, pane_marked=True)
-    except race.Invalid:  # the program closed its terminal while the paste was being written
+    except suite.race.Invalid:  # the program closed its terminal while the paste was being written
         if not ended(host):
             raise
         refused = False
@@ -957,7 +957,7 @@ def reader_signals(suite, ctx):
     observed["typed_line"] = suite.describe(typed)
     start = len(host.output)
     host.keys("typed ^C at the prompt", b"\x03")
-    host.wait(lambda: b"SIGINT" in host.output[start:] and suite.race.LINE_PROMPT in host.output[start:],
+    host.wait(lambda: b"SIGINT" in host.output[start:] and suite.probe.LINE_PROMPT in host.output[start:],
               "a typed ^C did not reach the line reader as SIGINT")
     observed["trials"] = []
     for control, char in SIGNALS:
@@ -1125,8 +1125,8 @@ def timing_ambiguity(suite, ctx):
 
 
 def cases(suite):
-    global race, LINE_READERS
-    race, LINE_READERS = suite.race, suite.LINE_READERS
+    global probe, LINE_READERS
+    probe, LINE_READERS = suite.probe, suite.LINE_READERS
     native = lambda route: ("native",) if route in suite.NATIVE_ROUTES else ()  # noqa: E731
     intermediaries = [route for route in suite.ROUTES if route != "direct"]
     no_intermediary = "direct input has no intermediary that could end or join a paste"
