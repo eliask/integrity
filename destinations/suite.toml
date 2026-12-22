@@ -1,0 +1,166 @@
+# What the destination suite runs: the observers that stand in for readers, the destinations
+# (contexts) they observe, and the components that turn an author's text into the stored value.
+# Cases live in cases/*.toml and never name a component or a rule. destinations/check.py
+# reads this file, the cases and the evidence named below.
+
+evidence = "evidence/2026-12-22.jsonl"
+
+# Observers. Each is pinned by version and by the digest of what ran, and an evidence run that
+# used anything else is invalid.
+
+[observer.markdown-it-py]
+label = "markdown-it-py 4.3.0, CommonMark preset"
+observes = "parses each stored post as CommonMark and renders the HTML the page shows"
+about = "https://pypi.org/project/markdown-it-py/4.3.0/"
+# The installed files are pinned (package_digest in run.py). They come from the PyPI wheels
+# markdown_it_py-4.3.0-py3-none-any.whl, SHA-256 7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa,
+# and mdurl-0.1.2-py3-none-any.whl, SHA-256 84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8.
+version = "4.3.0"
+files_sha256 = "35623af0b9016198cebc0aaabc50e340f17c2e26dc106847128828f081f675aa"
+mdurl_version = "0.1.2"
+mdurl_files_sha256 = "11a53feb8475ab809e7a3406535e4fe32a86ea39038b2ffe3e7dd443c7ff6487"
+
+[observer.pandoc]
+label = "pandoc 3.7.0.2, commonmark reader"
+observes = "parses each stored post as CommonMark with an independent implementation, as a cross-check"
+about = "https://github.com/jgm/pandoc/releases/tag/3.7.0.2"
+version = "3.7.0.2"
+binary_sha256 = "8c96e0741269e69a2f79eecaf141feeaa9b8b56f6212c320fe9b44a4fd329935"
+
+[observer.chromium]
+label = "Chrome for Testing 153.0.8010.12, headless shell"
+observes = "shows each page in DejaVu Sans and reports the lines a reader sees, whether a name leaves any ink, the name assistive technology announces, and what a required field sends"
+about = "https://googlechromelabs.github.io/chrome-for-testing/"
+product = "HeadlessChrome/153.0.8010.12"
+binary_sha256 = "ded93a9c9a53a1ae040f08124badcca95c938e9d5015ff340c3b5538c41bf39e"
+# DejaVu Sans 2.37, chosen through web/tests/fonts.conf as the repository's browser tests do.
+font_sha256 = "b4c632e3cdf9acc7f28758fb5a323c8524d7fc6660d46904d9b6cbe2809c419c"
+
+# Requirements every published value must meet, whatever the case.
+
+[requirement.reopen]
+says = "Opening the stored value and saving it again without edits stores the same value."
+source = "Reader judgement: an author who reopens a post or a profile and saves it without editing expects nothing to change."
+reviewed = false
+
+# Contexts. A context is a destination with a real observer. Its components run on every case
+# that names the context.
+
+[context.markdown]
+label = "CommonMark post"
+contract = "The stored value is a CommonMark 0.31.2 document. A page shows the HTML that markdown-it-py renders, 600 pixels wide."
+spec = "https://spec.commonmark.org/0.31.2/"
+display = "markdown"
+route = "direct"
+observers = ["markdown-it-py", "pandoc", "chromium"]
+style = ""
+width = 600
+components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end"]
+
+[context.plain]
+label = "Plain multiline text"
+contract = "A page shows the stored value as text in an element styled white-space: pre-wrap, 600 pixels wide, so each line feed starts a new line."
+spec = "https://www.w3.org/TR/css-text-3/#white-space-property"
+display = "text"
+route = "direct"
+observers = ["chromium"]
+style = "white-space: pre-wrap"
+width = 600
+components = ["pass-through", "nfc", "lf", "prose", "prose-keep-line-end", "prose-refuse-line-end"]
+
+[context.label-api]
+label = "Required name sent by a program"
+contract = "A program sends the name, so no browser checks it. The component checks the value, and a member list shows each stored name as a link."
+spec = "https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-a-element"
+display = "label"
+route = "direct"
+observers = ["chromium"]
+components = ["pass-through", "nfc", "lf", "label", "label-min-1"]
+
+[context.label-form]
+label = "Required name typed into a form"
+contract = "The member types the name into an HTML input with the required attribute and clicks Save. The browser checks the field before sending it, the component checks the submitted value, and a member list shows each stored name as a link."
+spec = "https://html.spec.whatwg.org/multipage/input.html#the-required-attribute"
+display = "label"
+route = "form"
+observers = ["chromium"]
+components = ["pass-through", "nfc", "lf", "label", "label-min-1"]
+
+# Components. Baselines come from implementations independent of text-policy. text-policy runs
+# through its command-line inspector built from this checkout, which must report the pinned
+# policy string. Broken components are wrong on purpose: each case names one it must fail.
+
+[component.pass-through]
+kind = "baseline"
+label = "Pass-through"
+does = "Stores the text unchanged."
+
+[component.nfc]
+kind = "baseline"
+label = "NFC only"
+does = "Normalizes the text to Unicode Normalization Form C with Python's unicodedata."
+
+[component.lf]
+kind = "baseline"
+label = "LF only"
+does = "Converts each CRLF and lone CR to a line feed."
+
+[component.prose]
+kind = "text-policy"
+label = "prose@1"
+does = "text-inspect --field prose@1 --unrestricted"
+args = ["--field", "prose@1", "--unrestricted"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed"
+
+[component.prose-keep-line-end]
+kind = "text-policy"
+label = "prose@1 keeping line-end spaces"
+does = "text-inspect --policy-string prose@1:any:line-end-whitespace@1=permit"
+args = ["--policy-string", "prose@1:any:line-end-whitespace@1=permit"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:50529ab4001eff10"
+
+[component.prose-refuse-line-end]
+kind = "text-policy"
+label = "prose@1 refusing line-end spaces"
+does = "text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject"
+args = ["--policy-string", "prose@1:any:line-end-whitespace@1=reject"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7265ce07640aec83"
+
+[component.label]
+kind = "text-policy"
+label = "label@1"
+does = "text-inspect --field label@1 --unrestricted"
+args = ["--field", "label@1", "--unrestricted"]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:06304f32a7d606f7"
+
+[component.label-min-1]
+kind = "text-policy"
+label = "label@1 with at least 1 character"
+does = "text-inspect --policy-string label@1:any:graphemes=1.."
+args = ["--policy-string", "label@1:any:graphemes=1.."]
+policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:68292a20f76095b6"
+
+[component.strip-line-end-spaces]
+kind = "broken"
+label = "Broken: strips line-end spaces"
+does = "Deletes spaces and tabs before each line feed and at the end, whatever the format."
+
+[component.lf-to-paragraph]
+kind = "broken"
+label = "Broken: doubles line feeds"
+does = "Replaces each line feed with two, as a converter that turns lines into paragraphs does."
+
+[component.join-lines]
+kind = "broken"
+label = "Broken: joins lines"
+does = "Replaces each line feed with a space."
+
+[component.first-word]
+kind = "broken"
+label = "Broken: keeps the first word"
+does = "Keeps the text before the first space, as code that splits a name on spaces does."
+
+[component.drop-non-ascii]
+kind = "broken"
+label = "Broken: drops non-ASCII"
+does = "Deletes every character outside ASCII."

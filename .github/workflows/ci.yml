@@ -29,6 +29,7 @@ jobs:
         run: |
           mkdir -p target/gate/tmp
           CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
+          uv run --no-project --python '>=3.11' --with markdown-it-py==4.3.0 --with mdurl==0.1.2 python -I -c ''
       # Releases and manual runs add RustSec advisories and the ICU4X comparison (gate.sh --full).
       - name: Prepare the full gate
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'

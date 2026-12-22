@@ -1,0 +1,138 @@
+# Significant whitespace in Markdown. The same two trailing spaces are a line break in a
+# CommonMark post and invisible in plain text. Each expectation comes from the cited
+# specification, not from what any component does. Characters outside printable ASCII are
+# written as escapes.
+
+experiment = "markdown-line-breaks"
+title = "Line breaks in Markdown and plain text"
+question = "Does the reader see the lines the author wrote?"
+
+[[case]]
+id = "markdown-two-space-break"
+role = "discriminating"
+contexts = ["markdown"]
+intent = "The author ends the first line of a paragraph with two spaces, the CommonMark spelling of a line break. Readers should see two lines in one paragraph."
+source = "first  \nsecond"
+refusal = "unacceptable"
+refusal_because = "CommonMark defines this spelling as a line break, so refusing it withholds a valid post and makes the author rewrite it."
+known_bad = { component = "strip-line-end-spaces", context = "markdown" }
+expect.structure = ['paragraph("first", hard-break, "second")']
+expect.lines = ["first", "second"]
+
+[[case.cite]]
+for = "structure"
+source = "CommonMark 0.31.2, Hard line breaks"
+url = "https://spec.commonmark.org/0.31.2/#hard-line-breaks"
+says = "A line ending preceded by two or more spaces, outside a code span or HTML tag and not at the end of a block, is a hard line break, rendered in HTML as a br element."
+
+[[case.cite]]
+for = "lines"
+source = "HTML Living Standard, the br element"
+url = "https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element"
+says = "The br element represents a line break, so the words after it start a new line."
+
+[[case]]
+id = "markdown-backslash-break"
+role = "ordinary"
+contexts = ["markdown"]
+intent = "The author ends the first line of a paragraph with a backslash, the other CommonMark spelling of a line break. Readers should see two lines in one paragraph."
+source = "first\\\nsecond"
+refusal = "unacceptable"
+refusal_because = "CommonMark defines this spelling as a line break, so refusing it withholds a valid post."
+known_bad = { component = "join-lines", context = "markdown" }
+expect.structure = ['paragraph("first", hard-break, "second")']
+expect.lines = ["first", "second"]
+
+[[case.cite]]
+for = "structure"
+source = "CommonMark 0.31.2, Hard line breaks"
+url = "https://spec.commonmark.org/0.31.2/#hard-line-breaks"
+says = "A backslash before the line ending, instead of two spaces, also makes a hard line break."
+
+[[case.cite]]
+for = "lines"
+source = "HTML Living Standard, the br element"
+url = "https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element"
+says = "The br element represents a line break, so the words after it start a new line."
+
+[[case]]
+id = "markdown-soft-break"
+role = "ordinary"
+contexts = ["markdown"]
+intent = "The author wraps a paragraph's source onto two lines with no trailing spaces. Readers should see one paragraph whose words flow on one line."
+source = "first\nsecond"
+refusal = "unacceptable"
+refusal_because = "This is the most common way to write a CommonMark paragraph."
+known_bad = { component = "lf-to-paragraph", context = "markdown" }
+expect.structure = ['paragraph("first", soft-break, "second")']
+expect.lines = ["first second"]
+
+[[case.cite]]
+for = "structure"
+source = "CommonMark 0.31.2, Soft line breaks"
+url = "https://spec.commonmark.org/0.31.2/#soft-line-breaks"
+says = "A line ending not preceded by two or more spaces or a backslash is a soft line break."
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, segment break transformation"
+url = "https://www.w3.org/TR/css-text-3/#line-break-transform"
+says = "Where white space collapses, as in a paragraph, a segment break between Latin words is shown as a space, so the words stay on one line."
+
+[[case]]
+id = "markdown-one-trailing-space"
+role = "neighbour"
+contexts = ["markdown"]
+intent = "The author's first line ends with one stray space, which CommonMark ignores. Readers should see one paragraph whose words flow on one line, as without the space."
+source = "first \nsecond"
+refusal = "unacceptable"
+refusal_because = "One trailing space changes nothing a reader sees, so refusing it costs the author a retry for nothing."
+known_bad = { component = "lf-to-paragraph", context = "markdown" }
+expect.structure = ['paragraph("first", soft-break, "second")']
+expect.lines = ["first second"]
+
+[[case.cite]]
+for = "structure"
+source = "CommonMark 0.31.2, Soft line breaks"
+url = "https://spec.commonmark.org/0.31.2/#soft-line-breaks"
+says = "A line ending not preceded by two or more spaces or a backslash is a soft line break, and spaces at the end of the line are removed."
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, segment break transformation"
+url = "https://www.w3.org/TR/css-text-3/#line-break-transform"
+says = "Where white space collapses, as in a paragraph, a segment break between Latin words is shown as a space, so the words stay on one line."
+
+[[case]]
+id = "plain-trailing-spaces"
+role = "neighbour"
+contexts = ["plain"]
+intent = "The same bytes as the two-space Markdown break, in a plain text field. Readers should see two lines; the trailing spaces show nothing."
+source = "first  \nsecond"
+refusal = "unacceptable"
+refusal_because = "Trailing spaces in plain text change nothing a reader sees, so refusing them costs the author a retry for nothing."
+known_bad = { component = "join-lines", context = "plain" }
+expect.lines = ["first", "second"]
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, the white-space property and phase II trimming"
+url = "https://www.w3.org/TR/css-text-3/#white-space-phase-2"
+says = "Under pre-wrap a preserved line feed is a forced line break, and spaces at the end of a line hang without adding visible content."
+
+[[case]]
+id = "plain-lines"
+role = "ordinary"
+contexts = ["plain"]
+intent = "Two lines of plain text. Readers should see two lines."
+source = "first\nsecond"
+refusal = "unacceptable"
+refusal_because = "Two plain lines are ordinary text."
+known_bad = { component = "join-lines", context = "plain" }
+expect.lines = ["first", "second"]
+
+[[case.cite]]
+for = "lines"
+source = "CSS Text Module Level 3, the white-space property"
+url = "https://www.w3.org/TR/css-text-3/#white-space-property"
+says = "Under pre-wrap a preserved line feed is a forced line break."

@@ -54,6 +54,15 @@ if ! "${run_python[@]}" -c '' 2>/dev/null; then
     echo "uv found no local Python 3.11 or newer, which the dependency policy needs." >&2
     exit 1
 fi
+# The destination results rerun their CommonMark parse with the pinned markdown-it-py, which comes
+# from uv's cache.
+run_destinations=(uv run --offline --no-project --no-python-downloads --python '>=3.11'
+    --with markdown-it-py==4.3.0 --with mdurl==0.1.2 python -I)
+if ! "${run_destinations[@]}" -c 'import markdown_it' 2>/dev/null; then
+    echo "markdown-it-py 4.3.0 is missing from uv's cache. While connected, run:" >&2
+    echo "  uv run --no-project --with markdown-it-py==4.3.0 --with mdurl==0.1.2 python -I -c ''" >&2
+    exit 1
+fi
 
 # The JavaScript bindings, the browser extension and the debugger are built for WebAssembly and
 # tested under Node.js. The debugger's browser tests drive headless Chromium through the
@@ -283,6 +292,14 @@ if $full; then
         -- --ignored --nocapture
     node browser-extension/tests/worst-case.mjs
 fi
+
+echo "== Destination results =="
+# The components and the CommonMark parse are deterministic and local, so they run again against
+# the saved evidence. The pandoc and Chromium observations are checked as saved.
+cargo build -p text-policy --bin text-inspect --locked --offline
+"${run_destinations[@]}" destinations/run.py --verify
+"${run_python[@]}" destinations/check.py
+"${run_python[@]}" destinations/tests/test_check.py
 
 echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-policy-catalogue.py

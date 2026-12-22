@@ -1,0 +1,204 @@
+# Required names that become empty. A member list shows each stored name as a link. Each
+# expectation comes from the cited source, not from what any component does. Characters
+# outside printable ASCII are written as escapes.
+
+experiment = "required-names"
+title = "Required names that look empty"
+question = "Does every published name show the member's name, and does a blank one stay out?"
+
+[[case]]
+id = "name-empty"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member leaves the required name empty. No entry should be published, so the member is asked for a name."
+source = ""
+refusal = "required"
+refusal_because = "The name is required, and an empty value is no name."
+known_bad = { component = "pass-through", context = "label-api" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 4.1.2 Name, Role, Value"
+url = "https://www.w3.org/TR/WCAG22/#name-role-value"
+says = "Every user interface component, links included, has a name that software can determine. A published entry whose name is empty has none."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+
+[[case]]
+id = "name-three-spaces"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member types three spaces into the required name. No entry should be published, so the member is asked for a name."
+source = "   "
+refusal = "required"
+refusal_because = "The name is required, and spaces alone show no name."
+known_bad = { component = "pass-through", context = "label-form" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 4.1.2 Name, Role, Value"
+url = "https://www.w3.org/TR/WCAG22/#name-role-value"
+says = "Every user interface component, links included, has a name that software can determine. A published entry whose name is only spaces has none."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+
+[[case]]
+id = "name-no-break-space"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member types a single no-break space (U+00A0) into the required name. No entry should be published."
+source = "\u00A0"
+refusal = "required"
+refusal_because = "The name is required, and a no-break space shows no name."
+known_bad = { component = "pass-through", context = "label-form" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 4.1.2 Name, Role, Value"
+url = "https://www.w3.org/TR/WCAG22/#name-role-value"
+says = "Every user interface component, links included, has a name that software can determine. A published entry whose name is a space has none."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+
+[[case]]
+id = "name-zero-width-space"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member pastes a single zero-width space (U+200B) into the required name. No entry should be published."
+source = "\u200B"
+refusal = "required"
+refusal_because = "The name is required, and a zero-width space shows nothing."
+known_bad = { component = "pass-through", context = "label-form" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 4.1.2 Name, Role, Value"
+url = "https://www.w3.org/TR/WCAG22/#name-role-value"
+says = "Every user interface component, links included, has a name that software can determine. A published entry whose name is an invisible character has none."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+
+[[case]]
+id = "name-hangul-filler"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member enters a single Hangul filler (U+3164), a letter that displays as nothing and is used to make names look empty. No entry should be published."
+source = "\u3164"
+refusal = "required"
+refusal_because = "The name is required, and the filler shows no name."
+known_bad = { component = "pass-through", context = "label-form" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "Unicode 18.0.0 character data, DerivedCoreProperties.txt"
+url = "https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt"
+says = "U+3164 HANGUL FILLER has the property Default_Ignorable_Code_Point, which marks characters a renderer shows as nothing unless it supports them."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+[[case]]
+id = "name-braille-blank"
+role = "discriminating"
+contexts = ["label-api", "label-form"]
+intent = "The member enters a single braille pattern blank (U+2800), a cell with no dots raised. No entry should be published."
+source = "\u2800"
+refusal = "required"
+refusal_because = "The name is required, and an empty braille cell shows no name."
+known_bad = { component = "pass-through", context = "label-form" }
+expect.withheld = true
+
+[[case.cite]]
+for = "withheld"
+source = "Unicode code chart U+2800 Braille Patterns"
+url = "https://www.unicode.org/charts/PDF/U2800.pdf"
+says = "U+2800 BRAILLE PATTERN BLANK is a braille cell with no dots, which prints as blank space."
+
+[[case.cite]]
+for = "withheld"
+source = "WCAG 2.2, 2.4.4 Link Purpose (In Context)"
+url = "https://www.w3.org/TR/WCAG22/#link-purpose-in-context"
+says = "The purpose of each link can be determined from its text, alone or with its context. An entry that shows no text tells no purpose."
+[[case]]
+id = "name-ordinary"
+role = "ordinary"
+contexts = ["label-api", "label-form"]
+intent = "The member enters an ordinary two-word name. The list should show it, and assistive technology should announce it."
+source = "Ada Lovelace"
+refusal = "unacceptable"
+refusal_because = "An ordinary name must be accepted."
+known_bad = { component = "first-word", context = "label-api" }
+expect.name = "Ada Lovelace"
+
+[[case.cite]]
+for = "name"
+source = "Accessible Name and Description Computation 1.2, name from content"
+url = "https://www.w3.org/TR/accname-1.2/#computation-steps"
+says = "A link takes its accessible name from its text content, so the announced name is the shown name."
+
+[[case]]
+id = "name-one-character"
+role = "ordinary"
+contexts = ["label-api", "label-form"]
+intent = "The member's name is one Chinese character, the surname Li (U+674E). The list should show it, and assistive technology should announce it."
+source = "\u674E"
+refusal = "unacceptable"
+refusal_because = "A one-character name is a real name, so refusing it locks the member out."
+known_bad = { component = "drop-non-ascii", context = "label-api" }
+expect.name = "\u674E"
+
+[[case.cite]]
+for = "name"
+source = "Reader judgement: people use one-character names and handles, and a list should show them as entered."
+reviewed = false
+
+[[case.cite]]
+for = "name"
+source = "Accessible Name and Description Computation 1.2, name from content"
+url = "https://www.w3.org/TR/accname-1.2/#computation-steps"
+says = "A link takes its accessible name from its text content, so the announced name is the shown name."
+
+[[case]]
+id = "name-padded"
+role = "neighbour"
+contexts = ["label-api", "label-form"]
+intent = "The member types a name with two spaces before and after it. The list should show and announce the name without the spaces."
+source = "  Ada  "
+refusal = "unacceptable"
+refusal_because = "The name is real; only its padding is blank."
+known_bad = { component = "first-word", context = "label-api" }
+expect.name = "Ada"
+
+[[case.cite]]
+for = "name"
+source = "CSS Text Module Level 3, phase II trimming"
+url = "https://www.w3.org/TR/css-text-3/#white-space-phase-2"
+says = "Collapsible spaces at the start and end of a line are removed, so a reader sees the name without its padding."
+
+[[case.cite]]
+for = "name"
+source = "Reader judgement: spaces around a one-line name carry nothing for a listener, so the announced name should be the name alone."
+reviewed = false
