@@ -988,22 +988,23 @@ reason = "The maintainers consider the trade-off known and are not pursuing the 
 id = "F-046"
 discovered = 2026-12-16
 layer = "Shell and line editor"
-component = "zsh 5.9"
+component = "zsh 5.9 and master 9f2a94f1a"
 finding = "A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z, Ctrl+backslash and the discard and literal-next characters, and get INLCR."
 classification = "defect"
 property = "state lifetime"
 basis = "measured"
 status = "confirmed"
 report = "paste/reports/zsh.md#what-the-change-leaves-open"
-ev = ["During a command|paste/evidence/2026-12-16-zle-noflsh.md#during-a-command", "Leak and fix on master|paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget", "Settings after the editor ran code|paste/evidence/2026-12-14-conformance.md#shell-builds"]
+ev = ["During a command|paste/evidence/2026-12-16-zle-noflsh.md#during-a-command", "Leak and fix on master|paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget", "Settings after the editor ran code|paste/evidence/2026-12-14-conformance.md#shell-builds", "zsh master|paste/evidence/2026-12-14-conformance.md#zsh-master"]
 repro = [
     { case = "terminal-state", sample = "message then zle -I", fails_on = "zsh@release (zsh 5.9), direct input" },
+    { case = "terminal-state", sample = "message then zle -I", fails_on = "zsh@master (9f2a94f1a), direct input" },
     { script = "paste/evidence/zle-noflsh/trials.py", args = "run command", fails_on = "zsh 5.9" },
     { script = "paste/evidence/zle-master/trials.py", args = "run leak --work ~/zwp", fails_on = "zsh master of 2026-12-16" },
 ]
 since_basis = "release"
-since_text = "Observed on stock zsh 5.9 and on master of 2026-12-16; older versions not run."
-remeasured = "No. The fix works on zsh master but is not an upstream change."
+since_text = "Observed on stock zsh 5.9 and on master of 2026-12-16 and 2026-12-21; older versions not run."
+remeasured = "No. The fix restores all five settings on zsh master 9f2a94f1a, but it is not an upstream change."
 through = "F-045"
 
 [[findings]]
@@ -1346,19 +1347,67 @@ unreported = true
 id = "F-065"
 discovered = 2026-12-22
 layer = "Shell and line editor"
-component = "zsh 5.9"
-finding = "A ^C followed by more input in one write costs the next command its first character: ZLE drops it from the edit line, and Enter runs the line as shown."
+component = "zsh 5.9 and master 9f2a94f1a"
+finding = "A ^C followed by more input in one write costs the next command its first character: the read after the interrupt returns it, selfinsert() puts it in the line ZLE is aborting, and zleread() drops that line; Enter then runs the line as shown."
 classification = "defect"
 property = "fidelity"
 basis = "measured"
 status = "confirmed"
 report = "paste/reports/zsh.md"
-ev = ["Text typed after ^C, across shell builds|paste/evidence/2026-12-14-conformance.md#shell-builds"]
-repro = [{ case = "interrupt-residue", fails_on = "zsh@release (zsh 5.9) and zsh@release-noflsh, direct input" }]
+ev = ["Text typed after ^C, across shell builds|paste/evidence/2026-12-14-conformance.md#shell-builds", "zsh master and the gdb trace|paste/evidence/2026-12-14-conformance.md#zsh-master"]
+repro = [
+    { case = "interrupt-residue", fails_on = "zsh@release (zsh 5.9) and zsh@release-noflsh, direct input" },
+    { case = "interrupt-residue", fails_on = "zsh@master (9f2a94f1a), direct input" },
+    { script = "paste/evidence/zle-master/residue-path.py", args = "--zsh WORK/master-g/bin/zsh --runs 3 --out DIR", fails_on = "zsh master 9f2a94f1a built with -g -O0" },
+]
 since_basis = "release"
-since_text = "Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings; older versions not run."
+since_text = "Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings, and on master 9f2a94f1a; older versions not run."
 remeasured = "No."
 through = "F-064"
+unreported = true
+
+[[findings]]
+id = "F-066"
+discovered = 2026-12-22
+layer = "Shell and line editor"
+component = "Bash 5.3 patch 20 and Bash devel fbf37032 (Readline), zsh 5.9 (ZLE)"
+finding = "Readline and ZLE turn each CR LF in a bracketed paste into two line breaks, so when Enter runs it, a backslash continuation ends early and its next line runs as a command of its own, and here-documents and quoted strings gain a blank line at each line ending."
+classification = "defect"
+property = "interpretation"
+basis = "measured"
+status = "confirmed"
+ev = ["A pasted CRLF once Enter runs it|paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it", "Line endings in the edit line|paste/evidence/2026-12-14-conformance.md#the-line-editor-around-an-interrupt-line-endings-and-tty-settings"]
+repro = [
+    { case = "edit-line-endings-run", sample = "continuation", fails_on = "bash@release, bash@devel and zsh@release, direct input" },
+    { case = "edit-line-endings-run", sample = "here-document", fails_on = "bash@release, bash@devel and zsh@release, direct input" },
+    { case = "edit-line-endings-run", sample = "string", fails_on = "bash@release, bash@devel and zsh@release, direct input" },
+]
+since_basis = "release"
+since_text = "Observed on Bash 5.3 patch 20, Bash devel of December 21, 2026 and zsh 5.9; older versions not run."
+remeasured = "No."
+through = "F-043"
+unreported = true
+
+[[findings]]
+id = "F-067"
+discovered = 2026-12-22
+layer = "Terminal"
+component = "xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2"
+finding = "A clipboard CR LF reaches the pty as CR CR, with bracketed paste on or off, so a shell makes two line breaks of each one: a pasted continuation's next line runs as a command of its own, and here-documents and quoted strings gain blank lines."
+classification = "defect"
+property = "fidelity"
+basis = "measured"
+status = "confirmed"
+ev = ["Changes to tagged bytes|paste/evidence/gui-terminals/results/matrix-2026-12-11/summary.md#changes-to-tagged-bytes", "A pasted CRLF once Enter runs it|paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it"]
+repro = [
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 xterm clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "xterm 398-1 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 stterm clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "st 0.9.2-1 (X11)" },
+    { script = "paste/evidence/gui-terminals/run-case.sh", args = "x11 rxvt-unicode clipboard paste/evidence/gui-terminals/results/matrix-2026-12-11/fixture.bin on", fails_on = "rxvt-unicode 9.31-3+b2 (X11)" },
+]
+since_basis = "release"
+since_text = "Observed on xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2 (Debian 13); older versions not run."
+remeasured = "No."
+through = "F-066"
 unreported = true
 
 # ---------------------------------------------------------------- upstream events
