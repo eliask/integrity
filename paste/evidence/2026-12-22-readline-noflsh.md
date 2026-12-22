@@ -283,12 +283,16 @@ The command, `head -c 200000 /dev/zero | tr '\0' x`, ran with the user's setting
 
 ### Two requirements no build meets together
 
-At a Readline prompt a user needs two things from `^C`: it discards what they typed ahead, and a paste stays a paste. No build tested meets both. Stock fails the paste requirement, and the patch fails the typeahead one. Each cell counts the runs that broke the requirement, so 0 is correct everywhere.
+At a Readline prompt a user needs two things from `^C`: it discards what they typed ahead, and a paste stays a paste. No build tested meets both. Stock fails the paste requirement, and the patch fails the typeahead one. Each cell counts the runs that broke the requirement, of the valid runs, so 0 is correct everywhere.
+
+<!-- BEGIN TABLE: readline-requirements -->
 
 | Runs that broke the requirement | Bash 5.3 stock | Bash 5.3 patched | Bash devel stock | Bash devel, both commits |
 | --- | --- | --- | --- | --- |
-| Input typed ahead with Enter during a slow completion, then `^C`, must not run (of 20) | 0 | 20 | 0 | 20 |
-| A later pasted line must not run without Enter (the pastes in [Results](#results), of 720) | 481 | 0 | 560 | 100 |
+| Input typed ahead with Enter during a slow completion, then `^C`, must not run | 0/20 | 20/20 | 0/20 | 20/20 |
+| A later pasted line must not run without Enter (the pastes in [Results](#results)) | 481/720 | 0/720 | 560/720 | 100/720 |
+
+<!-- END TABLE: readline-requirements -->
 
 The 100 on patched devel are bug 1. The typeahead row comes from the conformance suite's `interrupt-typeahead` case. [Shell builds in the conformance results](2026-12-14-conformance.md#shell-builds)
 

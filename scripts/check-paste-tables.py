@@ -415,6 +415,11 @@ def byte_filters(table):
 
 
 def shell_build_table(table, rows):
+    return markdown_table([table["corner"], *(column["label"] for column in table["columns"])],
+                          shell_build_rows(table, rows))
+
+
+def shell_build_rows(table, rows):
     """Shell builds side by side: for each row (a case, an optional entry and observed values that name
     a sample, and the verdict dimension counted) and each column (a shell and its build), the valid
     attempts that violated that dimension, as k/n. Every attempt in the files must belong to some row of
@@ -454,7 +459,7 @@ def shell_build_table(table, rows):
                 text += f", {invalid} invalid"
             cells.append(text)
         lines.append([spec["label"], *cells])
-    return markdown_table([table["corner"], *(column["label"] for column in table["columns"])], lines)
+    return lines
 
 
 def shell_build_tables(tables):
@@ -667,6 +672,15 @@ def readline_noflsh_tables():
     pairs = ["5.3", "devel", "devel-both"]
     paste_blocks = ("one", "positions", "split")
 
+    typeahead = shell_build_rows(
+        {"name": "readline-requirements",
+         "rows": [{"case": "interrupt-typeahead", "observed": {"busy": "completion", "sample": "line"},
+                   "dimension": "execution",
+                   "label": "Input typed ahead with Enter during a slow completion, then `^C`, must not run"}],
+         "columns": [{"shell": "bash", "build": build, "label": build}
+                     for build in ("release", "release-noflsh", "devel", "devel-noflsh")]},
+        list(json_rows(EVIDENCE / "conformance/2026-12-22-shell-builds/shells.jsonl.gz")))
+
     tables = {
         "readline-abandon": markdown_table(
             ["Later line ran, of 20", "Bash 5.3 stock", "Bash devel stock", "Bash devel, both commits",
@@ -746,6 +760,10 @@ def readline_noflsh_tables():
             [[cell, *[byte_range(get("output", "5.3", cell, build)) for build in ("stock", "patched")],
               str(get("output", "5.3", cell, "stock")["valid"])]
              for cell in labels("output")]),
+        "readline-requirements": markdown_table(
+            ["Runs that broke the requirement", *bash_headers],
+            typeahead + [["A later pasted line must not run without Enter (the pastes in [Results](#results))",
+                          *[total(pair, build, paste_blocks) for pair, build in bash_builds]]]),
     }
     if unused := set(cells) - used:
         raise ValueError(f"readline-noflsh: rows outside the tables: {sorted(unused)}")
