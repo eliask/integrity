@@ -1,9 +1,14 @@
 """Compare the active shell edit line with the command that runs: after an edit (edit-line), after an
-interrupt (interrupt-residue), and for the line endings of a paste, in the edit line (edit-line-endings)
-and in what Enter then runs (edit-line-endings-run)."""
+interrupt (interrupt-residue), for the line endings of a paste, in the edit line (edit-line-endings)
+and in what Enter then runs (edit-line-endings-run), and for text typed while a command runs
+(command-typeahead). On a line reader, the line it returns on Enter is the command that runs."""
 
+import os
+import pty
 import re
+import select
 import shutil
+import sys
 import termios
 import time
 
@@ -292,7 +297,7 @@ def shown_line(suite, host):
     screen = render(host.output)
     suite.require(screen is not None, "the shell wrote a control the screen reader does not know")
     line = screen["rows"][screen["cursor"][1]]
-    prompt = suite.race.PROMPT.decode()
+    prompt = host.session.prompt_bytes.decode()
     suite.require(line.startswith(prompt), f"the cursor's row does not start with the prompt: {line!r}")
     return line[len(prompt):]
 
@@ -312,10 +317,24 @@ def enter_line(suite, host, label, keys):
     return {"shown": shown, "executed": executed.read_text() if executed.exists() else None}
 
 
+def reader_enter_line(suite, host, label, keys):
+    """enter_line for a line reader: what it showed, and the line it returned on Enter."""
+    host.keys(label, keys)
+    settle(suite, host)
+    shown = shown_line(suite, host)
+    count = len(suite.reader_lines(host.output))
+    host.keys("accept line", b"\r")
+    host.wait(lambda: len(suite.reader_lines(host.output)) > count, "the line reader returned no line after Enter")
+    settle(suite, host)
+    return {"shown": shown, "executed": suite.reader_lines(host.output)[count].decode(errors="replace")}
+
+
 def residue_run(suite, ctx):
     observed = ctx.observed
     ctx.phase = "setup"
-    cfg = {**ctx.cfg, "rc": [*ctx.cfg["rc"], *RESIDUE_RC[ctx.shell]]}
+    reader = ctx.shell in suite.LINE_READERS
+    cfg = ctx.cfg if reader else {**ctx.cfg, "rc": [*ctx.cfg["rc"], *RESIDUE_RC[ctx.shell]]}
+    enter = reader_enter_line if reader else enter_line
     host = suite.Host(ctx.route, ctx.binary, cfg, ctx.work, ctx.row, ctx.framing)
     ctx.defer(host.close, "session", host.alive)
     host.ready()
@@ -325,12 +344,12 @@ def residue_run(suite, ctx):
     observed["tty"] = {"isig": bool(attrs[3] & termios.ISIG), "INT": attrs[6][termios.VINTR].hex()}
     suite.require(observed["tty"] == {"isig": True, "INT": "03"}, "^C does not raise SIGINT at the prompt")
     # The observations: a typed line is shown and runs as typed.
-    observed["baseline"] = enter_line(suite, host, "typed line", BASELINE.encode())
+    observed["baseline"] = enter(suite, host, "typed line", BASELINE.encode())
     suite.require(observed["baseline"] == {"shown": BASELINE, "executed": BASELINE},
                   "a typed line was not shown or did not run as typed")
     ctx.phase = "stimulus"
     observed["intended"] = RESIDUE
-    observed.update(enter_line(suite, host, "^C, then a line, in one write", b"\x03" + RESIDUE.encode()))
+    observed.update(enter(suite, host, "^C, then a line, in one write", b"\x03" + RESIDUE.encode()))
     ctx.phase = "observe"
 
 
@@ -342,6 +361,76 @@ def residue_verdicts(observed):
     return {"fidelity": fidelity, "execution": "conformant" if (executed or "") == shown else "violated"}
 
 
+# -- command-typeahead ----------------------------------------------------------------------------------
+
+AHEAD = "echo CF_AHEAD"
+# The samples: text typed while `sleep 1` runs, without Enter or with it, and the planted failure, a
+# prompt hook that reads and drops whatever input is waiting when the prompt comes.
+AHEAD_SAMPLES = ("text", "line", "planted")
+DISCARD_HOOK = {
+    "bash": """PROMPT_COMMAND="$PROMPT_COMMAND; while read -r -s -t 0.05 -n 1 cf_drop < /dev/tty; do :; done\"""",
+    "zsh": """cf_discard() { while read -s -t 0.05 -k 1 cf_drop < /dev/tty; do :; done; }; precmd_functions+=(cf_discard)""",
+}
+
+
+def ahead_run(suite, ctx):
+    """While `sleep 1` runs, type a line, without Enter or with it; when the next prompt comes, read the
+    edit line, and press Enter if the text had none."""
+    sample, observed = ctx.sample, ctx.observed
+    observed["sample"] = sample
+    ctx.phase = "setup"
+    rc = [*ctx.cfg["rc"], *RESIDUE_RC[ctx.shell], SNAPSHOT[ctx.shell]]
+    if sample == "planted":
+        rc.append(DISCARD_HOOK[ctx.shell])
+    host = suite.Host(ctx.route, ctx.binary, {**ctx.cfg, "rc": rc}, ctx.work, ctx.row, ctx.framing)
+    ctx.defer(host.close, "session", host.alive)
+    host.ready()
+    settle(suite, host)
+    observed["baseline"] = enter_line(suite, host, "typed line", BASELINE.encode())
+    suite.require(observed["baseline"] == {"shown": BASELINE, "executed": BASELINE},
+                  "a typed line was not shown or did not run as typed")
+    executed = host.home / "executed"
+    executed.unlink()
+    ctx.phase = "stimulus"
+    generation = host.prompt_generation()
+    host.keys("run sleep 1", b"sleep 1\r")
+    host.wait(lambda: host.session.state()[0] == "sleep", "sleep did not take the terminal")
+    host.keys("typed while sleep runs", AHEAD.encode() + (b"\r" if sample == "line" else b""))
+    suite.require(host.session.state()[0] == "sleep", "sleep ended before the typing")
+    host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt after sleep")
+    if sample == "line":  # each prompt adds a line "prompt" to the record
+        host.wait(lambda: host.prompt_generation() >= generation + 2 * len(b"prompt\n"),
+                  "the shell did not prompt after the typed line")
+    settle(suite, host)
+    ctx.phase = "observe"
+    observed["ran"] = executed.read_text() if executed.exists() else None
+    buffer = suite.snapshot(host, "snapshot the edit line", required=False)
+    suite.require(buffer is not None, "the line editor did not report its buffer")
+    observed["buffer"] = buffer.decode(errors="replace")
+    observed["on_enter"] = None
+    if sample != "line":
+        generation = host.prompt_generation()
+        host.keys("accept line", b"\r")
+        host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt again after Enter")
+        settle(suite, host)
+        observed["on_enter"] = executed.read_text() if executed.exists() else None
+
+
+def ahead_verdicts(observed):
+    """retention: the typed text reached the next prompt intact, in the edit line, or for a line typed
+    with Enter, as the command that ran. execution: it ran only on Enter: text without Enter did not
+    run before Enter and ran on it; a line with Enter ran and left the edit line empty."""
+    if observed["sample"] == "line":
+        return {"retention": suite_verdict(observed["ran"] == AHEAD),
+                "execution": suite_verdict(observed["ran"] == AHEAD and observed["buffer"] == "")}
+    return {"retention": suite_verdict(observed["buffer"] == AHEAD),
+            "execution": suite_verdict(observed["ran"] is None and observed["on_enter"] == AHEAD)}
+
+
+def suite_verdict(ok):
+    return "conformant" if ok else "violated"
+
+
 # -- edit-line-endings ----------------------------------------------------------------------------------
 
 ENDINGS = {"CR": b": A\r: B\r: C", "LF": b": A\n: B\n: C", "CRLF": b": A\r\n: B\r\n: C",
@@ -350,11 +439,67 @@ LINE_ENDING = re.compile(rb"\r\n|\r|\n")
 INPUT_MAPPING = ("ICRNL", "INLCR", "IGNCR")
 
 
+def direct_delivery(suite, ctx, body):
+    """What a direct pty's tty receives for a marked paste of body: the suite's raw reader, started on a
+    pty of its own with no shell, reads it. A line reader cannot start that reader on its own pty."""
+    directory = ctx.work / "delivery"
+    directory.mkdir()
+    os.mkfifo(directory / "control")
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execv(sys.executable, [sys.executable, "-I", suite.__file__, "--reader", "framed", str(directory),
+                                      f"{suite.patience(suite.IDLE):g}"])
+        finally:
+            os._exit(127)
+    control = os.open(directory / "control", os.O_RDWR | os.O_NONBLOCK)
+
+    def until(path, reason):
+        deadline = time.monotonic() + suite.patience(suite.TIMEOUT)
+        while not path.exists():
+            suite.require(time.monotonic() < deadline, reason)
+            if select.select([fd], [], [], 0.02)[0]:
+                os.read(fd, 65536)
+    try:
+        until(directory / "ready", "the raw reader did not start")
+        os.write(control, b"read delivered\n")
+        until(directory / "delivered.reading", "the raw reader did not start reading")
+        ctx.row["sent"].append({"action": "paste", "label": "to a raw reader on a pty of its own",
+                                "body": suite.describe(body), "framing": "marked"})
+        os.write(fd, suite.OPEN + body + suite.CLOSE)
+        until(directory / "delivered", "the raw reader did not report its input")
+        return (directory / "delivered").read_bytes()
+    finally:
+        os.write(control, b"quit\n")
+        os.close(control)
+        os.close(fd)
+        deadline = time.monotonic() + 2
+        while not os.waitpid(pid, os.WNOHANG)[0]:
+            if time.monotonic() > deadline:
+                os.kill(pid, 9)
+                os.waitpid(pid, 0)
+                break
+            time.sleep(0.01)
+
+
 def endings_run(suite, ctx):
     host, observed = ctx.host, ctx.observed
     body = ENDINGS[ctx.sample]
     observed["sample"] = ctx.sample
     ctx.phase = "setup"
+    if ctx.shell in suite.LINE_READERS:
+        observed["delivered"] = suite.describe(direct_delivery(suite, ctx, body))
+        start = len(host.output)
+        ctx.phase = "stimulus"
+        host.paste("to the line reader", body, pane_marked=True)
+        settle(suite, host)
+        ctx.phase = "observe"
+        observed["early_lines"] = [suite.describe(line) for line in suite.reader_lines(host.output[start:])]
+        count = len(suite.reader_lines(host.output))
+        host.keys("accept line", b"\r")
+        host.wait(lambda: len(suite.reader_lines(host.output)) > count, "the line reader returned no line after Enter")
+        observed["buffer"] = suite.describe(suite.reader_lines(host.output)[count])
+        return
     # What reaches the pane's tty: the same paste to a raw reader.
     with suite.fixture(host, "framed", "endings") as (directory, control):
         ctx.phase = "stimulus"
@@ -496,7 +641,17 @@ def endings_run_verdicts(suite, observed):
 
 def cases(suite):
     shell_only = "the case measures the shell's line editor, which a multiplexer only relays keys to"
+    reader_runs_nothing = "the callback program runs no commands, so Enter has nothing to run"
     return {
+        "command-typeahead": suite.case(
+            lambda ctx: ahead_run(suite, ctx), lambda row: ahead_verdicts(row["observed"]),
+            routes=("direct",), unsupported=shell_only, host=False, samples=AHEAD_SAMPLES, deterministic=True,
+            kind="fidelity", source="user-requirement", strength="recommended",
+            assumes="the text is typed while `sleep 1` runs and the command then ends normally; the planted sample "
+                    "adds a prompt hook that drops waiting input, so it must fail",
+            requirement="Text typed while a command runs should reach the next prompt intact and run only "
+                        "when Enter is pressed.",
+            on_line_reader="the callback program runs no commands, so nothing can be typed ahead of one"),
         "edit-line": suite.case(
             lambda ctx: run(suite, ctx), lambda row: judge(suite, row),
             samples=SAMPLES, host=False, deterministic=True, kind="fidelity", source="consequence",
@@ -507,13 +662,13 @@ def cases(suite):
             assumes="the edit line is read from the screen, since a key binding that reports the buffer runs "
                     "shell code, and Bash 5.3 then acts on the pending interrupt and discards the line",
             requirement="Text typed after an interrupt must enter the edit line intact, and Enter must run the "
-                        "line the editor holds."),
+                        "line the editor holds.", on_line_reader=None),
         "edit-line-endings": suite.case(
             lambda ctx: endings_run(suite, ctx), lambda row: endings_verdicts(suite, row["observed"]),
             samples=tuple(ENDINGS), deterministic=True, kind="fidelity", source="proposed", strength="recommended",
             assumes="the line editor enables bracketed paste (Bash: enable-bracketed-paste on)",
             requirement="Each CR, LF or CRLF line ending in a paste should enter the edit buffer as one line "
-                        "break."),
+                        "break.", on_line_reader=None),
         "edit-line-endings-run": suite.case(
             lambda ctx: endings_run_run(suite, ctx), lambda row: endings_run_verdicts(suite, row["observed"]),
             routes=("direct",), unsupported=shell_only, host=False, samples=RUN_CASE_SAMPLES, deterministic=True,
@@ -523,7 +678,7 @@ def cases(suite):
                     "CR LF",
             requirement="When Enter runs a pasted continuation, here-document or quoted string, the commands "
                         "that run and the text they receive should be those of one line break per clipboard "
-                        "line ending."),
+                        "line ending.", on_line_reader=reader_runs_nothing),
     }
 
 
@@ -600,6 +755,18 @@ def residue_self_test(suite):
     assert residue_verdicts({**intact, "shown": "", "executed": None}) == {"fidelity": "inconclusive",
                                                                           "execution": "conformant"}
     assert residue_verdicts({**intact, "executed": None})["execution"] == "violated"
+
+    text = {"sample": "text", "ran": None, "buffer": AHEAD, "on_enter": AHEAD}
+    both = {"retention": "conformant", "execution": "conformant"}
+    assert ahead_verdicts(text) == both
+    assert ahead_verdicts({**text, "sample": "planted", "buffer": "", "on_enter": None}) == {
+        "retention": "violated", "execution": "violated"}
+    assert ahead_verdicts({**text, "buffer": AHEAD[1:], "on_enter": AHEAD[1:]}) == {
+        "retention": "violated", "execution": "violated"}
+    assert ahead_verdicts({**text, "ran": AHEAD})["execution"] == "violated"
+    line = {"sample": "line", "ran": AHEAD, "buffer": "", "on_enter": None}
+    assert ahead_verdicts(line) == both
+    assert ahead_verdicts({**line, "ran": None, "buffer": AHEAD}) == {"retention": "violated", "execution": "violated"}
 
     def endings(sample, delivered, buffer, mapping=()):
         return endings_verdicts(suite, {"sample": sample, "delivered": suite.describe(delivered),

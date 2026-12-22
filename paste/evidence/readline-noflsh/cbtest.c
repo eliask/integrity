@@ -9,7 +9,8 @@
    line (the same sequence CPython's readline module uses).
 
    Every completed line is printed as LINE[...] with non-printing bytes
-   escaped as \xNN.  */
+   escaped as \xNN.  With --version it prints the Readline version and
+   exits, so that the conformance suite can identify the build.  */
 
 #include <errno.h>
 #include <locale.h>
@@ -59,12 +60,17 @@ line_handler (char *line)
 }
 
 int
-main (void)
+main (int argc, char **argv)
 {
   struct sigaction sa;
   fd_set fds;
   int r;
 
+  if (argc > 1 && strcmp (argv[1], "--version") == 0)
+    {
+      printf ("cbtest, Readline %s\n", rl_library_version);
+      return 0;
+    }
   setlocale (LC_ALL, "");
 
   memset (&sa, 0, sizeof sa);

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Measure paste invariants on Linux with isolated Bash and zsh sessions.
+"""Measure paste invariants with isolated Bash and zsh sessions: every route on Linux, direct input also on
+OpenBSD and NetBSD.
 
 Run from the repository root with uv, local Python 3.11+, and the selected shells.
 
@@ -15,7 +16,10 @@ PASTE_ZELLIJ_UPSTREAM_MAIN, PASTE_ZELLIJ_FORK and PASTE_TMUX_PR1. A bare
 with --shell-bins, for example --shell-bins bash=release,devel, and give
 each executable in PASTE_BASH_RELEASE and PASTE_BASH_DEVEL; a named zsh
 build takes its module directory from PASTE_ZSH_<NAME>_MODULES if set, and
-otherwise the one it was built with. Rows keep the family in "shell" and the
+otherwise the one it was built with. --shells rlcb runs the cases that apply
+to a line reader on paste/evidence/readline-noflsh/cbtest.c, which reads
+lines through Readline's callback interface; name its builds the same way,
+for example --shell-bins rlcb=stock with PASTE_RLCB_STOCK. Rows keep the family in "shell" and the
 build in "shell_build", and the table shows bash@devel. Each row with a shell
 records its executable's path, version and sha256 in "shell_bin", and every
 row records the 1-minute load average before and after its attempt in
@@ -92,6 +96,13 @@ PTY_ROUTES = ("screen", "dvtm", "herdr", "tuios")
 PROMPT_HOOK_ROUTES = ("tmux", *PTY_ROUTES)
 ROUTES = ("direct", "tmux", "zellij", *PTY_ROUTES)
 NATIVE_ROUTES = ("tmux", "zellij", "screen", "dvtm", "tuios")
+# Line readers the suite drives like a shell: rlcb is cbtest.c, a program that reads lines through
+# Readline's callback interface, as gdb and Python's REPL do. It runs on direct input, takes no rc
+# file, and reports each finished line as LINE[...] and each SIGINT as a line SIGINT.
+LINE_READERS = ("rlcb",)
+SHELLS = ("bash", "zsh", *LINE_READERS)
+LINE_READER_NA = ("the case needs a shell's commands, rc file or key bindings, which the callback program "
+                  "does not have")
 
 
 def load_probe(name, path):
@@ -217,6 +228,16 @@ def literal_text(data):
     return b"".join(bytes((94, b ^ 64)) if b < 32 or b == 127 else bytes((b,)) for b in data)
 
 
+READER_LINE = re.compile(rb"LINE\[(.*?)\]\r?\n")
+
+
+def reader_lines(output):
+    """The finished lines a line reader reported in output: cbtest.c prints each as LINE[...], with every
+    byte outside printable ASCII, and the backslash, written as \\xNN."""
+    return [re.sub(rb"\\x([0-9a-f]{2})", lambda match: bytes.fromhex(match[1].decode()), match[1])
+            for match in READER_LINE.finditer(output)]
+
+
 def atomic_write(path, data):
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(data)
@@ -318,11 +339,11 @@ BINDINGS = {
 
 
 def shell_config(shell, executable, zsh_modules, work):
-    uv = [
-        shutil.which("uv"), "run", "--offline", "--no-cache", "--no-project",
-        "--no-python-downloads", "--python", sys.executable, "python", "-I", str(__file__),
-    ]
-    rc = [*BINDINGS[shell], f'cf_read() {{ {shlex.join(uv)} --reader "$1" "$HOME/$2" {patience(IDLE):g}; }}']
+    """How to start a shell: its rc lines, which bind the snapshot keys and define cf_read, the command
+    that starts the reader fixture with this interpreter. A line reader such as rlcb takes no rc."""
+    reader = [sys.executable, "-I", str(Path(__file__).resolve())]
+    rc = [] if shell in LINE_READERS else [
+        *BINDINGS[shell], f'cf_read() {{ {shlex.join(reader)} --reader "$1" "$HOME/$2" {patience(IDLE):g}; }}']
     return {
         "shell": shell, "executable": executable, "zsh_modules": zsh_modules, "rc": rc,
         "env": {"TMPDIR": str(work)},
@@ -605,11 +626,7 @@ class Host:
 
     def alive(self):
         """Whether the attached client, or the direct shell, is still running. It is not reaped here."""
-        try:
-            stat = Path(f"/proc/{self.session.pid}/stat").read_text()
-        except OSError:
-            return False
-        return stat[stat.rindex(")") + 2] not in "ZX"
+        return race.process_state(self.session.pid) != "ended"
 
     def pane_screen(self):
         if self.route == "tmux":
@@ -1013,7 +1030,7 @@ PHASES = ("setup", "stimulus", "observe", "judge")
 
 def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupported="", deterministic=False,
          kind="safety", assumes="", parameter="", requirement="", source="", strength="required",
-         samples=(None,), timing=False):
+         samples=(None,), timing=False, on_line_reader=LINE_READER_NA):
     """A case runs one attempt and judges its saved row.
 
     run(ctx) fills ctx.observed; judge(row) decides from the saved row alone, so --replay can recheck
@@ -1031,7 +1048,9 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
     requirement is the one-sentence obligation, source one of SOURCES, strength one of STRENGTHS;
     --list-cases prints them. timing=True marks a case whose outcome a host stall can change: it spaces
     writes in time, races two events or measures a duration. An attempt of it that does not pass while
-    the host stalled is invalid and runs again (--stall-threshold, --stall-retries).
+    the host stalled is invalid and runs again (--stall-threshold, --stall-retries). on_line_reader is
+    the reason the case does not apply to a line reader (LINE_READERS), or None if it runs on one; a line
+    reader runs only on direct input.
 
     run(ctx) may set ctx.phase to one of PHASES as it goes; it starts as "stimulus". An attempt that
     stops before judgment is invalid and records the phase it stopped in. A case that starts its own
@@ -1048,7 +1067,7 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
             "entries": entries or (lambda route: ("host",)), "shells": shells, "host": host,
             "unsupported": unsupported, "deterministic": deterministic, "kind": kind,
             "assumes": assumes, "parameter": parameter, "requirement": requirement, "source": source,
-            "strength": strength, "samples": samples, "timing": timing}
+            "strength": strength, "samples": samples, "timing": timing, "on_line_reader": on_line_reader}
 
 
 def kind_fields(spec):
@@ -1327,10 +1346,10 @@ def executable_identity(path):
 
 
 def load_average():
-    """The 1-minute load average, or None without /proc/loadavg."""
+    """The 1-minute load average, or None where the system gives none."""
     try:
-        return float(Path("/proc/loadavg").read_text().split()[0])
-    except (OSError, ValueError, IndexError):
+        return round(os.getloadavg()[0], 2)
+    except OSError:
         return None
 
 
@@ -1700,6 +1719,7 @@ def self_test():
     assert not queue_ok(describe(OPEN + body[:12]), body, fresh, True, 12)
     assert not queue_ok(describe(body + body), body, fresh, False, None)
     assert not queue_ok(describe(body), body, describe(CLOSE + FRESH), False, None)
+    assert reader_lines(b"rltest$ a\r\nLINE[a\\x0ab]\r\nLINE[]\nLINE[x]y]\r\nLINE[cut") == [b"a\nb", b"", b"x]y"]
     assert screen_has(["LEFT   RIGHT"], "LEFT   RIGHT")
     assert literal_text(DISPLAY_SAMPLE) == b"LEFT^[[3CRIGHT"
     assert cursor_at_text_end({"rows": ["LEFT   RIGHT"], "cursor": [12, 0]}, "LEFT   RIGHT")
@@ -1780,7 +1800,9 @@ def main():
     parser.add_argument("--bins", action="append", default=[],
                         help="ROUTE=NAME,NAME: builds of a route, each from PASTE_<ROUTE>_<NAME>; repeatable. "
                              "A bare NAME,NAME names Zellij builds. A route without builds uses the one on PATH")
-    parser.add_argument("--shells", default="bash,zsh", help="comma-separated bash,zsh")
+    parser.add_argument("--shells", default="bash,zsh",
+                        help="comma-separated bash,zsh,rlcb; rlcb, Readline's callback-mode program cbtest.c, "
+                             "needs --shell-bins")
     parser.add_argument("--shell-bins", action="append", default=[],
                         help="SHELL=NAME,NAME: builds of a shell, each from PASTE_<SHELL>_<NAME>; repeatable. A zsh "
                              "build reads its modules from PASTE_ZSH_<NAME>_MODULES if set. A shell without builds "
@@ -1825,7 +1847,7 @@ def main():
         return int(changed > 0)
 
     routes, shells, cases = (field.split(",") for field in (args.routes, args.shells, args.cases))
-    for selected, choices in ((routes, ROUTES), (shells, ("bash", "zsh")), (cases, CASES)):
+    for selected, choices in ((routes, ROUTES), (shells, SHELLS), (cases, CASES)):
         if unknown := set(selected) - set(choices):
             parser.error(f"unknown selection: {', '.join(sorted(unknown))}")
     entries = args.entries.split(",") if args.entries else None
@@ -1851,6 +1873,9 @@ def main():
         if shell in named:
             shell_builds[shell] = named[shell]
             continue
+        if shell in LINE_READERS:
+            parser.error(f"name the builds of {shell} with --shell-bins {shell}=NAME and set "
+                         f"{build_key(shell, 'NAME')} to each program")
         executable, modules = shutil.which(shell), os.environ.get("PASTE_ZSH_MODULES") if shell == "zsh" else None
         if shell == "zsh" and executable is None:
             executable = shutil.which("zsh", path=str(ZSH_PACKAGE / "bin"))
@@ -1891,10 +1916,16 @@ def main():
         shell_pairs = [("-", None)] if spec["shells"] == ("-",) else [
             (shell, build) for shell in spec["shells"] or shells for build in shell_builds[shell]]
         for (shell, shell_build), binary in itertools.product(shell_pairs, builds[route]):
+            reason = None
             if route not in spec["routes"]:
+                reason = unsupported_reason(spec, case, route)
+            elif shell in LINE_READERS:
+                reason = spec["on_line_reader"] or (None if route == "direct" else
+                                                    "the suite starts the callback program on direct input only")
+            if reason is not None:
                 plan.append({"case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route,
                              "entry": "-", "shell": shell, **({"shell_build": shell_build} if shell_build else {}),
-                             "run": 0, "status": "n/a", "reason": unsupported_reason(spec, case, route)})
+                             "run": 0, "status": "n/a", "reason": reason})
                 continue
             plan += [(case, route, binary, shell, shell_build, entry, sample, run)
                      for entry in spec["entries"](route) if entries is None or entry in entries

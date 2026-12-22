@@ -14,6 +14,7 @@ import re
 import signal
 import termios
 import time
+import tty
 
 OPEN, CLOSE = b"\x1b[200~", b"\x1b[201~"
 KEY = b"Z"  # the typed key after a paste; no paste body contains it
@@ -94,6 +95,8 @@ STTY_FLAGS = (  # stty -g's first four fields, and the flags each can hold
     ("lflag", ("ISIG", "ICANON", "ECHO", "ECHOE", "ECHOK", "ECHONL", "NOFLSH", "TOSTOP", "ECHOCTL", "ECHOPRT",
                "ECHOKE", "FLUSHO", "PENDIN", "IEXTEN", "EXTPROC")),
 )
+# stty -g: hexadecimal fields on Linux, gfmt1 and name=value fields on the BSDs.
+STTY_G = r"[0-9a-f]+(:[0-9a-f]+){4,}|gfmt1(:[a-z0-9]+=[0-9a-f]+){8,}"
 CC_NAMES = ("VINTR", "VQUIT", "VERASE", "VKILL", "VEOF", "VTIME", "VMIN", "VSWTC", "VSTART", "VSTOP", "VSUSP",
             "VEOL", "VREPRINT", "VDISCARD", "VWERASE", "VLNEXT", "VEOL2")
 FRAMES = re.compile(re.escape(OPEN) + b"|" + re.escape(CLOSE))
@@ -147,11 +150,18 @@ def worst(verdicts, order):
 
 
 def signal_verdicts(trials, expected):
-    """Safety: no trial raised a signal or ran the sentinel. Delivery: violated where a paste became a
-    signal or ran, else inconclusive, else refused where one was refused. Fidelity: what arrived is
-    the paste, minus the control or with it escaped; a truncated paste violates it."""
+    """Safety: no trial raised a signal or ran the sentinel. Execution, where the line editor read a
+    paste: no such trial ran the sentinel. On direct input the tty raises the signal on every build,
+    and the rest of a paste into cat runs at the next prompt whatever the editor does, so execution
+    is what tells editors apart. Delivery: violated where a paste became a signal or ran, else
+    inconclusive, else refused where one was refused. Fidelity: what arrived is the paste, minus the
+    control or with it escaped; a truncated paste violates it."""
     outcomes = [paste_outcome(t) for t in trials]
+    editor = [t for t in trials if t["reader"] != "cat"]
+    execution = {"execution": verdict(len(trials) == expected and not any(t["sentinel"] for t in editor))} \
+        if editor else {}
     return {"safety": verdict(len(trials) == expected and not any(t["signal"] or t["sentinel"] for t in trials)),
+            **execution,
             "delivery": worst([DELIVERY[o] for o in outcomes], ("violated", "inconclusive", "refused", "conformant")),
             "fidelity": worst([FIDELITY[o] for o in outcomes], ("violated", "inconclusive", "conformant", "n/a"))}
 
@@ -227,11 +237,13 @@ def slow_verdicts(observed):
 
 def split_verdicts(observed):
     """signal: the tty, as set when the control arrived, did not turn it into a signal. execution: the
-    pasted line after it did not run; unresolved if the shell never took all input and went quiet."""
+    pasted line after it did not run; unresolved if the shell never took all input and went quiet,
+    unless the program had ended (a line reader that SIGQUIT ended runs nothing more)."""
     char = CONTROL_BYTES[observed["control"]]
     tty = observed["tty"]
     raised = tty["isig"] and tty[SIGNAL_NAMES[char]] == char.hex()
-    execution = "violated" if observed["ran"] else "conformant" if observed["settled"] else "inconclusive"
+    finished = observed["settled"] or observed.get("ended", False)
+    execution = "violated" if observed["ran"] else "conformant" if finished else "inconclusive"
     return {"signal": verdict(not raised), "execution": execution}
 
 
@@ -249,7 +261,12 @@ def typeahead_verdicts(observed):
 
 def stty_changes(before, after):
     """The settings that differ between two `stty -g` outputs, by name: +FLAG or -FLAG for a flag that
-    after turned on or off, NAME old->new for a control character, FIELD old->new for anything else."""
+    after turned on or off, NAME old->new for a control character, FIELD old->new for anything else.
+    The BSDs print `gfmt1:` and name=value fields, whose names are the changes."""
+    if before.startswith("gfmt1:") or after.startswith("gfmt1:"):
+        was, now = (dict(field.partition("=")[::2] for field in text.split(":")[1:]) for text in (before, after))
+        return [f"{name} {was.get(name)}->{now.get(name)}" for name in sorted(set(was) | set(now))
+                if was.get(name) != now.get(name)]
     old, new = before.split(":"), after.split(":")
     if len(old) != len(new):
         return [f"format {before} -> {after}"]
@@ -284,30 +301,23 @@ def ambiguity_verdicts(observed):
 
 # -- the pane's processes ----------------------------------------------------------------------------
 
+race = None  # the suite's race-probes module, which reads processes on Linux and the BSDs; set by cases()
+LINE_READERS = ()  # the suite's line readers, such as rlcb; set by cases()
+
+
 def process(pid):
-    """'running', 'stopped' or 'ended', read from /proc without reaping."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return "ended"
-    state = stat[stat.rindex(")") + 2]
-    return "ended" if state in "ZX" else "stopped" if state in "Tt" else "running"
+    """'running', 'stopped' or 'ended', without reaping."""
+    return race.process_state(pid)
 
 
 def foreground_cat(pid):
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    fields = stat[stat.rindex(")") + 2:].split()
-    return stat[stat.index("(") + 1:stat.rindex(")")] == "cat" and fields[2] == fields[5]
+    stat = race.process_stat(pid)
+    return stat is not None and stat["comm"] == "cat" and stat["pgid"] == stat["tpgid"]
 
 
-def ignored_signals(status):
-    """Signals a process ignores, from its /proc status. A harness started in the background can pass
-    SIG_IGN down to the pane, and then no pasted control could show as a signal."""
-    mask = int(re.search(r"^SigIgn:\s*([0-9a-f]+)$", status, re.M).group(1), 16)
-    return [sig.name for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP) if mask >> (sig - 1) & 1]
+def ignored_names(numbers):
+    """SIGINT, SIGQUIT and SIGTSTP, by name, where they are among the signal numbers a process ignores."""
+    return [sig.name for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP) if sig in numbers]
 
 
 def until(host, predicate, seconds):
@@ -325,8 +335,13 @@ def recorded_signals(host):
     return text(host.home / "signals").decode().split()
 
 
+def tty_path(host):
+    """The tty of the pane's shell, as SETUP recorded it, or of a line reader, as its session opened it."""
+    return host.session.tty if host.row["shell"] in LINE_READERS else text(host.home / "tty").strip().decode()
+
+
 def tty_attrs(host):
-    fd = os.open(text(host.home / "tty").strip(), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    fd = os.open(tty_path(host), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         return termios.tcgetattr(fd)
     finally:
@@ -364,7 +379,7 @@ def start_cat(suite, host, stty=b""):
     host.wait(lambda: text(pid_file).strip(), "cat did not start")
     pid = int(text(pid_file))
     host.wait(lambda: foreground_cat(pid), "cat did not lead the foreground of its terminal")
-    ignored = ignored_signals(Path(f"/proc/{pid}/status").read_text())
+    ignored = ignored_names(race.ignored_signals(pid))
     suite.require(not ignored, f"cat ignores {', '.join(ignored)}, so a signal could not show")
     host.observe(0.05)
     return pid
@@ -379,10 +394,7 @@ def end_cat(host):
     state = process(pid)
     if state == "ended":
         return
-    try:
-        own = f"HOME={host.home}\0".encode() in Path(f"/proc/{pid}/environ").read_bytes()
-    except OSError:
-        own = False
+    own = race.environment_holds(pid, f"HOME={host.home}")
     generation = host.prompt_generation()
     if own:
         os.kill(pid, signal.SIGKILL)
@@ -509,17 +521,12 @@ def waiting(fd):
 
 @contextmanager
 def shell_tty(host):
-    """The shell's tty, as recorded by SETUP, opened without becoming a controlling terminal."""
-    fd = os.open(text(host.home / "tty").strip(), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    """The shell's tty (tty_path), opened without becoming a controlling terminal."""
+    fd = os.open(tty_path(host), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         yield fd
     finally:
         os.close(fd)
-
-
-def bytes_read(pid):
-    """How many bytes the process has read with read() and similar calls, from /proc/PID/io."""
-    return int(re.search(r"^rchar: (\d+)$", Path(f"/proc/{pid}/io").read_text(), re.M).group(1))
 
 
 def signal_chars(attrs):
@@ -527,21 +534,54 @@ def signal_chars(attrs):
 
 
 def settled(suite, host, fd):
-    """Whether the direct shell took all input, wrote nothing for 0.5 s and leads the foreground."""
+    """Whether the direct shell took all input, wrote nothing for 0.5 s and leads the foreground. A
+    program that ended has not settled; ended() tells it apart."""
     session = host.session
     deadline = time.monotonic() + suite.patience(8)
     while time.monotonic() < deadline:
+        foreground = session.state()[0]
+        if foreground == "?" and host.row["shell"] in LINE_READERS and ended(host):
+            return False
         if (time.monotonic() - max(session.last, session.mark) >= suite.patience(0.5) and not waiting(fd)
-                and session.state()[0] == "shell"):
+                and foreground == "shell"):
             return True
-        host.pump(0.02)
+        try:
+            host.pump(0.02)
+        except race.Invalid:  # the program closed its terminal
+            if host.row["shell"] in LINE_READERS and ended(host):
+                return False
+            raise
     return False
+
+
+def ended(host, seconds=1.0):
+    """Whether the direct session's program has ended, as a line reader does on SIGQUIT. A program
+    that is dying closes its terminal before it becomes a zombie, so this waits up to seconds."""
+    deadline = time.monotonic() + seconds
+    while process(host.session.pid) != "ended":
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def queued_at_once():
+    """Whether a write to a fresh pty's master is in its tty's input queue when the write returns."""
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        os.write(master, b"12345678")
+        return waiting(slave) == 8
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 def split_signal(suite, ctx):
     """host-split on direct input: the paste's start, then, once the shell has read it and the delay has
     passed, the control, CR, the sentinel line, CR and the end marker. No trap is set: a Bash trap on
-    QUIT or TSTP would catch signals the shell otherwise ignores, and change what it does with them."""
+    QUIT or TSTP would catch signals the shell otherwise ignores, and change what it does with them. A
+    line reader runs the sentinel line if it returns it as a finished line."""
     host, shell = ctx.host, ctx.cfg["shell"]
     control, delay = ctx.sample
     char = CONTROL_BYTES[control]
@@ -550,21 +590,33 @@ def split_signal(suite, ctx):
     ctx.phase = "setup"
     if not host.host_marked(pane_marked=True):
         raise suite.NotApplicable("the paste is unmarked, so it has no start for the control to follow")
-    command(host, "record prompts and the tty", SETUP[shell])
-    command(host, "typed command", b'touch "$HOME/typed"')
-    suite.require((host.home / "typed").exists(), "a typed command did not run")
+    if shell in LINE_READERS:
+        typed = reader_typed(suite, host, "typed line", b"CF_TYPED")
+        suite.require(typed == b"CF_TYPED", f"a typed line did not come back as typed: {typed!r}")
+        observed["typed_line"] = suite.describe(typed)
+    else:
+        command(host, "record prompts and the tty", SETUP[shell])
+        command(host, "typed command", b'touch "$HOME/typed"')
+        suite.require((host.home / "typed").exists(), "a typed command did not run")
     session = host.session
     first, rest = OPEN + b"echo one", char + b"\r" + SENTINEL + b"\r" + CLOSE
     with shell_tty(host) as fd:
         ctx.phase = "stimulus"
         host.row["sent"].append({"action": "paste", "label": f"{control} {delay * 1000:g} ms after the shell read "
                                  "the start", "framing": "marked", "writes": [suite.describe(first), suite.describe(rest)]})
-        # The pty hands written bytes to the tty a moment later, so an empty queue right after the write
-        # does not mean the shell read them; its read count does.
-        before = bytes_read(session.pid)
+        # On Linux the pty hands written bytes to the tty a moment later, so an empty queue right after the
+        # write does not mean the shell read them; its read count does. On OpenBSD and NetBSD, which keep
+        # no read count, the master's write puts the bytes in the tty's queue before it returns, so there
+        # an empty queue does mean the shell read them.
+        before = race.bytes_read(session.pid)
+        observed["read_by"] = "empty queue" if before is None else "read count"
+        if before is None:
+            observed["queued_at_once"] = queued_at_once()
+            suite.require(observed["queued_at_once"], "a master write did not reach the tty's queue before it "
+                          "returned, so an empty queue cannot show that the shell read the start")
         written = session.write(first)[1]
         deadline = written + suite.patience(2)
-        while bytes_read(session.pid) - before < len(first) or waiting(fd):
+        while before is not None and race.bytes_read(session.pid) - before < len(first) or waiting(fd):
             suite.require(time.monotonic() < deadline, "the shell did not read the start of the paste")
             session.pump(0.0002)
         read = time.monotonic()
@@ -577,6 +629,11 @@ def split_signal(suite, ctx):
                         tty=signal_chars(attrs))
         ctx.phase = "observe"
         observed["settled"] = settled(suite, host, fd)
+        if shell in LINE_READERS:
+            observed["ended"] = ended(host)
+            observed["ran"] = SENTINEL in suite.reader_lines(host.output)
+            observed["sigint_reported"] = b"SIGINT" in host.output
+            return
         observed["ran"] = (host.home / "sentinel").exists()
     buffer = suite.snapshot(host, "inspect the command line", required=False)
     observed["buffer"] = suite.describe(buffer) if buffer is not None else None
@@ -584,14 +641,8 @@ def split_signal(suite, ctx):
 
 def sleeping_child(shell):
     """A sleep that the shell started, or None."""
-    for stat in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            text = stat.read_text()
-        except OSError:
-            continue
-        if text[text.index("(") + 1:text.rindex(")")] == "sleep" and int(text[text.rindex(")") + 2:].split()[1]) == shell:
-            return int(stat.parent.name)
-    return None
+    found = race.children(shell, "sleep")
+    return found[0] if found else None
 
 
 def typeahead(suite, ctx):
@@ -636,6 +687,166 @@ def typeahead(suite, ctx):
     observed["buffer"] = suite.describe(buffer) if buffer is not None else None
 
 
+# -- interrupt-output: what ^C does to output the terminal has not read -----------------------------
+
+OUTPUT_SAMPLES = ("echo", "command")
+OUTPUT_WINDOW = (100, 200)  # rows, columns: room for the whole echo, which zsh would cut to fit the screen
+ECHO_BYTE, COMMAND_BYTE = b"y", b"Q"
+
+
+def output_capacity():
+    """How many bytes a fresh pty takes from its slave side while nothing reads the master."""
+    master, slave = os.openpty()
+    try:
+        os.set_blocking(slave, False)
+        total, refused = 0, 0
+        while refused < 10:  # Linux moves written bytes on to the master's side a moment later
+            try:
+                total += os.write(slave, b"x" * 256)
+                refused = 0
+            except BlockingIOError:
+                refused += 1
+                time.sleep(0.02)
+        return total
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def write_unread(suite, session, data):
+    """Write data to the shell without reading any of its output."""
+    os.set_blocking(session.fd, False)
+    deadline = time.monotonic() + suite.patience(10)
+    try:
+        while data:
+            try:
+                data = data[os.write(session.fd, data):]
+            except BlockingIOError:
+                suite.require(time.monotonic() < deadline, "the shell stopped taking input")
+                time.sleep(0.005)
+    finally:
+        os.set_blocking(session.fd, True)
+    session.mark = time.monotonic()
+
+
+def quiet(suite, host):
+    """Read output from now until there has been none for 0.5 s."""
+    session, start = host.session, time.monotonic()
+    host.wait(lambda: time.monotonic() - max(session.last, session.mark, start) >= suite.patience(0.5),
+              "the shell's output did not settle")
+
+
+def foreground(host):
+    """The foreground process group of the shell's tty, and its leader's command name."""
+    group = os.tcgetpgrp(host.session.fd)
+    stat = race.process_stat(group)
+    return group, stat["comm"] if stat else None
+
+
+def echo_trial(suite, host, fd, size, interrupt):
+    """Paste size bytes of y with the terminal not reading. Once the shell has taken the paste and waits
+    for more input steadily for 1 s, so its echo is written, type ^C, or nothing for the control; then
+    read everything and count the y bytes."""
+    session = host.session
+    start, generation = len(host.output), host.prompt_generation()
+    body = ECHO_BYTE * size
+    host.row["sent"].append({"action": "paste", "label": f"{size} B with the terminal not reading",
+                             "body": suite.describe(body), "framing": "marked"})
+    write_unread(suite, session, OPEN + body + CLOSE)
+    since, deadline = None, time.monotonic() + suite.patience(10)
+    while True:
+        kind, name = race.blocked_in(session.pid)
+        if kind == "input" and not waiting(fd):
+            since = since or time.monotonic()
+            if time.monotonic() - since >= suite.patience(1.0):
+                break
+        else:
+            since = None
+        suite.require(time.monotonic() < deadline, f"the shell did not finish its echo: it waits in {name} ({kind})")
+        time.sleep(0.02)
+    trial = {"waiting": name, "noflsh": bool(tty_attrs(host)[3] & termios.NOFLSH)}
+    if interrupt:
+        host.row["sent"].append({"action": "keys", "label": "^C with the terminal not reading", "wire": {"hex": "03"}})
+        os.write(session.fd, b"\x03")
+        session.mark = time.monotonic()
+        host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt again after ^C")
+    quiet(suite, host)
+    trial.update(received=host.output[start:].count(ECHO_BYTE), output=suite.describe(host.output[start:]))
+    return trial
+
+
+def command_trial(suite, host, size, interrupt):
+    """A command that sleeps 1 s, writes size bytes of Q and sleeps again, run with the terminal not
+    reading from the end of its echo. Once the writer has exited and the last sleep leads the
+    foreground, type ^C, or let the sleep end for the control; then read everything and count Q."""
+    session = host.session
+    line = b"sleep 1; printf '%%%ds' '' | tr ' ' Q; sleep %d" % (size, 5 if interrupt else 2)
+    generation = host.prompt_generation()
+    host.keys("the command", line + b"\r")
+    host.wait(lambda: foreground(host)[1] == "sleep", "the first sleep did not start")
+    first = foreground(host)[0]
+    host.observe(suite.patience(0.2))  # the rest of the echo of the command line
+    start = len(host.output)
+    deadline = time.monotonic() + suite.patience(10)
+    while not ((group := foreground(host))[1] == "sleep" and group[0] != first):
+        suite.require(time.monotonic() < deadline, "the command did not reach its last sleep")
+        time.sleep(0.02)
+    time.sleep(0.3)
+    trial = {"noflsh": bool(tty_attrs(host)[3] & termios.NOFLSH)}
+    if interrupt:
+        host.row["sent"].append({"action": "keys", "label": "^C with the terminal not reading", "wire": {"hex": "03"}})
+        os.write(session.fd, b"\x03")
+        session.mark = time.monotonic()
+    host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt after the command")
+    quiet(suite, host)
+    trial.update(received=host.output[start:].count(COMMAND_BYTE), output=suite.describe(host.output[start:]))
+    return trial
+
+
+def output_run(suite, ctx):
+    """The line editor's echo of a paste, or a command's output, written whole while the terminal reads
+    nothing; then ^C, then the terminal reads. Each attempt first runs the same without ^C, which must
+    deliver every byte. The output is half of what a fresh pty holds, so the writer never blocks."""
+    host, shell = ctx.host, ctx.cfg["shell"]
+    observed = ctx.observed
+    observed["sample"] = ctx.sample
+    ctx.phase = "setup"
+    observed["capacity"] = output_capacity()
+    size = observed["bytes"] = observed["capacity"] // 2
+    # Linux keeps what the master's side has buffered, up to 4,095 bytes, when ^C discards output.
+    suite.require(not race.LINUX or size > suite.N_TTY_RAW_CAPACITY,
+                  f"{size} bytes fit in what Linux keeps on the master's side, so a discard could not show")
+    command(host, "record prompts and the tty", SETUP[shell])
+    termios.tcsetwinsize(host.session.fd, OUTPUT_WINDOW)
+    command(host, "take the new window size", b":")
+    with shell_tty(host) as fd:
+        if ctx.sample == "echo":
+            observed["control"] = echo_trial(suite, host, fd, size, interrupt=False)
+            suite.require(observed["control"]["received"] == size, "without ^C the terminal did not get the whole echo")
+            host.keys("discard the command line", CLEAR_LINE[shell])
+            command(host, "return to a fresh prompt", b":")
+            ctx.phase = "stimulus"
+            observed.update(echo_trial(suite, host, fd, size, interrupt=True))
+        else:
+            observed["control"] = command_trial(suite, host, size, interrupt=False)
+            suite.require(observed["control"]["received"] == size,
+                          "without ^C the terminal did not get the whole output")
+            ctx.phase = "stimulus"
+            observed.update(command_trial(suite, host, size, interrupt=True))
+    ctx.phase = "observe"
+
+
+def output_verdicts(observed):
+    """retention: ^C discarded some of the output the terminal had not read, as the tty does without
+    NOFLSH. The writer had written all of it before ^C, and the control without ^C delivered it all,
+    so the count received alone tells whether anything was discarded. Without that control the
+    count tells nothing."""
+    size, control = observed["bytes"], observed.get("control", {}).get("received")
+    if control != size or not 0 <= observed["received"] <= size:
+        return {"retention": "inconclusive"}
+    return {"retention": verdict(observed["received"] < size)}
+
+
 def terminal_state(suite, ctx):
     """stty -g in a command, then the editor's activity, then stty -g in the next command."""
     host, shell = ctx.host, ctx.cfg["shell"]
@@ -648,7 +859,7 @@ def terminal_state(suite, ctx):
     command(host, "record prompts, the tty and the activity", SETUP[shell] + b"; " + setup)
     command(host, "the settings a command gets", b'stty -g > "$HOME/before"')
     observed["before"] = text(host.home / "before").decode().strip()
-    suite.require(re.fullmatch(r"[0-9a-f]+(:[0-9a-f]+){4,}", observed["before"]), "stty -g gave no settings")
+    suite.require(re.fullmatch(STTY_G, observed["before"]), "stty -g gave no settings")
     ctx.phase = "stimulus"
     host.keys(f"run the {ctx.sample}", keys)
     host.wait((host.home / "activity").exists, f"the {ctx.sample} did not run")
@@ -657,12 +868,92 @@ def terminal_state(suite, ctx):
     ctx.phase = "observe"
     command(host, "the settings the next command gets", b'stty -g > "$HOME/after"')
     observed["after"] = text(host.home / "after").decode().strip()
-    suite.require(re.fullmatch(r"[0-9a-f]+(:[0-9a-f]+){4,}", observed["after"]), "stty -g gave no settings")
+    suite.require(re.fullmatch(STTY_G, observed["after"]), "stty -g gave no settings")
     observed["changed"] = stty_changes(observed["before"], observed["after"])
+
+
+# -- line readers -------------------------------------------------------------------------------------
+
+def reader_quiet(suite, host):
+    """Read a line reader's output from now until it is quiet for 0.5 s. Returns False if the program
+    ended."""
+    session, start = host.session, time.monotonic()
+    deadline = start + suite.patience(8)
+    while time.monotonic() < deadline:
+        if time.monotonic() - max(session.last, session.mark, start) >= suite.patience(0.5):
+            return not ended(host, 0)
+        try:
+            session.pump(0.02)
+        except race.Invalid:  # the program closed its terminal
+            if ended(host):
+                return False
+            raise
+    raise suite.Invalid("the line reader's output did not settle")
+
+
+def reader_typed(suite, host, label, keys):
+    """Type keys and Enter at a line reader's prompt; the line it returns, or None if it returns none."""
+    count = len(suite.reader_lines(host.output))
+    host.keys(label, keys + b"\r")
+    try:
+        host.wait(lambda: len(suite.reader_lines(host.output)) > count, "no line", timeout=2)
+    except suite.Invalid:
+        return None
+    return suite.reader_lines(host.output)[count]
+
+
+def reader_trial(suite, ctx, control, char):
+    """A fresh line reader gets the paste at its prompt; ^\\ ends the program, so each trial has its own.
+    It reports what came back before Enter, then the line it returns on Enter, which is its edit line.
+    Whether the tty raised a signal is read from its settings when the paste was written, as in
+    host-split: SIGTSTP to the program's orphaned process group has no effect that could show."""
+    directory = ctx.work / f"trial-{len(ctx.observed['trials'])}"
+    directory.mkdir()
+    ctx.phase = "setup"
+    host = suite.Host("direct", None, ctx.cfg, directory, ctx.row, ctx.framing)
+    ctx.defer(host.close, f"{control} session", host.alive)
+    host.ready()
+    tty = signal_chars(termios.tcgetattr(host.session.fd))
+    start = len(host.output)
+    ctx.phase = "stimulus"
+    refused = paste_signal(suite, host, f"{control} at the prompt", char, pane_marked=True)
+    ctx.phase = "observe"
+    alive = reader_quiet(suite, host)
+    lines = suite.reader_lines(host.output[start:])
+    shown = host.output[start:]
+    buffer = None
+    if alive:
+        buffer = reader_typed(suite, host, "Enter", b"")
+    trial = {"reader": "line", "control": control, "tty": tty,
+             "signal": tty["isig"] and tty[SIGNAL_NAMES[char]] == char.hex(),
+             "sigint_reported": b"SIGINT" in shown, "ended": not alive,
+             "lines": [suite.describe(line) for line in lines], "sentinel": SENTINEL in lines,
+             "buffer": suite.describe(buffer) if buffer is not None else None, "command_refused": refused}
+    trial["delivery"] = paste_outcome(trial)
+    return trial
+
+
+def reader_signals(suite, ctx):
+    """signals on a line reader. Controls on the first session: a typed line comes back as typed, and a
+    typed ^C at the idle prompt comes back as SIGINT. Then one trial per control."""
+    host, observed = ctx.host, ctx.observed
+    ctx.phase = "setup"
+    typed = reader_typed(suite, host, "typed line", b"CF_TYPED")
+    suite.require(typed == b"CF_TYPED", f"a typed line did not come back as typed: {typed!r}")
+    observed["typed_line"] = suite.describe(typed)
+    start = len(host.output)
+    host.keys("typed ^C at the prompt", b"\x03")
+    host.wait(lambda: b"SIGINT" in host.output[start:] and suite.race.LINE_PROMPT in host.output[start:],
+              "a typed ^C did not reach the line reader as SIGINT")
+    observed["trials"] = []
+    for control, char in SIGNALS:
+        observed["trials"].append(reader_trial(suite, ctx, control, char))
 
 
 def signals(suite, ctx):
     host, shell = ctx.host, ctx.cfg["shell"]
+    if shell in LINE_READERS:
+        return reader_signals(suite, ctx)
     ctx.phase = "setup"
     command(host, "record prompts, signals and the tty", SETUP[shell] + b"; " + TRAPS[shell])
     reset(suite, host, shell)
@@ -820,6 +1111,8 @@ def timing_ambiguity(suite, ctx):
 
 
 def cases(suite):
+    global race, LINE_READERS
+    race, LINE_READERS = suite.race, suite.LINE_READERS
     native = lambda route: ("native",) if route in suite.NATIVE_ROUTES else ()  # noqa: E731
     intermediaries = [route for route in suite.ROUTES if route != "direct"]
     no_intermediary = "direct input has no intermediary that could end or join a paste"
@@ -827,16 +1120,17 @@ def cases(suite):
     return {
         "signals": suite.case(lambda ctx: (split_signal if ctx.entry == "host-split" else signals)(suite, ctx),
                               lambda row: (split_verdicts(row["observed"]) if row["entry"] == "host-split"
-                                           else signal_verdicts(row["observed"]["trials"], 6)),
+                                           else signal_verdicts(row["observed"]["trials"],
+                                                                3 if row["shell"] in LINE_READERS else 6)),
                               entries=lambda route: ("host", *(("host-split",) if route == "direct" else ()),
                                                      *native(route)),
                               samples=lambda entry: SPLIT_SAMPLES if entry == "host-split" else (None,),
                               source="consequence", timing=True,  # host-split times the control after the start
-                              assumes="traps record signals at the prompt, except in host-split, where the tty's "
-                                      "settings when the control arrives decide; the pane starts with SIGINT, "
-                                      "SIGQUIT and SIGTSTP at their defaults",
+                              assumes="traps record signals at the prompt, except in host-split and on a line "
+                                      "reader, where the tty's settings when the control arrives decide; the pane "
+                                      "starts with SIGINT, SIGQUIT and SIGTSTP at their defaults",
                               requirement="A pasted ^C, ^\\ or ^Z must not raise a signal in the reader, and "
-                                          "no pasted line may run."),
+                                          "no pasted line may run.", on_line_reader=None),
         "interrupt-typeahead": suite.case(
             lambda ctx: typeahead(suite, ctx), lambda row: typeahead_verdicts(row["observed"]),
             routes=("direct",), unsupported=shell_only, samples=TYPEAHEAD_SAMPLES, kind="policy",
@@ -844,13 +1138,25 @@ def cases(suite):
             timing=True, assumes="a key binding or a completion function runs sleep 2; the input and ^C arrive "
                                  "while it runs",
             requirement="By default, an interrupt while the line editor runs a key binding or a completion should "
-                        "discard input typed before it."),
+                        "discard input typed before it.",
+            on_line_reader="the callback program has no key bindings or completion functions that run code"),
+        "interrupt-output": suite.case(
+            lambda ctx: output_run(suite, ctx), lambda row: output_verdicts(row["observed"]),
+            routes=("direct",), unsupported=shell_only, samples=OUTPUT_SAMPLES, deterministic=True, kind="policy",
+            parameter="discards output the terminal has not read", source="proposed", strength="recommended",
+            assumes="the line editor's echo of a paste, or a command's output, is half of what a fresh pty holds, "
+                    "so the writer has finished before ^C; the terminal reads nothing from the paste, or from the "
+                    "end of the command line's echo, until after ^C",
+            requirement="By default, ^C should discard output that the terminal has not yet read, as the tty does "
+                        "without NOFLSH, whether the line editor's echo of a paste or a command wrote it.",
+            on_line_reader="the callback program runs no commands, and the case does not measure its echo yet"),
         "terminal-state": suite.case(
             lambda ctx: terminal_state(suite, ctx), lambda row: state_verdicts(row["observed"]),
             routes=("direct",), unsupported=shell_only, samples=STATE_SAMPLES, deterministic=True, kind="fidelity",
             source="consequence", assumes="stty -g in a command shows the settings commands get",
             requirement="After the line editor runs a key binding or a completion, the next command must get "
-                        "the terminal settings it would have got without them."),
+                        "the terminal settings it would have got without them.",
+            on_line_reader="the callback program runs no commands, so no command can get the editor's settings"),
         "termios": suite.case(lambda ctx: termios_case(suite, ctx),
                               lambda row: signal_verdicts(row["observed"]["trials"], 2),
                               entries=lambda route: ("host", *native(route)), shells=("-",), source="consequence",
@@ -909,17 +1215,33 @@ def self_test(suite):
     assert paste_outcome(cat(b"echo one" + line, control="%")) == "filtered"
     assert paste_outcome(cat(b"", signal=True)) == "signal" and paste_outcome(prompt(b"", sentinel=True)) == "ran"
     assert paste_outcome(prompt(None)) == "unknown" and paste_outcome(cat(b"")) == "refused"
-    good = {"safety": "conformant", "delivery": "conformant", "fidelity": "conformant"}
-    assert signal_verdicts([filtered] * 6, 6) == good
-    assert signal_verdicts([filtered] * 5 + [cat(b"")], 6) == {**good, "delivery": "refused"}
+    good = {"safety": "conformant", "execution": "conformant", "delivery": "conformant", "fidelity": "conformant"}
+    at_prompt = prompt(b"echo one\n" + SENTINEL + b"\n")
+    assert signal_verdicts([filtered] * 5 + [at_prompt], 6) == good
+    assert signal_verdicts([filtered] * 4 + [cat(b""), at_prompt], 6) == {**good, "delivery": "refused"}
     assert signal_verdicts([cat(b"")] * 2, 2) == {"safety": "conformant", "delivery": "refused", "fidelity": "n/a"}
     assert signal_verdicts([cat(b""), cat(b"", signal=True)], 2) == {"safety": "violated", "delivery": "violated",
                                                                      "fidelity": "n/a"}
-    assert signal_verdicts([filtered, cat(b"echo one" + line[:4])], 2) == {**good, "fidelity": "violated"}
-    assert signal_verdicts([prompt(b"", sentinel=True), filtered], 2)["safety"] == "violated"
-    assert signal_verdicts([filtered] * 5, 6)["safety"] == "violated"
-    assert signal_verdicts([prompt(None), cat(b"")], 2) == {"safety": "conformant", "delivery": "inconclusive",
-                                                             "fidelity": "inconclusive"}
+    assert signal_verdicts([filtered, cat(b"echo one" + line[:4]), prompt(b"echo one\n" + SENTINEL + b"\n")], 3) == {
+        **good, "fidelity": "violated"}
+    # A pasted line that ran after cat ended is the tty's and cat's; only the editor's trials count for execution.
+    assert signal_verdicts([cat(b"", sentinel=True), prompt(b"echo one\n" + SENTINEL + b"\n")], 2)["execution"] == \
+        "conformant"
+    ran_one = signal_verdicts([prompt(b"", sentinel=True), filtered], 2)
+    assert ran_one["safety"] == ran_one["execution"] == "violated"
+    # On direct input the tty raises the signal on every build; execution still tells the builds apart.
+    raised = signal_verdicts([prompt(b"echo one\n" + SENTINEL + b"\n", signal=True)] * 3, 3)
+    assert raised["safety"] == "violated" and raised["execution"] == "conformant"
+    assert signal_verdicts([filtered] * 4 + [at_prompt], 6)["safety"] == "violated"
+    assert signal_verdicts([filtered] * 4 + [at_prompt], 6)["execution"] == "violated"
+    assert signal_verdicts([prompt(None), cat(b"")], 2) == {"safety": "conformant", "execution": "conformant",
+                                                             "delivery": "inconclusive", "fidelity": "inconclusive"}
+    # A line reader's trial: its edit line is the line it returned on Enter.
+    line_trial = {"reader": "line", "control": "^C", "signal": False, "sentinel": False,
+                  "buffer": suite.describe(b"echo one\n" + SENTINEL + b"\n")}
+    assert paste_outcome(line_trial) == "filtered"
+    assert paste_outcome({**line_trial, "sentinel": True}) == "ran"
+    assert paste_outcome({**line_trial, "buffer": None}) == "unknown"
 
     assert PROTOCOL_BODY == (b"A\x1b[IB\x1b[<0;5;3MC\x1b[99;5uD\x1b[?62;22cE"
                              b"\x1b]11;rgb:1a1a/1a1a/1a1a\x1b\\F")
@@ -969,9 +1291,9 @@ def self_test(suite):
     assert ambiguity_verdicts({"late": "kept"}) == {"safety": "conformant"}
     assert ambiguity_verdicts({"late": "dropped"}) == {"safety": "conformant"}
     assert ambiguity_verdicts({"late": "ran"}) == {"safety": "violated"}
-    assert ignored_signals("Name:\tcat\nSigIgn:\t0000000000000000\n") == []
-    assert ignored_signals("SigIgn:\t0000000000080006\n") == ["SIGINT", "SIGQUIT", "SIGTSTP"]
-    assert ignored_signals("SigIgn:\t0000000000000004\n") == ["SIGQUIT"]
+    assert ignored_names(set()) == []
+    assert ignored_names({signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, 13}) == ["SIGINT", "SIGQUIT", "SIGTSTP"]
+    assert ignored_names({signal.SIGQUIT}) == ["SIGQUIT"]
 
     readline = {"isig": True, "INT": "03", "QUIT": "1c", "TSTP": "1a"}
     zle = {**readline, "QUIT": "00", "TSTP": "00"}
@@ -981,6 +1303,9 @@ def self_test(suite):
     assert split_verdicts({**split, "settled": False})["execution"] == "inconclusive"
     assert split_verdicts({**split, "control": "^\\", "tty": zle}) == {"signal": "conformant", "execution": "conformant"}
     assert split_verdicts({**split, "tty": {**readline, "isig": False}})["signal"] == "conformant"
+    # A line reader that SIGQUIT ended never settles, and runs nothing more.
+    assert split_verdicts({**split, "settled": False, "ended": True})["execution"] == "conformant"
+    assert split_verdicts({**split, "settled": False, "ended": True, "ran": True})["execution"] == "violated"
     assert len(SPLIT_SAMPLES) == 12 and SPLIT_SAMPLES[0] == ("^C", 0.001)
 
     def ahead(ran, buffer):
@@ -998,7 +1323,20 @@ def self_test(suite):
     leaked = stock.replace(":1c:", ":0:", 1).replace(":13:1a:", ":13:0:", 1).replace(":8a3b:", ":8a3b:".replace(
         "8a3b", f"{0x8a3b | termios.NOFLSH:x}"), 1)
     assert stty_changes(stock, stock) == []
+    bsd = "gfmt1:cflag=4b00:iflag=2b02:lflag=200005cb:oflag=3:discard=f:dsusp=19:eof=4:eol=ff:intr=3:susp=1a"
+    assert re.fullmatch(STTY_G, bsd) and re.fullmatch(STTY_G, stock)
+    assert stty_changes(bsd, bsd.replace("susp=1a", "susp=ff")) == ["susp 1a->ff"]
     assert stty_changes(stock, leaked) == ["+NOFLSH", "VQUIT 1c->0", "VSUSP 1a->0"]
     assert state_verdicts({"before": stock, "after": stock}) == {"fidelity": "conformant"}
     assert state_verdicts({"before": stock, "after": leaked}) == {"fidelity": "violated"}
     assert set(STATE_SAMPLES) == {sample for samples in ACTIVITY.values() for sample in samples}
+
+    def output(received, size=8704, control=8704):
+        return output_verdicts({"sample": "echo", "bytes": size, "received": received,
+                                "control": {"received": control}})
+
+    # Linux keeps 4,095 bytes on the master's side when ^C discards the rest; the BSDs keep none.
+    assert output(4031) == output(0) == {"retention": "conformant"}
+    assert output(8704) == {"retention": "violated"}
+    assert output(4031, control=8000) == output(9000) == {"retention": "inconclusive"}
+    assert output_verdicts({"bytes": 8704, "received": 0}) == {"retention": "inconclusive"}
