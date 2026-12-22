@@ -604,7 +604,7 @@ def readline_noflsh_tables():
 
     tables = {
         "readline-abandon": markdown_table(
-            ["Paste", "Bash 5.3 stock", "Bash devel stock", "Bash devel, both commits",
+            ["Later line ran, of 20", "Bash 5.3 stock", "Bash devel stock", "Bash devel, both commits",
              "Callback program, stock", "Callback program, both commits"],
             [[cell, ran(get("split", "5.3", cell, "stock")), ran(get("split", "devel-both", cell, "stock")),
               ran(get("split", "devel-both", cell, "patched")), ran(get("callback", "devel-both", cell, "stock")),
@@ -627,17 +627,17 @@ def readline_noflsh_tables():
                       for pair, build in bash_builds]]
              for cell in labels("pending")]),
         "readline-one-write": markdown_table(
-            ["Paste in one write", *pair_headers],
+            ["Later line ran, of 20: one write", *pair_headers],
             [[cell, *[versus(block, pair, cell) for pair in pairs]]
              for block in ("one", "positions") for cell in labels(block)]),
         "readline-split": markdown_table(
-            ["Paste in two writes", *pair_headers],
+            ["Later line ran, of 20: two writes", *pair_headers],
             [[cell, *[versus("split", pair, cell) for pair in pairs]] for cell in labels("split")]
             + [["All 720 pastes in both tables",
                 *[f"{total(pair, 'stock', paste_blocks)} → {total(pair, 'patched', paste_blocks)}"
                   for pair in pairs]]]),
         "readline-callback": markdown_table(
-            ["Paste", "Stock", "`rltty.c` only", "Stock, second run", "Both commits"],
+            ["Later line returned, of 20", "Stock", "`rltty.c` only", "Stock, second run", "Both commits"],
             [[cell, ran(get("callback", "devel", cell, "stock")), ran(get("callback", "devel", cell, "patched")),
               ran(get("callback", "devel-both", cell, "stock")), ran(get("callback", "devel-both", cell, "patched"))]
              for cell in labels("callback", "devel")]),

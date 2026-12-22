@@ -10,11 +10,13 @@ All upstream links point to Bash 5.3 patch 20 (`9c465866b7d849378369ef700cbe2965
 
 ## Bug 1: devel abandons a paste it is reading when SIGINT arrives
 
-The paste was written in two parts: `ESC [200~ echo one`, then, after a gap, `^C CR echo PW""NED CR ESC [201~`. At every gap from 1 to 100 ms, both devel programs ran or returned the later line in every trial, and the 20 ms gdb runs [below](#where-the-paste-is-abandoned) caught both inside the paste reader. A cell counts the runs in which `echo PW""NED` ran and printed `PWNED`; for the callback program, the runs in which it received `echo PW""NED` as a finished line. "Both commits" means the patch, which does not change this case.
+When `^C` arrived in a second write, 1 to 100 ms after the start of a paste, Bash devel ran the paste's later line as a command in every trial, with or without the patch; Bash 5.3 ran it in none. The callback program, linked against Readline devel, returned the later line as a finished line in every trial.
+
+The paste was `ESC [200~ echo one`, then, after the gap, `^C CR echo PW""NED CR ESC [201~`. Each cell counts the trials, out of 20, in which `echo PW""NED` ran and printed `PWNED`, or for the callback program came back as a finished line, so 0/20 is the correct result. "Both commits" means the patch.
 
 <!-- BEGIN TABLE: readline-abandon -->
 
-| Paste | Bash 5.3 stock | Bash devel stock | Bash devel, both commits | Callback program, stock | Callback program, both commits |
+| Later line ran, of 20 | Bash 5.3 stock | Bash devel stock | Bash devel, both commits | Callback program, stock | Callback program, both commits |
 | --- | --- | --- | --- | --- | --- |
 | `^C` starting the second write, 1 ms apart | 0/20 | 20/20 | 20/20 | 20/20 | 20/20 |
 | `^C` starting the second write, 5 ms apart | 0/20 | 20/20 | 20/20 | 20/20 | 20/20 |
@@ -125,11 +127,11 @@ Linux acts on a signal character as soon as it reaches the terminal's line disci
 
 ### Results
 
-Each cell gives stock, then patched, out of 20 runs each. The paste was `ESC [200~ echo one`, the control, `CR echo PW""NED CR ESC [201~`; the larger pastes fill the rest with lines of `:`. "`rltty.c` only" is the first commit alone. The stock counts in the two devel columns come from separate runs of the same build.
+Each cell gives the trials, out of 20, in which the later line ran before Enter, stock then patched, so `20/20 → 0/20` means the patch stopped it every time. The paste was `ESC [200~ echo one`, the control, `CR echo PW""NED CR ESC [201~`; the larger pastes fill the rest with lines of `:`. "`rltty.c` only" is the first commit alone. The stock counts in the two devel columns come from separate runs of the same build.
 
 <!-- BEGIN TABLE: readline-one-write -->
 
-| Paste in one write | Bash 5.3 | Bash devel, `rltty.c` only | Bash devel, both commits |
+| Later line ran, of 20: one write | Bash 5.3 | Bash devel, `rltty.c` only | Bash devel, both commits |
 | --- | --- | --- | --- |
 | One write, `^C` | 20/20 → 0/20 | 20/20 → 20/20 | 20/20 → 0/20 |
 | One write, `^\` | 20/20 → 0/20 | 20/20 → 0/20 | 20/20 → 0/20 |
@@ -144,7 +146,7 @@ With the `rltty.c` commit alone, Bash devel lost the paste's ESC: the terminal s
 
 <!-- BEGIN TABLE: readline-split -->
 
-| Paste in two writes | Bash 5.3 | Bash devel, `rltty.c` only | Bash devel, both commits |
+| Later line ran, of 20: two writes | Bash 5.3 | Bash devel, `rltty.c` only | Bash devel, both commits |
 | --- | --- | --- | --- |
 | `^C` starting the second write, 0 ms apart | 19/20 → 0/20 | 20/20 → 20/20 | 20/20 → 0/20 |
 | `^C` starting the second write, 1 ms apart | 0/20 → 0/20 | 20/20 → 20/20 | 20/20 → 20/20 |
@@ -184,11 +186,11 @@ When the control ends the first write, it arrives with the opening marker: on Ba
 
 ### Callback mode
 
-[`cbtest.c`](readline-noflsh/cbtest.c) is a minimal program that reads lines through `rl_callback_handler_install()` and a `select()` loop, linked statically against Readline devel. It handles SIGINT as Readline's manual describes for callback mode: it catches the signal itself, calls `rl_free_line_state()`, `rl_callback_sigcleanup()` and `rl_cleanup_after_signal()`, removes the handler and installs it again for a fresh line. [Alternate Interface Example][rltech-callback] · [Readline Signal Handling][rltech-signals]
+[`cbtest.c`](readline-noflsh/cbtest.c) is a minimal program that reads lines through `rl_callback_handler_install()` and a `select()` loop, linked statically against Readline devel. It handles SIGINT as Readline's manual describes for callback mode: it catches the signal itself, calls `rl_free_line_state()`, `rl_callback_sigcleanup()` and `rl_cleanup_after_signal()`, removes the handler and installs it again for a fresh line. [Alternate Interface Example][rltech-callback] · [Readline Signal Handling][rltech-signals] Each cell counts the trials, out of 20, in which the program returned the later pasted line as a finished line, so 0/20 is the correct result.
 
 <!-- BEGIN TABLE: readline-callback -->
 
-| Paste | Stock | `rltty.c` only | Stock, second run | Both commits |
+| Later line returned, of 20 | Stock | `rltty.c` only | Stock, second run | Both commits |
 | --- | --- | --- | --- | --- |
 | One write, `^C` | 20/20 | 0/20 | 20/20 | 0/20 |
 | `^C` starting the second write, 0 ms apart | 20/20 | 0/20 | 20/20 | 0/20 |
