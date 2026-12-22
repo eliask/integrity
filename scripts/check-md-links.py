@@ -41,6 +41,12 @@ CLAIM_LABEL = re.compile(
     re.IGNORECASE,
 )
 PROCESS_TAG = re.compile(r"\((?:run|source inspection|reasoned|inferred)\)", re.IGNORECASE)
+# Provenance narrated in prose instead of carried by a link, the same failure as a claim label.
+PROVENANCE = re.compile(
+    r"\b(?:from|reading) the (?:[a-z]+ )?source:|\baccording to (?:its|their|the) (?:own )?(?:source|code)\b"
+    r"|\(not (?:measured|tested|run) here\)",
+    re.IGNORECASE,
+)
 # Surrogate escapes retain isolated C1 bytes without mistaking UTF-8 continuation bytes for controls.
 CONTROL_OR_INVALID = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\udc80-\udcff]")
 PRIVATE_PATH = re.compile(r"/(?:home|Users)/")
@@ -189,6 +195,8 @@ def check_markdown(path, name, lines, known_paths, problems):
                 problems.append(f"{name}:{number}: bold claim-kind label {hit[0]}")
         for hit in PROCESS_TAG.finditer(prose):
             problems.append(f"{name}:{number}: parenthetical process tag {hit[0]}")
+        for hit in PROVENANCE.finditer(prose):
+            problems.append(f"{name}:{number}: provenance narrated instead of linked: {hit[0]}")
         for match in REFUSE.finditer(bare):
             label = (match.group(2) or match.group(1)).lower()
             uses.append((number, label))
