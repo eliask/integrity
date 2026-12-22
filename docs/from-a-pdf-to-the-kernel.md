@@ -172,8 +172,8 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-060 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-049 |
 | F-061 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-060 |
 | F-062 | Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run. | Observed on a release | [Patch to the TTY maintainers](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | Yes, in a patched v7.4-rc7 build. | F-051 |
-| F-063 | Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it. | Observed on a development revision | — | No. | F-010 |
-| F-064 | Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run. | Observed on a release | — | Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it. | F-010 |
+| F-063 | Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it. | Observed on a development revision | private correspondence | No. | F-010 |
+| F-064 | Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run. | Observed on a release | private correspondence | Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it. | F-010 |
 | F-065 | Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings, and on master 9f2a94f1a; older versions not run. | Observed on a release | — | No. | F-064 |
 | F-066 | Observed on Bash 5.3 patch 20, Bash devel of December 21, 2026 and zsh 5.9; older versions not run. | Observed on a release | — | No. | F-043 |
 | F-067 | Observed on xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2 (Debian 13); older versions not run. | Observed on a release | — | No. | F-066 |
@@ -196,7 +196,7 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Specification gaps | 7 | F-040, F-041, F-042, F-043, F-049, F-055, F-058 |
 | Trade-offs | 1 | F-045 |
 | Public upstream reports we filed | 17 |  |
-| Private threads with maintainers | 3 |  |
+| Private threads with maintainers | 5 |  |
 | Accepted corrections | 0 |  |
 | Merged corrections, not yet released | 4 | F-001, F-012, F-013, F-038 |
 | Released corrections | 0 |  |
@@ -462,8 +462,8 @@ The states below come from the status column of the ledger. A reason is shown wh
 | No upstream report linked | F-042 | every route measured | Binding a paste to a program needs the reader to identify itself, for example by acknowledging the paste start. |
 | No upstream report linked | F-043 | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either. |
 | No upstream report linked | F-047 | zsh 5.9 with NOFLSH set in ZLE's settings | The tty acts on the byte before any user-space program sees it. |
-| Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062 |  |  |
-| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061, F-063, F-064, F-065, F-066, F-067 |  |  |
+| Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062, F-063, F-064 |  |  |
+| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061, F-065, F-066, F-067 |  |  |
 | No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052 |  |  |
 
 <!-- END TABLE: adoption -->
@@ -506,5 +506,8 @@ Each row is a report, reply or change on a public tracker or in a release, with 
 | 2026-12-18 | A fix for the zle -I settings leak is posted to zsh-workers. · [zsh-workers 2026/1221](https://www.zsh.org/mla/workers/2026/msg01221.html) | F-046 |
 | 2026-12-18 | A fix is sent to the TTY maintainers, linux-serial and stable: tty: n_tty: Prevent input loss and stale reads with EXTPROC. · [Linux patch](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | F-062 |
 | 2026-12-19 | The literal-insertion prototype, built to test the model of it, refused 1,403 of 5,130 held pastes the model said would be delivered, and when it accepted a paste the model named the program's outcome wrongly in 83 of 3,902 cells. · [Prototype results](../paste/evidence/kernel-tty/prototype/README.md) | F-051 |
+| 2026-12-22 | The NOFLSH patch, built and measured on Bash 5.3 and devel, goes to the Bash maintainer in private correspondence. · private correspondence, no public record | F-010 |
+| 2026-12-22 | Reported to the Bash maintainer in private correspondence, with the gdb paths and the devel changelog entries behind them. · private correspondence, no public record | F-063 |
+| 2026-12-22 | Reported to the Bash maintainer in private correspondence, with the parser trace for 5.3. · private correspondence, no public record | F-064 |
 
 <!-- END TABLE: timeline -->

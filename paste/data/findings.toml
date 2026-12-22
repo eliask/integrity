@@ -1322,7 +1322,6 @@ since_basis = "development revision"
 since_text = "Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it."
 remeasured = "No."
 through = "F-010"
-unreported = true
 
 [[findings]]
 id = "F-064"
@@ -1341,7 +1340,6 @@ since_basis = "release"
 since_text = "Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run."
 remeasured = "Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it."
 through = "F-010"
-unreported = true
 
 [[findings]]
 id = "F-065"
@@ -1591,3 +1589,21 @@ date = 2026-12-19
 finding = "F-051"
 text = "The literal-insertion prototype, built to test the model of it, refused 1,403 of 5,130 held pastes the model said would be delivered, and when it accepted a paste the model named the program's outcome wrongly in 83 of 3,902 cells."
 url = "paste/evidence/kernel-tty/prototype/README.md"
+
+[[events]]
+date = 2026-12-22
+finding = "F-010"
+text = "The NOFLSH patch, built and measured on Bash 5.3 and devel, goes to the Bash maintainer in private correspondence."
+private = true
+
+[[events]]
+date = 2026-12-22
+finding = "F-063"
+text = "Reported to the Bash maintainer in private correspondence, with the gdb paths and the devel changelog entries behind them."
+private = true
+
+[[events]]
+date = 2026-12-22
+finding = "F-064"
+text = "Reported to the Bash maintainer in private correspondence, with the parser trace for 5.3."
+private = true
