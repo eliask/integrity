@@ -25,6 +25,12 @@ Blocks:
   callback   the rl_callback_handler_install program cbtest.c, ^C in a paste
   pending    ^C followed by more input in one write, then Enter
 
+`run output --count-writes wchar` or `strace` also records how many bytes the shell wrote
+during the Readline-echo trials: `wchar` reads the shell's /proc/PID/io before the paste and
+at the end (every write the shell made, untraced); `strace` attaches `strace -f -e
+trace=write` after the first prompt and sums the bytes each write() accepted, per file
+descriptor. Without the option the trials are unchanged.
+
 --pair 5.3 compares Bash 5.3 patch 20 stock with the rltty.c commit; --pair devel compares Bash
 devel stock with the rltty.c commit; --pair devel-both compares Bash devel stock with both
 commits. The callback block uses the static Readline devel builds: --pair devel for the rltty.c
@@ -45,6 +51,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -61,6 +68,7 @@ CALLBACK_PAIRS = {"devel": ("cbtest-stock", "cbtest-rltty"),
                   "devel-both": ("cbtest-stock", "cbtest-both")}
 BUILDS = ("stock", "patched")
 PROGRAMS = {}  # build -> path of the program for the current block, set by main()
+COUNT = None  # None, "wchar" or "strace": count what the shell wrote, set by run()
 PROMPT = b"race> "
 PS2 = b"cont> "
 CBPROMPT = b"rltest$ "
@@ -578,13 +586,87 @@ def output_command(home, build):
         s.close()
 
 
+def wchar(pid):
+    for line in Path(f"/proc/{pid}/io").read_text().splitlines():
+        if line.startswith("wchar:"):
+            return int(line.split()[1])
+
+
+STRACE_ESCAPES = {"n": 10, "r": 13, "t": 9, "a": 7, "b": 8, "f": 12, "v": 11, "\\": 92, '"': 34}
+
+
+def strace_bytes(text):
+    """The bytes of a string strace printed, with its \\NNN octal and \\n style escapes."""
+    out, i = bytearray(), 0
+    while i < len(text):
+        c = text[i]
+        if c != "\\":
+            out.append(ord(c))
+            i += 1
+        elif text[i + 1] in STRACE_ESCAPES:
+            out.append(STRACE_ESCAPES[text[i + 1]])
+            i += 2
+        else:
+            m = re.match(r"[0-7]{1,3}", text[i + 1:])
+            out.append(int(m.group(), 8))
+            i += 1 + len(m.group())
+    return bytes(out)
+
+
+def strace_start(pid, path):
+    proc = subprocess.Popen(["strace", "-f", "-e", "trace=write", "-s", "100000", "-o", str(path),
+                             "-p", str(pid)], stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 10
+    while f"TracerPid:\t{proc.pid}" not in Path(f"/proc/{pid}/status").read_text():
+        if time.monotonic() > deadline or proc.poll() is not None:
+            raise Invalid("strace did not attach")
+        time.sleep(0.05)
+    return proc
+
+
+def strace_stop(proc, path):
+    """Detach strace and sum what each write() accepted: bytes, calls, and `y` bytes, by fd."""
+    proc.terminate()
+    proc.wait(timeout=10)
+    call = re.compile(r'(?:\d+ +)?write\((\d+), "(.*)"(?:\.\.\.)?, (\d+)(\)\s+= (-?\d+).*| <unfinished)')
+    resumed = re.compile(r"<\.\.\. write resumed>.*\)\s+= (-?\d+)")
+    fds, last = {}, None
+    for line in path.read_text(errors="replace").splitlines():
+        m = call.match(line)
+        if m:
+            fd, data, asked = m.group(1), strace_bytes(m.group(2)), int(m.group(3))
+            ret = int(m.group(5)) if m.group(5) is not None else None
+            last = (fd, data, asked)
+        elif (m := resumed.search(line)) and last:
+            (fd, data, asked), ret = last, int(m.group(1))
+        else:
+            continue
+        if ret is None:
+            continue
+        d = fds.setdefault(fd, {"bytes": 0, "y": 0, "calls": 0, "failed": 0, "short": 0})
+        d["calls"] += 1
+        if ret < 0:
+            d["failed"] += 1
+        else:
+            d["bytes"] += ret
+            d["y"] += data[:ret].count(b"y")
+            d["short"] += ret < asked
+    return fds
+
+
 def output_editing(home, build, interrupt=True):
     """A 20,000-byte bracketed paste at the prompt; the terminal reads nothing until Readline has
     read all of it and blocks, then ^C (or nothing, as a control), then reads everything."""
     s = bash_session(build, home)
+    trace = tracer = None
     try:
         s.prompt()
         begin = len(s.out)
+        if COUNT == "wchar":
+            wchar_before = wchar(s.pid)
+        elif COUNT == "strace":
+            trace = Path(home) / "write.strace"
+            tracer = strace_start(s.pid, trace)
         data = OPEN + b"y" * 20000 + CLOSE
         while data:  # blocking writes that never read the output
             data = data[os.write(s.fd, data):]
@@ -603,8 +685,18 @@ def output_editing(home, build, interrupt=True):
             os.write(s.fd, b"\x03")
         s.mark = time.monotonic()
         s.settle()
-        return {"y_received": s.out[begin:].count(b"y")}
+        result = {"y_received": s.out[begin:].count(b"y")}
+        if COUNT:
+            result["received"] = len(s.out) - begin
+        if COUNT == "wchar":
+            result["written"] = wchar(s.pid) - wchar_before
+        elif COUNT == "strace":
+            result["written_by_fd"] = strace_stop(tracer, trace)
+            tracer = None
+        return result
     finally:
+        if tracer:
+            tracer.terminate()
         s.close()
 
 
@@ -713,6 +805,8 @@ def programs(work, block, pair):
 
 
 def run(args):
+    global COUNT
+    COUNT = args.count_writes
     PROGRAMS.update(programs(args.work, args.block, args.pair))
     results = args.work / "results"
     results.mkdir(parents=True, exist_ok=True)
@@ -794,6 +888,9 @@ def main():
     r.add_argument("block", choices=list(BLOCKS))
     r.add_argument("--pair", choices=list(PAIRS), default="5.3")
     r.add_argument("--runs", type=int, default=20, help="trials per cell and build")
+    r.add_argument("--count-writes", choices=("wchar", "strace"),
+                   help="in the output block's Readline-echo trials, also record the bytes the "
+                   "shell wrote (see the top of this help)")
     sub.add_parser("summary", help="count WORK/results into summary.jsonl")
     args = p.parse_args()
     args.work = args.work.resolve()
