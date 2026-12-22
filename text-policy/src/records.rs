@@ -417,7 +417,7 @@ pub(crate) fn refusal(
 pub(crate) fn repair(
     out: &mut (impl Write + ?Sized),
     style: Style,
-    record: &RepairRecord,
+    record: RepairRecord<'_>,
 ) -> fmt::Result {
     let before = record.pass_input_range();
     write!(
@@ -429,7 +429,7 @@ pub(crate) fn repair(
     )?;
     string(out, record.replacement(), style.ascii)?;
     write!(out, ",\"rule\":\"{}\",\"source\":", record.rule().as_str())?;
-    attribution(out, record.attribution())?;
+    attribution(out, &record.attribution())?;
     out.write_str(",\"surviving\":")?;
     match record.final_span() {
         Some(span) => span_pair(out, span)?,
@@ -542,7 +542,7 @@ pub(crate) fn accepted_kept(
     out.write_str(",\"ingress\":")?;
     ingress(out, accepted.ingress())?;
     out.write_str(",\"repairs\":[")?;
-    for (i, record) in accepted.repairs().records().iter().take(kept).enumerate() {
+    for (i, record) in accepted.repairs().iter().take(kept).enumerate() {
         if i > 0 {
             out.write_char(',')?;
         }

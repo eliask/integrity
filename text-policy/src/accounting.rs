@@ -7,7 +7,6 @@ use bounded_unicode::{Meter, grapheme, normalization};
 use crate::Exhaustion;
 use crate::execution::{
     StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
-    shrink_tracked_vec_exact,
 };
 
 /// A `bounded_unicode` meter for traversals that allocate nothing: it charges nothing.
@@ -183,8 +182,12 @@ impl<'a> Accounting<'a> {
         }
     }
 
-    pub(crate) fn shrink_vec_exact<T>(&mut self, vec: &mut Vec<T>, requested_cap: &mut usize) {
-        shrink_tracked_vec_exact(vec, requested_cap, self.storage.as_deref_mut());
+    pub(crate) fn release_tracked_string(&mut self, buf: &mut String, requested_cap: &mut usize) {
+        let cap = std::mem::take(requested_cap);
+        *buf = String::new();
+        if let Some(acc) = self.storage.as_deref_mut() {
+            acc.release(u64::try_from(cap).unwrap_or(u64::MAX));
+        }
     }
 
     pub(crate) fn push_str_tracked(

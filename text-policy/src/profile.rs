@@ -570,7 +570,6 @@ mod tests {
                             .collect();
                         let actual: Vec<Range<usize>> = accepted
                             .repairs()
-                            .records()
                             .iter()
                             .filter_map(|rec| match rec.attribution() {
                                 crate::Attribution::Exact(span) => span.as_usize_range(),

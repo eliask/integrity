@@ -1,501 +1,334 @@
 //! Canonical coalesced repair ledger.
+//!
+//! The engine streams each repair pass's records into the ledger as it writes the pass, and the
+//! records are also the pass's correspondence until the ledger is finished. A record is stored in
+//! 36 bytes; its replacement lives in its pass's text and the spans of a disjoint source in the
+//! ledger's span list, and [`RepairRecord`] reads them back.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::accounting::Accounting;
-use crate::execution::{StorageAccount, grow_tracked_string};
-use crate::{Attribution, Exhaustion, RepairImpact, RuleId, SourceId, Span};
+use crate::admission::{ORIGINAL_SOURCE, OUTPUT_SOURCE};
+use crate::{Affinity, Anchor, Attribution, RepairImpact, RuleId, Span, SpanSet};
 
-const INLINE_REPL_CAP: usize = 20;
-
-#[derive(Clone)]
-enum CompactReplacement {
-    Static {
-        rule: RuleId,
-        impact: RepairImpact,
-        text: &'static str,
-    },
-    Inline {
-        rule: RuleId,
-        impact: RepairImpact,
-        len: u8,
-        bytes: [u8; INLINE_REPL_CAP],
-    },
-    Owned {
-        rule: RuleId,
-        impact: RepairImpact,
-        text: Box<str>,
-    },
+/// What a record's source is, in the low bits of [`Entry::kind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    Unavailable = 0,
+    Exact = 1,
+    Covering = 2,
+    Disjoint = 3,
+    InsertedLeft = 4,
+    InsertedRight = 5,
 }
 
-fn static_replacement(text: &str) -> Option<&'static str> {
-    match text {
-        "" => Some(""),
-        "\n" => Some("\n"),
-        " " => Some(" "),
-        "-" => Some("-"),
-        _ => None,
-    }
-}
+const SOURCE_KIND: u8 = 0b111;
 
-impl CompactReplacement {
-    fn from_str_tracked(
-        rule: RuleId,
-        impact: RepairImpact,
-        text: &str,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, Exhaustion> {
-        if let Some(static_text) = static_replacement(text) {
-            return Ok(Self::Static {
-                rule,
-                impact,
-                text: static_text,
-            });
-        }
-        if let Ok(len) = u8::try_from(text.len())
-            && text.len() <= INLINE_REPL_CAP
-        {
-            let mut bytes = [0u8; INLINE_REPL_CAP];
-            if let Some(dst) = bytes.get_mut(..text.len()) {
-                dst.copy_from_slice(text.as_bytes());
-                return Ok(Self::Inline {
-                    rule,
-                    impact,
-                    len,
-                    bytes,
-                });
-            }
-        }
-        let mut buf = String::new();
-        let mut cap = 0usize;
-        grow_tracked_string(&mut buf, &mut cap, text.len(), false, storage)
-            .map_err(Accounting::map_storage_fail)?;
-        buf.push_str(text);
-        Ok(Self::Owned {
-            rule,
-            impact,
-            text: buf.into_boxed_str(),
-        })
-    }
-
-    fn from_string_fallible(rule: RuleId, impact: RepairImpact, text: String) -> Option<Self> {
-        if let Some(static_text) = static_replacement(&text) {
-            return Some(Self::Static {
-                rule,
-                impact,
-                text: static_text,
-            });
-        }
-        if let Ok(len) = u8::try_from(text.len())
-            && text.len() <= INLINE_REPL_CAP
-        {
-            let mut bytes = [0u8; INLINE_REPL_CAP];
-            if let Some(dst) = bytes.get_mut(..text.len()) {
-                dst.copy_from_slice(text.as_bytes());
-                return Some(Self::Inline {
-                    rule,
-                    impact,
-                    len,
-                    bytes,
-                });
-            }
-        }
-        let mut buf = String::new();
-        buf.try_reserve_exact(text.len()).ok()?;
-        buf.push_str(&text);
-        Some(Self::Owned {
-            rule,
-            impact,
-            text: buf.into_boxed_str(),
-        })
-    }
-
-    fn release_tracked(self, storage: Option<&mut StorageAccount>) {
-        if let Self::Owned { text, .. } = self
-            && let Some(acc) = storage
-        {
-            acc.release(u64::try_from(text.len()).unwrap_or(u64::MAX));
-        }
-    }
-
-    const fn rule(&self) -> RuleId {
-        match self {
-            Self::Static { rule, .. } | Self::Inline { rule, .. } | Self::Owned { rule, .. } => {
-                *rule
-            }
-        }
-    }
-
-    const fn impact(&self) -> RepairImpact {
-        match self {
-            Self::Static { impact, .. }
-            | Self::Inline { impact, .. }
-            | Self::Owned { impact, .. } => *impact,
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Static { text, .. } => text,
-            Self::Inline { len, bytes, .. } => bytes
-                .get(..usize::from(*len))
-                .and_then(|slice| std::str::from_utf8(slice).ok())
-                .unwrap_or(""),
-            Self::Owned { text, .. } => text,
+impl SourceKind {
+    const fn of(kind: u8) -> Self {
+        match kind & SOURCE_KIND {
+            1 => Self::Exact,
+            2 => Self::Covering,
+            3 => Self::Disjoint,
+            4 => Self::InsertedLeft,
+            5 => Self::InsertedRight,
+            _ => Self::Unavailable,
         }
     }
 }
+/// Set in [`Entry::kind`] when the record's replacement survives as one span.
+const SURVIVES: u8 = 0b1000;
 
+/// One coalesced repair record as the ledger stores it. Offsets are bytes of the pass input and
+/// output, and the original's units for the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Entry {
+    /// Pass input range.
+    pub(crate) before: u32,
+    pub(crate) before_end: u32,
+    /// Pass output start; the replacement's length gives the end.
+    pub(crate) after: u32,
+    /// Start of the replacement in the pass's text; the next record's start ends it.
+    pub(crate) text: u32,
+    /// The source span, the offset of an insertion point, or the first of a disjoint source's
+    /// spans and their number.
+    source: [u32; 2],
+    /// The surviving span in the accepted text, when [`SURVIVES`] is set.
+    surviving: [u32; 2],
+    kind: u8,
+}
+
+const _: () = assert!(size_of::<Entry>() == 36);
+
+impl Entry {
+    /// A record of the pass input range `before..before_end` whose replacement starts at
+    /// `after` in the pass output and at `text` in the pass's text.
+    pub(crate) const fn new(before: u32, before_end: u32, after: u32, text: u32) -> Self {
+        Self {
+            before,
+            before_end,
+            after,
+            text,
+            source: [0, 0],
+            surviving: [0, 0],
+            kind: 0,
+        }
+    }
+
+    pub(crate) fn set_source(&mut self, kind: SourceKind, a: u32, b: u32) {
+        self.kind = (self.kind & !SOURCE_KIND) | kind as u8;
+        self.source = [a, b];
+    }
+
+    pub(crate) fn set_surviving(&mut self, start: u32, end: u32) {
+        self.kind |= SURVIVES;
+        self.surviving = [start, end];
+    }
+}
+
+/// The records of one repair pass and their replacements, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RepairRangeOverflow {
-    pass_input_range: Range<usize>,
-    final_span: Option<Span>,
+pub(crate) struct LedgerPass {
+    rule: RuleId,
+    impact: RepairImpact,
+    records: Vec<Entry>,
+    text: String,
 }
 
-#[derive(Clone)]
-enum RepairRangeState {
-    Inline {
-        pass_start: u32,
-        pass_end: u32,
-        final_source: u32,
-        final_start: u32,
-        final_end: u32,
-    },
-    Overflow(Box<[RepairRangeOverflow]>),
-}
-
-impl RepairRangeState {
-    fn try_inline(pass_input_range: &Range<usize>, final_span: Option<Span>) -> Option<Self> {
-        let (Ok(pass_start), Ok(pass_end)) = (
-            u32::try_from(pass_input_range.start),
-            u32::try_from(pass_input_range.end),
-        ) else {
-            return None;
-        };
-        match final_span {
-            None => Some(Self::Inline {
-                pass_start,
-                pass_end,
-                final_source: 0,
-                final_start: 0,
-                final_end: 0,
-            }),
-            Some(span)
-                if span.source().raw() > 0
-                    && let (Ok(final_source), Ok(final_start), Ok(final_end)) = (
-                        u32::try_from(span.source().raw()),
-                        u32::try_from(span.start()),
-                        u32::try_from(span.end()),
-                    ) =>
-            {
-                Some(Self::Inline {
-                    pass_start,
-                    pass_end,
-                    final_source,
-                    final_start,
-                    final_end,
-                })
-            }
-            Some(_) => None,
-        }
+impl LedgerPass {
+    /// The pass of `rule`, which must have a repair.
+    pub(crate) fn new(rule: RuleId, records: Vec<Entry>, text: String) -> Option<Self> {
+        Some(Self {
+            rule,
+            impact: rule.repair_impact()?,
+            records,
+            text,
+        })
     }
 
-    fn try_new_tracked(
-        pass_input_range: Range<usize>,
-        final_span: Option<Span>,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, Exhaustion> {
-        if let Some(inline) = Self::try_inline(&pass_input_range, final_span) {
-            return Ok(inline);
-        }
-        let overflow_bytes = u64::try_from(std::mem::size_of::<RepairRangeOverflow>())
-            .map_err(|_| Exhaustion::WorkingStorage)?;
-        let mut vec = Vec::new();
-        if let Some(acc) = storage {
-            acc.reserve(overflow_bytes)
-                .map_err(|()| Exhaustion::WorkingStorage)?;
-            if vec.try_reserve_exact(1).is_err() {
-                acc.release(overflow_bytes);
-                return Err(Exhaustion::AllocationFailed);
-            }
-        } else if vec.try_reserve_exact(1).is_err() {
-            return Err(Exhaustion::AllocationFailed);
-        }
-        vec.push(RepairRangeOverflow {
-            pass_input_range,
-            final_span,
-        });
-        Ok(Self::Overflow(vec.into_boxed_slice()))
-    }
-
-    fn try_new(pass_input_range: Range<usize>, final_span: Option<Span>) -> Option<Self> {
-        Self::try_new_tracked(pass_input_range, final_span, None).ok()
-    }
-
-    fn pass_input_range(&self) -> Range<usize> {
-        match self {
-            Self::Inline {
-                pass_start,
-                pass_end,
-                ..
-            } => {
-                usize::try_from(*pass_start).unwrap_or(usize::MAX)
-                    ..usize::try_from(*pass_end).unwrap_or(usize::MAX)
-            }
-            Self::Overflow(ov) => ov
-                .first()
-                .map_or(0..0, |entry| entry.pass_input_range.clone()),
-        }
-    }
-
-    fn final_span(&self) -> Option<Span> {
-        match self {
-            Self::Inline {
-                final_source,
-                final_start,
-                final_end,
-                ..
-            } => {
-                if *final_source == 0 {
-                    None
-                } else {
-                    Span::new(
-                        SourceId::new(u64::from(*final_source)),
-                        u64::from(*final_start),
-                        u64::from(*final_end),
-                    )
-                }
-            }
-            Self::Overflow(ov) => ov.first().and_then(|entry| entry.final_span),
-        }
+    fn record<'a>(&'a self, index: usize, spans: &'a [(u32, u32)]) -> Option<RepairRecord<'a>> {
+        let entry = self.records.get(index)?;
+        let end = self
+            .records
+            .get(index + 1)
+            .map_or(self.text.len(), |next| next.text as usize);
+        Some(RepairRecord {
+            rule: self.rule,
+            impact: self.impact,
+            entry,
+            replacement: self.text.get(entry.text as usize..end)?,
+            spans,
+        })
     }
 }
+
+/// Ordered log of coalesced repair records over decoded UTF-8 text: replaying them on the
+/// decoded input gives the accepted text.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RepairLedger {
+    passes: Vec<LedgerPass>,
+    /// The spans of every disjoint source, in record order.
+    spans: Vec<(u32, u32)>,
+    len: usize,
+}
+
+impl RepairLedger {
+    pub(crate) fn new(passes: Vec<LedgerPass>, spans: Vec<(u32, u32)>) -> Self {
+        let len = passes.iter().map(|pass| pass.records.len()).sum();
+        Self { passes, spans, len }
+    }
+
+    /// The record at `index`, in repair order.
+    pub fn get(&self, index: usize) -> Option<RepairRecord<'_>> {
+        let mut index = index;
+        for pass in &self.passes {
+            if index < pass.records.len() {
+                return pass.record(index, &self.spans);
+            }
+            index -= pass.records.len();
+        }
+        None
+    }
+
+    /// The records in repair order.
+    pub fn iter(&self) -> Records<'_> {
+        Records {
+            ledger: self,
+            pass: 0,
+            record: 0,
+            left: self.len,
+        }
+    }
+
+    /// Whether the ledger contains zero repair records.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Number of coalesced repair records in this ledger.
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl fmt::Debug for RepairLedger {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<'a> IntoIterator for &'a RepairLedger {
+    type Item = RepairRecord<'a>;
+    type IntoIter = Records<'a>;
+
+    fn into_iter(self) -> Records<'a> {
+        self.iter()
+    }
+}
+
+/// The records of a [`RepairLedger`] in repair order.
+#[derive(Clone, Debug)]
+pub struct Records<'a> {
+    ledger: &'a RepairLedger,
+    pass: usize,
+    record: usize,
+    left: usize,
+}
+
+impl<'a> Iterator for Records<'a> {
+    type Item = RepairRecord<'a>;
+
+    fn next(&mut self) -> Option<RepairRecord<'a>> {
+        loop {
+            let pass = self.ledger.passes.get(self.pass)?;
+            if let Some(record) = pass.record(self.record, &self.ledger.spans) {
+                self.record += 1;
+                self.left = self.left.saturating_sub(1);
+                return Some(record);
+            }
+            self.pass += 1;
+            self.record = 0;
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+
+    /// Skips whole passes, so paging through a ledger costs no more per page.
+    fn nth(&mut self, n: usize) -> Option<RepairRecord<'a>> {
+        let mut n = n;
+        while let Some(pass) = self.ledger.passes.get(self.pass) {
+            let rest = pass.records.len().saturating_sub(self.record);
+            if n < rest {
+                self.record += n;
+                self.left = self.left.saturating_sub(n);
+                return self.next();
+            }
+            n -= rest;
+            self.left = self.left.saturating_sub(rest);
+            self.pass += 1;
+            self.record = 0;
+        }
+        None
+    }
+}
+
+impl ExactSizeIterator for Records<'_> {}
 
 /// A single coalesced repair record in a `core@1` repair ledger.
-#[derive(Clone)]
-pub struct RepairRecord {
-    attribution: Attribution,
-    replacement: CompactReplacement,
-    ranges: RepairRangeState,
+#[derive(Clone, Copy)]
+pub struct RepairRecord<'a> {
+    rule: RuleId,
+    impact: RepairImpact,
+    entry: &'a Entry,
+    replacement: &'a str,
+    spans: &'a [(u32, u32)],
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<RepairRecord>() <= 80);
-
-impl PartialEq for RepairRecord {
+impl PartialEq for RepairRecord<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.rule() == other.rule()
-            && self.impact() == other.impact()
+        self.rule == other.rule
             && self.pass_input_range() == other.pass_input_range()
-            && self.replacement() == other.replacement()
-            && self.attribution == other.attribution
+            && self.replacement == other.replacement
+            && self.attribution() == other.attribution()
             && self.final_span() == other.final_span()
     }
 }
 
-impl Eq for RepairRecord {}
+impl Eq for RepairRecord<'_> {}
 
-impl fmt::Debug for RepairRecord {
+impl fmt::Debug for RepairRecord<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("RepairRecord")
             .field("rule", &self.rule())
             .field("impact", &self.impact())
             .field("pass_input_range", &self.pass_input_range())
             .field("replacement", &self.replacement())
-            .field("attribution", &self.attribution)
+            .field("attribution", &self.attribution())
             .field("final_span", &self.final_span())
             .finish()
     }
 }
 
-impl RepairRecord {
-    /// Construct a repair record for a repairable `rule`.
-    ///
-    /// Returns `None` if `rule` has no defined repair impact. `pass_input_range` is stored
-    /// verbatim so callers and tests can verify replay validation on arbitrary inputs.
-    pub fn new(
-        rule: RuleId,
-        pass_input_range: Range<usize>,
-        replacement: impl Into<String>,
-        attribution: Attribution,
-        final_span: Option<Span>,
-    ) -> Option<Self> {
-        let impact = rule.repair_impact()?;
-        let replacement =
-            CompactReplacement::from_string_fallible(rule, impact, replacement.into())?;
-        let ranges = RepairRangeState::try_new(pass_input_range, final_span)?;
-        Some(Self {
-            attribution,
-            replacement,
-            ranges,
-        })
-    }
-
-    pub(crate) fn try_new_tracked(
-        rule: RuleId,
-        pass_input_range: Range<usize>,
-        replacement: &str,
-        attribution: Attribution,
-        final_span: Option<Span>,
-        mut storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, Exhaustion> {
-        let impact = rule.repair_impact().ok_or(Exhaustion::Internal)?;
-        let replacement = CompactReplacement::from_str_tracked(
-            rule,
-            impact,
-            replacement,
-            storage.as_deref_mut(),
-        )?;
-        let ranges = match RepairRangeState::try_new_tracked(
-            pass_input_range,
-            final_span,
-            storage.as_deref_mut(),
-        ) {
-            Ok(ranges) => ranges,
-            Err(ex) => {
-                replacement.release_tracked(storage);
-                return Err(ex);
-            }
-        };
-        Ok(Self {
-            attribution,
-            replacement,
-            ranges,
-        })
-    }
-
+impl<'a> RepairRecord<'a> {
     /// Rule identifying this repair pass.
     pub const fn rule(&self) -> RuleId {
-        self.replacement.rule()
+        self.rule
     }
 
     /// Classification of what this repair changes.
     pub const fn impact(&self) -> RepairImpact {
-        self.replacement.impact()
+        self.impact
     }
 
     /// Half-open UTF-8 byte range in this pass's input.
     pub fn pass_input_range(&self) -> Range<usize> {
-        self.ranges.pass_input_range()
+        self.entry.before as usize..self.entry.before_end as usize
     }
 
     /// Exact UTF-8 replacement text emitted by this coalesced record.
-    pub fn replacement(&self) -> &str {
-        self.replacement.as_str()
+    pub const fn replacement(&self) -> &'a str {
+        self.replacement
     }
 
-    /// Backward attribution to the original source.
-    pub const fn attribution(&self) -> &Attribution {
-        &self.attribution
+    /// Backward attribution to the original source. The spans of a disjoint source are copied
+    /// out of the ledger.
+    pub fn attribution(&self) -> Attribution {
+        let [a, b] = self.entry.source;
+        let span =
+            |start: u32, end: u32| Span::new(ORIGINAL_SOURCE, u64::from(start), u64::from(end));
+        let inserted =
+            |affinity| Attribution::Inserted(Anchor::new(ORIGINAL_SOURCE, u64::from(a), affinity));
+        match SourceKind::of(self.entry.kind) {
+            SourceKind::Exact => span(a, b).map_or(Attribution::Unavailable, Attribution::Exact),
+            SourceKind::Covering => {
+                span(a, b).map_or(Attribution::Unavailable, Attribution::Covering)
+            }
+            SourceKind::Disjoint => {
+                let first = a as usize;
+                let spans = self
+                    .spans
+                    .get(first..first.saturating_add(b as usize))
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|&(start, end)| span(start, end))
+                    .collect();
+                SpanSet::new(spans).map_or(Attribution::Unavailable, Attribution::Disjoint)
+            }
+            SourceKind::InsertedLeft => inserted(Affinity::Left),
+            SourceKind::InsertedRight => inserted(Affinity::Right),
+            SourceKind::Unavailable => Attribution::Unavailable,
+        }
     }
 
-    /// Surviving UTF-8 byte span in final output `y`, if one nonempty contiguous interval survives.
+    /// Surviving UTF-8 byte span in final output `y`, if one nonempty contiguous interval
+    /// survives.
     pub fn final_span(&self) -> Option<Span> {
-        self.ranges.final_span()
-    }
-}
-
-/// Ordered log of coalesced repair records over decoded UTF-8 text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RepairLedger {
-    records: Vec<RepairRecord>,
-}
-
-impl RepairLedger {
-    /// Construct a ledger from coalesced repair records.
-    pub const fn new(records: Vec<RepairRecord>) -> Self {
-        Self { records }
-    }
-
-    /// Construct a ledger from coalesced repair records.
-    pub fn from_records(records: Vec<RepairRecord>) -> Self {
-        Self::new(records)
-    }
-
-    /// Coalesced records in repair pass order.
-    pub fn records(&self) -> &[RepairRecord] {
-        &self.records
-    }
-
-    /// Whether the ledger contains zero repair records.
-    pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
-    }
-
-    /// Number of coalesced repair records in this ledger.
-    pub fn len(&self) -> usize {
-        self.records.len()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use super::*;
-
-    #[test]
-    fn overflow_repair_range_state_reserves_and_rolls_back_storage() {
-        let ov_size = u64::try_from(std::mem::size_of::<RepairRangeOverflow>()).unwrap();
-        let zero_span = Span::new(SourceId::new(0), 0, 1);
-
-        // Insufficient working storage for Overflow fails closed with WorkingStorage and 0 live bytes.
-        let mut tight = StorageAccount::new(ov_size - 1);
-        let err = RepairRecord::try_new_tracked(
-            RuleId::CR_V1,
-            0..1,
-            "\n",
-            Attribution::Unavailable,
-            zero_span,
-            Some(&mut tight),
-        )
-        .unwrap_err();
-        assert_eq!(err, Exhaustion::WorkingStorage);
-        assert_eq!(tight.live_bytes(), 0);
-
-        // Exact working storage for Overflow succeeds and charges ov_size.
-        let mut exact = StorageAccount::new(ov_size);
-        let rec = RepairRecord::try_new_tracked(
-            RuleId::CR_V1,
-            0..1,
-            "\n",
-            Attribution::Unavailable,
-            zero_span,
-            Some(&mut exact),
-        )
-        .unwrap();
-        assert_eq!(rec.final_span(), zero_span);
-        assert_eq!(exact.live_bytes(), ov_size);
-
-        // Owned (>20B) + Overflow: if Overflow fails WorkingStorage, Owned's reservation is rolled back.
-        let owned_repl = "x".repeat(25);
-        let mut partial = StorageAccount::new(25 + ov_size - 1);
-        let err_partial = RepairRecord::try_new_tracked(
-            RuleId::NON_NFC_V1,
-            0..25,
-            &owned_repl,
-            Attribution::Unavailable,
-            zero_span,
-            Some(&mut partial),
-        )
-        .unwrap_err();
-        assert_eq!(err_partial, Exhaustion::WorkingStorage);
-        assert_eq!(partial.live_bytes(), 0);
-
-        // With 25 + ov_size, both Owned and Overflow succeed and charge exact total.
-        let mut both = StorageAccount::new(25 + ov_size);
-        let rec_both = RepairRecord::try_new_tracked(
-            RuleId::NON_NFC_V1,
-            0..25,
-            &owned_repl,
-            Attribution::Unavailable,
-            zero_span,
-            Some(&mut both),
-        )
-        .unwrap();
-        assert_eq!(rec_both.replacement(), owned_repl);
-        assert_eq!(rec_both.final_span(), zero_span);
-        assert_eq!(both.live_bytes(), 25 + ov_size);
+        if self.entry.kind & SURVIVES == 0 {
+            return None;
+        }
+        let [start, end] = self.entry.surviving;
+        Span::new(OUTPUT_SOURCE, u64::from(start), u64::from(end))
     }
 }

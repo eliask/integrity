@@ -679,7 +679,6 @@ fn exact(start: u64, end: u64) -> Location {
 fn repairs(accepted: &Accepted<'_>) -> Vec<(RuleId, std::ops::Range<u64>)> {
     accepted
         .repairs()
-        .records()
         .iter()
         .map(|r| {
             let Attribution::Exact(src) = r.attribution() else {

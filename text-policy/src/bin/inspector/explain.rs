@@ -133,29 +133,30 @@ fn write_hex_or_empty(out: &mut impl Write, hex: Option<String>) -> fmt::Result 
 
 fn write_repair(
     out: &mut impl Write,
-    record: &RepairRecord,
+    record: RepairRecord<'_>,
     input: &[u8],
     accepted: &[u8],
     range: Option<&ByteSpan>,
 ) -> fmt::Result {
     let pass = record.pass_input_range();
+    let source = record.attribution();
     write!(
         out,
         "  repair   {} ({}) | orig ",
         record.rule().as_str(),
         records::impact_id(record.impact())
     )?;
-    write_attribution(out, record.attribution())?;
+    write_attribution(out, &source)?;
     write!(out, " -> pass [{}..{})", pass.start, pass.end)?;
     match record.final_span() {
         Some(span) => write!(out, " -> output [{}..{})", span.start(), span.end())?,
         None => out.write_str(" -> output no-single-interval")?,
     }
     if let Some(range) = range {
-        range_mark(out, attribution_in_range(record.attribution(), range))?;
+        range_mark(out, attribution_in_range(&source, range))?;
     }
     out.write_str("\n           original hex: ")?;
-    write_hex_or_empty(out, attribution_hex(record.attribution(), input))?;
+    write_hex_or_empty(out, attribution_hex(&source, input))?;
     out.write_str(" -> ")?;
     let surviving = record
         .final_span()
@@ -314,14 +315,15 @@ impl Explained<'_> {
                 if cut.detail() {
                     writeln!(out, "  accepted [0..{})  \"{}\"", text.len(), escape(text))?;
                 }
-                let records = accepted.repairs().records();
+                let records = accepted.repairs();
                 if records.is_empty() {
                     out.write_str("  repairs  none\n")?;
                 }
                 let kept = cut.keep(records.len(), self.args.findings_cap, 0);
                 let mut skipped = 0usize;
                 for record in records.iter().take(kept) {
-                    if range.is_some_and(|r| outside(attribution_in_range(record.attribution(), r)))
+                    if range
+                        .is_some_and(|r| outside(attribution_in_range(&record.attribution(), r)))
                     {
                         skipped += 1;
                         continue;

@@ -289,7 +289,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         panic!("expected the NFD text to pass");
     };
     assert_eq!(accepted.as_str(), "hié");
-    assert_eq!(accepted.repairs().records().len(), 1);
+    assert_eq!(accepted.repairs().len(), 1);
 
     // CR repair runs before controls@1 rejects the resulting LF.
     let cr = refused(Input::Str("hi\re\u{0301}"));

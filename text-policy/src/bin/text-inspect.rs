@@ -921,7 +921,7 @@ fn run_admission(
             .write_all(bytes)
             .and_then(|()| stdout.flush())
             .map_err(output_error)?;
-        let repairs = accepted.repairs().records().len();
+        let repairs = accepted.repairs().len();
         eprintln!(
             "{}: pass | {} output byte{} | {repairs} repair{} | edition {}",
             head.name(),

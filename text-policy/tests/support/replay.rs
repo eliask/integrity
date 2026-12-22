@@ -60,8 +60,8 @@ impl RawReplayRecord {
     }
 }
 
-impl From<&RepairRecord> for RawReplayRecord {
-    fn from(record: &RepairRecord) -> Self {
+impl From<RepairRecord<'_>> for RawReplayRecord {
+    fn from(record: RepairRecord<'_>) -> Self {
         Self {
             rule: record.rule().as_str().to_owned(),
             pass_input_range: record.pass_input_range(),
@@ -131,7 +131,7 @@ pub trait Replay {
 impl Replay for RepairLedger {
     fn replay(&self, decoded_x: &str, policy: &Policy) -> Result<String, ReplayError> {
         replay_entries(
-            self.records().iter().map(|record| {
+            self.iter().map(|record| {
                 (
                     Ok(record.rule()),
                     record.pass_input_range(),

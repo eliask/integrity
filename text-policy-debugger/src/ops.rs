@@ -142,12 +142,16 @@ impl RetainedEval {
         };
         let result = match &self.admission {
             Admission::Pass(accepted) => {
-                let records = accepted.repairs().records();
+                // A record's replacement sits in a text that grows by doubling too.
+                let records = accepted.repairs();
                 accepted.as_str().len().saturating_mul(2)
-                    + grown_bytes::<RepairRecord>(records.len())
+                    + grown_bytes::<RepairRecord<'_>>(records.len())
                     + records
                         .iter()
-                        .map(|r| r.replacement().len() + attribution_heap_bytes(r.attribution()))
+                        .map(|r| {
+                            r.replacement().len().saturating_mul(2)
+                                + attribution_heap_bytes(&r.attribution())
+                        })
                         .sum::<usize>()
             }
             Admission::Refuse(refused) => {
@@ -2132,7 +2136,7 @@ pub(crate) fn build_ledger_page_json(
             "a refused text has no repair ledger".to_owned(),
         ));
     };
-    let records = accepted.repairs().records();
+    let records = accepted.repairs();
     if cursor_idx > records.len() {
         return Err((
             "invalid-page",

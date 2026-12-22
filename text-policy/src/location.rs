@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
+use crate::accounting::Accounting;
 use crate::execution::{StorageAccount, StorageFail, TrackedVec, grow_tracked_vec};
+use crate::ledger::{Entry, LedgerPass, RepairLedger, SourceKind};
 use crate::{Exhaustion, RuleId};
 
 /// Monotonic coordinate offset within a text value (bytes or UTF-16 code units).
@@ -276,19 +278,16 @@ pub enum Attribution {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct IngressRun {
-    decoded_start: Offset,
-    original_start: Offset,
-    count: Offset,
-    decoded_step: Offset,
-    original_step: Offset,
-}
+/// Decoded scalars a [`Group`] describes.
+const GROUP_SCALARS: u32 = 32;
 
-impl IngressRun {
-    const fn decoded_end(&self) -> Offset {
-        self.decoded_start + self.count * self.decoded_step
-    }
+/// Where up to [`GROUP_SCALARS`] decoded scalars start, in the decoded text and in the original,
+/// and the UTF-8 length less one of each, two bits apiece from the low end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Group {
+    decoded: u32,
+    original: u32,
+    lengths: u64,
 }
 
 /// Error returned when incrementally constructing an [`IngressMap`].
@@ -299,90 +298,62 @@ pub(crate) enum IngressMapBuildError {
     Overflow,
 }
 
-/// Incremental, fallible run builder for [`IngressMap`].
+/// Incremental, fallible builder for the [`IngressMap`] of a UTF-16 original.
 #[derive(Clone, Debug)]
 pub(crate) struct IngressMapBuilder {
-    original: SourceInfo,
-    decoded: SourceInfo,
-    original_len: Offset,
-    decoded_len: Offset,
-    signature_len: Offset,
-    runs: Vec<IngressRun>,
-    requested_runs_cap: usize,
+    map: IngressMap,
+    groups_cap: usize,
+    /// Scalars in the last group.
+    in_group: u32,
 }
 
 impl IngressMapBuilder {
+    /// Add the next scalar: `decoded_step` UTF-8 bytes from `original_step` original units.
     pub(crate) fn try_push_scalar_tracked(
         &mut self,
         decoded_step: Offset,
         original_step: Offset,
         storage: Option<&mut StorageAccount>,
     ) -> Result<(), IngressTrackFail> {
-        if decoded_step == 0 || original_step == 0 {
+        let map = &mut self.map;
+        // A scalar is one UTF-16 unit unless it takes four UTF-8 bytes.
+        let units = if decoded_step == 4 { 2 } else { 1 };
+        if !(1..=4).contains(&decoded_step) || original_step != units * map.unit {
             return Err(IngressTrackFail::Build(IngressMapBuildError::InvalidStep));
         }
-        if self.original.encoding() == SourceEncoding::Utf8 && decoded_step != original_step {
-            return Err(IngressTrackFail::Build(IngressMapBuildError::InvalidStep));
+        let (Ok(decoded), Ok(original)) = (
+            u32::try_from(map.decoded_len),
+            u32::try_from(map.original_len),
+        ) else {
+            return Err(IngressTrackFail::Build(IngressMapBuildError::Overflow));
+        };
+        if self.in_group == 0 || self.in_group == GROUP_SCALARS {
+            let needed = map
+                .groups
+                .len()
+                .checked_add(1)
+                .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
+            grow_tracked_vec(&mut map.groups, &mut self.groups_cap, needed, true, storage)
+                .map_err(IngressTrackFail::Storage)?;
+            map.groups.push(Group {
+                decoded,
+                original,
+                lengths: 0,
+            });
+            self.in_group = 0;
         }
-        let next_dec = self
-            .decoded_len
-            .checked_add(decoded_step)
-            .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
-        let next_orig = self
-            .original_len
-            .checked_add(original_step)
-            .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
-
-        if self.original.encoding() != SourceEncoding::Utf8 {
-            if let Some(last) = self.runs.last_mut()
-                && last.decoded_step == decoded_step
-                && last.original_step == original_step
-            {
-                last.count = last
-                    .count
-                    .checked_add(1)
-                    .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
-            } else {
-                let needed = self
-                    .runs
-                    .len()
-                    .checked_add(1)
-                    .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
-                if needed > self.requested_runs_cap {
-                    grow_tracked_vec(
-                        &mut self.runs,
-                        &mut self.requested_runs_cap,
-                        needed,
-                        true,
-                        storage,
-                    )
-                    .map_err(IngressTrackFail::Storage)?;
-                }
-                self.runs.push(IngressRun {
-                    decoded_start: self.decoded_len,
-                    original_start: self.original_len,
-                    count: 1,
-                    decoded_step,
-                    original_step,
-                });
-            }
+        if let Some(group) = map.groups.last_mut() {
+            group.lengths |= (decoded_step - 1) << (2 * self.in_group);
         }
-
-        self.decoded_len = next_dec;
-        self.original_len = next_orig;
+        self.in_group += 1;
+        map.decoded_len += decoded_step;
+        map.original_len += original_step;
         Ok(())
     }
 
     /// Finalize the incremental correspondence into an [`IngressMap`].
     pub(crate) fn finish(self) -> IngressMap {
-        IngressMap {
-            original: self.original,
-            decoded: self.decoded,
-            original_len: self.original_len,
-            decoded_len: self.decoded_len,
-            signature_len: self.signature_len,
-            runs: self.runs,
-        }
+        self.map
     }
 }
 
@@ -392,28 +363,22 @@ pub(crate) enum IngressTrackFail {
 }
 
 /// Scalar-aligned correspondence between an original encoded source and decoded UTF-8 text.
-#[derive(Clone, Debug)]
+///
+/// A UTF-8 original differs from the decoded text by at most a leading signature. A UTF-16
+/// original follows from the decoded text, a scalar being two units when it takes four UTF-8
+/// bytes and one otherwise, so the map keeps only each scalar's UTF-8 length, in two bits, and
+/// where every group of [`GROUP_SCALARS`] scalars starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IngressMap {
     original: SourceInfo,
     decoded: SourceInfo,
     original_len: Offset,
     decoded_len: Offset,
     signature_len: Offset,
-    runs: Vec<IngressRun>,
+    /// Original units in one UTF-16 code unit: 2 bytes, 1 native unit, or 0 for UTF-8.
+    unit: Offset,
+    groups: Vec<Group>,
 }
-
-impl PartialEq for IngressMap {
-    fn eq(&self, other: &Self) -> bool {
-        self.original == other.original
-            && self.decoded == other.decoded
-            && self.original_len == other.original_len
-            && self.decoded_len == other.decoded_len
-            && self.signature_len == other.signature_len
-            && self.runs == other.runs
-    }
-}
-
-impl Eq for IngressMap {}
 
 impl IngressMap {
     /// Construct a UTF-8 identity ingress map with zero consumed signature.
@@ -447,11 +412,12 @@ impl IngressMap {
             original_len,
             decoded_len,
             signature_len,
-            runs: Vec::new(),
+            unit: 0,
+            groups: Vec::new(),
         })
     }
 
-    /// Start an incremental [`IngressMapBuilder`] for validated source metadata.
+    /// Start an incremental [`IngressMapBuilder`] for a UTF-16 original.
     pub(crate) fn builder(
         original: SourceInfo,
         decoded: SourceInfo,
@@ -463,21 +429,23 @@ impl IngressMap {
         {
             return None;
         }
-        match (original.encoding(), original.offset_unit()) {
-            (SourceEncoding::Utf8, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Le, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Be, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Native, OffsetUnit::Utf16Units) => {}
+        let unit = match (original.encoding(), original.offset_unit()) {
+            (SourceEncoding::Utf16Le | SourceEncoding::Utf16Be, OffsetUnit::Bytes) => 2,
+            (SourceEncoding::Utf16Native, OffsetUnit::Utf16Units) => 1,
             _ => return None,
-        }
+        };
         Some(IngressMapBuilder {
-            original,
-            decoded,
-            original_len: signature_len,
-            decoded_len: 0,
-            signature_len,
-            runs: Vec::new(),
-            requested_runs_cap: 0,
+            map: Self {
+                original,
+                decoded,
+                original_len: signature_len,
+                decoded_len: 0,
+                signature_len,
+                unit,
+                groups: Vec::new(),
+            },
+            groups_cap: 0,
+            in_group: 0,
         })
     }
 
@@ -505,7 +473,7 @@ impl IngressMap {
         if offset > self.decoded_len {
             return None;
         }
-        if self.runs.is_empty() {
+        if self.groups.is_empty() {
             return Some((offset.checked_add(self.signature_len)?, false));
         }
         if offset == 0 {
@@ -514,17 +482,28 @@ impl IngressMap {
         if offset == self.decoded_len {
             return Some((self.original_len, false));
         }
-        let idx = self.runs.partition_point(|run| run.decoded_end() <= offset);
-        let run = self.runs.get(idx)?;
-        let rel = offset - run.decoded_start;
-        let q = rel / run.decoded_step;
-        let rem = rel % run.decoded_step;
-        if rem == 0 {
-            Some((run.original_start + q * run.original_step, false))
-        } else {
-            let scalar_idx = if is_end { q + 1 } else { q };
-            Some((run.original_start + scalar_idx * run.original_step, true))
+        let index = self
+            .groups
+            .partition_point(|group| Offset::from(group.decoded) <= offset);
+        let group = self.groups.get(index.checked_sub(1)?)?;
+        let mut decoded = Offset::from(group.decoded);
+        let mut original = Offset::from(group.original);
+        for scalar in 0..GROUP_SCALARS {
+            let step = ((group.lengths >> (2 * scalar)) & 3) + 1;
+            let units = if step == 4 { 2 } else { 1 } * self.unit;
+            if offset < decoded + step {
+                return Some(if offset == decoded {
+                    (original, false)
+                } else if is_end {
+                    (original + units, true)
+                } else {
+                    (original, true)
+                });
+            }
+            decoded += step;
+            original += units;
         }
+        Some((original, false))
     }
 
     pub(crate) fn map_decoded_range_backward(
@@ -550,213 +529,462 @@ impl IngressMap {
     }
 }
 
-/// Elementary correspondence entry within one repair pass.
-///
-/// For non-NFC edits, `record_before == before` and `record_after == after`.
-/// For NFC segments, `record_before` / `record_after` cover the full segment
-/// (retained in the coalesced record and its mark), while `before` / `after`
-/// cover only the inner changed block after stripping maximal common scalar
-/// prefix and suffix.
+/// One elementary edit of a repair pass, decoded from the records and runs that store it: the
+/// changed bytes in the pass input and output. An NFC edit leaves out the unchanged scalars at the
+/// edges of its segment, which its record keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EditBlock {
-    record_before: Range<Offset>,
-    record_after: Range<Offset>,
     before: Range<Offset>,
     after: Range<Offset>,
 }
 
 impl EditBlock {
-    /// Construct an elementary edit block where the entire edit range is changed.
-    pub(crate) fn new(before: Range<Offset>, after: Range<Offset>) -> Option<Self> {
-        if before.start > before.end || after.start > after.end {
-            return None;
-        }
-        Some(Self {
-            record_before: before.clone(),
-            record_after: after.clone(),
-            before,
-            after,
-        })
-    }
-
-    pub(crate) fn nfc_with_edges(
-        record_before: Range<Offset>,
-        record_after: Range<Offset>,
-        prefix: Offset,
-        suffix: Offset,
-    ) -> Option<Self> {
-        let before_start = record_before.start.checked_add(prefix)?;
-        let before_end = record_before.end.checked_sub(suffix)?;
-        let after_start = record_after.start.checked_add(prefix)?;
-        let after_end = record_after.end.checked_sub(suffix)?;
-        if before_start > before_end || after_start > after_end {
-            return None;
-        }
-        Some(Self {
-            record_before,
-            record_after,
-            before: before_start..before_end,
-            after: after_start..after_end,
-        })
-    }
-
-    /// Pass-input range included in the coalesced repair record.
-    pub(crate) fn record_before(&self) -> Range<Offset> {
-        self.record_before.clone()
-    }
-
-    /// Pass-output range marked by the coalesced repair record.
-    pub(crate) fn record_after(&self) -> Range<Offset> {
-        self.record_after.clone()
-    }
-
-    /// Inner changed block in pass-input coordinates.
+    /// Changed bytes in pass-input coordinates.
     pub(crate) fn before(&self) -> Range<Offset> {
         self.before.clone()
     }
 
-    /// Inner changed block in pass-output coordinates.
+    /// Changed bytes in pass-output coordinates.
     pub(crate) fn after(&self) -> Range<Offset> {
         self.after.clone()
     }
 }
 
-/// Elementary correspondence for a single repair pass against its immutable pass input.
-#[derive(Clone, Debug)]
-pub(crate) struct EditPass {
+/// `count` adjacent elementary edits of one shape inside one record, the first starting at
+/// `before` in the pass input and `after` in its output, each with `prefix` and `suffix`
+/// unchanged bytes at its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Run {
+    before: u32,
+    after: u32,
+    count: u32,
+    before_len: u32,
+    after_len: u32,
+    prefix: u32,
+    suffix: u32,
+}
+
+impl Run {
+    fn block(&self, rep: u32) -> EditBlock {
+        let before = Offset::from(self.before) + Offset::from(rep) * Offset::from(self.before_len);
+        let after = Offset::from(self.after) + Offset::from(rep) * Offset::from(self.after_len);
+        let (prefix, suffix) = (Offset::from(self.prefix), Offset::from(self.suffix));
+        let before_end = before + Offset::from(self.before_len);
+        let after_end = after + Offset::from(self.after_len);
+        EditBlock {
+            before: before + prefix..before_end - suffix,
+            after: after + prefix..after_end - suffix,
+        }
+    }
+}
+
+/// One repair pass that changed the text. Its coalesced records are also its correspondence: a
+/// record that is one plain elementary edit is its own, and a record that joins several edits, or
+/// an NFC edit with unchanged edges, keeps them as [`Run`]s.
+#[derive(Debug)]
+pub(crate) struct Pass {
     rule: RuleId,
-    input_len: Offset,
-    output_len: Offset,
-    edits: Vec<EditBlock>,
-    requested_edits_cap: usize,
+    input_len: u32,
+    output_len: u32,
+    records: Vec<Entry>,
+    records_cap: usize,
+    /// The replacements of the records, in order.
+    text: String,
+    text_cap: usize,
+    runs: Vec<Run>,
+    runs_cap: usize,
+    /// For each record with runs, ascending: its index and its first run.
+    detailed: Vec<(u32, u32)>,
+    detailed_cap: usize,
 }
 
-impl PartialEq for EditPass {
-    fn eq(&self, other: &Self) -> bool {
-        self.rule == other.rule
-            && self.input_len == other.input_len
-            && self.output_len == other.output_len
-            && self.edits == other.edits
-    }
+fn offset32(value: usize) -> Result<u32, Exhaustion> {
+    u32::try_from(value).map_err(|_| Exhaustion::Internal)
 }
 
-impl Eq for EditPass {}
-
-impl EditPass {
-    pub(crate) fn try_new_with_cap(
-        rule: RuleId,
-        input_len: Offset,
-        output_len: Offset,
-        edits: Vec<EditBlock>,
-        requested_edits_cap: usize,
-    ) -> Result<Self, (Vec<EditBlock>, usize)> {
-        let mut prev_rec_in_end = 0;
-        let mut prev_rec_out_end = 0;
-        let mut prev_in_end = 0;
-        let mut prev_out_end = 0;
-
-        for edit in &edits {
-            if edit.record_before.start > edit.before.start
-                || edit.before.start > edit.before.end
-                || edit.before.end > edit.record_before.end
-                || edit.record_before.end > input_len
-            {
-                return Err((edits, requested_edits_cap));
-            }
-            if edit.record_after.start > edit.after.start
-                || edit.after.start > edit.after.end
-                || edit.after.end > edit.record_after.end
-                || edit.record_after.end > output_len
-            {
-                return Err((edits, requested_edits_cap));
-            }
-            let prefix_in = edit.before.start - edit.record_before.start;
-            let prefix_out = edit.after.start - edit.record_after.start;
-            let suffix_in = edit.record_before.end - edit.before.end;
-            let suffix_out = edit.record_after.end - edit.after.end;
-            if prefix_in != prefix_out || suffix_in != suffix_out {
-                return Err((edits, requested_edits_cap));
-            }
-            if edit.record_before.start < prev_rec_in_end
-                || edit.record_after.start < prev_rec_out_end
-            {
-                return Err((edits, requested_edits_cap));
-            }
-            let Some(gap_in) = edit.before.start.checked_sub(prev_in_end) else {
-                return Err((edits, requested_edits_cap));
-            };
-            let Some(gap_out) = edit.after.start.checked_sub(prev_out_end) else {
-                return Err((edits, requested_edits_cap));
-            };
-            if gap_in != gap_out {
-                return Err((edits, requested_edits_cap));
-            }
-            prev_rec_in_end = edit.record_before.end;
-            prev_rec_out_end = edit.record_after.end;
-            prev_in_end = edit.before.end;
-            prev_out_end = edit.after.end;
-        }
-
-        let Some(tail_in) = input_len.checked_sub(prev_in_end) else {
-            return Err((edits, requested_edits_cap));
-        };
-        let Some(tail_out) = output_len.checked_sub(prev_out_end) else {
-            return Err((edits, requested_edits_cap));
-        };
-        if tail_in != tail_out {
-            return Err((edits, requested_edits_cap));
-        }
-
-        Ok(Self {
+impl Pass {
+    pub(crate) const fn new(rule: RuleId) -> Self {
+        Self {
             rule,
-            input_len,
-            output_len,
-            edits,
-            requested_edits_cap,
-        })
+            input_len: 0,
+            output_len: 0,
+            records: Vec::new(),
+            records_cap: 0,
+            text: String::new(),
+            text_cap: 0,
+            runs: Vec::new(),
+            runs_cap: 0,
+            detailed: Vec::new(),
+            detailed_cap: 0,
+        }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<EditBlock>, usize) {
-        (self.edits, self.requested_edits_cap)
+    pub(crate) fn is_empty(&self) -> bool {
+        self.records.is_empty()
     }
 
-    /// The rule identifying this pass.
-    pub(crate) const fn rule(&self) -> RuleId {
-        self.rule
+    /// Append the next elementary edit, ascending: `before` in the pass input became
+    /// `replacement` at `after` in the pass output, its first `prefix` and last `suffix` bytes
+    /// unchanged. An edit that starts where the last record ends joins it.
+    pub(crate) fn push(
+        &mut self,
+        before: Range<usize>,
+        after: usize,
+        replacement: &str,
+        prefix: usize,
+        suffix: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let run = Run {
+            before: offset32(before.start)?,
+            after: offset32(after)?,
+            count: 1,
+            before_len: offset32(before.len())?,
+            after_len: offset32(replacement.len())?,
+            prefix: offset32(prefix)?,
+            suffix: offset32(suffix)?,
+        };
+        let text = offset32(self.text.len())?;
+        let joins = self
+            .records
+            .last()
+            .is_some_and(|last| last.before_end == run.before);
+        if joins {
+            let index = offset32(self.records.len() - 1)?;
+            let last = *self.records.last().ok_or(Exhaustion::Internal)?;
+            if self.detailed.last().map(|&(record, _)| record) != Some(index) {
+                // The record so far is one plain edit: give it its run.
+                let first = Run {
+                    before: last.before,
+                    after: last.after,
+                    count: 1,
+                    before_len: last.before_end - last.before,
+                    after_len: text - last.text,
+                    prefix: 0,
+                    suffix: 0,
+                };
+                self.push_detail(index, first, acct)?;
+            }
+            match self.runs.last_mut() {
+                Some(previous)
+                    if (
+                        previous.before_len,
+                        previous.after_len,
+                        previous.prefix,
+                        previous.suffix,
+                    ) == (run.before_len, run.after_len, run.prefix, run.suffix) =>
+                {
+                    previous.count += 1;
+                }
+                _ => acct.push_tracked_sublinear(&mut self.runs, &mut self.runs_cap, run)?,
+            }
+            if let Some(last) = self.records.last_mut() {
+                last.before_end = run.before + run.before_len;
+            }
+        } else {
+            let index = offset32(self.records.len())?;
+            acct.push_tracked_sublinear(
+                &mut self.records,
+                &mut self.records_cap,
+                Entry::new(run.before, run.before + run.before_len, run.after, text),
+            )?;
+            if prefix != 0 || suffix != 0 {
+                self.push_detail(index, run, acct)?;
+            }
+        }
+        acct.push_str_tracked(&mut self.text, &mut self.text_cap, replacement)
     }
 
-    /// Pass input byte length.
-    pub(crate) const fn input_len(&self) -> Offset {
-        self.input_len
+    fn push_detail(
+        &mut self,
+        record: u32,
+        run: Run,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let first = offset32(self.runs.len())?;
+        acct.push_tracked_sublinear(&mut self.detailed, &mut self.detailed_cap, (record, first))?;
+        acct.push_tracked_sublinear(&mut self.runs, &mut self.runs_cap, run)
     }
 
-    /// Pass output byte length.
-    pub(crate) const fn output_len(&self) -> Offset {
-        self.output_len
+    /// The finished pass, from a pass input of `input_len` bytes to an output of `output_len`,
+    /// after checking that its records are ascending and leave equal unchanged text around them.
+    pub(crate) fn finish(
+        mut self,
+        input_len: usize,
+        output_len: usize,
+    ) -> Result<Self, Exhaustion> {
+        self.input_len = offset32(input_len)?;
+        self.output_len = offset32(output_len)?;
+        let edits = self.edits();
+        let (mut before_end, mut after_end) = (0u32, 0u32);
+        for (index, entry) in self.records.iter().enumerate() {
+            let entry_after_end = edits.after_end(index);
+            if entry.before < before_end
+                || entry.before_end < entry.before
+                || entry.after < after_end
+                || entry.before - before_end != entry.after - after_end
+            {
+                return Err(Exhaustion::Internal);
+            }
+            before_end = entry.before_end;
+            after_end = entry_after_end;
+        }
+        if self.input_len.checked_sub(before_end) != self.output_len.checked_sub(after_end) {
+            return Err(Exhaustion::Internal);
+        }
+        Ok(self)
     }
 
-    /// Elementary correspondence blocks in ascending order.
-    pub(crate) fn edits(&self) -> &[EditBlock] {
-        &self.edits
+    /// Release the storage this pass holds.
+    pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_vec(&mut self.records, &mut self.records_cap);
+        acct.release_tracked_string(&mut self.text, &mut self.text_cap);
+        self.release_runs(acct);
+    }
+
+    fn release_runs(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_vec(&mut self.runs, &mut self.runs_cap);
+        acct.release_tracked_vec(&mut self.detailed, &mut self.detailed_cap);
+    }
+
+    /// The elementary edits of this pass.
+    pub(crate) fn edits(&self) -> Edits<'_> {
+        Edits {
+            records: &self.records,
+            text_len: u32::try_from(self.text.len()).unwrap_or(u32::MAX),
+            runs: &self.runs,
+            detailed: &self.detailed,
+        }
     }
 }
 
-/// Multi-pass elementary correspondence map, separate from coalesced repair ledgers.
-#[derive(Clone, Debug)]
+/// A position among the elementary edits of one pass: a record, and for a record kept as runs,
+/// the run and the repetition within it. Ordered as the edits are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct At {
+    record: u32,
+    /// The run, or `u32::MAX` for a record that is one plain edit.
+    run: u32,
+    rep: u32,
+}
+
+const PLAIN: u32 = u32::MAX;
+
+/// The elementary edits of one pass, in ascending order, read from its records and runs.
+#[derive(Clone, Copy)]
+pub(crate) struct Edits<'a> {
+    records: &'a [Entry],
+    text_len: u32,
+    runs: &'a [Run],
+    detailed: &'a [(u32, u32)],
+}
+
+impl Edits<'_> {
+    /// The runs of `record`, if it is kept as runs.
+    fn runs_of(&self, record: u32) -> Option<Range<usize>> {
+        let index = self
+            .detailed
+            .binary_search_by_key(&record, |&(r, _)| r)
+            .ok()?;
+        let start = usize::try_from(self.detailed.get(index)?.1).ok()?;
+        let end = match self.detailed.get(index + 1) {
+            Some(&(_, next)) => usize::try_from(next).ok()?,
+            None => self.runs.len(),
+        };
+        Some(start..end)
+    }
+
+    /// End of `record` in the pass output.
+    fn after_end(&self, record: usize) -> u32 {
+        let Some(entry) = self.records.get(record) else {
+            return 0;
+        };
+        let next = self
+            .records
+            .get(record + 1)
+            .map_or(self.text_len, |next| next.text);
+        entry.after + (next - entry.text)
+    }
+
+    /// The position past the last edit.
+    fn end(&self) -> At {
+        At {
+            record: u32::try_from(self.records.len()).unwrap_or(u32::MAX),
+            run: PLAIN,
+            rep: 0,
+        }
+    }
+
+    /// The position of the first edit, or past the end when there is none.
+    pub(crate) fn first(&self) -> At {
+        if self.records.is_empty() {
+            self.end()
+        } else {
+            self.first_of(0)
+        }
+    }
+
+    fn first_of(&self, record: u32) -> At {
+        match self.runs_of(record) {
+            Some(runs) => At {
+                record,
+                run: u32::try_from(runs.start).unwrap_or(PLAIN),
+                rep: 0,
+            },
+            None => At {
+                record,
+                run: PLAIN,
+                rep: 0,
+            },
+        }
+    }
+
+    fn last_of(&self, record: u32) -> At {
+        match self.runs_of(record) {
+            Some(runs) => {
+                let run = runs.end.saturating_sub(1);
+                At {
+                    record,
+                    run: u32::try_from(run).unwrap_or(PLAIN),
+                    rep: self.runs.get(run).map_or(0, |r| r.count.saturating_sub(1)),
+                }
+            }
+            None => At {
+                record,
+                run: PLAIN,
+                rep: 0,
+            },
+        }
+    }
+
+    /// The edit at `at`, or `None` past the last.
+    pub(crate) fn get(&self, at: At) -> Option<EditBlock> {
+        let entry = self.records.get(usize::try_from(at.record).ok()?)?;
+        if at.run == PLAIN {
+            let record = usize::try_from(at.record).ok()?;
+            return Some(EditBlock {
+                before: Offset::from(entry.before)..Offset::from(entry.before_end),
+                after: Offset::from(entry.after)..Offset::from(self.after_end(record)),
+            });
+        }
+        Some(self.runs.get(usize::try_from(at.run).ok()?)?.block(at.rep))
+    }
+
+    /// The position after `at`.
+    pub(crate) fn next(&self, at: At) -> At {
+        if at.run != PLAIN {
+            if let Some(run) = self.runs.get(usize::try_from(at.run).unwrap_or(usize::MAX))
+                && at.rep + 1 < run.count
+            {
+                return At {
+                    rep: at.rep + 1,
+                    ..at
+                };
+            }
+            if let Some(runs) = self.runs_of(at.record)
+                && usize::try_from(at.run + 1).is_ok_and(|next| next < runs.end)
+            {
+                return At {
+                    run: at.run + 1,
+                    rep: 0,
+                    ..at
+                };
+            }
+        }
+        if usize::try_from(at.record + 1).is_ok_and(|next| next < self.records.len()) {
+            self.first_of(at.record + 1)
+        } else {
+            self.end()
+        }
+    }
+
+    /// The position before `at`, if there is an edit before it.
+    pub(crate) fn prev(&self, at: At) -> Option<At> {
+        if at.run != PLAIN && usize::try_from(at.record).is_ok_and(|r| r < self.records.len()) {
+            if at.rep > 0 {
+                return Some(At {
+                    rep: at.rep - 1,
+                    ..at
+                });
+            }
+            if let Some(runs) = self.runs_of(at.record)
+                && usize::try_from(at.run).is_ok_and(|run| run > runs.start)
+            {
+                let run = at.run - 1;
+                let count = self.runs.get(usize::try_from(run).ok()?)?.count;
+                return Some(At {
+                    run,
+                    rep: count.saturating_sub(1),
+                    ..at
+                });
+            }
+        }
+        Some(self.last_of(at.record.checked_sub(1)?))
+    }
+
+    /// The first position whose edit fails `pred`, which holds for a prefix of the edits.
+    pub(crate) fn partition_point(&self, mut pred: impl FnMut(&EditBlock) -> bool) -> At {
+        let (mut lo, mut hi) = (0usize, self.records.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let last = u32::try_from(mid).unwrap_or(PLAIN);
+            if self.get(self.last_of(last)).is_some_and(|b| pred(&b)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let Ok(record) = u32::try_from(lo) else {
+            return self.end();
+        };
+        if lo >= self.records.len() {
+            return self.end();
+        }
+        let Some(runs) = self.runs_of(record) else {
+            return At {
+                record,
+                run: PLAIN,
+                rep: 0,
+            };
+        };
+        let Some(slice) = self.runs.get(runs.clone()) else {
+            return self.end();
+        };
+        let k = slice.partition_point(|run| pred(&run.block(run.count.saturating_sub(1))));
+        let Some(run) = slice.get(k) else {
+            return self.end();
+        };
+        let (mut a, mut b) = (0u32, run.count);
+        while a < b {
+            let mid = a + (b - a) / 2;
+            if pred(&run.block(mid)) {
+                a = mid + 1;
+            } else {
+                b = mid;
+            }
+        }
+        At {
+            record,
+            run: u32::try_from(runs.start + k).unwrap_or(PLAIN),
+            rep: a,
+        }
+    }
+
+    /// The edit containing `offset` of the pass output strictly inside it.
+    fn containing_output(&self, offset: Offset) -> Option<EditBlock> {
+        self.get(self.partition_point(|b| b.after.end <= offset))
+            .filter(|b| b.after.start < offset && offset < b.after.end)
+    }
+}
+
+/// The repair passes that changed the text, with the ingress correspondence before them.
+#[derive(Debug)]
 pub(crate) struct EditMap {
     ingress: IngressMap,
     output: SourceInfo,
-    passes: Vec<EditPass>,
-    requested_passes_cap: usize,
+    passes: Vec<Pass>,
+    passes_cap: usize,
 }
-
-impl PartialEq for EditMap {
-    fn eq(&self, other: &Self) -> bool {
-        self.ingress == other.ingress && self.output == other.output && self.passes == other.passes
-    }
-}
-
-impl Eq for EditMap {}
 
 impl EditMap {
     /// Construct an `EditMap` with an explicit [`IngressMap`].
@@ -776,34 +1004,26 @@ impl EditMap {
             ingress,
             output,
             passes: Vec::new(),
-            requested_passes_cap: 0,
+            passes_cap: 0,
         })
     }
 
-    pub(crate) fn try_push_pass_tracked(
+    /// Append a finished pass whose input is the current text.
+    pub(crate) fn push_pass(
         &mut self,
-        pass: EditPass,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<bool, StorageFail> {
-        if pass.input_len() != self.output_len() {
-            return Ok(false);
+        mut pass: Pass,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if Some(Offset::from(pass.input_len)) != self.stage_len(self.passes.len()) {
+            pass.release(acct);
+            return Err(Exhaustion::Internal);
         }
-        let needed = self
-            .passes
-            .len()
-            .checked_add(1)
-            .ok_or(StorageFail::WorkingStorage)?;
-        if needed > self.requested_passes_cap {
-            grow_tracked_vec(
-                &mut self.passes,
-                &mut self.requested_passes_cap,
-                needed,
-                true,
-                storage,
-            )?;
+        if let Err(ex) = acct.reserve_tracked_vec(&mut self.passes, &mut self.passes_cap, 1, true) {
+            pass.release(acct);
+            return Err(ex);
         }
         self.passes.push(pass);
-        Ok(true)
+        Ok(())
     }
 
     /// Ingress correspondence between original and decoded sources.
@@ -816,20 +1036,13 @@ impl EditMap {
         self.ingress.original()
     }
 
-    /// Byte length of the final output text after all appended passes.
-    pub(crate) fn output_len(&self) -> Offset {
-        self.passes
-            .last()
-            .map_or(self.ingress.decoded_len(), EditPass::output_len)
-    }
-
-    /// Passes recorded in this correspondence map.
-    pub(crate) fn passes(&self) -> &[EditPass] {
-        &self.passes
+    /// Number of repair passes that changed the text.
+    pub(crate) fn pass_count(&self) -> usize {
+        self.passes.len()
     }
 
     /// Attribute a half-open UTF-8 byte range `[start, end)` in the input to `pass_index`
-    /// (`0` = decoded input, `passes().len()` = final output) back to the original source.
+    /// (`0` = decoded input, `pass_count()` = final output) back to the original source.
     pub(crate) fn try_attribute_pass_range_tracked(
         &self,
         pass_index: usize,
@@ -847,7 +1060,6 @@ impl EditMap {
             AttributedOutcome::Covering(span) => Ok(Attribution::Covering(span)),
             AttributedOutcome::Disjoint(mut spans) => {
                 if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
-                    let _ = spans.requested_cap;
                     Ok(Attribution::Disjoint(set))
                 } else {
                     spans.release(storage);
@@ -930,7 +1142,7 @@ impl EditMap {
             scratch.next_ranges.inner.clear();
             for q in scratch.ranges.as_slice().iter().copied() {
                 try_walk_range_backward_tracked(
-                    pass,
+                    pass.edits(),
                     q,
                     idx,
                     &mut scratch.next_ranges,
@@ -962,12 +1174,12 @@ impl EditMap {
     }
 
     /// Attribute an empty point at `offset` with `affinity` in the input to `pass_index`
-    /// (`0` = decoded input, `passes().len()` = final output) back to the original source.
+    /// (`0` = decoded input, `pass_count()` = final output) back to the original source.
     ///
     /// At a deletion boundary, `Affinity::Left` maps to the start of the deleted text and
     /// `Affinity::Right` maps to its end; collapsed adjacent deletions use the outermost edges.
     /// Returns `None` if out of bounds or strictly inside a changed interior block.
-    pub(crate) fn attribute_pass_anchor(
+    fn attribute_pass_anchor(
         &self,
         pass_index: usize,
         offset: Offset,
@@ -980,109 +1192,129 @@ impl EditMap {
         let earlier_passes = self.passes.get(..pass_index)?;
         let mut cur_offset = offset;
         for pass in earlier_passes.iter().rev() {
-            cur_offset = map_anchor_backward_step(pass, cur_offset, affinity)?;
+            cur_offset = map_anchor_backward_step(pass.edits(), cur_offset, affinity)?;
         }
         self.ingress
             .map_decoded_anchor_backward(cur_offset, affinity)
     }
 
-    pub(crate) fn count_coalesced_records(&self) -> usize {
-        let mut count = 0usize;
-        for pass in &self.passes {
-            count = count.saturating_add(count_coalesced_runs(pass.edits()));
+    /// Fill in the source and surviving span of every record and hand the records over as the
+    /// ledger, dropping the runs, which only the correspondence needed.
+    pub(crate) fn finish(&mut self, acct: &mut Accounting<'_>) -> Result<RepairLedger, Exhaustion> {
+        let mut spans = Vec::new();
+        let mut spans_cap = 0usize;
+        let mut scratch = CoalescedScratch::new();
+        let res = self.fill_records(&mut spans, &mut spans_cap, acct, &mut scratch);
+        scratch.release(acct.storage.as_deref_mut());
+        if let Err(ex) = res {
+            acct.release_tracked_vec(&mut spans, &mut spans_cap);
+            return Err(ex);
         }
-        count
+        let mut passes = Vec::new();
+        let mut passes_cap = 0usize;
+        if let Err(ex) =
+            acct.reserve_tracked_vec(&mut passes, &mut passes_cap, self.passes.len(), false)
+        {
+            acct.release_tracked_vec(&mut spans, &mut spans_cap);
+            return Err(ex);
+        }
+        for mut pass in std::mem::take(&mut self.passes) {
+            pass.release_runs(acct);
+            passes.push(
+                LedgerPass::new(pass.rule, pass.records, pass.text).ok_or(Exhaustion::Internal)?,
+            );
+        }
+        acct.release_tracked_vec(&mut self.passes, &mut self.passes_cap);
+        Ok(RepairLedger::new(passes, spans))
     }
 
-    pub(crate) fn visit_coalesced_spans_tracked(
-        &self,
-        mut storage: Option<&mut StorageAccount>,
-        mut visitor: impl FnMut(
-            usize,
-            RuleId,
-            Range<Offset>,
-            Range<Offset>,
-            Attribution,
-            Option<Span>,
-            Option<&mut StorageAccount>,
-        ) -> Result<(), Exhaustion>,
+    fn fill_records(
+        &mut self,
+        spans: &mut Vec<(u32, u32)>,
+        spans_cap: &mut usize,
+        acct: &mut Accounting<'_>,
+        scratch: &mut CoalescedScratch,
     ) -> Result<(), Exhaustion> {
-        let mut scratch = CoalescedScratch::new();
-        for (pass_index, pass) in self.passes.iter().enumerate() {
-            let mut cursor = 0usize;
-            let edits = pass.edits();
-            while let Some(first) = edits.get(cursor) {
-                let in_start = first.record_before.start;
-                let out_start = first.record_after.start;
-                let mut in_end = first.record_before.end;
-                let mut out_end = first.record_after.end;
-                cursor += 1;
-
-                while let Some(next) = edits.get(cursor) {
-                    if next.record_before.start != in_end {
-                        break;
-                    }
-                    in_end = next.record_before.end;
-                    out_end = next.record_after.end;
-                    cursor += 1;
-                }
-
-                let raw_attr = match self.try_attribute_pass_range_raw_with_scratch(
+        for pass_index in 0..self.passes.len() {
+            let records = self.passes.get(pass_index).map_or(0, |p| p.records.len());
+            for record in 0..records {
+                let pass = self.passes.get(pass_index).ok_or(Exhaustion::Internal)?;
+                let edits = pass.edits();
+                let entry = *pass.records.get(record).ok_or(Exhaustion::Internal)?;
+                let after_end = edits.after_end(record);
+                let source = self.try_attribute_pass_range_raw_with_scratch(
                     pass_index,
-                    in_start,
-                    in_end,
-                    storage.as_deref_mut(),
-                    &mut scratch,
-                ) {
-                    Ok(raw) => raw,
-                    Err(err) => {
-                        scratch.release(storage);
-                        return Err(err);
-                    }
-                };
-                let attribution = match raw_attr {
-                    AttributedOutcome::Exact(span) => Attribution::Exact(span),
-                    AttributedOutcome::Covering(span) => Attribution::Covering(span),
-                    AttributedOutcome::Disjoint(mut spans) => {
-                        if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
-                            let _ = spans.requested_cap;
-                            Attribution::Disjoint(set)
+                    Offset::from(entry.before),
+                    Offset::from(entry.before_end),
+                    acct.storage.as_deref_mut(),
+                    scratch,
+                )?;
+                let surviving = self.try_surviving_span_with_scratch(
+                    pass_index,
+                    Offset::from(entry.after),
+                    Offset::from(after_end),
+                    acct.storage.as_deref_mut(),
+                    scratch,
+                )?;
+                let mut filled = entry;
+                match source {
+                    AttributedOutcome::Disjoint(mut found) => {
+                        if is_span_set(found.as_slice()) {
+                            let first = offset32(spans.len())?;
+                            let count = offset32(found.as_slice().len())?;
+                            for span in found.as_slice() {
+                                let pair = (
+                                    u32::try_from(span.start())
+                                        .map_err(|_| Exhaustion::Internal)?,
+                                    u32::try_from(span.end()).map_err(|_| Exhaustion::Internal)?,
+                                );
+                                if let Err(ex) = acct.push_tracked(spans, spans_cap, pair) {
+                                    found.release(acct.storage.as_deref_mut());
+                                    return Err(ex);
+                                }
+                            }
+                            filled.set_source(SourceKind::Disjoint, first, count);
                         } else {
-                            spans.release(storage.as_deref_mut());
-                            Attribution::Unavailable
+                            filled.set_source(SourceKind::Unavailable, 0, 0);
                         }
+                        // Keep the buffer for the next disjoint source.
+                        found.inner.clear();
+                        scratch.spans.release(acct.storage.as_deref_mut());
+                        scratch.spans = found;
                     }
-                    AttributedOutcome::Inserted(anchor) => Attribution::Inserted(anchor),
-                    AttributedOutcome::Unavailable => Attribution::Unavailable,
-                };
-                let surviving = match self.try_surviving_span_with_scratch(
-                    pass_index,
-                    out_start,
-                    out_end,
-                    storage.as_deref_mut(),
-                    &mut scratch,
-                ) {
-                    Ok(span) => span,
-                    Err(err) => {
-                        scratch.release(storage);
-                        return Err(err);
+                    AttributedOutcome::Exact(span) => {
+                        let (a, b) = span32(span)?;
+                        filled.set_source(SourceKind::Exact, a, b);
                     }
-                };
-                if let Err(err) = visitor(
-                    pass_index,
-                    pass.rule(),
-                    in_start..in_end,
-                    out_start..out_end,
-                    attribution,
-                    surviving,
-                    storage.as_deref_mut(),
-                ) {
-                    scratch.release(storage);
-                    return Err(err);
+                    AttributedOutcome::Covering(span) => {
+                        let (a, b) = span32(span)?;
+                        filled.set_source(SourceKind::Covering, a, b);
+                    }
+                    AttributedOutcome::Inserted(anchor) => {
+                        let offset =
+                            u32::try_from(anchor.offset()).map_err(|_| Exhaustion::Internal)?;
+                        let kind = match anchor.affinity() {
+                            Affinity::Left => SourceKind::InsertedLeft,
+                            Affinity::Right => SourceKind::InsertedRight,
+                        };
+                        filled.set_source(kind, offset, 0);
+                    }
+                    AttributedOutcome::Unavailable => {
+                        filled.set_source(SourceKind::Unavailable, 0, 0);
+                    }
                 }
+                if let Some(span) = surviving {
+                    let (a, b) = span32(span)?;
+                    filled.set_surviving(a, b);
+                }
+                let slot = self
+                    .passes
+                    .get_mut(pass_index)
+                    .and_then(|p| p.records.get_mut(record))
+                    .ok_or(Exhaustion::Internal)?;
+                *slot = filled;
             }
         }
-        scratch.release(storage);
         Ok(())
     }
 
@@ -1097,7 +1329,7 @@ impl EditMap {
         let Some(pass) = self.passes.get(pass_index) else {
             return Ok(None);
         };
-        if out_start >= out_end || out_end > pass.output_len() {
+        if out_start >= out_end || out_end > Offset::from(pass.output_len) {
             return Ok(None);
         }
         let Some(later_passes) = self.passes.get(pass_index + 1..) else {
@@ -1116,7 +1348,7 @@ impl EditMap {
             scratch.next_ranges.inner.clear();
             for mark in scratch.ranges.as_slice().iter().copied() {
                 try_propagate_mark_forward_tracked(
-                    later,
+                    later.edits(),
                     mark,
                     &mut scratch.next_ranges,
                     storage.as_deref_mut(),
@@ -1144,13 +1376,13 @@ impl EditMap {
         } else {
             self.passes
                 .get(pass_index.checked_sub(1)?)
-                .map(EditPass::output_len)
+                .map(|pass| Offset::from(pass.output_len))
         }
     }
 
     fn try_attribute_empty_range(
         &self,
-        earlier_passes: &[EditPass],
+        earlier_passes: &[Pass],
         offset: Offset,
     ) -> Result<Attribution, Exhaustion> {
         let mut cur_start = offset;
@@ -1158,11 +1390,12 @@ impl EditMap {
         let mut approximate = false;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
+            let edits = pass.edits();
             if cur_start != cur_end {
-                let Some(next_start) = map_widened_bound(pass, cur_start, Affinity::Left) else {
+                let Some(next_start) = map_widened_bound(edits, cur_start, Affinity::Left) else {
                     return Ok(Attribution::Unavailable);
                 };
-                let Some(next_end) = map_widened_bound(pass, cur_end, Affinity::Right) else {
+                let Some(next_end) = map_widened_bound(edits, cur_end, Affinity::Right) else {
                     return Ok(Attribution::Unavailable);
                 };
                 if next_start == next_end {
@@ -1175,22 +1408,18 @@ impl EditMap {
                 continue;
             }
 
-            let Some(inside) = pass
-                .edits
-                .iter()
-                .find(|b| b.after.start < cur_start && cur_start < b.after.end)
-            else {
+            let Some(inside) = edits.containing_output(cur_start) else {
                 // Check if `cur_start` sits at one or more collapsed deletions in this pass.
-                let left_idx = pass.edits.partition_point(|b| {
+                let left = edits.partition_point(|b| {
                     b.after.end < cur_start || (b.after.end == cur_start && !b.after.is_empty())
                 });
-                let right_idx = pass.edits.partition_point(|b| {
+                let right = edits.partition_point(|b| {
                     b.after.start < cur_start || (b.after.start == cur_start && b.after.is_empty())
                 });
-                if left_idx < right_idx
+                if left < right
                     && let (Some(first), Some(last)) = (
-                        pass.edits.get(left_idx),
-                        pass.edits.get(right_idx.saturating_sub(1)),
+                        edits.get(left),
+                        edits.prev(right).and_then(|at| edits.get(at)),
                     )
                 {
                     cur_start = first.before.start;
@@ -1198,7 +1427,7 @@ impl EditMap {
                     approximate = true;
                     continue;
                 }
-                let prev = left_idx.checked_sub(1).and_then(|i| pass.edits.get(i));
+                let prev = edits.prev(left).and_then(|at| edits.get(at));
                 let mapped = prev.map_or(cur_start, |b| b.before.end + (cur_start - b.after.end));
                 cur_start = mapped;
                 cur_end = mapped;
@@ -1309,6 +1538,28 @@ impl EditMap {
     }
 }
 
+/// Whether `spans` make a valid [`SpanSet`]: nonempty, one source, strictly apart.
+fn is_span_set(spans: &[Span]) -> bool {
+    let Some((first, rest)) = spans.split_first() else {
+        return false;
+    };
+    let mut prev_end = first.end();
+    for span in rest {
+        if span.source() != first.source() || prev_end >= span.start() {
+            return false;
+        }
+        prev_end = span.end();
+    }
+    true
+}
+
+fn span32(span: Span) -> Result<(u32, u32), Exhaustion> {
+    Ok((
+        u32::try_from(span.start()).map_err(|_| Exhaustion::Internal)?,
+        u32::try_from(span.end()).map_err(|_| Exhaustion::Internal)?,
+    ))
+}
+
 struct CoalescedScratch {
     ranges: TrackedVec<Interval>,
     next_ranges: TrackedVec<Interval>,
@@ -1339,24 +1590,6 @@ pub(crate) enum AttributedOutcome {
     Unavailable,
 }
 
-pub(crate) fn count_coalesced_runs(edits: &[EditBlock]) -> usize {
-    let mut count = 0usize;
-    let mut cursor = 0usize;
-    while let Some(first) = edits.get(cursor) {
-        count = count.saturating_add(1);
-        let mut in_end = first.record_before.end;
-        cursor += 1;
-        while let Some(next) = edits.get(cursor) {
-            if next.record_before.start != in_end {
-                break;
-            }
-            in_end = next.record_before.end;
-            cursor += 1;
-        }
-    }
-    count
-}
-
 fn tracked_push<T>(
     values: &mut TrackedVec<T>,
     value: T,
@@ -1366,6 +1599,23 @@ fn tracked_push<T>(
         StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
         StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
     })
+}
+
+/// Append `value` to ascending intervals, joining it to the last one when they touch: the union
+/// [`merge_sorted_intervals`] would give, without holding one interval per elementary edit.
+fn push_interval(
+    values: &mut TrackedVec<Interval>,
+    value: Interval,
+    storage: Option<&mut StorageAccount>,
+) -> Result<(), Exhaustion> {
+    if let Some(last) = values.inner.last_mut()
+        && last.start <= value.start
+        && value.start <= last.end
+    {
+        last.end = last.end.max(value.end);
+        return Ok(());
+    }
+    tracked_push(values, value, storage)
 }
 
 #[derive(Clone, Copy)]
@@ -1382,7 +1632,7 @@ impl Interval {
 
 #[allow(clippy::too_many_arguments)]
 fn try_walk_range_backward_tracked(
-    pass: &EditPass,
+    edits: Edits<'_>,
     q: Interval,
     pass_idx: usize,
     out: &mut TrackedVec<Interval>,
@@ -1390,20 +1640,20 @@ fn try_walk_range_backward_tracked(
     inserted_anchor: &mut Option<(usize, Offset)>,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<(), Exhaustion> {
-    let mut i = pass.edits.partition_point(|b| b.after.end <= q.start);
-    let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
-    let mut prev_before_end = prev.map_or(0, |b| b.before.end);
-    let mut prev_after_end = prev.map_or(0, |b| b.after.end);
+    let mut i = edits.partition_point(|b| b.after.end <= q.start);
+    let prev = edits.prev(i).and_then(|at| edits.get(at));
+    let mut prev_before_end = prev.as_ref().map_or(0, |b| b.before.end);
+    let mut prev_after_end = prev.as_ref().map_or(0, |b| b.after.end);
     let mut cursor_out = q.start;
 
-    while let Some(b) = pass.edits.get(i) {
+    while let Some(b) = edits.get(i) {
         if b.after.start >= q.end {
             break;
         }
         if cursor_out < b.after.start {
             let in_start = prev_before_end + (cursor_out - prev_after_end);
             let in_end = in_start + (b.after.start - cursor_out);
-            tracked_push(out, Interval::new(in_start, in_end), storage.as_deref_mut())?;
+            push_interval(out, Interval::new(in_start, in_end), storage.as_deref_mut())?;
             cursor_out = b.after.start;
         }
         if !b.after.is_empty() {
@@ -1416,7 +1666,7 @@ fn try_walk_range_backward_tracked(
                     *inserted_anchor = Some((pass_idx, b.before.start));
                 }
             } else {
-                tracked_push(
+                push_interval(
                     out,
                     Interval::new(b.before.start, b.before.end),
                     storage.as_deref_mut(),
@@ -1426,24 +1676,28 @@ fn try_walk_range_backward_tracked(
         }
         prev_before_end = b.before.end;
         prev_after_end = b.after.end;
-        i += 1;
+        i = edits.next(i);
     }
 
     if cursor_out < q.end {
         let in_start = prev_before_end + (cursor_out - prev_after_end);
         let in_end = in_start + (q.end - cursor_out);
-        tracked_push(out, Interval::new(in_start, in_end), storage)?;
+        push_interval(out, Interval::new(in_start, in_end), storage)?;
     }
     Ok(())
 }
 
-fn map_anchor_backward_step(pass: &EditPass, offset: Offset, affinity: Affinity) -> Option<Offset> {
+fn map_anchor_backward_step(
+    edits: Edits<'_>,
+    offset: Offset,
+    affinity: Affinity,
+) -> Option<Offset> {
     match affinity {
         Affinity::Left => {
-            let idx = pass.edits.partition_point(|b| {
+            let idx = edits.partition_point(|b| {
                 b.after.end < offset || (b.after.end == offset && !b.after.is_empty())
             });
-            if let Some(next) = pass.edits.get(idx) {
+            if let Some(next) = edits.get(idx) {
                 if next.after.start < offset {
                     return None;
                 }
@@ -1451,14 +1705,14 @@ fn map_anchor_backward_step(pass: &EditPass, offset: Offset, affinity: Affinity)
                     return Some(next.before.start);
                 }
             }
-            let prev = idx.checked_sub(1).and_then(|i| pass.edits.get(i));
+            let prev = edits.prev(idx).and_then(|at| edits.get(at));
             Some(prev.map_or(offset, |b| b.before.end + (offset - b.after.end)))
         }
         Affinity::Right => {
-            let idx = pass.edits.partition_point(|b| {
+            let idx = edits.partition_point(|b| {
                 b.after.start < offset || (b.after.start == offset && b.after.is_empty())
             });
-            let prev = idx.checked_sub(1).and_then(|i| pass.edits.get(i));
+            let prev = edits.prev(idx).and_then(|at| edits.get(at));
             if let Some(prev) = prev {
                 if prev.after.end > offset {
                     return None;
@@ -1470,14 +1724,11 @@ fn map_anchor_backward_step(pass: &EditPass, offset: Offset, affinity: Affinity)
     }
 }
 
-fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Option<Offset> {
-    if let Some(mapped) = map_anchor_backward_step(pass, offset, affinity) {
+fn map_widened_bound(edits: Edits<'_>, offset: Offset, affinity: Affinity) -> Option<Offset> {
+    if let Some(mapped) = map_anchor_backward_step(edits, offset, affinity) {
         return Some(mapped);
     }
-    let block = pass
-        .edits
-        .iter()
-        .find(|b| b.after.start < offset && offset < b.after.end)?;
+    let block = edits.containing_output(offset)?;
     Some(match affinity {
         Affinity::Left => block.before.start,
         Affinity::Right => block.before.end,
@@ -1485,25 +1736,25 @@ fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Opt
 }
 
 fn try_propagate_mark_forward_tracked(
-    pass: &EditPass,
+    edits: Edits<'_>,
     mark: Interval,
     out: &mut TrackedVec<Interval>,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<(), Exhaustion> {
-    let mut i = pass.edits.partition_point(|b| b.before.end <= mark.start);
-    let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
-    let mut prev_before_end = prev.map_or(0, |b| b.before.end);
-    let mut prev_after_end = prev.map_or(0, |b| b.after.end);
+    let mut i = edits.partition_point(|b| b.before.end <= mark.start);
+    let prev = edits.prev(i).and_then(|at| edits.get(at));
+    let mut prev_before_end = prev.as_ref().map_or(0, |b| b.before.end);
+    let mut prev_after_end = prev.as_ref().map_or(0, |b| b.after.end);
     let mut cursor = mark.start;
 
-    while let Some(b) = pass.edits.get(i) {
+    while let Some(b) = edits.get(i) {
         if b.before.start >= mark.end {
             break;
         }
         if cursor < b.before.start {
             let out_start = prev_after_end + (cursor - prev_before_end);
             let out_end = out_start + (b.before.start - cursor);
-            tracked_push(
+            push_interval(
                 out,
                 Interval::new(out_start, out_end),
                 storage.as_deref_mut(),
@@ -1512,13 +1763,13 @@ fn try_propagate_mark_forward_tracked(
         cursor = cursor.max(b.before.end).min(mark.end);
         prev_before_end = b.before.end;
         prev_after_end = b.after.end;
-        i += 1;
+        i = edits.next(i);
     }
 
     if cursor < mark.end {
         let out_start = prev_after_end + (cursor - prev_before_end);
         let out_end = out_start + (mark.end - cursor);
-        tracked_push(out, Interval::new(out_start, out_end), storage)?;
+        push_interval(out, Interval::new(out_start, out_end), storage)?;
     }
     Ok(())
 }
@@ -1547,4 +1798,96 @@ fn merge_sorted_intervals(intervals: &mut Vec<Interval>) {
         }
     }
     intervals.truncate(write + 1);
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+
+    use super::*;
+
+    /// Push pseudo-random edits into a pass, some joining the record before them and some with
+    /// NFC edges, and check that every way of reading the edits back gives what was pushed.
+    #[test]
+    fn edits_read_back_as_pushed_forward_backward_and_by_search() {
+        let mut state = 0x2545_F491u32;
+        let mut next = |n: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % n
+        };
+        for round in 0..300 {
+            let mut acct = Accounting::new(None);
+            let mut pass = Pass::new(RuleId::NON_NFC_V1);
+            let mut pushed: Vec<EditBlock> = Vec::new();
+            let (mut input, mut output) = (0usize, 0usize);
+            let replacements = ["", "\n", "ab", "\u{E9}"];
+            for _ in 0..next(40) {
+                // A gap of zero joins the previous record.
+                let gap = if next(3) == 0 {
+                    0
+                } else {
+                    next(3) as usize + 1
+                };
+                let before_len = next(4) as usize + 1;
+                let replacement = replacements[next(4) as usize];
+                let edges = if round % 2 == 1 && next(4) == 0 && replacement.len() > 1 {
+                    (1, 0)
+                } else {
+                    (0, 0)
+                };
+                let edges = if edges.0 >= before_len { (0, 0) } else { edges };
+                input += gap;
+                output += gap;
+                let before = input..input + before_len;
+                pass.push(
+                    before.clone(),
+                    output,
+                    replacement,
+                    edges.0,
+                    edges.1,
+                    &mut acct,
+                )
+                .unwrap();
+                pushed.push(EditBlock {
+                    before: (before.start + edges.0) as Offset..(before.end - edges.1) as Offset,
+                    after: (output + edges.0) as Offset
+                        ..(output + replacement.len() - edges.1) as Offset,
+                });
+                input = before.end;
+                output += replacement.len();
+            }
+            let tail = next(3) as usize;
+            let pass = pass.finish(input + tail, output + tail).unwrap();
+            let edits = pass.edits();
+
+            let mut forward = Vec::new();
+            let mut at = edits.first();
+            while let Some(block) = edits.get(at) {
+                forward.push(block);
+                at = edits.next(at);
+            }
+            assert_eq!(forward, pushed, "round {round}: forward");
+            assert_eq!(at, edits.end());
+
+            let mut backward = Vec::new();
+            let mut at = edits.end();
+            while let Some(prev) = edits.prev(at) {
+                backward.push(edits.get(prev).unwrap());
+                at = prev;
+            }
+            backward.reverse();
+            assert_eq!(backward, pushed, "round {round}: backward");
+
+            for k in 0..=pushed.len() {
+                let found = edits.partition_point(|b| pushed[..k].contains(b));
+                assert_eq!(
+                    edits.get(found),
+                    pushed.get(k).cloned(),
+                    "round {round}: search {k}"
+                );
+            }
+        }
+    }
 }

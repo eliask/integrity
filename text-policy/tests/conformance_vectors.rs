@@ -213,12 +213,7 @@ fn verify_replay(
         .replay(&decoded, policy)
         .map_err(|err| format!("{ctx}: replay failed: {err}"))?;
     ensure_eq(&replayed.as_str(), &output, &format!("{ctx}.replay"))?;
-    let raw: Vec<RawReplayRecord> = accepted
-        .repairs()
-        .records()
-        .iter()
-        .map(Into::into)
-        .collect();
+    let raw: Vec<RawReplayRecord> = accepted.repairs().iter().map(Into::into).collect();
     let replayed_raw = replay_raw(&raw, &decoded, policy)
         .map_err(|err| format!("{ctx}: raw replay failed: {err}"))?;
     ensure_eq(

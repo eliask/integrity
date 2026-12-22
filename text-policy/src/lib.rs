@@ -36,7 +36,7 @@ pub(crate) use execution::Exhaustion;
 pub use execution::Options;
 pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{EncodingErrorKind, EncodingFailure, Input};
-pub use ledger::{RepairLedger, RepairRecord};
+pub use ledger::{Records, RepairLedger, RepairRecord};
 pub use location::{
     Affinity, Anchor, Attribution, Location, Offset, OffsetUnit, SourceEncoding, SourceId,
     SourceInfo, SourceStage, Span, SpanSet,

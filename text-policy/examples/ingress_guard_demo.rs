@@ -107,7 +107,6 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
         Admission::Pass(accepted) => {
             let rules: Vec<&str> = accepted
                 .repairs()
-                .records()
                 .iter()
                 .map(|r| r.rule().as_str())
                 .collect();

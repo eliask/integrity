@@ -16,14 +16,14 @@ use std::ops::Range;
 use crate::accounting::{Accounting, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
 use crate::ingress::{IngressDecode, decode_ingress};
-use crate::location::{AttributedOutcome, EditMap, EditPass, Location};
+use crate::location::{AttributedOutcome, EditMap, Location};
 use crate::matchers::{self, Event, Matcher};
 use crate::profile::rewrite;
 use crate::{
     Attribution, BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure,
     Exhaustion, IngressConfig, Input, MatchKind, Offset, OffsetUnit, OperationError, Options,
-    Policy, PolicyMatcher, RepairLedger, RepairRecord, RuleId, SourceEncoding, SourceId,
-    SourceInfo, SourceStage, Span, Unit,
+    Policy, PolicyMatcher, RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage,
+    Span, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -611,7 +611,7 @@ fn run<'a>(
         options,
         modes,
         witnesses,
-        provenance: Provenance::new(edit_map),
+        edit_map,
         output: TrackedString::new(),
         temporary: TrackedString::new(),
     };
@@ -669,7 +669,8 @@ struct Stages<'p> {
     options: &'p Options,
     modes: Modes,
     witnesses: usize,
-    provenance: Provenance,
+    /// The repair passes that changed the text, whose records become the ledger.
+    edit_map: EditMap,
     output: TrackedString,
     /// The current text once a repair changed it.
     temporary: TrackedString,
@@ -699,7 +700,7 @@ impl Stages<'_> {
 
         let mut changed = false;
         for rule in plan.prelim_repairs() {
-            let pass_idx = self.provenance.edit_map.passes().len();
+            let pass_idx = self.edit_map.pass_count();
             let mut violations = Violations::new(CheckPoint::Repair(rule), self.witnesses);
             let mut failed = None;
             let candidate = if changed {
@@ -707,7 +708,7 @@ impl Stages<'_> {
             } else {
                 decoded
             };
-            let edit_map = &self.provenance.edit_map;
+            let edit_map = &self.edit_map;
             let outcome = rewrite::apply_repair(
                 edition,
                 rule,
@@ -740,8 +741,8 @@ impl Stages<'_> {
             }
             match outcome {
                 rewrite::PassOutcome::Unchanged => {}
-                rewrite::PassOutcome::Changed { pass, replacements } => {
-                    self.provenance.push_pass(pass, replacements, acct)?;
+                rewrite::PassOutcome::Changed(pass) => {
+                    self.edit_map.push_pass(pass, acct)?;
                     std::mem::swap(&mut self.output, &mut self.temporary);
                     changed = true;
                 }
@@ -760,14 +761,14 @@ impl Stages<'_> {
         } else {
             decoded
         };
-        let pass_idx = self.provenance.edit_map.passes().len();
+        let pass_idx = self.edit_map.pass_count();
         let mut violations = Violations::new(CheckPoint::Candidate, self.witnesses);
         check(
             edition,
             plan.candidate_matchers(),
             packs,
             candidate,
-            &self.provenance.edit_map,
+            &self.edit_map,
             pass_idx,
             &mut violations,
             acct,
@@ -797,8 +798,8 @@ impl Stages<'_> {
                 },
             )? {
                 rewrite::PassOutcome::Unchanged => {}
-                rewrite::PassOutcome::Changed { pass, replacements } => {
-                    self.provenance.push_pass(pass, replacements, acct)?;
+                rewrite::PassOutcome::Changed(pass) => {
+                    self.edit_map.push_pass(pass, acct)?;
                     std::mem::swap(&mut self.output, &mut self.temporary);
                     changed = true;
                     nfc_changed = true;
@@ -814,7 +815,7 @@ impl Stages<'_> {
 
         // Output guards, repair postconditions and limits. An output equal to the candidate has
         // already passed the candidate guards, so only the postconditions run on it.
-        let pass_idx = self.provenance.edit_map.passes().len();
+        let pass_idx = self.edit_map.pass_count();
         let mut violations = Violations::new(CheckPoint::Output, self.witnesses);
         // NFC neither creates nor removes a contextual trigger, so the output has one exactly
         // when the candidate did.
@@ -829,7 +830,7 @@ impl Stages<'_> {
                     plan.output_matchers_after_nfc(),
                     packs,
                     output,
-                    &self.provenance.edit_map,
+                    &self.edit_map,
                     pass_idx,
                     &mut violations,
                     acct,
@@ -840,7 +841,7 @@ impl Stages<'_> {
                     plan.postcondition_matchers(),
                     packs,
                     output,
-                    &self.provenance.edit_map,
+                    &self.edit_map,
                     pass_idx,
                     &mut violations,
                     acct,
@@ -888,7 +889,9 @@ impl Stages<'_> {
 
         let output_bytes = u64::try_from(output.len()).unwrap_or(u64::MAX);
         require_output_bytes(output_bytes, output_limit)?;
-        let repairs = self.provenance.build_ledger(acct)?;
+        // The text before the last pass is no longer needed.
+        self.output.release(acct.storage.as_deref_mut());
+        let repairs = self.edit_map.finish(acct)?;
         Ok(StageOutcome::Pass {
             changed,
             repairs,
@@ -1130,7 +1133,7 @@ impl Violations {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Provenance: the passes that changed the text, their replacements and attribution
+// Provenance: where violations come from in the original
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) const fn output_info() -> SourceInfo {
@@ -1140,114 +1143,6 @@ pub(crate) const fn output_info() -> SourceInfo {
         OffsetUnit::Bytes,
         SourceStage::Output,
     )
-}
-
-/// The correspondence of every repair pass that changed the text, and the replacement text of
-/// each, from which the ledger is built.
-pub(crate) struct Provenance {
-    pub(crate) edit_map: EditMap,
-    pub(crate) replacements: Vec<rewrite::PassReplacements>,
-    replacements_cap: usize,
-}
-
-impl Provenance {
-    pub(crate) const fn new(edit_map: EditMap) -> Self {
-        Self {
-            edit_map,
-            replacements: Vec::new(),
-            replacements_cap: 0,
-        }
-    }
-
-    pub(crate) fn push_pass(
-        &mut self,
-        pass: EditPass,
-        mut replacements: rewrite::PassReplacements,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        if !self
-            .edit_map
-            .try_push_pass_tracked(pass, acct.storage.as_deref_mut())
-            .map_err(Accounting::map_storage_fail)?
-        {
-            replacements.release(acct.storage.as_deref_mut());
-            return Err(Exhaustion::Internal);
-        }
-        if let Err(ex) =
-            acct.reserve_tracked_vec(&mut self.replacements, &mut self.replacements_cap, 1, true)
-        {
-            replacements.release(acct.storage.as_deref_mut());
-            return Err(ex);
-        }
-        self.replacements.push(replacements);
-        Ok(())
-    }
-
-    pub(crate) fn build_ledger(
-        &mut self,
-        acct: &mut Accounting<'_>,
-    ) -> Result<RepairLedger, Exhaustion> {
-        if self.edit_map.passes().is_empty() {
-            return Ok(RepairLedger::default());
-        }
-        let total_records = self.edit_map.count_coalesced_records();
-        let mut records = Vec::new();
-        let mut records_cap = 0usize;
-        acct.reserve_tracked_vec(&mut records, &mut records_cap, total_records, false)?;
-
-        let mut cur_pass_idx = usize::MAX;
-        let mut arena_cursor = 0usize;
-        let replacements = &self.replacements;
-        let res = self.edit_map.visit_coalesced_spans_tracked(
-            acct.storage.as_deref_mut(),
-            |pass_idx, rule, pass_input, pass_output, attribution, surviving, storage| {
-                if pass_idx != cur_pass_idx {
-                    cur_pass_idx = pass_idx;
-                    arena_cursor = 0;
-                }
-                let pass_repl = replacements.get(pass_idx).ok_or(Exhaustion::Internal)?;
-                let repl_len = pass_output
-                    .end
-                    .checked_sub(pass_output.start)
-                    .and_then(|len| usize::try_from(len).ok())
-                    .ok_or(Exhaustion::Internal)?;
-                let repl_str = pass_repl
-                    .slice_for_len(&mut arena_cursor, repl_len)
-                    .ok_or(Exhaustion::Internal)?;
-                let (Ok(start), Ok(end)) = (
-                    usize::try_from(pass_input.start),
-                    usize::try_from(pass_input.end),
-                ) else {
-                    return Err(Exhaustion::Internal);
-                };
-                let record = RepairRecord::try_new_tracked(
-                    rule,
-                    start..end,
-                    repl_str,
-                    attribution,
-                    surviving,
-                    storage,
-                )?;
-                records.push(record);
-                Ok(())
-            },
-        );
-
-        if let Err(ex) = res {
-            acct.release_tracked_vec(&mut records, &mut records_cap);
-            return Err(ex);
-        }
-        if records.len() != total_records {
-            acct.release_tracked_vec(&mut records, &mut records_cap);
-            return Err(Exhaustion::Internal);
-        }
-        for repl in &mut self.replacements {
-            repl.release(acct.storage.as_deref_mut());
-        }
-        acct.release_tracked_vec(&mut self.replacements, &mut self.replacements_cap);
-
-        Ok(RepairLedger::from_records(records))
-    }
 }
 
 /// The original location of `span` in the input to pass `pass_idx`.

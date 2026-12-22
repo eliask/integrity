@@ -12,8 +12,8 @@ use std::ops::Range;
 use text_policy::{
     Action, Admission, Attribution, BomMode, CheckPoint, Direction, Edition, IngressInfo, Input,
     LimitBounds, Location, Offset, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, Reason, RepairImpact, RepairLedger, RepairRecord, Repertoire,
-    Resource, RuleId, SourceEncoding, SourceId, Span, SpanSet, Unit,
+    PolicyBuilder, PresetId, Reason, RepairImpact, RepairLedger, Repertoire, Resource, RuleId,
+    SourceEncoding, SourceId, Span, SpanSet, Unit,
 };
 
 const FULL: Options = Options::for_max_input(1_000_000);
@@ -66,14 +66,12 @@ fn assert_ledger_table(
     assert_eq!(ledger.len(), expected.len());
     assert_eq!(ledger.is_empty(), expected.is_empty());
 
-    for (rec, (rule, impact, pass_range, repl, attr, final_range)) in
-        ledger.records().iter().zip(expected)
-    {
+    for (rec, (rule, impact, pass_range, repl, attr, final_range)) in ledger.iter().zip(expected) {
         assert_eq!(rec.rule(), *rule);
         assert_eq!(rec.impact(), *impact);
         assert_eq!(rec.pass_input_range(), *pass_range);
         assert_eq!(rec.replacement(), *repl);
-        assert_eq!(rec.attribution(), attr);
+        assert_eq!(&rec.attribution(), attr);
         assert_eq!(
             rec.final_span(),
             final_range.as_ref().map(|r| span(OUTPUT, r.start, r.end))
@@ -82,7 +80,7 @@ fn assert_ledger_table(
 
     assert_eq!(ledger.replay(decoded_x, profile), Ok(output_y));
 
-    let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
+    let raw_records: Vec<RawReplayRecord> = ledger.iter().map(Into::into).collect();
     assert_eq!(
         replay_raw(&raw_records, decoded_x, profile),
         Ok(expected_y.to_owned())
@@ -483,12 +481,12 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     assert_eq!(in_u8.encoding(), SourceEncoding::Utf8);
     assert_eq!(in_u8.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_u8.len(), 1);
-    let rec_u8 = led_u8.records().first().unwrap();
+    let rec_u8 = led_u8.get(0).unwrap();
     assert_eq!(rec_u8.pass_input_range(), 0..3);
     assert_eq!(rec_u8.replacement(), "\u{00E9}");
     assert_eq!(
         rec_u8.attribution(),
-        &Attribution::Exact(span(ORIGINAL, 0, 3))
+        Attribution::Exact(span(ORIGINAL, 0, 3))
     );
     assert_eq!(rec_u8.final_span(), Some(span(OUTPUT, 0, 2)));
     assert_eq!(led_u8.replay(decoded, &profile), Ok(out_u8));
@@ -501,12 +499,12 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     assert_eq!(in_u16.encoding(), SourceEncoding::Utf16Native);
     assert_eq!(in_u16.offset_unit(), OffsetUnit::Utf16Units);
     assert_eq!(led_u16.len(), 1);
-    let rec_u16 = led_u16.records().first().unwrap();
+    let rec_u16 = led_u16.get(0).unwrap();
     assert_eq!(rec_u16.pass_input_range(), 0..3);
     assert_eq!(rec_u16.replacement(), "\u{00E9}");
     assert_eq!(
         rec_u16.attribution(),
-        &Attribution::Exact(span(ORIGINAL, 0, 2))
+        Attribution::Exact(span(ORIGINAL, 0, 2))
     );
     assert_eq!(rec_u16.final_span(), Some(span(OUTPUT, 0, 2)));
     assert_eq!(led_u16.replay(decoded, &profile), Ok(out_u16));
@@ -519,12 +517,12 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     assert_eq!(in_le.encoding(), SourceEncoding::Utf16Le);
     assert_eq!(in_le.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_le.len(), 1);
-    let rec_le = led_le.records().first().unwrap();
+    let rec_le = led_le.get(0).unwrap();
     assert_eq!(rec_le.pass_input_range(), 0..3);
     assert_eq!(rec_le.replacement(), "\u{00E9}");
     assert_eq!(
         rec_le.attribution(),
-        &Attribution::Exact(span(ORIGINAL, 2, 6))
+        Attribution::Exact(span(ORIGINAL, 2, 6))
     );
     assert_eq!(rec_le.final_span(), Some(span(OUTPUT, 0, 2)));
     assert_eq!(led_le.replay(decoded, &profile), Ok(out_le));
@@ -541,13 +539,9 @@ fn replay_rejects_all_invalid_ledgers() {
         .unwrap();
 
     let rec = |rule: RuleId, range: Range<usize>, repl: &str| {
-        RepairRecord::new(rule, range, repl, Attribution::Unavailable, None).unwrap()
+        RawReplayRecord::new(rule.as_str(), range, repl)
     };
-
-    // Non-repairable rule ID cannot construct a RepairRecord.
-    assert!(
-        RepairRecord::new(RuleId::EMOJI_V1, 0..1, "", Attribution::Unavailable, None).is_none()
-    );
+    let replay = |records: &[RawReplayRecord], decoded: &str| replay_raw(records, decoded, &policy);
 
     // Empty ledger passes through decoded_x unchanged.
     assert_eq!(
@@ -566,17 +560,16 @@ fn replay_rejects_all_invalid_ledgers() {
     assert!(!err.to_string().is_empty());
 
     // UnselectedRule: repairable rule not in policy
-    let unselected = RepairLedger::from_records(vec![rec(RuleId::PASTE_DEBRIS_V1, 0..3, "")]);
+    let unselected = [rec(RuleId::PASTE_DEBRIS_V1, 0..3, "")];
     assert_eq!(
-        unselected.replay("\u{200B}", &policy),
+        replay(&unselected, "\u{200B}"),
         Err(ReplayError::UnselectedRule(RuleId::PASTE_DEBRIS_V1))
     );
 
     // UnselectedRule: rule selected as Reject rather than Repair
-    let rejected_rule =
-        RepairLedger::from_records(vec![rec(RuleId::HYPHEN_VARIANTS_V1, 0..3, "-")]);
+    let rejected_rule = [rec(RuleId::HYPHEN_VARIANTS_V1, 0..3, "-")];
     assert_eq!(
-        rejected_rule.replay("\u{2010}", &policy),
+        replay(&rejected_rule, "\u{2010}"),
         Err(ReplayError::UnselectedRule(RuleId::HYPHEN_VARIANTS_V1))
     );
 
@@ -588,89 +581,85 @@ fn replay_rejects_all_invalid_ledgers() {
     );
 
     // MisorderedOrSplitGroup: lower-priority rule before higher-priority rule
-    let misordered = RepairLedger::from_records(vec![
+    let misordered = [
         rec(RuleId::SPACE_VARIANTS_V1, 0..2, " "),
         rec(RuleId::CR_V1, 1..2, "\n"),
-    ]);
+    ];
     assert_eq!(
-        misordered.replay("\u{00A0}\r", &policy),
+        replay(&misordered, "\u{00A0}\r"),
         Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR_V1))
     );
 
     // MisorderedOrSplitGroup: split group (cr@1, space-variants@1, cr@1)
-    let split_group = RepairLedger::from_records(vec![
+    let split_group = [
         rec(RuleId::CR_V1, 0..1, "\n"),
         rec(RuleId::SPACE_VARIANTS_V1, 1..3, " "),
         rec(RuleId::CR_V1, 2..3, "\n"),
-    ]);
+    ];
     assert_eq!(
-        split_group.replay("\r\u{00A0}\r", &policy),
+        replay(&split_group, "\r\u{00A0}\r"),
         Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR_V1))
     );
 
     // UncoalescedAdjacentRecords: two adjacent CR edits not coalesced
-    let uncoalesced = RepairLedger::from_records(vec![
+    let uncoalesced = [
         rec(RuleId::CR_V1, 0..1, "\n"),
         rec(RuleId::CR_V1, 1..2, "\n"),
-    ]);
+    ];
     assert_eq!(
-        uncoalesced.replay("\r\r", &policy),
+        replay(&uncoalesced, "\r\r"),
         Err(ReplayError::UncoalescedAdjacentRecords(RuleId::CR_V1))
     );
 
     // OutOfOrderOrOverlappingRange: descending
-    let descending = RepairLedger::from_records(vec![
+    let descending = [
         rec(RuleId::CR_V1, 2..3, "\n"),
         rec(RuleId::CR_V1, 0..1, "\n"),
-    ]);
+    ];
     assert_eq!(
-        descending.replay("\ra\r", &policy),
+        replay(&descending, "\ra\r"),
         Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR_V1))
     );
 
     // OutOfOrderOrOverlappingRange: overlapping
-    let overlapping = RepairLedger::from_records(vec![
+    let overlapping = [
         rec(RuleId::CR_V1, 0..2, "\n"),
         rec(RuleId::CR_V1, 1..3, "\n"),
-    ]);
+    ];
     assert_eq!(
-        overlapping.replay("\r\r\r", &policy),
+        replay(&overlapping, "\r\r\r"),
         Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR_V1))
     );
 
     // OutOfBoundsOrEmptyRange: empty
-    let empty_range = RepairLedger::from_records(vec![rec(RuleId::CR_V1, 1..1, "\n")]);
+    let empty_range = [rec(RuleId::CR_V1, 1..1, "\n")];
     assert_eq!(
-        empty_range.replay("abc", &policy),
+        replay(&empty_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // OutOfBoundsOrEmptyRange: reversed
-    let reversed_range =
-        RepairLedger::from_records(vec![rec(RuleId::CR_V1, Range { start: 2, end: 1 }, "\n")]);
+    let reversed_range = [rec(RuleId::CR_V1, Range { start: 2, end: 1 }, "\n")];
     assert_eq!(
-        reversed_range.replay("abc", &policy),
+        replay(&reversed_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // OutOfBoundsOrEmptyRange: out of bounds
-    let oob_range = RepairLedger::from_records(vec![rec(RuleId::CR_V1, 0..10, "\n")]);
+    let oob_range = [rec(RuleId::CR_V1, 0..10, "\n")];
     assert_eq!(
-        oob_range.replay("abc", &policy),
+        replay(&oob_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // SplitsUtf8Scalar: mid-scalar start and mid-scalar end
-    let split_start = RepairLedger::from_records(vec![rec(RuleId::CR_V1, 1..2, "\n")]);
+    let split_start = [rec(RuleId::CR_V1, 1..2, "\n")];
     assert_eq!(
-        split_start.replay("é", &policy),
+        replay(&split_start, "é"),
         Err(ReplayError::SplitsUtf8Scalar)
     );
-    let split_end = RepairLedger::from_records(vec![rec(RuleId::CR_V1, 0..1, "\n")]);
-    assert_eq!(
-        split_end.replay("é", &policy),
-        Err(ReplayError::SplitsUtf8Scalar)
-    );
+    let split_end = [rec(RuleId::CR_V1, 0..1, "\n")];
+    assert_eq!(replay(&split_end, "é"), Err(ReplayError::SplitsUtf8Scalar));
 
     // Ensure every variant implements Error cleanly.
     let err_ref: &dyn std::error::Error = &ReplayError::AllocationFailed;
@@ -691,14 +680,14 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     let (out1, led1, _) = run_pass(&profile, adjacent_in.as_str(), FULL);
     assert_eq!(out1, expected_adjacent_out);
     assert_eq!(led1.len(), 1);
-    let r1 = led1.records().first().unwrap();
+    let r1 = led1.get(0).unwrap();
     assert_eq!(r1.rule(), RuleId::CR_V1);
     assert_eq!(r1.impact(), RepairImpact::Spelling);
     assert_eq!(r1.pass_input_range(), 0..10_000);
     assert_eq!(r1.replacement(), expected_adjacent_out);
     assert_eq!(
         r1.attribution(),
-        &Attribution::Exact(span(ORIGINAL, 0, 10_000))
+        Attribution::Exact(span(ORIGINAL, 0, 10_000))
     );
     assert_eq!(r1.final_span(), Some(span(OUTPUT, 0, 10_000)));
     assert_eq!(led1.replay(&adjacent_in, &profile), Ok(out1));
@@ -709,14 +698,14 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     let (out2, led2, _) = run_pass(&profile, separated_in.as_str(), FULL);
     assert_eq!(out2, expected_separated_out);
     assert_eq!(led2.len(), 100);
-    for (idx, rec) in led2.records().iter().enumerate() {
+    for (idx, rec) in led2.iter().enumerate() {
         let pos = idx * 2 + 1;
         assert_eq!(rec.rule(), RuleId::CR_V1);
         assert_eq!(rec.pass_input_range(), pos..pos + 1);
         assert_eq!(rec.replacement(), "\n");
         assert_eq!(
             rec.attribution(),
-            &Attribution::Exact(span(ORIGINAL, pos as Offset, (pos + 1) as Offset))
+            Attribution::Exact(span(ORIGINAL, pos as Offset, (pos + 1) as Offset))
         );
         assert_eq!(
             rec.final_span(),
@@ -820,7 +809,7 @@ fn slice_c_heavy_repair_stress_replay() {
         acc_m.repairs().replay(&multi_in, &prose),
         Ok(acc_m.as_str().to_owned())
     );
-    assert!(acc_m.repairs().records().iter().any(|r| {
+    assert!(acc_m.repairs().iter().any(|r| {
         matches!(r.attribution(), Attribution::Disjoint(_)) && r.final_span().is_none()
     }));
 
@@ -914,76 +903,34 @@ fn slice_c_storage_monotonicity_multipass_sweep() {
     }
 }
 
+/// Indexing, iterating and skipping read the same records from a ledger of several passes.
 #[test]
-fn slice_c_repair_record_compact_layout_and_overflow_edges() {
-    let attr = Attribution::Exact(span(SourceId::new(1), 0, 2));
-
-    // Inline boundary (20 bytes) vs Owned (21 bytes) + static forms.
-    let inline_20 = "é".repeat(10);
-    assert_eq!(inline_20.len(), 20);
-    let owned_21 = "a".repeat(21);
-    for repl in ["", "\n", " ", "-", inline_20.as_str(), owned_21.as_str()] {
-        let r = RepairRecord::new(
-            RuleId::NON_NFC_V1,
-            1..4,
-            repl,
-            attr.clone(),
-            Some(span(SourceId::new(3), 1, 1 + repl.len() as Offset)),
+fn ledger_records_read_alike_by_index_iteration_and_skip() {
+    let policy = RuleId::ALL
+        .iter()
+        .filter(|rule| rule.descriptor().is_repairable())
+        .fold(
+            PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
+            |builder, &rule| builder.action(rule, Action::Repair),
         )
+        .build()
         .unwrap();
-        assert_eq!(r.rule(), RuleId::NON_NFC_V1);
-        assert_eq!(r.impact(), RepairImpact::Spelling);
-        assert_eq!(r.pass_input_range(), 1..4);
-        assert_eq!(r.replacement(), repl);
-        assert_eq!(r.attribution(), &attr);
-        assert_eq!(
-            r.final_span(),
-            Some(span(SourceId::new(3), 1, 1 + repl.len() as Offset))
-        );
-        assert_eq!(r.clone(), r);
-        assert!(!format!("{r:?}").is_empty());
-        let raw = RawReplayRecord::from(&r);
-        assert_eq!(raw.replacement(), repl);
-    }
-
-    // Reversed range & non-default SourceId(0) / SourceId(u64::MAX) / large u64 span overflow.
-    let rev = RepairRecord::new(
-        RuleId::CR_V1,
-        Range { start: 10, end: 5 },
-        "\n",
-        Attribution::Unavailable,
-        Some(span(SourceId::new(0), 2, 4)),
-    )
-    .unwrap();
-    assert_eq!(rev.pass_input_range(), Range { start: 10, end: 5 });
-    assert_eq!(rev.final_span(), Some(span(SourceId::new(0), 2, 4)));
-
-    let big_src = RepairRecord::new(
-        RuleId::PASTE_DEBRIS_V1,
-        0..3,
-        "",
-        Attribution::Unavailable,
-        Some(span(SourceId::new(u64::MAX), u64::MAX - 5, u64::MAX)),
-    )
-    .unwrap();
-    assert_eq!(
-        big_src.final_span(),
-        Some(span(SourceId::new(u64::MAX), u64::MAX - 5, u64::MAX))
+    let input = " a \u{AD}\u{A0}\r\ne\u{301}\u{2010}x ".repeat(5);
+    let (_, ledger, _) = run_pass(&policy, input.as_str(), FULL);
+    let all: Vec<_> = ledger.iter().collect();
+    assert_eq!(all.len(), ledger.len());
+    assert!(
+        all.iter()
+            .map(|r| r.rule())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            > 3
     );
-
-    #[cfg(target_pointer_width = "64")]
-    {
-        let huge_start = usize::try_from(u64::from(u32::MAX) + 10).unwrap();
-        let huge_end = huge_start + 5;
-        let big_range = RepairRecord::new(
-            RuleId::SPACE_VARIANTS_V1,
-            huge_start..huge_end,
-            " ",
-            Attribution::Unavailable,
-            None,
-        )
-        .unwrap();
-        assert_eq!(big_range.pass_input_range(), huge_start..huge_end);
-        assert_eq!(big_range.final_span(), None);
+    for (index, record) in all.iter().enumerate() {
+        assert_eq!(ledger.get(index).as_ref(), Some(record));
+        assert_eq!(ledger.iter().nth(index).as_ref(), Some(record));
+        assert_eq!(ledger.iter().skip(index).len(), all.len() - index);
     }
+    assert_eq!(ledger.get(all.len()), None);
+    assert_eq!(ledger.iter().nth(all.len()), None);
 }
