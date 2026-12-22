@@ -2882,10 +2882,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     // label@1 removes the soft hyphen in an earlier pass and then deletes the non-joiner.
     let shy = "\u{0628}\u{200C}\u{00AD} \u{0628}";
     assert!(passes(&debris, shy));
-    assert_eq!(
-        witnesses(&refuse(&prose, shy)),
-        ["invisibles@1 E[2,5)"]
-    );
+    assert_eq!(witnesses(&refuse(&prose, shy)), ["invisibles@1 E[2,5)"]);
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::unrestricted())

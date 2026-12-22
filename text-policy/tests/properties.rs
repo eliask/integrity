@@ -1708,7 +1708,9 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
                     out.push(ch);
                 }
             }
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if folds => out.push(' '),
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if folds => {
+                out.push(' ')
+            }
             '\u{2010}' | '\u{2011}' if folds => out.push('-'),
             other => out.push(other),
         }
@@ -1735,7 +1737,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(preset, body)?));
+            segments.push(RefSegment::Body(substitute_declared_spellings(
+                preset, body,
+            )?));
             segments.push(RefSegment::Break(RefBreak::Line));
             i += 2;
             body_start = i;
@@ -1743,7 +1747,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(preset, body)?));
+            segments.push(RefSegment::Body(substitute_declared_spellings(
+                preset, body,
+            )?));
             let brk = if ch == '\r' || ch == '\n' {
                 RefBreak::Line
             } else {
@@ -1759,7 +1765,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
     let tail = input
         .get(body_start..)
         .ok_or_else(|| "tail slice failed".to_owned())?;
-    segments.push(RefSegment::Body(substitute_declared_spellings(preset, tail)?));
+    segments.push(RefSegment::Body(substitute_declared_spellings(
+        preset, tail,
+    )?));
 
     // Step 2: Apply profile renderer equation.
     match preset {
@@ -2797,7 +2805,9 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         let stripped: String = input
             .chars()
             .filter(|&ch| {
-                !matches!(ch, '\u{2060}' | '\u{FEFF}') && !(soft_hyphens && ch == '\u{00AD}')
+                let deleted =
+                    matches!(ch, '\u{2060}' | '\u{FEFF}') || (soft_hyphens && ch == '\u{00AD}');
+                !deleted
             })
             .collect();
         let mut out = String::with_capacity(stripped.len());

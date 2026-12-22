@@ -845,14 +845,20 @@ fn line_breaking_characters_follow_the_field_and_their_own_rules() {
 
     // A soft hyphen passes prose unchanged, labels remove it, and soft-hyphens@1 alone can
     // refuse it, at its original range, before the paste repair could touch it.
-    assert_eq!(accepted(&prose, "hand\u{00AD}book").as_str(), "hand\u{00AD}book");
+    assert_eq!(
+        accepted(&prose, "hand\u{00AD}book").as_str(),
+        "hand\u{00AD}book"
+    );
     let removed = accepted(&label, "hand\u{00AD}book");
     assert_eq!(removed.as_str(), "handbook");
     let [record] = removed.repairs().iter().collect::<Vec<_>>()[..] else {
         panic!("one repair");
     };
     assert_eq!(record.rule(), RuleId::SOFT_HYPHENS_V1);
-    assert_eq!(record.attribution(), text_policy::Attribution::Exact(span(4, 6)));
+    assert_eq!(
+        record.attribution(),
+        text_policy::Attribution::Exact(span(4, 6))
+    );
     let refusing = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::SOFT_HYPHENS_V1, Action::Reject)
@@ -939,7 +945,10 @@ fn a_minimum_and_a_utf16_maximum_compose_and_round_trip() {
     assert!(policy.as_str().contains(",utf16=..5:"));
 
     assert_eq!(accepted(&policy, "Rene\u{0301}e").as_str(), "Ren\u{00E9}e");
-    assert_eq!(describe(&refuse(&policy, "   ")), "output: graphemes:min field");
+    assert_eq!(
+        describe(&refuse(&policy, "   ")),
+        "output: graphemes:min field"
+    );
     assert_eq!(
         describe(&refuse(&policy, "Li \u{1F469}\u{200D}\u{1F4BB}")),
         "output: utf16:max field"
