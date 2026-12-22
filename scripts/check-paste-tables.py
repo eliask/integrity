@@ -639,9 +639,8 @@ def readline_noflsh_tables():
                 *[f"{total(pair, 'stock', paste_blocks)} → {total(pair, 'patched', paste_blocks)}"
                   for pair in pairs]]]),
         "readline-callback": markdown_table(
-            ["Later line returned, of 20", "Stock", "`rltty.c` only", "Stock, second run", "Both commits"],
-            [[cell, ran(get("callback", "devel", cell, "stock")), ran(get("callback", "devel", cell, "patched")),
-              ran(get("callback", "devel-both", cell, "stock")), ran(get("callback", "devel-both", cell, "patched"))]
+            ["Later line returned, of 20", "`rltty.c` only", "Both commits"],
+            [[cell, versus("callback", "devel", cell), versus("callback", "devel-both", cell)]
              for cell in labels("callback", "devel")]),
         "readline-regress": markdown_table(
             ["Check", *bash_headers],

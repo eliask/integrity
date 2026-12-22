@@ -6,10 +6,12 @@ A pasted interrupt, quit or suspend character can make the kernel terminal devic
 
 Set the flag in `prepare_terminal_settings()` in `rltty.c` and restore the saved settings in `rl_deprep_terminal()` when editing ends. Ctrl+C would still deliver the signal and leave queued keystrokes and pending output intact. Account for an opening marker already read and for callers that reenter Readline after a signal. [Terminal setup][rl-tty] · [Restoration][rl-restore] · [Signal handling][rl-signals]
 
-This change is now built and measured as [readline-noflsh.patch](../evidence/readline-noflsh/readline-noflsh.patch). With bracketed paste on, its `rltty.c` commit cut the test pastes whose later line ran before Enter from 481 of 720 to none on Bash 5.3. Readline devel also needs the patch’s `input.c` commit, which keeps a character read together with a signal across Bash’s longjmp; without it, devel loses the paste’s ESC. With both, devel went from 560 of 720 to 100. Three gaps remain:
-- those 100 had `^C` in a later write or deep in a large paste, where a devel bug can abandon a paste Readline is already reading, so the rest runs as typed input;
+This change is built and measured as [readline-noflsh.patch](../evidence/readline-noflsh/readline-noflsh.patch). With bracketed paste on, its `rltty.c` commit cut the test pastes whose later line ran before Enter from 481 of 720 to none on Bash 5.3. Readline devel also needs the patch’s `input.c` commit, which keeps a character read together with a signal across Bash’s longjmp; without it, devel loses the paste’s ESC. With both commits, devel went from 560 of 720 to 100. [Patch results and two stock bugs](../evidence/2026-12-22-readline-noflsh.md)
+
+Three gaps remain:
+- the 100 on devel had `^C` in a later write or deep in a large paste, where a devel bug can abandon a paste Readline is already reading, so the rest runs as typed input;
 - on patched Bash 5.3, pressing Enter on a paste that contained `^C` still runs its first line without its first character, through a separate Bash bug;
-- a paste into a running program such as `cat` is not covered, since commands keep the user’s settings. [NOFLSH patch results and two stock bugs](../evidence/2026-12-22-readline-noflsh.md)
+- a paste into a running program such as `cat` is not covered, since commands keep the user’s settings.
 
 tcsh’s `setty` already lets users keep queued input on a signal during editing while retaining separate settings for command execution. [Paste safety history](../docs/prior-art.md#timeline)
 
