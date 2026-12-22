@@ -1,6 +1,79 @@
 # Edition manifest 1
 
-Use the edition manifest to check that a build's Unicode data is the data an edition ID names. A policy string pins its edition by ID, and each supported edition has one immutable manifest whose digest a build can recompute from the pinned upstream files. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
+An edition ID names one immutable set of Unicode, Emoji and CLDR data and algorithm revisions; its manifest lists them, and the manifest's digest identifies them. A build installs an edition only when its tables carry that ID and digest and provide every capability the build enables, and anything that names another edition is refused, never evaluated with substitute data. This release supports one edition, `u18.0.0-e18.0-cldr49-r1`, with digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
+
+## Edition registry
+
+| Edition ID | Manifest digest | Required capabilities | Definitions available | Introduced | Status | Earliest removal | Final supporting release |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `u18.0.0-e18.0-cldr49-r1` | `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` | Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy` | Every rule, pack and preset of the first release's catalogue: 25 rules, 4 packs, 2 presets | First release | Supported, newest | Three years after its successor ships | None yet |
+
+The registry lists editions oldest first, and that order, not a comparison of version numbers, decides which installed edition is newest. In this release every catalogue definition is available under the installed edition; a later edition's row says which definitions it supports. [Policy catalogue](../docs/policies.md)
+
+## Installation checks
+
+A build pairs each edition's Unicode tables with text-policy's tables generated from the same inputs, and the build does not compile unless every pairing passes these checks:
+
+- both sets of tables carry the same edition ID and the same manifest digest;
+- every script name in text-policy's generated tables is a script of that edition;
+- each enabled capability has the edition's tables: `emoji-data` its emoji tables, which `emoji@1` and `invisibles@1` need; `scalar-names` its character names, which explanations use; `anatomy` its anatomy tables, which the inspector's `anatomy` command uses.
+
+An edition that fails a check is never installed, so no build contains an incomplete or inconsistent edition, and every `Edition` value comes from the installed set. A policy, inspection or count runs with exactly its edition's data and explains its results with that edition's names, categories and scripts. Without `scalar-names`, explanations show `U+XXXX` instead of a name; the decision is the same. [`InstalledEdition::check` and `Edition` in editions.rs](../src/editions.rs)
+
+To check an installation from outside, list its editions (`Edition::installed`, or `tp_editions_json` in C, which gives each edition's ID and digest), compare each digest with the registry, and recompute it from the build's canonical manifest (`Edition::manifest_json`) as [Canonical form and digest](#canonical-form-and-digest) describes. The installed-digest test does the same inside the build. [Installed-digest test](../tests/edition_manifest.rs) · [C header](../../text-policy-ffi/include/text_policy.h)
+
+## Unavailable editions
+
+An edition is unavailable to a build when the build does not install it: it was never built in, its Cargo feature is off, or it has been retired. An edition whose tables fail an installation check cannot be built in at all. Every entry point refuses an unavailable edition, and none substitutes another.
+
+| Entry point | Result for an unavailable edition |
+| --- | --- |
+| Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files) | `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature |
+| `Edition::from_id` | `None` |
+| Starting a C, Python or JavaScript builder, or inspecting, under an edition ID | The unsupported status (`TP_STATUS_UNSUPPORTED` in C) |
+| `text-inspect --edition ID`, `--policy` or `--policy-string` | A usage error, exit status 2, naming the installed editions or the policy string error |
+| Debugger links | An `unsupported-edition` error; the link does not open under another edition |
+
+A short form names no edition, and `text-inspect` and debugger links expand it under the newest installed one, so installing a newer edition can change what a newly typed short form means. It never changes what a stored `tp1:` string means. [Short forms](policy-string-1.md#short-forms)
+
+## Support and retirement
+
+Each edition stays supported for at least three years after its successor ships, and its removal is announced at least twelve months ahead. Rule, pack and preset IDs have the same terms. An edition or definition is supported for the whole major release series it ships in and is removed only in a major release, after these commitments expire. New editions and definitions arrive in minor releases. Moving a supported edition or definition behind a non-default feature also needs a major release, since it reduces what a default build can load.
+
+A defect against the written contract is corrected with a published notice naming the affected contracts and builds. Changing the contract itself needs a new definition ID, semantics version or edition.
+
+### Adding an edition
+
+1. Pin the upstream files, each with its SHA-256, in a new snapshot directory.
+2. Write the manifest and compute its digest. A new edition gets a new ID: new versions, or the same versions with the next revision `-rN` when any data, algorithm revision or tailoring changes. An ID is never reused.
+3. Generate both crates' tables for every definition from the pinned files, install the edition under its own Cargo feature, and add it to the registry after the existing editions.
+4. Build the new edition alone and together with each existing edition. Pins of an existing edition must give byte-identical results in the combined build and in its own build: decisions, ledgers, explanations and retained detail. The new edition must differ only where its data changed; explain every difference.
+5. Publish the registry row, the differences, and the package-size cost of the combined build. The new edition's arrival starts its predecessor's three-year clock, so publish the predecessor's earliest removal date at the same time.
+
+### Notice
+
+At least twelve months before a removal, publish a notice that names the edition or definition, the stored pins it affects (every `tp1:` string whose edition, repertoire or settings section names it), the last releases and artifacts that support it, its supported successor, the migration steps below and the removal date.
+
+### Migration
+
+1. **Inventory** every stored `tp1:` string that names the retiring edition. The edition is the string's second `:`-separated section, so the inventory is exact.
+2. **Construct** each successor policy explicitly: the same repertoire, rule actions, limits and BOM mode under the successor edition. In Rust, start `PolicyBuilder::new(successor)` and set the old policy's components; any writer of [Policy string 1](policy-string-1.md) gives the same string by replacing the edition section and recomputing the checksum.
+3. **Compare** decisions and evidence on the original inputs you retained, in a build that installs both editions: outcome, accepted text, repair ledger and violations under the old and the new pin.
+4. **Review** every difference before adopting the successor.
+5. **Store** the new pins deliberately, for new evaluations.
+6. **Keep** the old pins with the records they decided, so each historical decision stays explained by the policy that made it.
+
+### Removal
+
+Exclude the retired edition from new builds. Reject its pins explicitly with `UnsupportedEdition`, and run negative interoperability tests that every binding does so. Never reassign its ID, and never evaluate its pins under a newer edition's tables.
+
+### Reproduction
+
+Archive the final supporting release's source, manifests and pinned upstream file hashes, build instructions and conformance vectors, so that anyone can rebuild it and re-evaluate an old pin exactly. Reproducibility is not maintenance: an archived release gets no fixes or security support.
+
+### Definition retirement
+
+Rule, pack and preset IDs follow the same notice, migration and removal steps. A retired ID is never reused, and a build without the definition refuses strings that name it with `UnknownId`. Edition identity alone does not establish that a definition is available, because the manifest digest does not cover catalogue definitions: check each ID. [Unknown and unavailable definitions](policy-string-1.md#unknown-and-unavailable-definitions)
 
 ## Members
 
@@ -52,10 +125,10 @@ The manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundl
 | Algorithm key | Standard and revision | Profile of the standard and tailorings |
 | --- | --- | --- |
 | `grapheme` | `uax-29` revision 49 | Default extended grapheme boundaries, including Indic conjunct and emoji rules. No tailoring. [UAX #29](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries) |
-| `normalization` | `uax-15` revision 58 | Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc@1` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) |
+| `normalization` | `uax-15` revision 58 | Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc@1` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) · [NFC records](core-1.md#nfc-records) |
 | `script_extensions` | `uax-24` revision 41 | Use the explicit `Script_Extensions` set where listed. Else use the singleton `Script` value, including the data's `Unknown` default. No tailoring. Script filtering by a rule or pack belongs to that definition. [UAX #24](https://www.unicode.org/reports/tr24/tr24-41.html) |
 | `emoji_sequences` | `uts-51` revision 31 | Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c@1` for valid flag tag sequence membership below. The `emoji@1` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html) |
 
 `cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences) · [`annex_c` and `emoji_tables`](../../bounded-unicode/tools/generate_properties.py)
 
-The edition digest is `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. The complete manifest and its exact canonical string are in the edition vector, which the generator builds after verifying each pinned file hash. The installed-digest test recomputes the digest from the build's own manifest. [Independent vectors](vectors/vectors.json) · [Generator](vectors/make_vectors.py) · [Installed-digest test](../tests/edition_manifest.rs)
+The complete manifest and its exact canonical string are in the edition vector, which the generator builds after verifying each pinned file hash. [Independent vectors](vectors/vectors.json) · [Generator](vectors/make_vectors.py)

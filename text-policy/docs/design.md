@@ -1,81 +1,222 @@
-# Apply a text profile and read its result
+# Admit text in Rust and read the evidence
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build a `Policy` or parse its pinned string, size its caps with `Options::for_max_input` from your maximum accepted input length, and call `admit`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Guarantees and sizing](guarantees.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs) · [Resource profiler](../examples/resource_profile.rs)
+`Policy::admit(input, &caps)` returns `Ok(Admission::Pass(accepted))`, `Ok(Admission::Refuse(refused))` or `Err(OperationError)`. Publish `accepted.as_str()` and nothing else: a refusal's violations and diagnostic explain the decision, and an error means no decision was made. The evidence borrows the result it came from and allocates nothing until you collect it. [Quick start](../README.md#use-it-in-rust) · [`Policy::admit` in policy.rs](../src/policy.rs) · [Admission stages](../spec/core-1.md#evaluation-stages)
+
+| Result | Meaning | What to do |
+| --- | --- | --- |
+| `Ok(Admission::Pass(accepted))` | The policy accepts the text, repaired or not | Publish `accepted.as_str()` |
+| `Ok(Admission::Refuse(refused))` | The policy refuses the text | Publish nothing; show the violations |
+| `Err(OperationError::InputTooLarge { limit })` | The input is longer than the input cap and was not read | Publish nothing; no decision was made |
+| `Err(OperationError::Capacity { resource, limit })` | The call needed more output or storage than its cap | Publish nothing; no decision was made |
+| `Err(OperationError::AllocationFailed)` or `Err(OperationError::Internal)` | An allocation or an internal check failed | Publish nothing; no decision was made |
+
+Admission runs strict decoding, each repair the policy selects with that repair's structural checks, a check of the candidate the repairs leave, canonical normalization (NFC) when the policy repairs `non-nfc@1`, and a check of the output. It stops at the first check that fails and reports every violation there; it never repairs or normalizes a refused text to look for more. [Refusals](../spec/core-1.md#refusals)
+
+## What borrows what
+
+| Value | Borrows from | Allocates when read |
+| --- | --- | --- |
+| `Admission<'a>`, `Accepted<'a>` | The input, while the accepted text is the input's own UTF-8 spelling | `try_into_owned()` copies it, failing with `OperationError::AllocationFailed` rather than aborting |
+| `accepted.repairs()`, a `&RepairLedger` | The `Accepted` | No |
+| `Repair<'_>`, from `repairs().iter()` or `repairs().get(i)` | The ledger | No |
+| `repair.replacement()`, a `&str` | The ledger | No |
+| `repair.source()`, an `Attribution<'_>` | The ledger | No |
+| `violation.location()`, a `Location<'_>` | The `Refused` | No |
+| `Spans<'_>` inside `Disjoint`, and `spans.iter()` | Whatever holds the attribution or location | No; collect the ranges to keep them |
+
+`accepted.as_str()` and `accepted.into_cow()` borrow from the input when it was a `&str` or UTF-8 bytes and no repair changed it, a stripped byte-order mark included. Repaired text and text decoded from UTF-16 are owned. [`Accepted` in admission.rs](../src/admission.rs) · [`Repair` in ledger.rs](../src/ledger.rs) · [`Spans` in coordinates.rs](../src/coordinates.rs)
+
+## Coordinates
+
+Every range is half-open and zero-based. Ranges into the text the caller holds are in that text's units; only `Repair::before` counts UTF-8 bytes of an intermediate text. [Coordinate units for every binding](../spec/core-1.md#coordinate-units)
+
+| Range | Counts |
+| --- | --- |
+| `Violation::location`, `Repair::source`, `IngressInfo::consumed_signature`, `EncodingFailure::location`, and inspection locations | The original input: bytes of a `&str` or of UTF-8, UTF-16LE or UTF-16BE bytes, or code units of `Input::utf16_units` |
+| `Repair::surviving` | UTF-8 bytes of `accepted.as_str()` |
+| `Repair::before` | UTF-8 bytes of the text that repair's pass read: the decoded input for the first pass, the previous pass's output after it |
+
+`accepted.ingress().offset_unit()` and `refused.ingress().offset_unit()` say which original unit applies. A `Location` is `Exact` (one range), `Disjoint` (two to 16 ranges, `MAX_LOCATION_SPANS`), `Covering` (one conservative range over everything that may have contributed, also used for more than 16 ranges) or `WholeField` (a length limit). An `Attribution` is `Exact`, `Disjoint` or `Covering`. Both enums are exhaustive: a `match` names every variant. [`Location` and `Attribution` in coordinates.rs](../src/coordinates.rs)
+
+## Read repairs made over several passes
+
+Each repair rule runs as its own pass, in a fixed order from `cr@1` to `non-nfc@1`, and adjacent edits of one pass are one repair. Here `label@1` gets a name pasted after a no-break space, a zero-width space and another no-break space, with a no-break space inside the name:
 
 ```rust
-use text_policy::{
-    Admission, Edition, LimitBounds, Options, PackId, PolicyBuilder, PresetId, Repertoire, Unit,
-};
+use text_policy::{Admission, Attribution, Edition, Options, PolicyBuilder, PresetId, Repertoire};
 
-let policy = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-    .limit(Unit::Bytes, LimitBounds { min: None, max: Some(4096) })
+let label = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::unrestricted())
     .build()?;
-let caps = Options::for_max_input(4096);
-match policy.admit(draft, &caps) {
-    Ok(Admission::Pass(accepted)) => use_text(accepted.as_str()),
-    Ok(Admission::Refuse(refused)) => show_violations(refused.violations(), refused.total()),
-    Err(error) => withhold(error),
+let original = "\u{00A0}\u{200B}\u{00A0}Ada\u{00A0}Lovelace";
+let Admission::Pass(accepted) = label.admit(original, &Options::for_max_input(1024))? else {
+    unreachable!("label@1 accepts this name");
+};
+assert_eq!(accepted.as_str(), "Ada Lovelace");
+
+for repair in accepted.repairs() {
+    let from: Vec<&str> = match repair.source() {
+        Attribution::Exact(range) | Attribution::Covering(range) => vec![&original[range]],
+        // Borrowed from the ledger: iterating allocates nothing.
+        Attribution::Disjoint(spans) => spans.iter().map(|range| &original[range]).collect(),
+    };
+    let kept = repair.surviving().map(|range| &accepted.as_str()[range]);
+    println!(
+        "{} replaced bytes {:?} of its pass's input with {:?}; from {:?}; survives as {:?}",
+        repair.rule(), repair.before(), repair.replacement(), from, kept,
+    );
 }
 ```
 
-Admission stops at the first stage that fails and reports every violation there. The stages are strict decoding (optionally stripping a leading byte-order mark), each selected repair before normalization, the candidate those repairs leave, and the output after canonical normalization (NFC) if selected, which also has to satisfy the repairs and the length limits. Admission never repairs or normalizes a refused text to look for more violations. An input over its cap, or an admission that needs more output or storage than its caps, gives an `OperationError` and no result; the detail a refusal keeps never does. [`Policy::admit` in policy.rs](../src/policy.rs) · [admission.rs](../src/admission.rs) · [Refusals](../spec/core-1.md#refusals) · [Repair order and match boundaries](policies.md#first-principles-rules)
+```text
+paste-debris@1 replaced bytes 2..5 of its pass's input with ""; from ["\u{200b}"]; survives as None
+space-variants@1 replaced bytes 0..4 of its pass's input with "  "; from ["\u{a0}", "\u{a0}"]; survives as None
+space-variants@1 replaced bytes 7..9 of its pass's input with " "; from ["\u{a0}"]; survives as Some(" ")
+outer-whitespace@1 replaced bytes 0..2 of its pass's input with ""; from ["\u{a0}", "\u{a0}"]; survives as None
+```
 
-A preset fills the rule map, and each later `action` replaces one rule's action; `Action::Permit` removes the rule. `build` requires a repertoire. `policy.into_builder()` gives a builder holding the policy's edition, rules, repertoire, limits and BOM mode, from which to derive a changed policy. `policy.as_str()` is the policy's pinned `tp1:` string: store or send it, and read it back with `Policy::parse`, which accepts only that exact spelling. Two policies are equal when their strings are. `policy.preset()` names the preset whose rule map the policy has exactly, if any, which is how the inspector and debugger label it. [Field profiles](policies.md#field-profiles) · [Policy string](../spec/policy-string-1.md)
+`paste-debris@1` deleted the zero-width space, which brought the two no-break spaces together, so `space-variants@1` replaced them in one repair whose source is disjoint: bytes `0..2` and `5..7` of the original, with the deleted space between them. `outer-whitespace@1` then trimmed that replacement, and its source is the same two ranges. A deletion never survives, and the two spaces `space-variants@1` wrote did not survive either; `surviving()` returning `None` does not by itself mean that nothing survived.
 
-## Use the output
+Replay the passes in order, applying each pass's `before` ranges to that pass's input without shifting them, to rebuild the accepted text. Replay checks reconstruction, not authorization: only evaluating the policy again shows that these were the repairs it authorizes. text-policy does not move a caller's own ranges, such as mentions or links, through repairs; the records give each pass's replaced ranges and replacements, which is what carrying a range through them needs. [Repair replay](../spec/core-1.md#repair-replay) · [Provenance and surviving spans](../spec/core-1.md#provenance-and-surviving-spans)
 
-`Admission::Pass(accepted)` gives the accepted text. `accepted.as_str()` and `accepted.into_cow()` borrow the input when the UTF-8 spelling stayed unchanged and own repaired or transcoded text otherwise. `accepted.counts()` gives its lengths, `accepted.ingress()` the input's encoding and any consumed byte-order mark, and `accepted.repairs()` the coalesced `RepairLedger`. Each `RepairRecord` names its rule, the range it replaced in that pass's input, the replacement, its attribution to the original input and, when one survives, its span in the accepted output. Replaying the records over the decoded input reproduces the accepted output. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`RepairRecord` in ledger.rs](../src/ledger.rs) · [Repair replay](../spec/core-1.md#repair-replay) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+## Check UTF-16 text
 
-`Admission::Refuse(refused)` gives the violations of the stage that failed, `refused.at()`. `refused.violations()` lists the first 64 (`WITNESSES`) in source order. Each has its `CheckPoint`, its `Reason` and its `Location` in the original input. The reason is a rule with what it matched, a character outside the repertoire, a repair that cannot be applied, a length limit with its bound and the actual count, or an encoding error. `refused.total()` counts every violation, `refused.is_truncated()` says whether some were not kept, and `refused.count(subject)` gives the exact count for one rule, the repertoire, a limit unit and direction, or the encoding. The first violation is the earliest problem in the text, so show it first. `Options::with_diagnostic(true)` keeps the refused text at the failing stage as `refused.diagnostic()`; one longer than the output cap is left out. [`Refused` in admission.rs](../src/admission.rs)
+Pass JavaScript, Java or Windows strings as `Input::utf16_units`. Original locations then count UTF-16 code units, and each code unit counts two bytes against the input cap:
 
-## Keep annotation ranges and cap a request
+```rust
+use text_policy::{Admission, Attribution, Edition, Input, Location, OffsetUnit, Options, PolicyBuilder, PresetId, Repertoire};
 
-text-policy does not move caller ranges, such as mentions or links, through its repairs. The ledger lists every edit in repair order with the range it replaced in that pass's input and its replacement, so annotation ranges can be carried through the repairs outside the library. Admit each field of a multi-field request with its own call, and keep any limit on the whole request in your own code. The ingress guard demo runs five common traps through one profile. [Ingress guard demo](../examples/ingress_guard_demo.rs)
+let label = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::unrestricted())
+    .build()?;
+// The emoji takes two code units, the no-break space one.
+let units: Vec<u16> = "\u{1F600}\u{00A0}Ada".encode_utf16().collect();
+let caps = Options::for_max_input(2 * 1024); // 1,024 code units
 
-## Locate a violation
+let Admission::Pass(accepted) = label.admit(Input::utf16_units(&units), &caps)? else {
+    unreachable!("label@1 accepts this name");
+};
+assert_eq!(accepted.ingress().offset_unit(), OffsetUnit::Utf16Units);
+assert_eq!(accepted.as_str(), "\u{1F600} Ada");
+let repair = accepted.repairs().get(0).expect("one repair");
+assert_eq!(repair.source(), Attribution::Exact(2..3)); // code units of `units`
+assert_eq!(repair.before(), 4..6); // UTF-8 bytes of the pass's input
+assert_eq!(repair.surviving(), Some(4..5)); // UTF-8 bytes of the accepted text
+assert_eq!(&units[2..3], &[0x00A0]);
+assert_eq!(&accepted.as_str()[4..5], " ");
 
-In `"é\u{202E}x"`, RIGHT-TO-LEFT OVERRIDE spans `2..5` because `é` takes the first two UTF-8 bytes. Violation locations and repair attributions point back to the original input with zero-based, exclusive-end byte ranges, or UTF-16 code units when `Input::utf16_units` is supplied. A location is one exact span, two or more disjoint exact spans, a conservative covering span, or the whole field for a length limit. One of more than 16 disjoint spans (`MAX_LOCATION_SPANS`) is given as its covering span. For lossless raw-byte diagnostics, `escape` formats original bytes using `\u{202E}` for non-ASCII/non-printing scalars and `\xFF` for malformed bytes. [`Location` in location.rs](../src/location.rs) · [`escape` in lib.rs](../src/lib.rs)
+// The same text with a direction control is refused, located in code units too.
+let units: Vec<u16> = "\u{1F600}\u{202E}Ada".encode_utf16().collect();
+let Admission::Refuse(refused) = label.admit(Input::utf16_units(&units), &caps)? else {
+    unreachable!("label@1 refuses U+202E");
+};
+assert_eq!(refused.violations()[0].location(), Location::Exact(2..3));
+```
 
-## Inspect a text
+An unpaired surrogate is refused at decoding with `Reason::InvalidEncoding(EncodingErrorKind::UnpairedHighSurrogate)` or `UnpairedLowSurrogate`, located at its code unit. Raw UTF-16 bytes go in as `Input::utf16_le_bytes` or `utf16_be_bytes`, located in bytes. [Ingress and source coordinates](../spec/core-1.md#ingress-and-source-coordinates)
 
-`inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs. It gives the text's lengths, a count for each feature of the edition's vocabulary, and one entry per distinct `Script_Extensions` value. The features are general categories, character classes, scripts and script extensions, each rule's matches, each pack's failures and the exemptions of `invisibles@1`. An `InspectionRequest` names the edition, the features to count (`FeatureSelection`) and the detail to keep (`DetailRequest`): occurrences with their locations and match kinds, characters with their classes, and under each `Script_Extensions` value the distinct characters that have it. Counts never depend on the detail kept, and detail over its bound is marked truncated. `inspect` returns `InspectionOutcome::{Complete, InvalidEncoding}` or an `OperationError`, and needs the `anatomy` feature. `Vocabulary::new(edition)` lists the features with their IDs and the digest of the vocabulary. [`inspect` in inspection.rs](../src/inspection.rs)
+## Explain a refusal
 
-## List the scripts a text uses
+A refusal holds every violation at the check that failed: exact counts for each rule, the repertoire, each limit and the encoding, and the first 64 violations (`WITNESSES`) in order of their location in the original input. The refused text is kept only when `Options::with_diagnostic(true)` asks for it:
 
-`inspection.scripts()` counts the writing systems a text uses, from that edition's `Script_Extensions` data. Script codes and names come from the same edition. Each scalar counts once, under its whole value: a Thai letter under Thai, the Arabic comma under the seven scripts that share it. Common, Inherited and Unknown scalars, such as ASCII digits, spaces and unassigned code points, are not counted. To name a text's scripts, name those with an entry of their own and treat a shared entry as covered when it contains a named script. Writing-system packs answer a different question: whether a policy admits the text. [`Inspection::scripts` in inspection.rs](../src/inspection.rs) · [ScriptExtensions.txt](../../bounded-unicode/tools/ucd-18.0.0/ScriptExtensions.txt)
+```rust
+use text_policy::{Admission, CheckPoint, Edition, Location, Options, PolicyBuilder, PresetId, Repertoire, RuleId, Subject};
 
-## Choose a count
+let prose = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::unrestricted())
+    .build()?;
+let draft = "Total: 12\u{0003} EUR\r\n"; // END OF TEXT, a control, pasted into a draft
+let caps = Options::for_max_input(4096).with_diagnostic(true);
 
-`inspection.counts()` gives a text's lengths without applying publication rules; request `FeatureSelection::PROPERTIES` and no detail when you need only those. `accepted.counts()` gives the lengths of accepted text. Match the unit to the receiver's field. Grapheme clusters follow the edition's Unicode version.
+let Admission::Refuse(refused) = prose.admit(draft, &caps)? else {
+    unreachable!("prose@1 refuses U+0003");
+};
+assert_eq!(refused.at(), CheckPoint::Candidate);
+assert_eq!(refused.total(), 1);
+assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_EXCEPT_LF_V1)), 1);
+let first = &refused.violations()[0];
+assert_eq!(first.location(), Location::Exact(9..10)); // bytes of `draft`
+println!("{}", first.reason().describe(prose.edition())); // controls-except-lf@1 matched END OF TEXT
 
-The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICROSCOPE (U+1F52C) joined by ZERO WIDTH JOINER (U+200D). Each emoji takes four UTF-8 bytes and two UTF-16 units, and the joiner takes three bytes and one unit.
+// The diagnostic is the text the failing check saw: here the candidate, after `cr@1`
+// repaired the line ending. It still holds the control. Log it; never publish it.
+let diagnostic = refused.diagnostic().expect("asked for, and within the output cap");
+assert_eq!(diagnostic.at(), CheckPoint::Candidate);
+assert_eq!(diagnostic.text(), "Total: 12\u{0003} EUR\n");
+```
 
-| `Unit` | What it counts | `👩\u{200D}🔬` |
-| --- | --- | ---: |
-| `Bytes` | UTF-8 bytes | 11 |
-| `Scalars` | Unicode code points representable as a Rust `char` | 3 |
-| `Utf16Units` | 16-bit pieces of a UTF-16 encoding | 5 |
-| `Graphemes` | Extended grapheme clusters, such as a base letter plus its accents | 1 |
-
-A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` for every bound the output violates, including a maximum and a minimum violated at once. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
-
+The diagnostic looks like a cleaned-up draft, but it is text the policy refused. Show the author the violations, located in what they typed, and keep the original input if you need to explain the decision later. `refused.is_truncated()` says whether violations were left out of `violations()`; `total()` and `counts()` always count all of them. With 100 controls, `violations()` holds 64 and `total()` is 100. Asking for the diagnostic never changes the decision, the violations or the counts, and a diagnostic longer than the output cap is left out rather than turning the refusal into an error. [`Refused` in admission.rs](../src/admission.rs) · [Refusals](../spec/core-1.md#refusals)
 
 ## Set resource caps
 
-Size caps with `Options::for_max_input(max_input_bytes)` from the largest input your caller accepts; never pass an untrusted input's own length. Adjust one cap with `with_input_bytes`, `with_output_bytes` or `with_storage_bytes`. A cap is not part of a policy: the same policy gives the same result under any caps that let the call finish, except that a refused candidate longer than the output cap is left out. Treat any `OperationError` as a decision to withhold publication. [Resource sizing guidance](guarantees.md#resource-sizing-guidance) · [Resource profiler](../examples/resource_profile.rs)
+Build caps with `Options::for_max_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. [Enforced limits](guarantees.md#enforced-limits)
 
-| Cap | What it bounds | On too little |
+| Cap | Bounds | When it is too small |
 | --- | --- | --- |
-| `input_bytes` | Supplied bytes, two per native UTF-16 code unit, checked before anything is decoded or copied | `OperationError::InputTooLarge`, input not decoded |
-| `output_bytes` | The UTF-8 length of each text the call produces: the accepted text, the decoded text of a UTF-16 input and each repaired text | `OperationError::Capacity` naming output |
-| `storage_bytes` | Mandatory working storage held at once, checked before each allocation | `OperationError::Capacity` naming storage |
+| `input_bytes` | Supplied bytes, two per native UTF-16 code unit, checked before anything is read | `OperationError::InputTooLarge`; nothing was decoded |
+| `output_bytes` | The UTF-8 length of each text the call produces: the decoded text of UTF-16 input, each repaired text and the accepted text | `OperationError::Capacity` with `Resource::Output` |
+| `storage_bytes` | Mandatory working storage held at once, charged before each allocation | `OperationError::Capacity` with `Resource::Storage` |
 
-A failed allocation gives `OperationError::AllocationFailed`. Retained detail is bounded by counts, not by these caps: a refusal keeps its first 64 violations, and an `InspectionRequest` bounds the occurrences and characters an inspection keeps. A diagnostic refused text longer than the output cap is left out.
+Admit each field of a multi-field request with its own call, and keep any limit on the request as a whole in your own code. To stop a call after a deadline, run it where you can stop it. [Deadlines](guarantees.md#failures-and-deadlines)
+
+## Choose a count
+
+`accepted.counts()` gives the lengths of the accepted text, and a policy's length limits count the same text. Match the unit to what the receiving field counts. Grapheme clusters follow the edition's Unicode version. The example is the woman scientist emoji: WOMAN (U+1F469) and MICROSCOPE (U+1F52C) joined by ZERO WIDTH JOINER (U+200D).
+
+| `Unit` | Counts | `\u{1F469}\u{200D}\u{1F52C}` |
+| --- | --- | ---: |
+| `Bytes` | UTF-8 bytes | 11 |
+| `Scalars` | Unicode scalar values, as Rust `char`s | 3 |
+| `Utf16Units` | UTF-16 code units, as HTML `maxlength` counts | 5 |
+| `Graphemes` | Extended grapheme clusters, such as a letter with its accents | 1 |
+
+A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` for each bound the output violates, a maximum and a minimum at once included. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+
+## Inspect a text (experimental)
+
+`inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature. Detail is kept only on request, bounded by counts, and never changes a count:
+
+```rust
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
+    INSPECTION_FORMAT,
+};
+use text_policy::{Edition, Options, RuleId};
+
+// Written for one format; a release that changes the format changes this tag.
+assert_eq!(INSPECTION_FORMAT, "inspection-experimental-2");
+
+let request = InspectionRequest::new(Edition::U18_0_2026)
+    .features(FeatureSelection::PROPERTIES.with_rule(RuleId::INVISIBLES_V1))
+    .detail(DetailRequest::NONE.occurrences(100, 10).scalars(2));
+let text = "pay\u{200C}pal"; // a zero-width non-joiner inside a Latin word
+let InspectionOutcome::Complete(inspection) = inspect(text, &request, &Options::for_max_input(4096))? else {
+    unreachable!("valid UTF-8");
+};
+let invisibles = inspection
+    .features()
+    .iter()
+    .find(|feature| feature.kind() == FeatureKind::Rule(RuleId::INVISIBLES_V1))
+    .expect("selected");
+assert_eq!(invisibles.count(), 1);
+assert_eq!(inspection.occurrences().items()[0].location(), 3..6); // bytes of `text`
+
+// Five distinct scalars, two kept: the lowest code points, `a` and `l`.
+let scalars = inspection.scalars().expect("requested");
+assert_eq!((scalars.items().len(), scalars.total(), scalars.is_truncated()), (2, 5, true));
+assert_eq!(scalars.items()[0].scalar(), 'a');
+// U+200C is not in the kept table: unknown here, not absent from the text.
+```
+
+`DetailRequest::occurrences(all, per_feature)` keeps the first occurrences by feature in vocabulary order and then by location, `characters(n)` the first characters with an inspection class in text order, and `scalars(n)` the general category, `White_Space` and `Script_Extensions` of the text's `n` lowest distinct scalars, Common, Inherited and unassigned ones included. Each list keeps its exact total and says whether it was truncated; a fact missing from a truncated list is unknown, and filling it from another Unicode table, such as a browser's, mixes editions. Input that is not valid in its encoding gives `InspectionOutcome::InvalidEncoding` with the place decoding failed. `Vocabulary::new(edition)` lists the features with their IDs and units, and its digest identifies the vocabulary. [`inspect` in inspection.rs](../src/inspection.rs) · [Inspection format](../../text-policy-ffi/README.md#the-inspection-record)
+
+`inspection.scripts()` counts each scalar once under its whole `Script_Extensions` value: a Thai letter under Thai, the Arabic comma under the seven scripts that share it. Scalars that are only Common, Inherited or Unknown, such as ASCII digits and spaces, are not counted; a Common or Inherited scalar with its own Script_Extensions is, such as the combining acute accent under eight scripts. To name a text's scripts, name those with an entry of their own and treat a shared entry as covered when it contains a named script. Writing-system packs answer a different question: whether a policy admits the text. [`Inspection::scripts` in inspection.rs](../src/inspection.rs) · [ScriptExtensions.txt](../../bounded-unicode/tools/ucd-18.0.0/ScriptExtensions.txt)
 
 ## Why the crate builds its own Unicode tables
 
-An NFC iterator can consume and sort a long run of non-starters (scalars with a nonzero combining class) before yielding a scalar. text-policy checks each repair’s UTF-8 length before writing it. Scalar scratch storage falls outside `output_bytes` and is bounded under `storage_bytes`. [`ordered_decomposition_with_scratch` in mod.rs](../../bounded-unicode/src/normalization/mod.rs) · [`replace` in rewrite.rs](../src/profile/rewrite.rs)
+An NFC iterator can consume and sort a long run of non-starters (scalars with a nonzero combining class) before it yields a scalar. text-policy checks each repair's UTF-8 length before writing it, and charges scalar scratch storage to `storage_bytes`. [`ordered_decomposition_with_scratch` in mod.rs](../../bounded-unicode/src/normalization/mod.rs) · [`replace` in rewrite.rs](../src/profile/rewrite.rs)
 
 Pinned Unicode, Emoji and CLDR inputs control table versions and property coverage. Both crates forbid unsafe code and have no external runtime dependencies. The gate verifies checksums, regenerates tables byte for byte and checks Unicode normalization and grapheme conformance. It compares four categories and six binary properties per scalar against ICU4X when the cache is prepared and checks selected NFC repairs against `unicode-normalization` in workspace tests. [Unicode inputs and verification](../tools/README.md) · [`nfc_lines_and_count_units` in conformance.rs](../tests/conformance.rs)

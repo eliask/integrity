@@ -1,21 +1,83 @@
-# Platform limits and adapter boundaries
+# Configure a field for its destination
 
-Core `core@1` policies in `text-policy` are single-field and platform-free. They do not bundle built-in destination presets, weighted character counters, URL parsers, or multi-field orchestration. [Policy specification](../spec/README.md) · [Rust API guide](design.md)
+Choose the configuration for what the destination does with the text, store its pinned string, and check the text where the destination cannot change it first: before entry for a field that cuts long text, and on the accepted value for every limit. A check after the browser has sent the text cannot recover what the browser cut.
 
-## Expressible ordinary limits
+## Configurations
 
-When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 code units, or extended grapheme clusters, set those inclusive bounds directly with `PolicyBuilder::limit` or the `bytes`, `scalars`, `utf16` and `graphemes` settings of a policy string.
-
-| Need | Core configuration | Notes |
+| Destination | Short form | Why |
 | --- | --- | --- |
-| Byte, scalar, UTF-16, or grapheme bounds | `PolicyBuilder::limit` | Measured on final output `y`. |
-| Multiline body text | `PresetId::PROSE_V1` with `Repertoire` | Repairs CR and line-end whitespace; checks rejected rules and optional repertoire before NFC; `prose@1` accepts `Unrestricted` or packs. |
-| Compact single-line labels and display names | `PresetId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, deletes soft hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
+| Plain multiline text | `prose@1:any` | A line feed is a line break, and spaces before it show nothing. |
+| CommonMark body | `prose@1:any:line-end-whitespace@1=permit` | Two spaces before a line feed make a hard line break, which trimming would delete. |
+| Required display name | `label@1:any:graphemes=1..` | `label@1` trims a blank name to an empty one, which the minimum refuses. |
+| Optional single-line label, where empty is a valid answer | `label@1:any` | The same repairs with no minimum. |
+| Required name in an HTML input with `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5` | `maxlength` counts UTF-16 code units and cuts longer text without a word. |
 
-## Adapter-specific checks
+Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the five configurations are:
 
-Platform rules that go beyond single-field `core@1` semantics—such as weighted URL/emoji counting, combining a body with a separate warning field, serializing tag lists, or enforcing platform-specific character filters—belong in an outer adapter layer around `text-policy`. An adapter evaluates each field with `Policy::evaluate_with_options`, keeps any limit on the whole request itself, and carries rich-text ranges through the repairs listed in each field's ledger. [Keep annotation ranges and cap a request](design.md#keep-annotation-ranges-and-cap-a-request) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
+```text
+prose@1:any
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:7a9cccc692f2efee
 
-## Preset IDs
+prose@1:any:line-end-whitespace@1=permit
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b6fc11c21839b916
 
-Built-in destination presets are retired from `text-policy` and `text-inspect`. When an outer adapter envelope versions a destination-specific contract, it uses its own envelope and dated adapter identifiers (such as `name@YYYY-MM`, with `-rN` for intra-month revisions) outside the core policy string. [Policy string](../spec/policy-string-1.md)
+label@1:any:graphemes=1..
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:3e954de5e1966e7e
+
+label@1:any
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:20563957539a7d1e
+
+label@1:any:graphemes=1..,utf16=..5
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5:1813adf380c60f75
+```
+
+In Rust, the builder gives the same pinned strings:
+
+```rust
+use text_policy::{Action, Edition, LimitBounds, PolicyBuilder, PresetId, Repertoire, RuleId, Unit};
+
+let edition = Edition::U18_0_2026;
+let plain_body = PolicyBuilder::new(edition)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::unrestricted())
+    .build()?;
+let commonmark_body = PolicyBuilder::new(edition)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::unrestricted())
+    .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
+    .build()?;
+let required_name = PolicyBuilder::new(edition)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::unrestricted())
+    .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
+    .build()?;
+let name_for_maxlength_5 = required_name
+    .clone()
+    .into_builder()
+    .limit(Unit::Utf16Units, LimitBounds { min: None, max: Some(5) })
+    .build()?;
+assert!(commonmark_body.as_str().ends_with(":b6fc11c21839b916"));
+assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:1813adf380c60f75"));
+```
+
+In Chromium and two CommonMark parsers, each configuration got every case measured for its kind of field right: 4 of 4 CommonMark posts, 2 of 2 plain texts, 5 of 5 prose texts in narrow columns, and 9 of 9 required names, whether typed into a form or sent by a program. A five-unit UTF-16 maximum checked before the field got 4 of 4 names right, delivering the two that fit and refusing the two that do not; checked after sending, every configuration got 1 of 4 right. [Destination results](../../destinations/README.md) · [Cases and their sources](../../destinations/README.md#cases-and-their-sources) · [Why the destination decides](../../destinations/README.md#why-the-destination-decides) · [Field profiles](policies.md#field-profiles)
+
+## Where to check
+
+- **On the accepted value, everywhere.** Length limits and the required minimum count the text after every repair and NFC, so three spaces, which `label@1` trims to nothing, fail the one-grapheme minimum. Publish and store only `accepted.as_str()`, never the original input or a refusal's diagnostic. [Admit text in Rust](design.md)
+- **Before entry, where the destination cuts.** A browser applies `maxlength` when text is pasted, before any script or server sees the whole value: in Chromium the decomposed Renée lost its final e, `Li \u{1F469}\u{200D}\u{1F4BB}` lost the joiner and the laptop, and Alexander became Alexa. In the page, check the complete proposed value, the field's text with the edit applied, and insert the accepted text rather than the original spelling, so that a decomposed name composed by `non-nfc@1` fits. The JavaScript binding runs the same pinned string in the page. [Names in a field with maxlength](../../destinations/README.md#names-in-a-field-with-maxlength) · [JavaScript and WebAssembly](../../text-policy-ffi/README.md)
+- **Again on the server, with the same pinned string.** A program can send a value no page checked; with the required-name minimum, the server got 9 of 9 cases sent that way right. A server check cannot undo a cut that already happened, which is why the page checks first.
+
+These results cover pasted text in one Chromium field with `maxlength="5"`; typed text, other `maxlength` values and other browsers are untested. [Not covered yet](../../destinations/README.md#not-covered-yet)
+
+## Adapters
+
+A policy checks one field and knows nothing of the platform. Keep these in the application or an adapter layer around text-policy:
+
+- **Several fields.** Admit each field with its own call and policy, and enforce any limit on the request as a whole in your own code.
+- **Rich text.** text-policy does not move mentions, links or other ranges through repairs; carry them through each field's repair ledger. [Repairs over several passes](design.md#read-repairs-made-over-several-passes)
+- **Platform rules.** Weighted counting of URLs or emoji, joining a body with a separate warning field, serializing tag lists and platform-specific character filters go beyond one field's policy. [Ingress guard demo](../examples/ingress_guard_demo.rs)
+
+### Preset IDs
+
+`prose@1` and `label@1` are field presets, not destination presets, and text-policy ships no destination presets. An adapter that versions a destination contract gives it its own identifier, such as `name@YYYY-MM` with `-rN` for a revision within a month, outside the policy string. [Policy string](../spec/policy-string-1.md)

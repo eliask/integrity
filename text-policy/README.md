@@ -1,50 +1,61 @@
-# Inspect and check text in Rust
+# Check text fields in Rust
 
-Use `prose@1` for multiline body text and `label@1` for single-line titles, tags, labels and display names, with `Repertoire::unrestricted()` or writing-system packs (`latin@1`, `greek-limited@1`, `cyrillic-limited@1`, `cjk-limited@1`). [Field profiles and rules](docs/policies.md)
+Give each text field a policy built from a preset, a repertoire and the field's limits, store the policy's pinned `tp1:` string, and publish only the text that `Policy::admit` accepts. A refusal or an `OperationError` means nothing is published. [Configurations for common destinations](docs/destinations.md)
 
 ## Use it in Rust
 
-Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size its [resource caps](docs/design.md#set-resource-caps) with `Options::for_max_input` from the longest input you accept and check drafts with `Policy::admit`.
+Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. This configures a required display name, stores its policy, reloads it and checks one value, in a function that returns `Result<(), Box<dyn std::error::Error>>`:
 
 ```rust
-use text_policy::{Admission, Edition, Options, PackId, PolicyBuilder, PresetId, Repertoire};
+use text_policy::{
+    Admission, Edition, LimitBounds, Options, Policy, PolicyBuilder, PresetId, Repertoire, Unit,
+};
 
-let caps = Options::for_max_input(4096);
-let prose = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-    .build()?;
-let admission = prose.admit("Hyvää päivää!\nKuinka voit?", &caps)?;
-assert!(matches!(admission, Admission::Pass(_)));
-```
-
-```rust
-use text_policy::{Admission, Edition, Options, PackId, PolicyBuilder, PresetId, Repertoire};
-
-let caps = Options::for_max_input(4096);
-let label = PolicyBuilder::new(Edition::U18_0_2026)
+// Configure the field: a preset, a repertoire and the field's own limits.
+let display_name = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+    .repertoire(Repertoire::unrestricted())
+    .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
+    .limit(Unit::Bytes, LimitBounds { min: None, max: Some(256) })
     .build()?;
-if let Admission::Pass(accepted) = label.admit("  Café de Paris  ", &caps)? {
-    assert_eq!(accepted.as_str(), "Café de Paris");
+
+// Store the pinned string; it is the whole policy.
+let stored: String = display_name.as_str().to_owned();
+
+// Wherever the field is checked, reload exactly that policy.
+let policy = Policy::parse(&stored)?;
+let caps = Options::for_max_input(1024); // the longest input this field takes
+
+match policy.admit("\u{00A0}Ada\u{00A0}Lovelace  ", &caps)? {
+    Admission::Pass(accepted) => {
+        // Publish only the accepted text.
+        assert_eq!(accepted.as_str(), "Ada Lovelace");
+    }
+    Admission::Refuse(refused) => {
+        // Publish nothing; tell the author what to change.
+        for violation in refused.violations() {
+            eprintln!("{:?}: {}", violation.location(), violation.reason().describe(policy.edition()));
+        }
+    }
 }
 ```
 
-The label returns `Café de Paris`. A policy checks text with the Unicode data of the edition it names; `Edition::installed()` lists the editions a build offers and `Edition::newest()` gives the newest. Every policy needs a repertoire, `Repertoire::unrestricted()` or `Repertoire::packs(...)`, and the builder also sets single rules, length limits and BOM handling. `policy.as_str()` gives its pinned `tp1:` string, which `Policy::parse` reads back as the same policy, so store or send that string. [Rust API guide](docs/design.md) · [Policy string](spec/policy-string-1.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
+The stored string begins `tp1:u18.0.0-e18.0-cldr49-r1:any:` and ends in a checksum. It names the Unicode edition, the action of every rule it uses, the repertoire and the limits. Every build that installs that edition and the definitions the string names reads it back as the same policy, and a build that does not install it refuses it rather than substitute another. `Policy::parse` accepts only that exact spelling. Store the string, never the preset name or a short form such as `label@1:any`: those name no edition, so whatever expands them chooses one (`Policy::parse_or_expand` takes it as an argument; the inspector and debugger links take the newest installed), and after an edition upgrade they can name a different policy. [Presets and pinned strings](docs/policies.md#build-a-policy-and-pin-it) · [Policy string](spec/policy-string-1.md)
 
-## Rules
+The limits are part of the policy, so `"   "` is refused: once trimmed, it has no grapheme cluster. The caps are not: an input longer than 1,024 bytes returns `OperationError::InputTooLarge` without being read. Size the caps from the longest input the field takes, never from the input at hand. [Rust API guide](docs/design.md) · [Resource limits](docs/guarantees.md#enforced-limits)
 
-Use `label@1` with `Repertoire::unrestricted()` for a display name, or set rules and actions with `PolicyBuilder::action` for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a field with a pack, `.repertoire(Repertoire::packs(PackId::LATIN_V1.into())).action(RuleId::NON_NFC_V1, Action::Repair).build()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspection::inspect` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Violations and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+## What is stable
 
-## Inspect a file
+- **Admission is stable.** Editions, `PolicyBuilder`, `Policy::parse` and `Policy::admit`, `Options`, `Input`, and everything an admission returns: `Accepted`, `Refused`, the repair ledger and the locations. These are the first release's compatibility promise. The C library's admission interface, ABI version 4, offers the same operations to C, Python and JavaScript. [Operations by tier](docs/guarantees.md#stability-tiers) · [C, Python and WebAssembly](../text-policy-ffi/README.md)
+- **Inspection is experimental.** `text_policy::inspection` counts what a text contains, with no policy. Its vocabulary, counting rules and result shape are versioned together by the format tag `inspection-experimental-2` (`INSPECTION_FORMAT`), which can change in any release; check it before reading a result. [Inspect a text](docs/design.md#inspect-a-text-experimental)
+- **Integrations carry no promise.** `Edition::unicode()` hands out the bounded-unicode tables that the inspector's `anatomy` and the debugger read, and the Cargo feature `unstable-retained-heap` adds `Admission::retained_heap_bytes` for the debugger's retention budget. Both follow this release's internals.
 
-Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root. Add `--field prose@1 --unrestricted` (or `--field prose@1 --allow latin@1`) to check a prose draft. [Inspector guide](docs/inspector.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)
+## Check a file from the command line
 
-## Prior art
+Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root to list unusual characters with their byte ranges. Add `--field prose@1 --unrestricted` to check the file as a prose field, or run `cargo run --locked -p text-policy --bin text-inspect -- --print-policy-string --policy-string prose@1:any` to get a configuration's pinned string. [Inspector guide](docs/inspector.md)
 
-PRECIS defines string classes for application protocols, including an identifier class, and profiles for usernames, passwords and nicknames. The Nickname profile applies compatibility normalization (NFKC). UTS #39 specifies how to detect confusable identifiers and defines restriction levels for script mixing. text-policy checks prose and label fields against writing-system packs and rejects text or applies enumerated repairs. Its repertoire guard runs before canonical normalization (NFC) so normalization cannot admit an otherwise refused character. Findings point to original byte ranges. [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264) · [RFC 8265](https://www.rfc-editor.org/rfc/rfc8265) · [RFC 8266](https://www.rfc-editor.org/rfc/rfc8266) · [UTS #39](https://www.unicode.org/reports/tr39/tr39-34.html)
+## Choose a field profile
 
-See adapter boundaries and ordinary limit guidance for platform integrations. [Platform limits and adapters](docs/destinations.md)
+Use `prose@1` for multiline body text and `label@1` for single-line titles, labels and display names, with `Repertoire::unrestricted()` or writing-system packs (`latin@1`, `greek-limited@1`, `cyrillic-limited@1`, `cjk-limited@1`). text-policy checks text that people read. For account identifiers, use an identifier profile such as PRECIS (RFC 8264, with the username and nickname profiles of RFC 8265 and RFC 8266) or the confusable detection of UTS #39. [Field profiles and rules](docs/policies.md) · [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264) · [RFC 8265](https://www.rfc-editor.org/rfc/rfc8265) · [RFC 8266](https://www.rfc-editor.org/rfc/rfc8266) · [UTS #39](https://www.unicode.org/reports/tr39/tr39-34.html)
 
-To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md) · [Guarantees and resource sizing](docs/guarantees.md) · [C, Python, and WebAssembly bindings](../text-policy-ffi/README.md)
+To implement the policy string or check results independently, use the specification and its vectors. [Policy specification](spec/README.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)

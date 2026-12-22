@@ -1,67 +1,20 @@
 # Field profiles and rules
 
-Choose a configuration for the field you’re adding.
-
-| Field | Default configuration |
-| --- | --- |
-| Plain multiline body | `prose@1:any` |
-| CommonMark body | `prose@1:any:line-end-whitespace@1=permit` |
-| Required display name | `label@1:any:graphemes=1..` |
-| Optional single-line label where empty is valid | `label@1:any` |
-| Required name with HTML `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5`, applied before entry. [Length limits](#length-limits) |
-| Other fields | Select the rules, repertoire and limits the receiver requires. |
-
-Choose the field configuration for the way the destination interprets and displays text. A required field needs a minimum on the accepted value. A format such as CommonMark needs its significant whitespace intact. A destination that shortens text needs a matching length check before it receives the text.
-
-In Chromium and two CommonMark parsers, the plain, CommonMark and required-name configurations delivered every case measured for their kind of field, and so did a UTF-16 maximum checked before a `maxlength` field took the text. The configurations are short forms: `text-inspect --policy-string` expands one to its pinned `tp1:` string, which is the one to store, since a short form follows the newest Unicode edition. [Destination results](../../destinations/README.md) · [Policy strings](inspector.md#policy-strings)
-
-In Rust, a required display name is:
-
-```rust
-PolicyBuilder::new(edition)
-    .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
-    .limit(
-        Unit::Graphemes,
-        LimitBounds {
-            min: Some(1),
-            max: None,
-        },
-    )
-    .build()
-```
-
-A CommonMark body is:
-
-```rust
-PolicyBuilder::new(edition)
-    .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::unrestricted())
-    .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
-    .build()
-```
-
-For `maxlength="5"`, add a maximum in UTF-16 units:
-
-```rust
-.limit(
-    Unit::Utf16Units,
-    LimitBounds {
-        min: None,
-        max: Some(5),
-    },
-)
-```
-
-Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
-
-On refusal, show the user which character or span of text was refused and where it appears, and keep the rule ID in diagnostics. [Writing-system packs](#writing-system-packs) · [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+A field's policy is a preset's rule map plus a repertoire, length limits and any single-rule changes. Use `prose@1` for multiline text, where it keeps the author's typography, and `label@1` for single-line names and labels, where it folds that typography into plain spaces and hyphens. Store the pinned `tp1:` string the policy gives, never the preset name. [Configuration for each destination](destinations.md) · [Rust API guide](design.md)
 
 ## Field profiles
 
-Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_V1).repertoire(Repertoire::unrestricted()).build()`, or pass `Repertoire::packs(PackId::LATIN_V1.into())` or another pack union as the repertoire. A preset fills the rule map with its rules and actions, which the table below lists. `action(rule, Action::Reject)` or `Action::Repair` then changes one rule, and `Action::Permit` removes it. To cap or require length, use `limit(Unit::Graphemes, LimitBounds { min: None, max: Some(80) })`. `Policy::into_builder()` gives a builder holding the policy's settings. The policy keeps no record of its preset: the inspector and debugger label a policy `prose@1` or `label@1` when its rule map is exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise. [Presets](../spec/policy-string-1.md#presets)
+`prose@1` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens, which a browser honours in a narrow column. `label@1` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
 
-`prose@1` assumes each line feed (LF) produces a line break and trailing whitespace is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens. For CommonMark bodies, permit `line-end-whitespace@1`. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. It folds the space and hyphen variants to ASCII, removes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+The destination decides the rest:
+
+- A CommonMark body permits `line-end-whitespace@1`, because two spaces before a line feed make a line break there.
+- A required name sets a minimum of one grapheme cluster, because `label@1` trims a blank name to an empty one and `blank@1` does not match empty text.
+- A field that cuts long text, such as an HTML input with `maxlength`, needs a maximum in the unit it counts, checked before the text enters it.
+
+[Configurations and their pinned strings](destinations.md#configurations) · [Destination results](../../destinations/README.md)
+
+Use an identifier profile such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to keep their exact spelling. On refusal, show the author which character or span was refused and where it is, and keep the rule ID in logs. The table lists what each preset's rules stop; [Presets](../spec/policy-string-1.md#presets) lists each preset's exact actions.
 
 <!-- BEGIN TABLE: field-rules -->
 | Rule | Action | What it stops |
@@ -93,19 +46,70 @@ Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_
 
 `prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
+## Build a policy and pin it
+
+A preset constructs a rule map; the policy does not keep it. `PolicyBuilder::preset` fills the rule map with the preset's expansion, each later `action` sets one rule's action (`Action::Permit` removes the rule), and `build` needs a repertoire. The policy is identified by its pinned string, `policy.as_str()`, which spells out every rule it uses, and two policies are equal when their strings are. Store that string and read it back with `Policy::parse`, which accepts only the exact pinned spelling:
+
+```rust
+use text_policy::{Action, Edition, Policy, PolicyBuilder, PresetId, Repertoire, RuleId};
+
+let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::unrestricted())
+    .build()?;
+assert_eq!(policy.preset(), Some(PresetId::LABEL_V1)); // a label derived from the rule map
+let stored = policy.as_str().to_owned(); // store this, never "label@1"
+assert_eq!(Policy::parse(&stored)?, policy);
+assert!(Policy::parse("label@1:any").is_err()); // a short form is not a stored policy
+
+let custom = policy
+    .into_builder()
+    .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Permit)
+    .build()?;
+assert_eq!(custom.preset(), None); // shown as "Custom"
+```
+
+A preset name or a short form such as `label@1:any` names no edition. `text-inspect --policy-string` and debugger links expand a short form under the newest edition the build installs, and `Policy::parse_or_expand` under the edition its caller passes, so the same short form can name a different policy after an upgrade. A stored pinned string never changes meaning. `policy.preset()` names the preset whose expansion equals the policy's rule map exactly, whatever its repertoire, limits and BOM handling, and the inspector and debugger show that name or `Custom`. A preset's expansion never changes: a new recommendation gets a new preset ID, and a stored policy keeps its own rule map. [Presets](../spec/policy-string-1.md#presets) · [Short forms](../spec/policy-string-1.md#short-forms) · [What an ID promises](#what-an-id-promises)
+
+## Admitting accepted text again
+
+Under `prose@1` or `label@1`, with any repertoire, admitting an accepted text again passes it with the same bytes and no repairs. That holds for the presets' exact rule maps, not for every rule map. An unrestricted policy that only repairs `line-end-whitespace@1` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"` and then refuses that output:
+
+```rust
+use text_policy::{Action, Admission, ConflictCause, Edition, Options, PolicyBuilder, Reason, Repertoire, RuleId};
+
+let caps = Options::for_max_input(1024);
+let trim_only = PolicyBuilder::new(Edition::U18_0_2026)
+    .repertoire(Repertoire::unrestricted())
+    .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+    .build()?;
+let Admission::Pass(once) = trim_only.admit("a \u{0301} \n", &caps)? else { unreachable!() };
+assert_eq!(once.as_str(), "a \u{0301}\n");
+let Admission::Refuse(again) = trim_only.admit(once.as_str(), &caps)? else { unreachable!() };
+assert_eq!(
+    *again.violations()[0].reason(),
+    Reason::RepairConflict {
+        id: RuleId::LINE_END_WHITESPACE_V1,
+        cause: ConflictCause::ChangesGraphemeSegmentation,
+    },
+);
+```
+
+In the output, the space left before the line feed carries the combining acute accent (U+0301), and trimming it would attach the accent to the `a`, which changes the grapheme clusters outside the repair. `prose@1` refuses the original text at the candidate check, through `detached-marks@1`. Check a custom rule map on its own accepted outputs before relying on re-entry. [Idempotence](../spec/core-1.md#idempotence) · [`idempotence_for_named_fields_and_custom_counterexample` in properties.rs](../tests/properties.rs)
+
 ## Length limits
 
-**Check length before a destination can shorten the text.** HTML `maxlength` counts UTF-16 code units. For `maxlength="5"`, set a maximum of five `Unit::Utf16Units`. Check the complete proposed value, the existing text with the edit applied, before insertion, and insert the accepted text rather than the original spelling. Repeat validation on the server.
+`limit(unit, LimitBounds { min, max })` sets inclusive bounds for one unit, measured on the accepted value after every repair and NFC. Use `Some(n)` for a bound and `None` for an open end. Calling `limit` again for the same unit replaces both bounds, so set a unit's minimum and maximum in one call; two `None`s remove its limit. Limits in different units apply together, and every bound is at most `MAX_POLICY_INT`, 9,007,199,254,740,991. A limit belongs to the policy and refuses; a cap belongs to the call and gives an error. [Choose a count](design.md#choose-a-count) · [`build` and `limit` in policy.rs](../src/policy.rs)
 
-A decomposed spelling of Renée occupies six UTF-16 units before composition and five afterwards, so it fits once `non-nfc@1` repairs it. The name `Li \u{1F469}\u{200D}\u{1F4BB}`, a woman technologist emoji after `Li `, has four graphemes and eight UTF-16 units: a grapheme maximum admits a value the field cannot hold. A check of the submitted value cannot recover text the browser already removed. The measurement pasted names into one field in Chromium; other browsers and typed input were not measured. [Length results](../../destinations/README.md#names-in-a-field-with-maxlength)
+Count in the destination's unit. HTML `maxlength` counts UTF-16 code units. A decomposed spelling of Renée takes six units before composition and five after, so it fits a five-unit field once `non-nfc@1` repairs it. `Li \u{1F469}\u{200D}\u{1F4BB}`, a woman technologist emoji after `Li `, has four grapheme clusters but eight units, so a grapheme maximum of five admits a value the field cuts. Where the check runs matters as much as the unit. [Where to check](destinations.md#where-to-check)
 
 ## Writing-system packs
 
-`repertoire@1` rejects text outside the union of the selected packs. Each pack is a selector: it picks letters and spellings from the edition's Unicode data and applies its own exclusions and additions. Its membership follows the edition, so a Unicode upgrade arrives as a new edition under the same pack ID, while a change to the selector or its lists gets a new pack ID. [What an ID promises](#what-an-id-promises) Pass `Repertoire::packs(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1])?)` to the builder's `repertoire`. Repeating a pack has no effect. `policy.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+`repertoire@1` rejects text outside the union of the selected packs. Each pack is a selector: it picks letters and spellings from the edition's Unicode data and applies its own exclusions and additions. Its membership follows the edition, so a Unicode upgrade arrives as a new edition under the same pack ID, while a change to the selector or its lists gets a new pack ID. [What an ID promises](#what-an-id-promises)
 
-`latin@1` uses the precomposed-canonical spelling model; callers needing multi-scalar Latin orthographies (such as Yoruba, Navajo, Guarani, or Lithuanian) should select `Repertoire::unrestricted()`.
+Pass `Repertoire::packs(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1])?)` to the builder's `repertoire`, or `Repertoire::packs(PackId::LATIN_V1.into())` for one pack; in a short form, join packs with `+` in ID order, as in `label@1:greek-limited@1+latin@1`. Repeating a pack has no effect. `policy.repertoire()` reports the selected repertoire. The repertoire is checked on the candidate, after the preliminary repairs and before NFC, and again on the output. `label@1` refuses words that mix writing systems whatever the packs; add `mixed-script-words@1` to `prose@1` to do the same there.
 
-`PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. `label@1` applies the mixed-script word rule alongside either; add the rule to `prose@1` to do the same there.
+`latin@1` uses the precomposed-canonical spelling model. For multi-scalar Latin orthographies, such as Yoruba, Navajo, Guarani or Lithuanian, select `Repertoire::unrestricted()`.
 
 | Shared by every pack | Reason |
 | --- | --- |
@@ -166,11 +170,11 @@ The rule does not catch a Thai, Lao, Khmer or Myanmar lookalike at the very star
 
 ## First-principles rules
 
-Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Set inclusive length bounds with `limit(unit, LimitBounds { min, max })`. Use `Some(n)` for a bound and `None` for an unrestricted end. Calling `limit` again for the same unit replaces both bounds, so set a minimum and a maximum for one unit in the same call. Two `None` values remove that unit's limit. Limits in different units apply together. Build errors identify missing repertoire selections, rules without repairs and out-of-range or inverted limits. [`build` and `limit` in policy.rs](../src/policy.rs)
+Choose one action per rule: reject, repair or permit. A rule without an action permits. `build` returns a `BuildError` for a missing or empty repertoire, a repair requested for a rule without one, an out-of-range or inverted limit, and a rule or pack whose Cargo feature the build leaves out. [`build` in policy.rs](../src/policy.rs) · [Length limits](#length-limits)
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `soft-hyphens@1`, `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused). `blank@1` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank@1`. For a required label, set a final minimum of one grapheme. Keep `blank@1` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
 
-At each check, every rule that matches reports its findings, and the refusal names one of them. Which rule it names is not part of the contract.
+At the check that fails, every match of every rejected rule is a violation, so overlapping rules each report their own matches at the same place: a right-to-left override counts once under `bidi-controls@1` and once under `invisibles@1`. [Refusals](../spec/core-1.md#refusals)
 
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
@@ -207,7 +211,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 
 ## What an ID promises
 
-A rule or pack ID names a definition: an algorithm with its parameters and fixed lists, applied to the edition's Unicode data. The same ID can therefore admit different characters under a later edition, and a result's behaviour is fixed only by its IDs, its edition and the evaluation semantics (`core@1`) together. Pin the edition with the IDs to keep a behaviour; a `tp1:` policy string does both. [Edition manifest](../spec/edition-manifest-1.md) · [Permanence](../spec/policy-string-1.md#permanence) · [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+A rule or pack ID names a definition: an algorithm with its parameters and fixed lists, applied to the edition's Unicode data. The same ID can therefore admit different characters under a later edition, and a result's behaviour is fixed only by its IDs, its edition and the evaluation semantics (`core@1`) together. Pin the edition with the IDs to keep a behaviour; a `tp1:` policy string does both. Editions and definitions stay installed for a published support period, and stored pins move to a newer edition only by being rebuilt and stored again. [Permanence](../spec/policy-string-1.md#permanence) · [Support and retirement](../spec/edition-manifest-1.md#support-and-retirement) · [Migration](../spec/edition-manifest-1.md#migration) · [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 | Change | New identity |
 | --- | --- |
