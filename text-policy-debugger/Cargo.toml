@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
-description = "Protocol 0.2 WASM and native debugger engine bridge for text-policy and bounded-unicode."
+description = "Protocol 0.3 WASM and native debugger engine bridge for text-policy and bounded-unicode."
 repository = "https://github.com/eliask/integrity"
 license = "MIT AND Unicode-3.0"
 

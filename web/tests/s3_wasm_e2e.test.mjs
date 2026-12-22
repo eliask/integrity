@@ -167,10 +167,9 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
 
   const handler = createWasmWorkerHandler({ bridge });
   const capResp = handler({
-    schema: { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: [] },
+    schema: { family: "text-policy-debugger", major: 0, minor: 3 },
     request: "req-cap-1",
     worker_epoch: "1",
-    buffers: [],
     operation: { op: "capabilities" },
   });
   assert.equal(capResp.status, "ok");
@@ -181,11 +180,18 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
   const capMap = new Map(caps.capabilities.map((c) => [c.id, c]));
   assert.equal(capMap.get("scalar-names")?.status, "available");
   assert.equal(capMap.get("anatomy")?.status, "available");
-  assert.equal(capMap.get("glyphs")?.status, "unavailable");
-  assert.equal(capMap.get("bidi")?.status, "unavailable");
-  assert.equal(capMap.get("nfkc")?.status, "unavailable");
-  assert.equal(capMap.get("stages")?.status, "available");
-  assert.equal(capMap.get("normalization")?.status, "available");
+  // Only what the engine does: no capability is listed as a placeholder.
+  assert.deepEqual([...capMap.keys()], [
+    "register-specimen",
+    "release-specimen",
+    "anatomy",
+    "scalar-names",
+    "compile-policy",
+    "evaluate",
+    "page",
+    "read-value",
+    "release-run",
+  ]);
 
   bridge.dispose();
   assert.equal(bridge.disposed, true);
@@ -226,8 +232,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       edition: EDITION_ID,
       range: { value: `val-${f04.id}-r1-orig`, space: `space-${f04.id}-r1-orig`, start: 0, end: f04.length },
       query: "q-f04",
-      lenses: ["anatomy"],
-      budget: { retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 32 },
+      budget: { retained_bytes: "262144", serialized_bytes: "262144", page_items: 32 },
     });
     assert.equal(anatF04.response.status, "ok");
     const itemsF04 = anatF04.response.operation.frame.anatomy.value.items;
@@ -255,8 +260,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
         edition: EDITION_ID,
         range: { value: `val-${spec.id}-r1-orig`, space: `space-${spec.id}-r1-orig`, start: 0, end: spec.length },
         query: `q-${id}`,
-        lenses: ["anatomy"],
-        budget: { retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 64 },
+        budget: { retained_bytes: "262144", serialized_bytes: "262144", page_items: 64 },
       });
       assert.equal(anat.response.status, "ok", `${id} inspect-range`);
       if (id === "F06" || id === "F07" || id === "F08" || id === "F09") {
@@ -281,8 +285,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       edition: EDITION_ID,
       range: { value: `val-${f34.id}-r1-orig`, space: `space-${f34.id}-r1-orig`, start: 0, end: 32 },
       query: "q-f34",
-      lenses: ["anatomy", "grapheme"],
-      budget: { retained_bytes: "1048576", serialized_bytes: "262144", events: 0, page_items: 32 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
     });
     const frame34 = anatF34.response.operation.frame;
     const items34 = frame34.anatomy.value.items;
@@ -291,7 +294,6 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
     assert.ok(items34[0].properties.some((p) => p.id === "general_category"));
     assert.ok(items34[0].properties.some((p) => p.id === "script_extensions"));
     assert.ok(frame34.relations.some((r) => r.semantics === "grapheme-cluster"));
-    assert.equal(frame34.glyphs?.status, "unsupported");
   } finally {
     client.dispose();
     bridge.dispose();
@@ -481,7 +483,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
 
     // Verify every asset hash & byte count in manifest.json matches disk
     const manifest = JSON.parse(manifestA.toString("utf8"));
-    assert.equal(manifest.protocol_version, "0.2");
+    assert.equal(manifest.protocol_version, "0.3");
     assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
     assert.ok(manifest.assets["text-policy/index.html"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);

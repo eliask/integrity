@@ -307,8 +307,10 @@ function describeIncomplete(result) {
       return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0].toLocaleString("en")}.`;
     case "capacity":
       return "It needs more memory to check than the extension allows.";
+    case "too-many-characters":
+      return `It has more than ${result.detail.shown.toLocaleString("en")} different letters and symbols, too many to look up.`;
     default:
-      return "The check could not confirm its own result.";
+      throw new Error(`no description for an inspection stopped by ${result.reason}`);
   }
 }
 

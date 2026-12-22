@@ -129,23 +129,18 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     // Switch field profile -> Single-line label (keeps current text, refuses LF)
     await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"line-breaks@1\"]') !== null && document.querySelector('.itd-result-alternative') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"line-breaks@1\"]') !== null",
       "Label refuses line break",
     );
     const labelCheck = await cdp.evaluate(`({
       pressed: document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').getAttribute('aria-pressed'),
-      alt: document.querySelector('.itd-result-alternative').textContent,
       decText: document.querySelector('[data-part="decision"]').textContent,
     })`);
     assert.equal(labelCheck.pressed, "true");
     // Both rules refuse the text. The decision first explains the earlier violation, the double
-    // space, lists the line break, and says what permitting the first rule would do.
+    // space, and lists the line break.
     assert.match(labelCheck.decText, /Repeated interior spaces are not allowed in this field \(refused by Repeated interior spaces\)\./);
     assert.match(labelCheck.decText, /Also refused:Line breaks: U\+000A LINE FEED \(LF\)/);
-    assert.equal(
-      labelCheck.alt,
-      "Permitting Repeated interior spaces alone still leaves this text refused by Line breaks.",
-    );
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
 
@@ -157,10 +152,26 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     );
     const selectedCheck = await cdp.evaluate(`({
       decText: document.querySelector('[data-part="decision"]').textContent,
-      alt: document.querySelector('.itd-result-alternative')?.textContent ?? null,
     })`);
     assert.match(selectedCheck.decText, /Also refused:Repeated interior spaces: /);
-    assert.equal(selectedCheck.alt, null);
+
+    // Permitting Repeated interior spaces alone still leaves the text refused by Line breaks.
+    const setAction = (ruleId, action) =>
+      cdp.evaluate(`(() => {
+        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        sel.value = '${action}';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    await setAction("repeated-spaces@1", "permit");
+    await cdp.waitFor(
+      "() => { const t = document.querySelector('[data-part=\"decision\"]').textContent; return t.includes('Line breaks are not allowed in this field (refused by Line breaks).') && !t.includes('Repeated interior spaces are not allowed'); }",
+      "Permitting Repeated interior spaces leaves the line break refused",
+    );
+    await setAction("repeated-spaces@1", "reject");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Repeated interior spaces are not allowed in this field (refused by Repeated interior spaces).')",
+      "Repeated interior spaces refuses again",
+    );
 
     // --- 2. Example #5: Latin word containing a Cyrillic letter selects the label, which refuses it ---
     await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
@@ -220,8 +231,8 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     // Switch to Selected packs -> reveals 4 packs, Latin selected, refuses Greek alpha via Allowed characters
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
     await cdp.waitFor(
-      "() => !document.querySelector('[data-role=\"pack-list\"]')?.hidden && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('.itd-result-alternative')?.textContent?.includes('Any writing system')",
-      "Selected packs (Latin) refuses Greek alpha and runs Any writing system probe",
+      "() => !document.querySelector('[data-role=\"pack-list\"]')?.hidden && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
+      "Selected packs (Latin) refuses Greek alpha",
     );
     const packCheck = await cdp.evaluate(`({
       packs: Array.from(document.querySelectorAll('[data-role="pack-checkbox"]')).map((c) => ({ id: c.getAttribute('data-pack-id'), checked: c.checked })),
@@ -240,7 +251,6 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin");
     assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin\)\./);
-    assert.match(packCheck.decText, /Switching Allowed characters to Any writing system would accept this text unchanged\./);
     assert.match(packCheck.affectedRep, /Allowed characters/);
     await checkInvariants("Packs refusal 1280x800");
     await capture("increment-d-packs-1280x800");
@@ -253,6 +263,18 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await checkInvariants("Packs refusal 390x844");
     await capture("increment-d-packs-390x844");
     await setViewport(1280, 800);
+
+    // Switching Allowed characters to Any writing system accepts the text unchanged.
+    await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"unrestricted\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "Any writing system accepts Greek alpha",
+    );
+    await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
+    await cdp.waitFor(
+      "() => !document.querySelector('[data-role=\"pack-list\"]')?.hidden && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
+      "Selected packs (Latin) refuses Greek alpha again",
+    );
 
     // Adding Greek (limited) admits Greek alpha live!
     await cdp.evaluate(`(() => {

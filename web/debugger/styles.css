@@ -989,8 +989,7 @@ body.itd-page {
 
 .itd-decision .itd-result-summary,
 .itd-decision .itd-result-note,
-.itd-decision .itd-result-overlap,
-.itd-decision .itd-result-alternative {
+.itd-decision .itd-result-overlap {
   margin: 0;
   font-size: 0.94rem;
   min-width: 0;
@@ -1006,14 +1005,6 @@ body.itd-page {
 
 .itd-decision .itd-result-overlap {
   font-weight: 500;
-}
-
-.itd-decision .itd-result-alternative {
-  padding: 0.45rem 0.65rem;
-  border-radius: 0.4rem;
-  background: var(--itd-surface-subtle);
-  border: 1px solid var(--itd-border);
-  font-size: 0.89rem;
 }
 
 .itd-decision .itd-diff-grid {

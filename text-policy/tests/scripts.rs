@@ -208,3 +208,136 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
         assert_eq!(inspection.scripts(), full.scripts());
     }
 }
+
+/// `(script codes, distinct scalars kept, distinct total, truncated)` per value, with the
+/// characters listed up to `listed`.
+fn listed(input: &str, listed: usize) -> Vec<(Vec<&'static str>, Vec<char>, u64, bool)> {
+    let mut request = REQUEST;
+    request.detail.script_characters = listed;
+    let InspectionOutcome::Complete(inspection) = inspect(input, &request, &OPTIONS).unwrap()
+    else {
+        panic!("{input:?} did not complete");
+    };
+    inspection
+        .scripts()
+        .iter()
+        .map(|count| {
+            let codes = count.scripts().iter().map(|script| script.code()).collect();
+            let characters = count.characters().unwrap();
+            (
+                codes,
+                characters.items().to_vec(),
+                characters.total(),
+                characters.is_truncated(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_value_lists_its_distinct_characters_lowest_first() {
+    // pаypal with a Cyrillic а, an Arabic comma and an acute accent: Common and Inherited
+    // characters are never listed, and each character is listed once however often it occurs.
+    let text = "p\u{0430}ypal \u{0430}\u{060C} e\u{0301}";
+    assert_eq!(
+        listed(text, usize::MAX),
+        [
+            (vec!["Latn"], vec!['a', 'e', 'l', 'p', 'y'], 5, false),
+            (vec!["Cyrl"], vec!['\u{0430}'], 1, false),
+            (
+                vec!["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"],
+                vec!['\u{060C}'],
+                1,
+                false
+            ),
+            (
+                vec![
+                    "Cher", "Cyrl", "Grek", "Latn", "Osge", "Sunu", "Tale", "Todr"
+                ],
+                vec!['\u{0301}'],
+                1,
+                false
+            ),
+        ]
+    );
+    // Without a request the values list nothing, and the counts are the same.
+    let InspectionOutcome::Complete(plain) = inspect(text, &REQUEST, &OPTIONS).unwrap() else {
+        panic!("did not complete");
+    };
+    assert!(
+        plain
+            .scripts()
+            .iter()
+            .all(|count| count.characters().is_none())
+    );
+    assert_eq!(
+        listed(text, 3)
+            .iter()
+            .map(|(_, items, total, truncated)| (items.len(), *total, *truncated))
+            .collect::<Vec<_>>(),
+        [(3, 5, true), (0, 1, true), (0, 1, true), (0, 1, true)],
+        "the three lowest code points are the Latin a, e and l"
+    );
+}
+
+#[test]
+fn many_distinct_characters_are_listed_in_order_within_the_cap() {
+    // Every CJK ideograph from U+4E00, in reverse and twice over, then one Latin letter.
+    let han: Vec<char> = (0x4E00..0x4E00 + 3000).filter_map(char::from_u32).collect();
+    let mut text: String = han.iter().rev().collect();
+    text.extend(han.iter());
+    text.push('z');
+    let all = listed(&text, usize::MAX);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].1, han);
+    assert_eq!((all[0].2, all[0].3), (3000, false));
+    assert_eq!(all[1].1, ['z']);
+    // The lowest 100 code points of the whole text: the z and 99 ideographs.
+    let some = listed(&text, 100);
+    assert_eq!(some[0].1, han[..99]);
+    assert_eq!((some[0].2, some[0].3), (3000, true));
+    assert_eq!(some[1].1, ['z']);
+}
+
+#[test]
+fn listing_characters_draws_on_the_storage_cap_and_never_changes_the_counts() {
+    let text = "p\u{0430}ypal \u{0E44}\u{0E17}\u{0E22} \u{4E00}\u{4E01}".repeat(40);
+    let mut request = REQUEST;
+    request.detail.script_characters = usize::MAX;
+    let with_storage =
+        |storage: u64| inspect(&*text, &request, &OPTIONS.with_storage_bytes(storage));
+    let needed = (0..=OPTIONS.storage_bytes())
+        .find(|&storage| with_storage(storage).is_ok())
+        .unwrap();
+    let plain = (0..=OPTIONS.storage_bytes())
+        .find(|&storage| inspect(&*text, &REQUEST, &OPTIONS.with_storage_bytes(storage)).is_ok())
+        .unwrap();
+    assert!(
+        needed > plain,
+        "listing needs {needed} bytes, counting alone {plain}"
+    );
+    for storage in [needed - 1, needed / 2, 0] {
+        assert_eq!(
+            with_storage(storage),
+            Err(OperationError::Capacity {
+                resource: Resource::Storage,
+                limit: storage,
+            }),
+            "storage {storage}"
+        );
+    }
+    let Ok(InspectionOutcome::Complete(listed)) = with_storage(needed) else {
+        panic!("storage {needed} did not complete");
+    };
+    let counted: Vec<_> = listed
+        .scripts()
+        .iter()
+        .map(|c| (c.scripts(), c.scalars()))
+        .collect();
+    let expected: Vec<_> = inspection(&text)
+        .scripts()
+        .iter()
+        .map(|c| (c.scripts(), c.scalars()))
+        .collect();
+    assert_eq!(counted, expected);
+}

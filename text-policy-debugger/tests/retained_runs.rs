@@ -9,10 +9,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "../../text-policy/src/json.rs"]
 mod json;
 use json::JcsValue;
-#[allow(dead_code)]
-#[path = "../../text-policy/src/sha256.rs"]
-mod sha256;
-use sha256::sha256_hex;
 
 use text_policy_debugger::{CORE_OPTIONS, DemoEngine, MAX_RETAINED_RUN_BYTES, MAX_SPECIMEN_BYTES};
 
@@ -74,17 +70,16 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 
 fn envelope(req_id: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":3}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"operation\":{op_json}}}"
     )
 }
 
 fn register(engine: &mut DemoEngine, spec_id: &str, bytes: &[u8]) {
-    let digest = sha256_hex(bytes);
     let len = bytes.len();
     let req = envelope(
         &format!("reg-{spec_id}"),
         &format!(
-            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{len},\"content_digest\":\"{digest}\",\"origin\":\"preset\",\"payload\":{{\"buffer\":{{\"id\":\"buf-{spec_id}\",\"byte_length\":{len},\"sha256\":\"{digest}\",\"residency\":\"host-copy\"}},\"serialization\":\"bytes\"}}}}}}"
+            "{{\"op\":\"register-specimen\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\",\"kind\":\"bytes\",\"length\":{len},\"origin\":\"preset\",\"payload\":{{\"buffer\":{{\"id\":\"buf-{spec_id}\",\"byte_length\":{len},\"residency\":\"host-copy\"}},\"serialization\":\"bytes\"}}}}}}"
         ),
     );
     let reply = parse_json(&engine.handle_json(&req, Some(bytes)).json);
@@ -174,7 +169,7 @@ fn read_accepted(engine: &mut DemoEngine, run: &str) -> String {
     let reply = parse_json(&engine.handle_json_only(&envelope(
         &format!("read-{run}"),
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run}-accepted\",\"range\":{{\"value\":\"val-{run}-accepted\",\"space\":\"space-{run}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{run}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":1}}}}"
+            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run}-accepted\",\"range\":{{\"value\":\"val-{run}-accepted\",\"space\":\"space-{run}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{run}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":1}}}}"
         ),
     )));
     at(&reply, &["status"]).as_str().unwrap().to_owned()
@@ -188,6 +183,13 @@ fn held_bytes_cover_what_a_run_keeps() {
     let mut engine = DemoEngine::new();
     let provider = provider(&mut engine);
     let policy = compile(&mut engine, POLICY);
+    // The first evaluation also grows the engine's own state once; warm it so only the run counts.
+    register(&mut engine, "warm", &specimen("a"));
+    assert_eq!(
+        evaluate(&mut engine, &provider, &policy, "warm", "run-warm"),
+        "ok"
+    );
+    release(&mut engine, "run-warm");
     for (name, unit) in CLASSES {
         register(&mut engine, name, &specimen(unit));
         let run = format!("run-{name}");

@@ -2,7 +2,8 @@
 // within n log n as the text doubles, the WebAssembly memory stays within n log n and under its
 // ceiling, and every inspection ends as the text implies. The same fourteen input classes and
 // CPU growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test
-// counts heap use exactly, so it also checks memory between neighbouring sizes.
+// counts heap use exactly, so it also checks memory between neighbouring sizes. One more class
+// gives the inspection more different characters with a script than it lists.
 //
 // Run after scripts/build-extension.py; scripts/gate.sh --full runs it:
 //
@@ -23,7 +24,26 @@ const { createInspector, MAX_UNITS, FINDINGS_CAP } = await import(new URL("src/i
 const wasm = await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE));
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", PACKAGE), "utf8"));
 
-/** Each class is `prefix`, `unit` repeated to fill the size in UTF-16 units, then `suffix`. */
+/** Every CJK ideograph of the BMP and of Extension B, in code point order: 70,304 characters. */
+const IDEOGRAPHS = [
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0x20000, 0x2a6df],
+]
+  .flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i)))
+  .join("");
+
+/** `IDEOGRAPHS` over and over, cut to at most `units` UTF-16 units without splitting a pair. */
+function ideographs(units) {
+  const whole = IDEOGRAPHS.repeat(Math.ceil(units / IDEOGRAPHS.length));
+  const cut = whole.slice(0, units);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+/**
+ * Each class is `prefix`, `unit` repeated to fill the size in UTF-16 units, then `suffix`, or
+ * the text a function gives for the size.
+ */
 const CLASSES = [
   ["mark-run", "a", "\u0301"],
   ["unsorted-marks", "a", "\u0301\u0316"],
@@ -39,6 +59,7 @@ const CLASSES = [
   ["hangul-jamo", "", "\u1100\u1161"],
   ["repeated-spaces", "a", " "],
   ["spaces-before-crs", "a", " \r", "a"],
+  ["distinct-ideographs", "", ideographs],
 ];
 
 /**
@@ -60,17 +81,24 @@ const AT_CAP = {
   "hangul-jamo": `too-many-findings non-nfc@1=${FINDINGS_CAP}`,
   "repeated-spaces": "complete line-end-whitespace@1=1",
   "spaces-before-crs": `too-many-findings controls-except-tab-lf@1=${FINDINGS_CAP}`,
+  "distinct-ideographs": "complete",
 };
 
 const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
 const RUNS = 3;
 const CPU_SLACK = 1.6;
 const MEMORY_SLACK = 1.2;
-/** Set about four times above the CPU time and 1.6 times above the memory measured at low load. */
+/**
+ * About four times the CPU time measured at low load, and 1.5 times the largest memory measured,
+ * 28.4 MiB for a zero-width space at every position, rounded up to a whole MiB.
+ */
 const CPU_CEILING_MS = 2800;
-const MEMORY_CEILING = 96 * 2 ** 20;
+const MEMORY_CEILING = 43 * 2 ** 20;
 
 function text([, prefix, unit, suffix = ""], units) {
+  if (typeof unit === "function") {
+    return unit(units);
+  }
   const repeats = Math.max(1, Math.floor((units - prefix.length - suffix.length) / unit.length));
   return prefix + unit.repeat(repeats) + suffix;
 }
@@ -134,7 +162,6 @@ for (const cls of CLASSES) {
     const { tp, inspector } = await engine();
     const result = inspector.inspect(t);
     memory.push(tp.wasm.memory.buffer.byteLength);
-    inspector.dispose();
     const described = describe(result);
     if (index === SIZES.length - 1) {
       if (described !== AT_CAP[name]) {
@@ -157,7 +184,6 @@ for (const cls of CLASSES) {
     console.log(`measured again after ${name}: ${cpuViolations(cpu).join("; ")}`);
     cpu = cpuSeries(inspector, texts, RUNS * 2);
   }
-  inspector.dispose();
   for (const violation of cpuViolations(cpu)) {
     failures.push(`${name}: ${violation} (${cpu.map((ms) => ms.toFixed(1)).join(", ")} ms)`);
   }

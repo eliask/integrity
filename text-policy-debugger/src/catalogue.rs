@@ -6,8 +6,7 @@ use text_policy::{Edition, PackId, PresetId, RuleId};
 
 use crate::codec::{
     CORE_OPTIONS, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
-    MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema,
-    write_str,
+    MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS, write_known_str, write_schema, write_str,
 };
 use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
 use crate::sha256::sha256_hex;
@@ -227,7 +226,6 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, desc.id())?;
-        out.write_str(",\"parameters\":[]")?;
         if let Some(effect) = doc.repair_effect {
             out.write_str(",\"repair_effect\":")?;
             write_str(out, effect)?;
@@ -381,18 +379,6 @@ pub(crate) fn write_capabilities_json(
             limits: &[],
         },
         CapSpec {
-            id: "unicode-names",
-            available: has_edition && has_scalar_names,
-            reason: if has_edition && has_scalar_names {
-                None
-            } else {
-                Some("scalar-names table disabled in build")
-            },
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["ucd-scalar-names"],
-            limits: &[],
-        },
-        CapSpec {
             id: "compile-policy",
             available: has_edition,
             reason: None,
@@ -439,72 +425,6 @@ pub(crate) fn write_capabilities_json(
             available: true,
             reason: None,
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "glyphs",
-            available: false,
-            reason: Some("Glyph shaping unavailable (no qualified shaping provider attached)"),
-            input_kinds: &["decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "bidi",
-            available: false,
-            reason: Some(
-                "UAX #9 Bidi embedding levels unavailable (bidi controls are inspected as scalars only)",
-            ),
-            input_kinds: &["decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "nfkc",
-            available: false,
-            reason: Some(
-                "Pinned NFKC/NFKD compatibility normalization unavailable in current provider",
-            ),
-            input_kinds: &["decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "stages",
-            available: has_edition,
-            reason: if has_edition {
-                None
-            } else {
-                Some("edition disabled in build")
-            },
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1"],
-            limits: &[
-                ("max_trace_events", MAX_TRACE_EVENTS as u64),
-                ("max_frame_bytes", MAX_FRAME_BYTES as u64),
-            ],
-        },
-        CapSpec {
-            id: "normalization",
-            available: has_edition,
-            reason: if has_edition {
-                None
-            } else {
-                Some("edition disabled in build")
-            },
-            input_kinds: &["decoded-text"],
-            algorithm_ids: &["uax15-nfc", "canonical-construction"],
-            limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS as u64),
-                ("max_response_bytes", MAX_PAGE_BYTES as u64),
-            ],
-        },
-        CapSpec {
-            id: "name-aliases",
-            available: false,
-            reason: Some("NameAliases.txt not pinned in current edition"),
-            input_kinds: &["decoded-text"],
             algorithm_ids: &[],
             limits: &[],
         },

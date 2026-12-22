@@ -386,7 +386,8 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
 }
 
 /// Inspection gives the allocation error, never a panic or a partial result, whichever
-/// allocation fails: its counts, scripts, occurrences and characters.
+/// allocation fails: its counts, scripts, occurrences, characters and the characters listed
+/// under each script value.
 #[test]
 fn probe_1d_inspection_survives_each_allocation_failing() {
     let caps = Options::for_max_input(256);
@@ -399,6 +400,7 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
                 occurrences_per_feature: 16,
                 characters: 64,
                 skip_plain_whitespace: false,
+                script_characters: 64,
             },
             ..InspectionRequest::new(Edition::U18_0_2026)
         };
@@ -408,6 +410,9 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
             |outcome| {
                 matches!(outcome, InspectionOutcome::Complete(i)
                     if i.scripts().len() == 5
+                        && i.scripts().iter().all(|count| count
+                            .characters()
+                            .is_some_and(|listed| !listed.is_truncated()))
                         && !i.occurrences().is_truncated()
                         && !i.characters().items().is_empty())
             },
@@ -798,4 +803,47 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
             |admission| matches!(admission, Admission::Pass(acc) if acc.as_str() == expected_out),
         );
     }
+}
+
+/// What an admission result reports holding on the heap is exactly what stays allocated once
+/// the call returns: the accepted text and ledger of a pass, the violations, disjoint spans
+/// and diagnostic of a refusal.
+#[test]
+fn heap_bytes_are_what_a_result_keeps_allocated() {
+    let caps = Options::for_max_input(1 << 16).with_diagnostic(true);
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    let crs = "a\r\nb\r".repeat(200);
+    let refused = "x\u{202E}y\u{0007}\u{200B}".repeat(50);
+    let (mut repaired, mut unchanged, mut refusals) = (false, false, false);
+    for text in [
+        "plain",
+        "  padded\u{00A0}name\u{00AD}  ",
+        crs.as_str(),
+        refused.as_str(),
+    ] {
+        let (admission, stats) = run_with_probe(None, || label.admit(Input::str(text), &caps));
+        let held = match admission.unwrap() {
+            Admission::Pass(accepted) => {
+                if accepted.repairs().is_empty() {
+                    unchanged = true;
+                } else {
+                    repaired = true;
+                }
+                accepted.heap_bytes()
+            }
+            Admission::Refuse(refused) => {
+                refusals = true;
+                refused.heap_bytes()
+            }
+        };
+        assert_eq!(held, stats.live_requested, "{text:?}");
+    }
+    assert!(
+        repaired && unchanged && refusals,
+        "a repaired pass, an unchanged pass and a refusal"
+    );
 }

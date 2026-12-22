@@ -1,7 +1,7 @@
 /**
- * Dedicated module Worker and Protocol 0.2 request router for the text-policy debugger.
+ * Dedicated module Worker and Protocol 0.3 request router for the text-policy debugger.
  *
- * - Exports `createWasmWorkerHandler` routing every Protocol 0.2 request through
+ * - Exports `createWasmWorkerHandler` routing every Protocol 0.3 request through
  *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `release-specimen`,
  *   `inspect-range`, `page`, `read-value`, `compile-policy`, `evaluate`),
  *   plus `getCatalogue()`.
@@ -83,7 +83,7 @@ function extractInboundPayload(rawRequest, explicitBinaryPayload) {
 }
 
 /**
- * Creates a Protocol 0.2 request router backed by a live `WasmDemoBridge`.
+ * Creates a Protocol 0.3 request router backed by a live `WasmDemoBridge`.
  * Validates both inbound requests and outbound WASM responses fail-closed.
  */
 export function createWasmWorkerHandler({ bridge }) {
@@ -155,7 +155,7 @@ export async function loadPackagedBuildMetadata({
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("build-meta.json must be a JSON object");
   }
-  if (parsed.protocol_version !== "0.2" || parsed.format_version !== 1) {
+  if (parsed.protocol_version !== "0.3" || parsed.format_version !== 1) {
     throw new Error(
       `Unsupported build-meta version (${String(parsed.format_version)} / ${String(parsed.protocol_version)})`,
     );

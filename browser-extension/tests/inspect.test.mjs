@@ -6,7 +6,9 @@ import test from "node:test";
 
 const PACKAGE = new URL("../../target/extension/", import.meta.url);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", PACKAGE));
-const { createInspector, MAX_UNITS, FINDINGS_CAP } = await import(new URL("src/inspect.mjs", PACKAGE));
+const { createInspector, EDITION, MAX_UNITS, FINDINGS_CAP, SKIPPED_RULES } = await import(
+  new URL("src/inspect.mjs", PACKAGE)
+);
 const { presentInspection, presentCopy, differences, segmentsText, LOUD_RULES, QUIET_RULES, LAYOUT_RULES } = await import(
   new URL("src/present.mjs", PACKAGE)
 );
@@ -28,10 +30,19 @@ function scripts(result) {
   return result.scripts.map((entry) => [entry.scripts.join("+"), entry.scalars]);
 }
 
-/** The reported policy must accept the original text unchanged, and enable no rule that matched. */
+/**
+ * Admission cross-checks the inspection: a policy refusing every inspected rule that found
+ * nothing accepts the original text unchanged.
+ */
 function assertVerified(result, text) {
   assert.equal(result.status, "complete");
-  const handle = tp.Policy.build(inspector.policyOptions(result.policy.rules));
+  const matched = new Set(result.items.flatMap((item) => item.spots.flatMap((spot) => spot.rules)));
+  const unmatched = catalogue.rules.map((rule) => rule.id).filter((id) => !SKIPPED_RULES.has(id) && !matched.has(id));
+  const handle = tp.Policy.build({
+    edition: EDITION,
+    repertoire: "any",
+    actions: Object.fromEntries(unmatched.map((id) => [id, "reject"])),
+  });
   try {
     const admission = handle.admit(text, tp.Options.forMaxInput(MAX_UNITS * 2));
     assert.equal(admission.outcome, tp.OUTCOME_PASS);
@@ -40,13 +51,6 @@ function assertVerified(result, text) {
   } finally {
     handle.dispose();
   }
-  for (const item of result.items) {
-    for (const spot of item.spots) {
-      for (const rule of spot.rules) {
-        assert.ok(!result.policy.rules.includes(rule), `${rule} matched but stayed in the policy`);
-      }
-    }
-  }
 }
 
 test("plain English is quiet Latin text", () => {
@@ -54,7 +58,6 @@ test("plain English is quiet Latin text", () => {
   const { result, view } = check(text);
   assert.deepEqual(rules(result), []);
   assert.deepEqual(scripts(result), [["Latin", 49]]);
-  assert.equal(result.lines, "single");
   assert.equal(view.headline, "Latin text");
   assert.equal(view.loud, false);
   assertVerified(result, text);
@@ -63,7 +66,6 @@ test("plain English is quiet Latin text", () => {
 test("multiline English stays quiet; its trailing line feed is layout", () => {
   const text = "First paragraph.\nSecond paragraph.\n";
   const { result, view } = check(text);
-  assert.equal(result.lines, "multiple");
   assert.deepEqual(rules(result), [["outer-whitespace@1", 1]]);
   assert.equal(view.headline, "Latin text");
   assert.equal(view.loud, false);
@@ -135,8 +137,6 @@ test("tabs are quiet and named by the catalogue's label", () => {
   const text = "name\tsize\nfox\t3";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["controls-except-lf@1", 2]]);
-  assert.ok(!result.policy.rules.includes("controls-except-lf@1"));
-  assert.ok(result.policy.rules.includes("controls-except-tab-lf@1"));
   assert.equal(view.loud, false);
   assert.equal(view.headline, "Latin text · Tabs (2)");
   assertVerified(result, text);
@@ -146,7 +146,6 @@ test("Ctrl+C (U+0003) is a loud control character, named", () => {
   const text = "echo hello\u0003";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["controls-except-tab-lf@1", 1]]);
-  assert.ok(!result.policy.rules.some((id) => id.startsWith("controls")));
   assert.equal(view.loud, true);
   assert.equal(view.headline, "Control characters: end of text · U+0003");
   assertVerified(result, text);
@@ -155,9 +154,7 @@ test("Ctrl+C (U+0003) is a loud control character, named", () => {
 test("CRLF line endings are quiet", () => {
   const text = "line one\r\nline two\r\nline three";
   const { result, view } = check(text);
-  assert.equal(result.lines, "multiple");
   assert.deepEqual(rules(result), [["cr@1", 2]]);
-  assert.ok(result.policy.rules.includes("controls-except-tab-lf@1"));
   assert.equal(view.loud, false);
   assert.equal(view.headline, "Latin text · Windows line endings (2)");
   assert.deepEqual(view.items[0].samples.map((s) => s.label), ["U+000D U+000A"]);
@@ -353,18 +350,52 @@ test("a check that needs more memory than its caps says it could not finish", ()
   // The packaged engine, with caps that hold no working storage.
   const Options = { forMaxInput: (bytes) => new tp.Options({ ...tp.Options.forMaxInput(bytes), storageBytes: 0 }) };
   const small = createInspector({ ...tp, Options }, catalogue);
-  try {
-    const text = "A sentence to check.";
-    const result = small.inspect(text);
-    assert.equal(result.status, "incomplete");
-    assert.equal(result.reason, "capacity");
-    assert.equal(result.detail.status, tp.STATUS_STORAGE_CAPACITY);
-    const view = presentInspection(result, text, catalogue);
-    assert.equal(view.headline, "Could not finish checking this text");
-    assert.equal(view.incomplete, "It needs more memory to check than the extension allows.");
-  } finally {
-    small.dispose();
+  const text = "A sentence to check.";
+  const result = small.inspect(text);
+  assert.equal(result.status, "incomplete");
+  assert.equal(result.reason, "capacity");
+  assert.equal(result.detail.status, tp.STATUS_STORAGE_CAPACITY);
+  const view = presentInspection(result, text, catalogue);
+  assert.equal(view.headline, "Could not finish checking this text");
+  assert.equal(view.incomplete, "It needs more memory to check than the extension allows.");
+});
+
+test("each text is checked with one engine call", () => {
+  let calls = 0;
+  const counted = createInspector({ ...tp, inspect: (...args) => ((calls += 1), tp.inspect(...args)) }, catalogue);
+  for (const text of ["pаypal and سلام،\u200C دوست", "name\tsize\r\nfox\u0007", "Plain."]) {
+    calls = 0;
+    assert.equal(counted.inspect(text).status, "complete");
+    assert.equal(calls, 1, text);
   }
+});
+
+test("controls in a single line count once, so the findings cap holds as many as in a multiline text", () => {
+  // Six tabs are six findings of controls-except-lf@1 alone, on one line or on several.
+  const capped = createInspector(tp, catalogue, { findingsCap: 6 });
+  for (const text of ["a\tb\tc\td\te\tf\tg", "a\tb\tc\td\n\te\tf\tg"]) {
+    const result = capped.inspect(text);
+    assert.equal(result.status, "complete", text);
+    assert.deepEqual(rules(result), [["controls-except-lf@1", 6]]);
+  }
+});
+
+test("a letter's script missing from a list the inspection cut short stops the check", () => {
+  // 300 Latin letters with lower code points than the Persian letters beside the non-joiner.
+  const others = Array.from({ length: 300 }, (_, i) => String.fromCodePoint(0x100 + i)).join("");
+  const text = `${others} \u0633\u0644\u0627\u0645\u060C\u200C \u062F\u0648\u0633\u062A`;
+  const short = createInspector(tp, catalogue, { charactersCap: 100 });
+  const result = short.inspect(text);
+  assert.equal(result.status, "incomplete");
+  assert.equal(result.reason, "too-many-characters");
+  assert.match(presentInspection(result, text, catalogue).incomplete, /more than 100 different letters and symbols/);
+  // With room for every character, the non-joiner is ordinary Persian typography.
+  assert.deepEqual(
+    check(text).result.items.map((item) => [item.rule, item.ordinary]),
+    [["invisibles@1", true]],
+  );
+  // A text whose scripts are only counted, never looked up, needs no list at all.
+  assert.equal(short.inspect(others).status, "complete");
 });
 
 test("an unpaired surrogate is reported, not skipped", () => {
@@ -387,9 +418,9 @@ test("a spot is named by its most serious rule: stacked accents warn, one decomp
   assert.equal(decomposed.view.headline, "Latin text · Letters with separate accents (1)");
 });
 
-test("every catalogue rule is classified loud, quiet or layout exactly once", () => {
+test("every catalogue rule is classified loud, quiet or layout, or skipped, exactly once", () => {
   const ids = catalogue.rules.map((rule) => rule.id).sort();
-  const classified = [...LOUD_RULES, ...QUIET_RULES, ...LAYOUT_RULES].sort();
+  const classified = [...LOUD_RULES, ...QUIET_RULES, ...LAYOUT_RULES, ...SKIPPED_RULES].sort();
   assert.deepEqual(classified, ids);
 });
 

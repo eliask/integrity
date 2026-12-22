@@ -8,13 +8,11 @@ use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
 use text_policy::{
-    Accepted, Admission, Attribution, CheckPoint, Edition, Input, Location, OperationError,
-    Options, Policy, RepairRecord, Span, Violation,
+    Accepted, Admission, CheckPoint, Edition, Input, OperationError, Options, Policy,
 };
 
 use crate::json::JcsValue;
 use crate::records::{self, Style};
-use crate::sha256::sha256_hex;
 
 use crate::anatomy_bridge::{
     SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_anatomy_evidence_records,
@@ -38,8 +36,8 @@ const MAX_RETAINED_POLICIES: usize = 64;
 const MAX_RETAINED_RUNS: usize = 32;
 const MAX_TOTAL_SPECIMEN_BYTES: usize = 16 * 1024 * 1024;
 /// Bytes all retained runs may hold together, as [`DemoEngine::retained_run_bytes`] counts them:
-/// 128 MiB. That keeps two runs of the largest specimen with a repair at every other character,
-/// the costliest measured at about 59 MB each, and many ordinary runs.
+/// 128 MiB. That keeps seven runs of the costliest largest specimen measured, a CRLF line ending
+/// every three bytes, at 17.1 MB each, and many ordinary runs.
 pub const MAX_RETAINED_RUN_BYTES: u64 = 128 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +57,6 @@ struct RetainedSpecimen {
     id: String,
     revision: String,
     payload: SpecimenPayload,
-    content_digest: String,
     seq: u64,
 }
 
@@ -94,9 +91,12 @@ impl RetainedRun {
         }
     }
 
-    /// Bytes this run holds, with its entry in the run map under `run_id`.
-    fn held_bytes(&self, run_id: &str) -> u64 {
-        let entry = 2 * size_of::<(String, (u64, u64, Self))>() + run_id.len();
+    /// Bytes this run holds, with its entry in the run map under a key of `key_capacity` bytes.
+    /// The map allocates B-tree nodes of up to 11 entries whole, so a lone entry can cost a whole
+    /// node; counting one per entry bounds the map from above.
+    fn held_bytes(&self, key_capacity: usize) -> u64 {
+        let node = 11 * size_of::<(String, (u64, u64, Self))>() + 2 * size_of::<usize>();
+        let entry = node.saturating_add(key_capacity);
         let run = match self {
             Self::Evaluate(e) => e.held_bytes(),
             Self::Anatomy(a) => a.held_bytes(),
@@ -105,22 +105,9 @@ impl RetainedRun {
     }
 }
 
-/// Bytes a vector whose capacity the debugger cannot see may hold for `len` elements of `T`:
-/// text-policy grows its vectors by doubling, from four.
-fn grown_bytes<T>(len: usize) -> usize {
-    len.max(4).saturating_mul(2).saturating_mul(size_of::<T>())
-}
-
-fn attribution_heap_bytes(attribution: &Attribution) -> usize {
-    match attribution {
-        Attribution::Disjoint(set) => grown_bytes::<Span>(set.spans().len()),
-        _ => 0,
-    }
-}
-
 impl RetainedEval {
-    /// Bytes this run holds: its own fields, the specimen copy and the accepted text with its
-    /// repairs, counted from lengths and never below what it holds.
+    /// Bytes this run holds: its own fields, the specimen copy, and what the admission result
+    /// holds on the heap, the accepted text and its repair ledger or the refusal's violations.
     pub(crate) fn held_bytes(&self) -> u64 {
         let strings = [
             &self.run_id,
@@ -141,32 +128,13 @@ impl RetainedEval {
             SpecimenPayload::Utf16Units(u) => u.capacity().saturating_mul(2),
         };
         let result = match &self.admission {
-            Admission::Pass(accepted) => {
-                // A record's replacement sits in a text that grows by doubling too.
-                let records = accepted.repairs();
-                accepted.as_str().len().saturating_mul(2)
-                    + grown_bytes::<RepairRecord<'_>>(records.len())
-                    + records
-                        .iter()
-                        .map(|r| {
-                            r.replacement().len().saturating_mul(2)
-                                + attribution_heap_bytes(&r.attribution())
-                        })
-                        .sum::<usize>()
-            }
-            Admission::Refuse(refused) => {
-                let violations = refused.violations();
-                grown_bytes::<Violation>(violations.len())
-                    + violations
-                        .iter()
-                        .map(|v| match v.location() {
-                            Location::Disjoint(set) => grown_bytes::<Span>(set.spans().len()),
-                            _ => 0,
-                        })
-                        .sum::<usize>()
-            }
+            Admission::Pass(accepted) => accepted.heap_bytes(),
+            Admission::Refuse(refused) => refused.heap_bytes(),
         };
-        let total = size_of::<Self>() + strings + payload + result;
+        let total = size_of::<Self>()
+            .saturating_add(strings)
+            .saturating_add(payload)
+            .saturating_add(result);
         u64::try_from(total).unwrap_or(u64::MAX)
     }
 
@@ -231,7 +199,7 @@ impl DemoEngine {
         Ok(())
     }
 
-    /// Process a Protocol 0.2 JSON request with an optional binary payload (for `register-specimen`).
+    /// Process a Protocol 0.3 JSON request with an optional binary payload (for `register-specimen`).
     pub fn handle_json(&mut self, req_json: &str, binary_payload: Option<&[u8]>) -> EngineReply {
         let req = match parse_request_envelope(req_json) {
             Ok(req) => req,
@@ -275,7 +243,7 @@ impl DemoEngine {
 
     fn error_reply(&self, err: &RequestError) -> EngineReply {
         let json = serialize_error_response(err).unwrap_or_else(|()| {
-            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
+            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":3},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
         });
         EngineReply {
             json,
@@ -301,9 +269,8 @@ impl DemoEngine {
                 edition,
                 range,
                 query,
-                lenses,
                 budget,
-            } => self.op_inspect_range(req, key, edition, range, query, lenses, budget),
+            } => self.op_inspect_range(req, key, edition, range, query, budget),
             RequestOp::ReadValue {
                 run,
                 value,
@@ -372,8 +339,8 @@ impl DemoEngine {
         }
     }
 
-    /// Bytes all retained runs hold: each run's own fields, its specimen copy and its owned
-    /// result, counted from lengths and never below what it holds.
+    /// Bytes all retained runs hold: each run's own fields, its specimen copy, the heap bytes of its
+    /// result, and a whole map node for its entry, so never below what they hold.
     pub fn retained_run_bytes(&self) -> u64 {
         self.runs
             .values()
@@ -397,7 +364,7 @@ impl DemoEngine {
     /// oldest of the other kind. `Err` with the bytes the run holds when it alone exceeds the
     /// byte ceiling; it is then not retained.
     fn insert_run(&mut self, run_id: String, run: RetainedRun) -> Result<(), u64> {
-        let bytes = run.held_bytes(&run_id);
+        let bytes = run.held_bytes(run_id.capacity());
         if bytes > MAX_RETAINED_RUN_BYTES {
             return Err(bytes);
         }
@@ -476,30 +443,6 @@ impl DemoEngine {
             ));
         }
 
-        let actual_digest = sha256_hex(raw_bytes);
-        if let Some(expected) = &spec.buffer.sha256
-            && expected != &actual_digest
-        {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidRequest,
-                "binary payload SHA-256 does not match buffer.sha256",
-            ));
-        }
-        if let Some(expected) = &spec.content_digest
-            && expected != &actual_digest
-        {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidRequest,
-                "binary payload SHA-256 does not match specimen.content_digest",
-            ));
-        }
-
         let key = (spec.id.clone(), spec.revision.clone());
         let already_matches = if let Some(existing) = self.specimens.get(&key) {
             let same_kind = matches!(
@@ -508,8 +451,8 @@ impl DemoEngine {
                     | (SpecimenPayload::Utf16Units(_), SpecimenKind::Utf16Units)
             );
             if !same_kind
-                || existing.content_digest != actual_digest
                 || existing.payload.len() != spec.length
+                || !existing.payload.has_raw_bytes(raw_bytes)
             {
                 return Err(RequestError::new(
                     &req.request_id,
@@ -517,7 +460,7 @@ impl DemoEngine {
                     req.op_name,
                     RpcErrorCode::InvalidRequest,
                     format!(
-                        "specimen {}@{} already registered with different kind, length, or content_digest (specimen-conflict)",
+                        "specimen {}@{} already registered with different kind, length, or content (specimen-conflict)",
                         spec.id, spec.revision
                     ),
                 ));
@@ -579,7 +522,6 @@ impl DemoEngine {
                 id: spec.id.clone(),
                 revision: spec.revision.clone(),
                 payload,
-                content_digest: actual_digest.clone(),
                 seq,
             };
             self.specimens.insert(key, retained);
@@ -594,7 +536,6 @@ impl DemoEngine {
         let worker_buf = ParsedBufferRef {
             id: spec.buffer.id.clone(),
             byte_length: spec.buffer.byte_length,
-            sha256: Some(actual_digest.clone()),
             residency: BufferResidency::WorkerHandle {
                 worker_epoch: req.worker_epoch.clone(),
             },
@@ -633,7 +574,6 @@ impl DemoEngine {
                 &spec.revision,
                 spec.kind,
                 spec.length,
-                Some(&actual_digest),
                 spec.origin,
                 spec.origin_metadata.as_ref(),
                 &worker_buf,
@@ -1006,7 +946,6 @@ impl DemoEngine {
                 let bref = ParsedBufferRef {
                     id: format!("buf-{}-accepted", ev.run_id),
                     byte_length: bytes.len(),
-                    sha256: Some(sha256_hex(bytes)),
                     residency: BufferResidency::HostCopy,
                 };
                 env_buf_refs.push(bref.clone());
@@ -1034,26 +973,16 @@ impl DemoEngine {
             write_str(out, &ev.specimen_rev)?;
             out.write_str("},\"worker_epoch\":")?;
             write_str(out, &ev.worker_epoch)?;
-            out.write_str("}],\"anatomy\":{\"reason\":\"use inspect-range for anatomy\",\"status\":\"not-requested\"}")?;
-
-            out.write_str(",\"buffers\":[")?;
+            out.write_str("}],\"buffers\":[")?;
             for (idx, b) in env_buf_refs.iter().enumerate() {
                 if idx > 0 {
                     out.write_char(',')?;
                 }
-                write_buffer_ref(out, &b.id, b.byte_length, b.sha256.as_deref(), None)?;
+                write_buffer_ref(out, &b.id, b.byte_length, None)?;
             }
 
-            out.write_str(
-                "],\"comparisons\":{\"reason\":\"not requested\",\"status\":\"not-requested\"}",
-            )?;
-            out.write_str(
-                ",\"counterfactuals\":{\"reason\":\"not requested\",\"status\":\"not-requested\"}",
-            )?;
-            out.write_str(",\"diagnostic_bindings\":[]")?;
-
             // Evaluations
-            out.write_str(",\"evaluations\":[{\"core\":{\"evidence\":")?;
+            out.write_str("],\"evaluations\":[{\"core\":{\"evidence\":")?;
             write_str(out, ev_core_id)?;
             out.write_str(",\"status\":\"available\",\"value\":")?;
             match &ev.admission {
@@ -1080,8 +1009,8 @@ impl DemoEngine {
             }
             out.write_char('}')?;
 
-            // Host + RunKey
-            out.write_str(",\"host\":{\"kind\":\"finished\"},\"key\":{\"analysis_options\":")?;
+            // RunKey
+            out.write_str(",\"key\":{\"analysis_options\":")?;
             key.analysis.analysis_options.write_canonical(out)?;
             out.write_str(",\"core_options\":")?;
             write_core_options_json(key.core_options, out)?;
@@ -1102,13 +1031,11 @@ impl DemoEngine {
             out.write_str("},\"worker_epoch\":")?;
             write_str(out, &ev.worker_epoch)?;
 
-            out.write_str("},\"retired_worker_pages\":[],\"retained_host_bytes\":\"0\"}]")?;
+            out.write_str("}}]")?;
 
             out.write_str(",\"evidence_records\":[")?;
             write_eval_core_evidence_record(ev, &self.provider.id, out)?;
             out.write_str("]")?;
-
-            out.write_str(",\"glyphs\":{\"reason\":\"no qualified shaping provider attached\",\"status\":\"unsupported\"}")?;
 
             // Ledgers
             out.write_str(",\"ledgers\":[")?;
@@ -1125,12 +1052,9 @@ impl DemoEngine {
             }
             out.write_str("}")?;
 
-            out.write_str(
-                ",\"normalization\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}",
-            )?;
             out.write_str(",\"providers\":[")?;
             write_provider_identity(&self.provider, out)?;
-            out.write_str("],\"relations\":[],\"schema\":")?;
+            out.write_str("],\"schema\":")?;
             write_schema(out)?;
 
             // Spaces
@@ -1155,10 +1079,8 @@ impl DemoEngine {
                 )?;
             }
 
-            out.write_str("],\"specimens\":[],\"stages\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}")?;
-
             // Values
-            out.write_str(",\"values\":[{\"available_ranges\":[")?;
+            out.write_str("],\"values\":[{\"available_ranges\":[")?;
             write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
             out.write_str("],\"content\":{\"kind\":\"unavailable\",\"reason\":\"Retained in worker; query via read-value\"},\"extent\":\"complete\",\"id\":")?;
             write_str(out, &ev.orig_val_id)?;
@@ -1179,13 +1101,7 @@ impl DemoEngine {
                 out.write_str("],\"content\":")?;
                 if let Some(bref) = &accepted_buf_ref {
                     out.write_str("{\"chunks\":[{\"buffer\":")?;
-                    write_buffer_ref(
-                        out,
-                        &bref.id,
-                        bref.byte_length,
-                        bref.sha256.as_deref(),
-                        None,
-                    )?;
+                    write_buffer_ref(out, &bref.id, bref.byte_length, None)?;
                     out.write_str(",\"evidence\":")?;
                     write_str(out, ev_core_id)?;
                     out.write_str(",\"range\":")?;
@@ -1225,7 +1141,6 @@ impl DemoEngine {
         edition: &str,
         range: &ParsedSpan,
         query: &str,
-        lenses: &[String],
         budget: &ParsedDebugBudget,
     ) -> Result<EngineReply, RequestError> {
         if key.worker_epoch != req.worker_epoch {
@@ -1326,7 +1241,6 @@ impl DemoEngine {
                 key,
                 range,
                 query,
-                lenses,
                 budget,
                 &self.provider,
                 &page,
@@ -1518,12 +1432,10 @@ impl DemoEngine {
                 )
             })?;
         chunk_vec.extend_from_slice(chunk_slice);
-        let digest = sha256_hex(&chunk_vec);
         let buf_id = format!("buf-{}-val-{value_id}-{start}", ev.run_id);
         let bref = ParsedBufferRef {
             id: buf_id.clone(),
             byte_length: chunk_vec.len(),
-            sha256: Some(digest),
             residency: BufferResidency::HostCopy,
         };
         let ev_val_id = "ev-read-value-1";
@@ -1541,13 +1453,7 @@ impl DemoEngine {
         let mut items_buf = FallibleString::new();
         let items_res = (|| -> fmt::Result {
             items_buf.write_str("{\"buffer\":")?;
-            write_buffer_ref(
-                &mut items_buf,
-                &bref.id,
-                bref.byte_length,
-                bref.sha256.as_deref(),
-                None,
-            )?;
+            write_buffer_ref(&mut items_buf, &bref.id, bref.byte_length, None)?;
             items_buf.write_str(",\"evidence\":")?;
             write_str(&mut items_buf, ev_val_id)?;
             items_buf.write_str(",\"range\":")?;
@@ -1585,7 +1491,7 @@ impl DemoEngine {
             write_str(&mut ref_buf, &self.provider.id)?;
             ref_buf.write_str(",\"query\":{\"id\":")?;
             write_str(&mut ref_buf, query_id)?;
-            ref_buf.write_str(",\"lens\":\"value-chunks\",\"parameters\":{},\"ranges\":[")?;
+            ref_buf.write_str(",\"lens\":\"value-chunks\",\"ranges\":[")?;
             write_span(&mut ref_buf, value_id, &space_id, range.start, range.end)?;
             ref_buf.write_str("],\"target_value\":")?;
             write_str(&mut ref_buf, value_id)?;
@@ -2037,7 +1943,7 @@ pub(crate) fn write_ok_envelope_prefix(
             BufferResidency::HostCopy => None,
             BufferResidency::WorkerHandle { worker_epoch } => Some(worker_epoch.as_str()),
         };
-        write_buffer_ref(out, &b.id, b.byte_length, b.sha256.as_deref(), epoch)?;
+        write_buffer_ref(out, &b.id, b.byte_length, epoch)?;
     }
     out.write_str("],\"evidence_records\":[")?;
     out.write_str(evidence_records_json)?;
@@ -2204,7 +2110,9 @@ pub(crate) fn build_ledger_page_json(
         }
         ref_buf.write_str(",\"provider\":")?;
         write_str(&mut ref_buf, provider_id)?;
-        ref_buf.write_str(",\"query\":{\"id\":\"q-ledger\",\"lens\":\"repair-records\",\"parameters\":{},\"ranges\":[]},\"run\":")?;
+        ref_buf.write_str(
+            ",\"query\":{\"id\":\"q-ledger\",\"lens\":\"repair-records\",\"ranges\":[]},\"run\":",
+        )?;
         write_str(&mut ref_buf, &ev.run_id)?;
         ref_buf.write_str(",\"snapshot\":")?;
         write_str(&mut ref_buf, &ev.snapshot_id)?;

@@ -253,8 +253,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     }
     await uploadBytes(floodUtf8, "flood-10k.txt");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('a + 10,000 × U+0301') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && Boolean(document.querySelector('.itd-result-alternative')?.textContent?.trim())",
-      "10,000 combining marks folded cluster and alternative probe",
+      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('a + 10,000 × U+0301') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
+      "10,000 combining marks folded cluster",
     );
     const floodCheck = await cdp.evaluate(`(() => {
       const ta = document.querySelector('textarea[data-role="text-input"]');
@@ -262,7 +262,6 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       const badge = document.querySelector('[data-role="folded-cluster"]').textContent;
       const scope = document.querySelector('[data-role="scope-bar"]').textContent;
       const decText = document.querySelector('[data-part="decision"]').textContent;
-      const altText = document.querySelector('.itd-result-alternative')?.textContent ?? '';
       return {
         taHidden: ta.hidden,
         taLen: ta.value.length,
@@ -270,7 +269,6 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         badge,
         scope,
         decText,
-        altText,
         stemCount: document.querySelectorAll('.itd-text-marker-line').length,
         boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
         pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
@@ -292,7 +290,6 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       /a carries 10,000 combining acute accents \(U\+0301\) in a row; Excessive combining marks refuses the seventh and later\./,
     );
     assert.doesNotMatch(floodCheck.decText, /Rejected by Excessive combining marks\./);
-    assert.match(floodCheck.altText, /Combining accent normalization/);
     await cdp.evaluate("document.querySelector('[data-role=\"folded-cluster\"]').click()");
     await cdp.waitFor(
       "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('10,000 × U+0301')",
@@ -307,6 +304,24 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await checkInvariants("Folded 10k marks 390x844");
     await capture("increment-e-folded-10k-390x844");
     await setViewport(1280, 800);
+
+    // Permitting Excessive combining marks accepts the flood after one accent normalization.
+    const setAction = (ruleId, action) =>
+      cdp.evaluate(`(() => {
+        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        sel.value = '${action}';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    await setAction("excessive-marks@1", "permit");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with') && /^Repairs this text in /.test(document.querySelector('[data-rule-row=\"non-nfc@1\"] .itd-rule-effect')?.textContent ?? '')",
+      "10,000 marks accepted after Combining accent normalization once Excessive combining marks permits them",
+    );
+    await setAction("excessive-marks@1", "reject");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
+      "10,000 marks refused again",
+    );
 
     // --- 4. Hangul jamo flood F31 (4,096 × U+1100) ---
     const jamoBytes = [];
@@ -1100,12 +1115,9 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           end: spec.length,
         },
         query: `q-${ex.id}`,
-        lenses: ["anatomy", "grapheme", "nfc"],
         budget: {
-          work: "524288",
           retained_bytes: "4194304",
           serialized_bytes: "1048576",
-          events: 0,
           page_items: 256,
         },
       });

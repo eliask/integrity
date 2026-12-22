@@ -181,6 +181,11 @@ impl SpanSet {
         &self.spans
     }
 
+    /// Bytes the set holds on the heap.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.spans.capacity().saturating_mul(size_of::<Span>())
+    }
+
     /// The common [`SourceId`] shared by all spans in this set.
     pub fn source(&self) -> SourceId {
         // Non-empty invariant enforced by `SpanSet::new`.

@@ -1,5 +1,5 @@
 /**
- * Evaluation view model for the text-policy debugger (Protocol 0.2).
+ * Evaluation view model for the text-policy debugger (Protocol 0.3).
  *
  * Derives what the page shows from a settled Worker evaluation response, checked
  * against the expected `(specimenId, revision, interpretation, policy, providerBuild,
@@ -21,28 +21,6 @@ export class EvaluationError extends Error {
       this.details = details;
     }
   }
-}
-
-function summarizeAvailableField(avail, label) {
-  if (!avail) {
-    return Object.freeze({ label, status: "unavailable", reason: "Not included in frame" });
-  }
-  if (avail.status === "available") {
-    return Object.freeze({ label, status: "available", evidence: avail.evidence });
-  }
-  if (avail.status === "partial") {
-    return Object.freeze({
-      label,
-      status: "partial",
-      reason: avail.reason,
-      evidence: avail.evidence,
-    });
-  }
-  return Object.freeze({
-    label,
-    status: avail.status,
-    reason: avail.reason,
-  });
 }
 
 function resolveValueRecord(frame, valueId) {
@@ -162,7 +140,6 @@ export function deriveEvaluationViewModel({
   const epochRetired =
     workerEpoch !== null && evaluation.key.worker_epoch !== workerEpoch;
 
-  const evalHost = evaluation.host;
   const coreAvail = evaluation.core;
 
   let verdictKind = "unavailable";
@@ -201,19 +178,8 @@ export function deriveEvaluationViewModel({
     }
   }
 
-  // Frame sections this evaluation did not produce, and why.
-  const partialReportDisclosures = Object.freeze({
-    stages: summarizeAvailableField(frame.stages, "stages"),
-    anatomy: summarizeAvailableField(frame.anatomy, "anatomy"),
-    normalization: summarizeAvailableField(frame.normalization, "normalization"),
-    glyphs: summarizeAvailableField(frame.glyphs, "glyphs"),
-    comparisons: summarizeAvailableField(frame.comparisons, "comparisons"),
-    counterfactuals: summarizeAvailableField(frame.counterfactuals, "counterfactuals"),
-  });
-
   return Object.freeze({
     status: "evaluated",
-    hostStatus: evalHost,
     verdictKind,
     compactVerdict,
     bindings: Object.freeze({
@@ -227,13 +193,11 @@ export function deriveEvaluationViewModel({
       providerBuild: evaluation.key.provider.adapter.build_id,
     }),
     epochRetired,
-    retiredWorkerPages: Object.freeze([...evaluation.retired_worker_pages]),
     stale: staleReasons.length > 0,
     staleReasons: Object.freeze(staleReasons),
     acceptedOutput,
     refusal,
     ledgerRef,
-    partialReportDisclosures,
     frame,
   });
 }

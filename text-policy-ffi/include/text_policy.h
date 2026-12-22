@@ -69,7 +69,7 @@ extern "C" {
  *     WASM memory.
  */
 
-#define TP_ABI_VERSION UINT32_C(2)
+#define TP_ABI_VERSION UINT32_C(3)
 
 typedef uint32_t tp_status_t;
 #define TP_STATUS_OK UINT32_C(0)
@@ -179,7 +179,9 @@ typedef struct tp_policy_error_t {
  * then packs, then exemptions) and then by location, and at most
  * `occurrences_per_feature` of each feature. `characters` keeps that many
  * characters with an inspection class, in text order; `skip_plain_whitespace`
- * nonzero leaves U+0020 and U+000A out of them. A zeroed request counts
+ * nonzero leaves U+0020 and U+000A out of them. `script_characters` nonzero
+ * lists, under each Script_Extensions value, its distinct scalars, keeping the
+ * lowest `script_characters` of the whole text. A zeroed request counts
  * properties and scripts only and keeps no detail. Counts never depend on what
  * is kept.
  */
@@ -189,6 +191,7 @@ typedef struct tp_inspection_request_t {
     uint32_t occurrences;
     uint32_t occurrences_per_feature;
     uint32_t characters;
+    uint32_t script_characters;
     uint8_t every_rule;
     uint8_t packs;
     uint8_t skip_plain_whitespace;

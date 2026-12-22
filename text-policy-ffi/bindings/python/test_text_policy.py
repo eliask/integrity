@@ -62,9 +62,9 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
-        self.assertEqual(tp.ABI_VERSION, 2)
+        self.assertEqual(tp.ABI_VERSION, 3)
         self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
-        self.assertEqual(ctypes.sizeof(tp._tp_inspection_request_t), 2 * ctypes.sizeof(ctypes.c_void_p) + 16)
+        self.assertEqual(ctypes.sizeof(tp._tp_inspection_request_t), 3 * ctypes.sizeof(ctypes.c_void_p) + 16)
 
         zero = tp.Options()
         self.assertEqual((zero.input_bytes, zero.output_bytes, zero.storage_bytes), (0, 0, 0))
@@ -154,6 +154,17 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertFalse(any(f["feature"].startswith("rule/") for f in result.features))
         from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False)
         self.assertEqual((from_bytes.scripts, from_bytes.counts), (result.scripts, result.counts))
+        # Each value can list its distinct characters, lowest first, up to a count over all values.
+        self.assertFalse(any("characters" in entry for entry in result.scripts))
+        listed = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, script_characters=6)
+        self.assertEqual(
+            [entry["characters"] for entry in listed.scripts],
+            [
+                {"items": [], "total": 6, "truncated": True},
+                {"items": [0x627, 0x628, 0x62D, 0x631, 0x645], "total": 5, "truncated": False},
+                {"items": [0x60C], "total": 1, "truncated": False},
+            ],
+        )
 
         invalid = tp.inspect(EDITION_ID, "a\udc00", options)
         self.assertIsInstance(invalid, tp.InvalidEncoding)

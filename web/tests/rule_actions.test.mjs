@@ -22,7 +22,6 @@ const STATUS_LINES = [
   /^Refuses this text in (1 place|[2-9]\d* places|1\d+ places)\.$/,
   /^Cannot repair this text in (1 place|[2-9]\d* places|1\d+ places), so it is refused\.$/,
   /^Repairs this text in (1 place|[2-9]\d* places|1\d+ places)\.$/,
-  /^Permitted by this rule; refused by .+\.$/,
   /^Repairs are not shown because this text is refused\.$/,
   /^Would refuse matching text\.$/,
   /^Would repair matching text\.$/,
@@ -53,21 +52,6 @@ async function startSession() {
 
 function ruleRows(vm) {
   return [...vm.policyPanel.affectedRules, ...vm.policyPanel.otherRules];
-}
-
-// The probes that explain refusals settle after the main check.
-function settledProbes(session) {
-  return new Promise((resolve) => {
-    const check = () => {
-      const st = session.getState();
-      if (st.phase !== "checking" && st.permitProbe) {
-        unsubscribe();
-        resolve(session.getViewModel());
-      }
-    };
-    const unsubscribe = session.subscribe(check);
-    check();
-  });
 }
 
 test("rule text comes only from the catalogue", () => {
@@ -123,10 +107,7 @@ test("status lines use the same wording for every rule and example", async () =>
   };
   for (const example of CURATED_EXAMPLES) {
     await session.selectExample(example.id);
-    const vm = session.getViewModel().decision.kind === "refuse"
-      ? await settledProbes(session)
-      : session.getViewModel();
-    check(vm, example.id);
+    check(session.getViewModel(), example.id);
   }
 
   await session.selectExample("zwsp-inside-word");
@@ -134,13 +115,18 @@ test("status lines use the same wording for every rule and example", async () =>
   assert.equal(zwsp.repairNote, "Repair removes them.");
   assert.equal(zwsp.effectLine, "Repairs this text in 1 place.");
 
-  // Permit does not override the packs: the emoji card says what still refuses them.
+  // Permit does not override the packs: under Latin the emoji rule permits the emoji and the
+  // packs refuse it.
   await session.selectExample("emoji-in-text");
   await session.setRepertoireMode("pack-union");
-  const latin = await settledProbes(session);
+  const latin = session.getViewModel();
   check(latin, "emoji under Latin");
+  assert.equal(latin.decision.kind, "refuse");
+  assert.match(latin.policyPanel.repertoireEffectLine, /^Refuses this text in (1 place|\d+ places) outside the selected packs\.$/);
   const emoji = ruleRows(latin).find((r) => r.id === "emoji@1");
-  assert.equal(emoji?.effectLine, "Permitted by this rule; refused by Allowed characters (Latin).");
+  assert.equal(emoji?.effectLine, "Permits these characters.");
+  const any = await session.setRepertoireMode("unrestricted");
+  assert.equal(any.decision.kind, "pass");
   assert.ok(seen.has("Refuses this text in 1 place."));
   assert.ok(seen.has("Permits these characters."));
 });

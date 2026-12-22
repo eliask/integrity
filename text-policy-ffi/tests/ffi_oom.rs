@@ -327,6 +327,7 @@ const EVERYTHING: tp_inspection_request_t = tp_inspection_request_t {
     occurrences: u32::MAX,
     occurrences_per_feature: u32::MAX,
     characters: u32::MAX,
+    script_characters: u32::MAX,
     every_rule: 1,
     packs: 1,
     skip_plain_whitespace: 0,

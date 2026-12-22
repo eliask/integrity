@@ -472,6 +472,7 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
         occurrences_per_feature: usize::MAX,
         characters: usize::MAX,
         skip_plain_whitespace: false,
+        script_characters: 0,
     };
 
     // Under each storage cap, a call with detail finishes exactly when the call without it does,

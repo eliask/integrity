@@ -484,8 +484,9 @@ pub(crate) fn character(
 
 /// `{"characters":{...},"counts":{...},"features":[{"count":N,"feature":"id"},...],
 /// "ingress":{...},"occurrences":{...},
-/// "scripts":[{"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`.
-/// Features with a zero count are left out.
+/// "scripts":[{"characters":{...},"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`.
+/// Features with a zero count are left out, and `characters`, the distinct scalars with that
+/// value as code points, unless the request listed them.
 pub(crate) fn inspection(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -551,8 +552,9 @@ pub(crate) fn accepted_kept(
     out.write_str("]}")
 }
 
-/// [`inspection`] keeping only the first `kept` characters and the first `kept` occurrences,
-/// each list marked truncated when that leaves some out.
+/// [`inspection`] keeping only the first `kept` characters, the first `kept` occurrences and the
+/// first `kept` scalars of each script value, each list marked truncated when that leaves some
+/// out.
 pub(crate) fn inspection_kept(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -597,7 +599,16 @@ pub(crate) fn inspection_kept(
         if i > 0 {
             out.write_char(',')?;
         }
-        write!(out, "{{\"scalars\":{},\"scripts\":[", entry.scalars())?;
+        out.write_char('{')?;
+        if let Some(listed) = entry.characters() {
+            let (characters, total, truncated) = prefix(listed, kept);
+            out.write_str("\"characters\":")?;
+            detail(out, characters, total, truncated, |out, scalar| {
+                write!(out, "{}", u32::from(*scalar))
+            })?;
+            out.write_char(',')?;
+        }
+        write!(out, "\"scalars\":{},\"scripts\":[", entry.scalars())?;
         for (j, script) in entry.scripts().iter().enumerate() {
             if j > 0 {
                 out.write_char(',')?;

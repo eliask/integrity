@@ -53,7 +53,7 @@ Size caps with `Options::for_max_input(max_input_bytes)` using your application'
 - `input_bytes = max` and `output_bytes = 4 * max`
 - `storage_bytes = 72 * max + 65_536`
 
-Retained detail needs no storage. A refusal keeps its first 64 violations (`WITNESSES`) with exact counts of all of them, and the refused text only when `Options::with_diagnostic` asks for it; an inspection keeps the occurrences and characters its `DetailRequest` asks for. [`Refused` in admission.rs](../src/admission.rs) · [`DetailRequest` in inspection.rs](../src/inspection.rs)
+Retained detail needs no storage. A refusal keeps its first 64 violations (`WITNESSES`) with exact counts of all of them, and the refused text only when `Options::with_diagnostic` asks for it; an inspection keeps the occurrences and characters its `DetailRequest` asks for. Listing the distinct characters of each `Script_Extensions` value draws on storage while they are collected, at most 16 bytes per distinct character. [`Refused` in admission.rs](../src/admission.rs) · [`DetailRequest` in inspection.rs](../src/inspection.rs)
 
 ### Storage per input byte
 

@@ -48,8 +48,6 @@ function extractResponseBindings(response) {
     workerEpoch: response.worker_epoch,
     specimenIds: new Set(),
     specimenRevisions: new Set(),
-    specimenPairs: [],
-    reenteredSpecimen: null,
     runIds: new Set(),
     policies: new Set(),
     providerBuilds: new Set(),
@@ -60,56 +58,35 @@ function extractResponseBindings(response) {
   } else if (op.op === "register-specimen") {
     info.specimenIds.add(op.specimen.id);
     info.specimenRevisions.add(op.specimen.revision);
-    info.specimenPairs.push({ id: op.specimen.id, revision: op.specimen.revision });
-  } else if (op.op === "project") {
-    info.runIds.add(op.run.run);
   } else if (op.op === "read-value" || op.op === "page") {
     if (op.page.status === "available" || op.page.status === "partial") {
       const ref = op.page.value.reference;
       info.runIds.add(ref.run);
       info.specimenIds.add(ref.specimen.id);
       info.specimenRevisions.add(ref.specimen.revision);
-      info.specimenPairs.push({ id: ref.specimen.id, revision: ref.specimen.revision });
     }
   } else if (op.op === "release-run") {
     info.runIds.add(op.released.run);
   } else if (op.op === "release-specimen") {
     info.specimenIds.add(op.released.id);
     info.specimenRevisions.add(op.released.revision);
-    info.specimenPairs.push({ id: op.released.id, revision: op.released.revision });
   }
 
-  if (
-    op.op === "evaluate" ||
-    op.op === "inspect-range" ||
-    op.op === "diagnose" ||
-    op.op === "reenter-accepted-as-decoded-text"
-  ) {
-    if (op.op === "reenter-accepted-as-decoded-text") {
-      // op.specimen is the newly created decoded-text specimen (new ID and/or revision "1").
-      info.reenteredSpecimen = { id: op.specimen.id, revision: op.specimen.revision };
-    }
+  if (op.op === "evaluate" || op.op === "inspect-range") {
     const frame = op.frame;
     for (const p of frame.providers) {
       info.providerBuilds.add(p.adapter.build_id);
     }
-    for (const s of frame.specimens) {
-      info.specimenIds.add(s.id);
-      info.specimenRevisions.add(s.revision);
-      info.specimenPairs.push({ id: s.id, revision: s.revision });
-    }
-    for (const ak of frame.analysis_runs) {
+    for (const ak of frame.analysis_runs ?? []) {
       info.runIds.add(ak.run);
       info.specimenIds.add(ak.specimen.id);
       info.specimenRevisions.add(ak.specimen.revision);
-      info.specimenPairs.push({ id: ak.specimen.id, revision: ak.specimen.revision });
       info.providerBuilds.add(ak.provider.adapter.build_id);
     }
-    for (const ev of frame.evaluations) {
+    for (const ev of frame.evaluations ?? []) {
       info.runIds.add(ev.key.run);
       info.specimenIds.add(ev.key.specimen.id);
       info.specimenRevisions.add(ev.key.specimen.revision);
-      info.specimenPairs.push({ id: ev.key.specimen.id, revision: ev.key.specimen.revision });
       info.policies.add(ev.key.policy);
       info.providerBuilds.add(ev.key.provider.adapter.build_id);
     }
@@ -122,31 +99,15 @@ function checkResponseBindings(response, expectedBindings, currentContext) {
   const actual = extractResponseBindings(response);
 
   // Check exact match against request-level bindings.
-  // For reenter-accepted-as-decoded-text, frame entries may bind to either the input
-  // key.specimen OR the newly created decoded-text op.specimen.
-  if (actual.op === "reenter-accepted-as-decoded-text") {
-    const reentered = actual.reenteredSpecimen;
-    for (const pair of actual.specimenPairs ?? []) {
-      const matchesInput =
-        (expectedBindings.specimenId === undefined || pair.id === expectedBindings.specimenId) &&
-        (expectedBindings.specimenRevision === undefined || pair.revision === expectedBindings.specimenRevision);
-      const matchesReentered =
-        Boolean(reentered) && pair.id === reentered.id && pair.revision === reentered.revision;
-      if (!matchesInput && !matchesReentered) {
-        return `reenter-specimen-mismatch: unexpected ${pair.id}@${pair.revision}`;
-      }
+  if (expectedBindings.specimenId !== undefined && actual.specimenIds?.size > 0) {
+    if (!actual.specimenIds.has(expectedBindings.specimenId)) {
+      return `specimen-id-mismatch: expected ${expectedBindings.specimenId}`;
     }
-  } else {
-    if (expectedBindings.specimenId !== undefined && actual.specimenIds?.size > 0) {
-      if (!actual.specimenIds.has(expectedBindings.specimenId)) {
-        return `specimen-id-mismatch: expected ${expectedBindings.specimenId}`;
-      }
-    }
-    if (expectedBindings.specimenRevision !== undefined && actual.specimenRevisions?.size > 0) {
-      for (const rev of actual.specimenRevisions) {
-        if (rev !== expectedBindings.specimenRevision) {
-          return `specimen-revision-mismatch: expected ${expectedBindings.specimenRevision}, got ${rev}`;
-        }
+  }
+  if (expectedBindings.specimenRevision !== undefined && actual.specimenRevisions?.size > 0) {
+    for (const rev of actual.specimenRevisions) {
+      if (rev !== expectedBindings.specimenRevision) {
+        return `specimen-revision-mismatch: expected ${expectedBindings.specimenRevision}, got ${rev}`;
       }
     }
   }
@@ -178,17 +139,12 @@ function checkResponseBindings(response, expectedBindings, currentContext) {
   // when host moved to a newer specimen revision or policy while request was in flight,
   // even if the text coincidentally matches!).
   if (currentContext) {
-    const revisionToCheck =
-      actual.op === "reenter-accepted-as-decoded-text" &&
-      expectedBindings.sourceSpecimenRevision !== undefined
-        ? expectedBindings.sourceSpecimenRevision
-        : expectedBindings.specimenRevision;
     if (
       currentContext.specimenRevision !== undefined &&
-      revisionToCheck !== undefined &&
-      revisionToCheck !== currentContext.specimenRevision
+      expectedBindings.specimenRevision !== undefined &&
+      expectedBindings.specimenRevision !== currentContext.specimenRevision
     ) {
-      return `superseded-specimen-revision: response for ${revisionToCheck}, current is ${currentContext.specimenRevision}`;
+      return `superseded-specimen-revision: response for ${expectedBindings.specimenRevision}, current is ${currentContext.specimenRevision}`;
     }
     if (
       currentContext.runId !== undefined &&
@@ -225,7 +181,7 @@ export class DebuggerWorkerClient {
   #workerEpoch = 1n;
   #requestSeq = 0n;
 
-  #active = null; // { lane: "primary"|"secondary", requestId, epoch, op, operation, buffers, transfer, bindings, watchdogTimer, resolve }
+  #active = null; // { lane: "primary"|"secondary", requestId, epoch, op, operation, transfer, bindings, watchdogTimer, resolve }
   #pendingPrimary = null;
   #pendingSecondary = null;
 
@@ -355,10 +311,8 @@ export class DebuggerWorkerClient {
     if (operation.op === "register-specimen") {
       bindings.specimenId ??= operation.specimen.id;
       bindings.specimenRevision ??= operation.specimen.revision;
-    } else if (operation.op === "evaluate" || operation.op === "diagnose" || operation.op === "reenter-accepted-as-decoded-text") {
-      if (operation.op === "evaluate" || operation.op === "diagnose") {
-        bindings.runId ??= operation.key.run;
-      }
+    } else if (operation.op === "evaluate") {
+      bindings.runId ??= operation.key.run;
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;
       bindings.policyOrRunId ??= operation.key.policy;
@@ -368,7 +322,7 @@ export class DebuggerWorkerClient {
       bindings.specimenRevision ??= operation.key.specimen.revision;
       bindings.runId ??= operation.key.run;
       bindings.providerBuild ??= operation.key.provider.adapter.build_id;
-    } else if (operation.op === "project" || operation.op === "read-value" || operation.op === "page" || operation.op === "release-run") {
+    } else if (operation.op === "read-value" || operation.op === "page" || operation.op === "release-run") {
       bindings.runId ??= operation.run.run;
     } else if (operation.op === "release-specimen") {
       bindings.specimenId ??= operation.specimen.id;
@@ -387,8 +341,7 @@ export class DebuggerWorkerClient {
   }
 
   /**
-   * Submits an optional secondary/diagnostic operation (trace, range inspect,
-   * page fetch, projection). Preempted by primary work and never overwrites
+   * Submits an optional secondary operation (range inspect, value read, page fetch). Preempted by primary work and never overwrites
    * `lastPrimaryOutcome`.
    */
   runSecondary(operation, options = {}) {
@@ -400,10 +353,7 @@ export class DebuggerWorkerClient {
    * Host authoritative storage is never detached or transferred.
    */
   registerSpecimen(specimen, options = {}) {
-    const { specimen: specimenRecord, buffer } = specimen.toProtocolRecord(
-      options.bufferId,
-      options.contentDigest,
-    );
+    const { specimen: specimenRecord, buffer } = specimen.toProtocolRecord(options.bufferId);
     const enqueue =
       options.lane === "secondary"
         ? (op, opts) => this.runSecondary(op, opts)
@@ -412,7 +362,6 @@ export class DebuggerWorkerClient {
       { op: "register-specimen", specimen: specimenRecord },
       {
         ...options,
-        buffers: [specimenRecord.payload.buffer],
         binaryPayloads: [buffer],
         transfer: [buffer.buffer],
         bindings: {
@@ -426,7 +375,6 @@ export class DebuggerWorkerClient {
 
   #enqueue(lane, operation, options = {}) {
     const bindings = this.#inferBindings(operation, options.bindings);
-    const buffers = options.buffers ?? [];
     const binaryPayloads = options.binaryPayloads ?? [];
     const transfer = options.transfer ?? [];
     const timeoutMs = options.timeoutMs ?? this.#watchdogTimeoutMs;
@@ -437,7 +385,6 @@ export class DebuggerWorkerClient {
         lane,
         op: operation.op,
         operation,
-        buffers,
         binaryPayloads,
         transfer,
         bindings,
@@ -507,7 +454,6 @@ export class DebuggerWorkerClient {
           schema: createSchema(),
           request: requestId,
           worker_epoch: epoch,
-          buffers: task.buffers,
           operation,
         },
         { limits: this.#limits },

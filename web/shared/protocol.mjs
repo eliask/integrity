@@ -1,6 +1,6 @@
 /**
  * Bounded fail-closed protocol envelope encoders, decoders, and validators for
- * text-policy debugger Protocol 0.2.
+ * text-policy debugger Protocol 0.3.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -16,9 +16,8 @@ import {
 
 const SCHEMA_FAMILY = "text-policy-debugger";
 const SCHEMA_MAJOR = 0;
-const SCHEMA_MINOR = 2;
-const SUPPORTED_MINORS = Object.freeze([2]);
-const SUPPORTED_REQUIRED_EXTENSIONS = Object.freeze([]);
+const SCHEMA_MINOR = 3;
+const SUPPORTED_MINORS = Object.freeze([3]);
 
 export const PROTOCOL_LIMITS = Object.freeze({
   maxInputBytes: 1048576, // 1 MiB
@@ -26,25 +25,19 @@ export const PROTOCOL_LIMITS = Object.freeze({
   maxPageItems: 256,
   maxResponseBytes: 262144, // 256 KiB per page / standard response cap
   maxFrameBytes: 8388608, // 8 MiB host snapshot / frame cap
-  maxTraceEvents: 4096,
   maxBuffersPerEnvelope: 64,
   maxJsonDepth: 32,
   maxEvidenceRecords: 4096,
   maxRelations: 4096,
 });
 
-const VALID_PROVIDER_KINDS = Object.freeze([
-  "pinned-engine",
-  "browser-observation",
-  "imported-evidence",
-]);
+const VALID_PROVIDER_KINDS = Object.freeze(["pinned-engine"]);
 
 const VALID_CAPABILITY_STATUSES = Object.freeze(["available", "unavailable"]);
 const VALID_INPUT_KINDS = Object.freeze([
   "bytes",
   "utf16-units",
   "decoded-text",
-  "recorded-case",
 ]);
 const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
 const VALID_SPECIMEN_ORIGINS = Object.freeze([
@@ -61,25 +54,9 @@ const VALID_CONTENT_SERIALIZATIONS = Object.freeze([
   "utf16-units-le",
   "utf8",
 ]);
-const VALID_VALUE_ROLES = Object.freeze([
-  "original",
-  "decoded",
-  "intermediate",
-  "accepted",
-  "recovered",
-]);
+const VALID_VALUE_ROLES = Object.freeze(["original", "accepted"]);
 const VALID_VALUE_EXTENTS = Object.freeze(["complete", "partial"]);
-const VALID_EVIDENCE_BASES = Object.freeze([
-  "engine-result",
-  "recorded-trace",
-  "construction-proof",
-  "reused-proof",
-  "pinned-algorithm",
-  "browser-observation",
-  "imported-record",
-  "inference",
-  "hypothetical",
-]);
+const VALID_EVIDENCE_BASES = Object.freeze(["engine-result", "pinned-algorithm"]);
 const VALID_CLAIM_SUPPORTS = Object.freeze([
   "established",
   "partial",
@@ -154,71 +131,7 @@ const VALID_LIMIT_DIRECTIONS = Object.freeze(["max", "min"]);
 const VALID_SOURCE_ENCODINGS = Object.freeze(["utf-8", "utf-16le", "utf-16be", "utf-16"]);
 const VALID_OFFSET_UNITS = Object.freeze(["bytes", "utf16_units"]);
 const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse"]);
-const VALID_HOST_STATUS_KINDS = Object.freeze([
-  "finished",
-  "pending",
-  "running",
-  "host-cancelled",
-  "host-timeout",
-  "worker-failed",
-  "superseded",
-]);
-const VALID_STAGE_DISPOSITIONS = Object.freeze([
-  "executed",
-  "omitted-by-policy",
-  "unreached-proven",
-  "unobserved",
-]);
-const VALID_STAGE_COMPLETIONS = Object.freeze([
-  "completed",
-  "short-circuited",
-  "interrupted",
-  "in-progress",
-  "unknown",
-]);
-const VALID_STAGE_ESTABLISHMENTS = Object.freeze([
-  "scanned",
-  "reused",
-  "by-construction",
-  "not-established",
-]);
-const VALID_STAGE_RESULTS = Object.freeze([
-  "satisfied",
-  "matched",
-  "changed",
-  "unchanged",
-  "unknown",
-]);
-const VALID_DIAGNOSTIC_BINDING_STATUSES = Object.freeze([
-  "verified-corresponding",
-  "different",
-  "unverified",
-]);
-const VALID_NORMALIZATION_EVENT_KINDS = Object.freeze([
-  "decomposition",
-  "canonical-ordering",
-  "composition",
-  "blocked-composition",
-]);
-const VALID_NORMALIZATION_FORMS = Object.freeze(["NFD", "NFC", "NFKD", "NFKC"]);
-const VALID_NORMALIZATION_METHODS = Object.freeze([
-  "recorded-implementation",
-  "canonical-construction",
-  "reconstructed",
-]);
-const VALID_PAGE_KINDS = Object.freeze([
-  "value-chunks",
-  "repair-records",
-  "anatomy",
-  "normalization",
-  "stages",
-]);
-const VALID_EQUIVALENCE_ANSWERS = Object.freeze([
-  "equal",
-  "different",
-  "not-applicable",
-  "undetermined",
-]);
+const VALID_PAGE_KINDS = Object.freeze(["value-chunks", "repair-records", "anatomy"]);
 export const VALID_OPS = Object.freeze([
   "capabilities",
   "register-specimen",
@@ -253,12 +166,11 @@ export class ProtocolError extends Error {
   }
 }
 
-export function createSchema(requiredExtensions = []) {
+export function createSchema() {
   return {
     family: SCHEMA_FAMILY,
     major: SCHEMA_MAJOR,
     minor: SCHEMA_MINOR,
-    required_extensions: [...requiredExtensions],
   };
 }
 
@@ -413,8 +325,7 @@ function validateKnown(val, innerValidator, label) {
 /**
  * Fail-closed schema validation:
  * - requires family === "text-policy-debugger"
- * - requires major === 0 and explicitly supported minor (2)
- * - rejects any unknown required_extensions
+ * - requires major === 0 and explicitly supported minor (3)
  */
 export function validateSchema(schema) {
   assertPlainObject(schema, "schema");
@@ -435,18 +346,6 @@ export function validateSchema(schema) {
       "unsupported-schema-minor",
       `Unsupported schema minor version ${String(schema.major)}.${String(schema.minor)}`,
     );
-  }
-  if (!Array.isArray(schema.required_extensions)) {
-    throw new ProtocolError("invalid-schema", "schema.required_extensions must be an array");
-  }
-  for (const ext of schema.required_extensions) {
-    if (typeof ext !== "string" || !SUPPORTED_REQUIRED_EXTENSIONS.includes(ext)) {
-      throw new ProtocolError(
-        "unsupported-required-extension",
-        `Unsupported required schema extension: ${String(ext)}`,
-        { extension: ext },
-      );
-    }
   }
   return schema;
 }
@@ -583,15 +482,6 @@ export function validateCatalogue(catalogue) {
     if (typeof r.supports_repair !== "boolean") {
       throw new ProtocolError("invalid-catalogue", "catalogue.rule.supports_repair must be boolean");
     }
-    if (!Array.isArray(r.parameters)) {
-      throw new ProtocolError("invalid-catalogue", "catalogue.rule.parameters must be array");
-    }
-    for (const param of r.parameters) {
-      assertPlainObject(param, "catalogue.rule.parameter");
-      assertNonEmptyString(param.name, "catalogue.rule.parameter.name");
-      assertString(param.type, "catalogue.rule.parameter.type");
-      validateJson(param.constraints);
-    }
   }
   return catalogue;
 }
@@ -607,9 +497,6 @@ function validateBufferRef(buf, label = "buffer") {
   assertPlainObject(buf, label);
   assertNonEmptyString(buf.id, `${label}.id`);
   assertIndex(buf.byte_length, `${label}.byte_length`, PROTOCOL_LIMITS.maxFrameBytes);
-  if (buf.sha256 !== undefined) {
-    assertSha256(buf.sha256, `${label}.sha256`);
-  }
   if (buf.residency === "host-copy") {
     return buf;
   }
@@ -626,9 +513,6 @@ function validateSpecimenRecord(specimen, label = "specimen") {
   assertU64(specimen.revision, `${label}.revision`);
   assertEnum(specimen.kind, VALID_SPECIMEN_KINDS, "unknown-specimen-kind", `${label}.kind`);
   assertEnum(specimen.origin, VALID_SPECIMEN_ORIGINS, "unknown-specimen-origin", `${label}.origin`);
-  if (specimen.content_digest !== undefined) {
-    assertSha256(specimen.content_digest, `${label}.content_digest`);
-  }
   if (specimen.origin_metadata !== undefined) {
     assertPlainObject(specimen.origin_metadata, `${label}.origin_metadata`);
     validateJson(specimen.origin_metadata);
@@ -900,7 +784,6 @@ function validateDebugBudget(budget, label = "debug_budget") {
   assertPlainObject(budget, label);
   assertU64(budget.retained_bytes, `${label}.retained_bytes`);
   assertU64(budget.serialized_bytes, `${label}.serialized_bytes`);
-  assertIndex(budget.events, `${label}.events`, PROTOCOL_LIMITS.maxTraceEvents);
   assertIndex(budget.page_items, `${label}.page_items`, PROTOCOL_LIMITS.maxPageItems);
   return budget;
 }
@@ -941,7 +824,6 @@ function validatePageQuery(query, label = "query") {
   }
   for (const r of query.ranges) validateContractSpan(r);
   if (query.target_value !== undefined) assertNonEmptyString(query.target_value, `${label}.target_value`);
-  validateJson(query.parameters);
   return query;
 }
 
@@ -1168,42 +1050,10 @@ function validateAnatomyToken(tok, label = "anatomy_token") {
   return tok;
 }
 
-function validateNormalizationEvent(ev, label = "normalization_event") {
-  assertPlainObject(ev, label);
-  assertEnum(ev.kind, VALID_NORMALIZATION_EVENT_KINDS, "unknown-norm-kind", `${label}.kind`);
-  assertEnum(ev.form, VALID_NORMALIZATION_FORMS, "unknown-norm-form", `${label}.form`);
-  assertEnum(ev.method, VALID_NORMALIZATION_METHODS, "unknown-norm-method", `${label}.method`);
-  if (!Array.isArray(ev.inputs) || !Array.isArray(ev.outputs)) {
-    throw new ProtocolError("invalid-normalization-event", `${label}.inputs and outputs must be arrays`);
-  }
-  for (const s of ev.inputs) validateContractSpan(s);
-  for (const s of ev.outputs) validateContractSpan(s);
-  assertString(ev.reason, `${label}.reason`);
-  assertNonEmptyString(ev.evidence, `${label}.evidence`);
-  return ev;
-}
-
-function validateStageObservation(st, label = "stage") {
-  assertPlainObject(st, label);
-  assertNonEmptyString(st.id, `${label}.id`);
-  assertNonEmptyString(st.run, `${label}.run`);
-  assertNonEmptyString(st.semantic_stage, `${label}.semantic_stage`);
-  if (st.implementation_pass !== undefined) assertString(st.implementation_pass, `${label}.implementation_pass`);
-  assertEnum(st.disposition, VALID_STAGE_DISPOSITIONS, "unknown-stage-disposition", `${label}.disposition`);
-  assertEnum(st.completion, VALID_STAGE_COMPLETIONS, "unknown-stage-completion", `${label}.completion`);
-  assertEnum(st.establishment, VALID_STAGE_ESTABLISHMENTS, "unknown-stage-establishment", `${label}.establishment`);
-  assertEnum(st.result, VALID_STAGE_RESULTS, "unknown-stage-result", `${label}.result`);
-  if (st.stop_reason !== undefined) assertString(st.stop_reason, `${label}.stop_reason`);
-  assertNonEmptyString(st.evidence, `${label}.evidence`);
-  return st;
-}
-
 const PAGE_ITEM_VALIDATORS = Object.freeze({
   "value-chunks": validateValueChunk,
   "repair-records": validateRepairRecord,
   anatomy: validateAnatomyToken,
-  normalization: validateNormalizationEvent,
-  stages: validateStageObservation,
 });
 
 export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_LIMITS, label = "page") {
@@ -1261,131 +1111,11 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
   return outcome;
 }
 
-function validateHostStatus(host, label = "host") {
-  assertPlainObject(host, label);
-  assertEnum(host.kind, VALID_HOST_STATUS_KINDS, "unknown-host-status", `${label}.kind`);
-  if (
-    host.kind === "host-cancelled" ||
-    host.kind === "host-timeout" ||
-    host.kind === "worker-failed" ||
-    host.kind === "superseded"
-  ) {
-    assertString(host.reason, `${label}.reason`);
-  }
-  return host;
-}
-
 function validateEvaluationResult(evalRes, label = "evaluation") {
   assertPlainObject(evalRes, label);
   validateRunKey(evalRes.key, `${label}.key`);
-  validateHostStatus(evalRes.host, `${label}.host`);
   validateAvailable(evalRes.core, validateCoreOutcome, `${label}.core`);
-  assertU64(evalRes.retained_host_bytes, `${label}.retained_host_bytes`);
-  if (!Array.isArray(evalRes.retired_worker_pages)) {
-    throw new ProtocolError("invalid-evaluation", `${label}.retired_worker_pages must be an array`);
-  }
-  for (const p of evalRes.retired_worker_pages) {
-    assertString(p, `${label}.retired_worker_pages[]`);
-  }
   return evalRes;
-}
-
-function validateDiagnosticBinding(binding, label = "diagnostic_binding") {
-  assertPlainObject(binding, label);
-  assertNonEmptyString(binding.primary_run, `${label}.primary_run`);
-  assertNonEmptyString(binding.diagnostic_run, `${label}.diagnostic_run`);
-  assertEnum(
-    binding.status,
-    VALID_DIAGNOSTIC_BINDING_STATUSES,
-    "unknown-diagnostic-binding-status",
-    `${label}.status`,
-  );
-  assertString(binding.comparison_method, `${label}.comparison_method`);
-  if (!Array.isArray(binding.value_correspondence)) {
-    throw new ProtocolError("invalid-diagnostic-binding", `${label}.value_correspondence must be array`);
-  }
-  for (const vc of binding.value_correspondence) {
-    assertPlainObject(vc, `${label}.value_correspondence[]`);
-    assertNonEmptyString(vc.primary, `${label}.value_correspondence[].primary`);
-    assertNonEmptyString(vc.diagnostic, `${label}.value_correspondence[].diagnostic`);
-  }
-  if (!Array.isArray(binding.compared_fields) || !Array.isArray(binding.missing_fields)) {
-    throw new ProtocolError("invalid-diagnostic-binding", `${label}.compared_fields and missing_fields must be arrays`);
-  }
-  for (const f of binding.compared_fields) assertString(f, `${label}.compared_fields[]`);
-  for (const f of binding.missing_fields) assertString(f, `${label}.missing_fields[]`);
-  assertNonEmptyString(binding.evidence, `${label}.evidence`);
-  return binding;
-}
-
-function validateGlyphEvidence(glyphs, label = "glyphs") {
-  assertPlainObject(glyphs, label);
-  assertSha256(glyphs.font_sha256, `${label}.font_sha256`);
-  assertPlainObject(glyphs.shaper, `${label}.shaper`);
-  assertNonEmptyString(glyphs.shaper.id, `${label}.shaper.id`);
-  assertString(glyphs.shaper.version, `${label}.shaper.version`);
-  assertString(glyphs.direction, `${label}.direction`);
-  assertString(glyphs.script, `${label}.script`);
-  assertString(glyphs.language, `${label}.language`);
-  validateJson(glyphs.features);
-  assertPlainObject(glyphs.variation_axes, `${label}.variation_axes`);
-  for (const k of Object.keys(glyphs.variation_axes)) {
-    assertFiniteNumber(glyphs.variation_axes[k], `${label}.variation_axes.${k}`);
-  }
-  if (!Array.isArray(glyphs.glyphs)) {
-    throw new ProtocolError("invalid-glyphs", `${label}.glyphs must be array`);
-  }
-  for (const g of glyphs.glyphs) {
-    assertPlainObject(g, `${label}.glyphs[]`);
-    assertIndex(g.id, `${label}.glyphs[].id`);
-    if (!Array.isArray(g.advance) || g.advance.length !== 2) {
-      throw new ProtocolError("invalid-glyphs", `${label}.glyphs[].advance must be [dx, dy]`);
-    }
-    if (!Array.isArray(g.offset) || g.offset.length !== 2) {
-      throw new ProtocolError("invalid-glyphs", `${label}.glyphs[].offset must be [dx, dy]`);
-    }
-    assertFiniteNumber(g.advance[0], `${label}.glyphs[].advance[0]`);
-    assertFiniteNumber(g.advance[1], `${label}.glyphs[].advance[1]`);
-    assertFiniteNumber(g.offset[0], `${label}.glyphs[].offset[0]`);
-    assertFiniteNumber(g.offset[1], `${label}.glyphs[].offset[1]`);
-    if (!Array.isArray(g.sources)) {
-      throw new ProtocolError("invalid-glyphs", `${label}.glyphs[].sources must be array`);
-    }
-    for (const s of g.sources) validateContractSpan(s);
-  }
-  assertNonEmptyString(glyphs.evidence, `${label}.evidence`);
-  return glyphs;
-}
-
-function validateEquivalenceResult(eq, label = "comparison") {
-  assertPlainObject(eq, label);
-  assertNonEmptyString(eq.relation_id, `${label}.relation_id`);
-  assertNonEmptyString(eq.left, `${label}.left`);
-  assertNonEmptyString(eq.right, `${label}.right`);
-  assertEnum(eq.answer, VALID_EQUIVALENCE_ANSWERS, "unknown-equivalence-answer", `${label}.answer`);
-  validateAvailable(eq.witness, validateJson, `${label}.witness`);
-  assertNonEmptyString(eq.evidence, `${label}.evidence`);
-  return eq;
-}
-
-function validateCounterfactualResult(cf, label = "counterfactual") {
-  assertPlainObject(cf, label);
-  assertNonEmptyString(cf.primary_run, `${label}.primary_run`);
-  validateJson(cf.variation);
-  // A policy is named by its pinned tp1: string.
-  validateAvailable(cf.policy, assertNonEmptyString, `${label}.policy`);
-  validateAvailable(cf.result, validateEvaluationResult, `${label}.result`);
-  assertPlainObject(cf.search, `${label}.search`);
-  assertNonEmptyString(cf.search.basis_id, `${label}.search.basis_id`);
-  assertIndex(cf.search.evaluated, `${label}.search.evaluated`);
-  assertIndex(cf.search.allowed, `${label}.search.allowed`);
-  if (typeof cf.search.complete_for_basis !== "boolean") {
-    throw new ProtocolError("invalid-counterfactual", `${label}.search.complete_for_basis must be boolean`);
-  }
-  if (cf.search.stop_reason !== undefined) {
-    assertString(cf.search.stop_reason, `${label}.search.stop_reason`);
-  }
-  return cf;
 }
 
 export function validateFrame(frame, limits = PROTOCOL_LIMITS) {
@@ -1409,67 +1139,31 @@ export function validateFrame(frame, limits = PROTOCOL_LIMITS) {
     validateEvidenceRecord(frame.evidence_records[i], `frame.evidence_records[${i}]`);
   }
 
-  if (!Array.isArray(frame.buffers) || frame.buffers.length > (limits.maxBuffersPerEnvelope ?? PROTOCOL_LIMITS.maxBuffersPerEnvelope)) {
-    throw new ProtocolError("invalid-frame", "frame.buffers invalid or exceeds limit");
+  const list = (key) => {
+    if (frame[key] === undefined) return [];
+    if (!Array.isArray(frame[key])) throw new ProtocolError("invalid-frame", `frame.${key} must be an array`);
+    return frame[key];
+  };
+  if (list("buffers").length > (limits.maxBuffersPerEnvelope ?? PROTOCOL_LIMITS.maxBuffersPerEnvelope)) {
+    throw new ProtocolError("invalid-frame", "frame.buffers exceeds limit");
   }
-  for (const b of frame.buffers) validateBufferRef(b);
-
-  for (const arrKey of ["specimens", "values", "spaces", "relations", "analysis_runs", "evaluations", "diagnostic_bindings", "ledgers"]) {
-    if (!Array.isArray(frame[arrKey])) {
-      throw new ProtocolError("invalid-frame", `frame.${arrKey} must be an array`);
-    }
-  }
-  for (const s of frame.specimens) validateSpecimenRecord(s);
-  for (const v of frame.values) validateValueRecord(v);
-  for (const sp of frame.spaces) validateCoordinateSpaceRecord(sp);
-  if (frame.relations.length > (limits.maxRelations ?? PROTOCOL_LIMITS.maxRelations)) {
+  for (const b of list("buffers")) validateBufferRef(b);
+  for (const v of list("values")) validateValueRecord(v);
+  for (const sp of list("spaces")) validateCoordinateSpaceRecord(sp);
+  if (list("relations").length > (limits.maxRelations ?? PROTOCOL_LIMITS.maxRelations)) {
     throw new ProtocolError("resource-limit", "frame.relations exceeds limit");
   }
-  for (const rel of frame.relations) validateRelation(rel);
-  for (const ak of frame.analysis_runs) validateAnalysisKey(ak);
-  for (const ev of frame.evaluations) validateEvaluationResult(ev);
-  for (const db of frame.diagnostic_bindings) validateDiagnosticBinding(db);
-  for (const ledger of frame.ledgers) validatePage(ledger, "repair-records", limits);
-
-  validateAvailable(
-    frame.stages,
-    (arr) => {
-      if (!Array.isArray(arr)) throw new ProtocolError("invalid-frame", "frame.stages.value must be array");
-      for (const st of arr) validateStageObservation(st);
-    },
-    "frame.stages",
-  );
-  validateAvailable(
-    frame.anatomy,
-    (p) => validatePage(p, "anatomy", limits, "frame.anatomy.value"),
-    "frame.anatomy",
-  );
-  validateAvailable(
-    frame.normalization,
-    (p) => validatePage(p, "normalization", limits, "frame.normalization.value"),
-    "frame.normalization",
-  );
-  validateAvailable(
-    frame.glyphs,
-    (g) => validateGlyphEvidence(g, "frame.glyphs.value"),
-    "frame.glyphs",
-  );
-  validateAvailable(
-    frame.comparisons,
-    (arr) => {
-      if (!Array.isArray(arr)) throw new ProtocolError("invalid-frame", "frame.comparisons.value must be array");
-      for (const eq of arr) validateEquivalenceResult(eq);
-    },
-    "frame.comparisons",
-  );
-  validateAvailable(
-    frame.counterfactuals,
-    (arr) => {
-      if (!Array.isArray(arr)) throw new ProtocolError("invalid-frame", "frame.counterfactuals.value must be array");
-      for (const cf of arr) validateCounterfactualResult(cf);
-    },
-    "frame.counterfactuals",
-  );
+  for (const rel of list("relations")) validateRelation(rel);
+  for (const ak of list("analysis_runs")) validateAnalysisKey(ak);
+  for (const ev of list("evaluations")) validateEvaluationResult(ev);
+  for (const ledger of list("ledgers")) validatePage(ledger, "repair-records", limits);
+  if (frame.anatomy !== undefined) {
+    validateAvailable(
+      frame.anatomy,
+      (p) => validatePage(p, "anatomy", limits, "frame.anatomy.value"),
+      "frame.anatomy",
+    );
+  }
 
   // Unknown optional metadata is explicitly permitted as inert data (T072 / §15).
   if (frame.metadata !== undefined) {
@@ -1512,8 +1206,6 @@ function validateRequestOperation(op) {
       assertNonEmptyString(op.edition, "operation.edition");
       validateContractSpan(op.range);
       assertNonEmptyString(op.query, "operation.query");
-      if (!Array.isArray(op.lenses)) throw new ProtocolError("invalid-request", "operation.lenses must be array");
-      for (const l of op.lenses) assertNonEmptyString(l, "operation.lenses[]");
       validateDebugBudget(op.budget, "operation.budget");
       return op;
     case "read-value":
@@ -1537,15 +1229,11 @@ function validateRequestOperation(op) {
   }
 }
 
-function validateRequestEnvelope(req, limits = PROTOCOL_LIMITS) {
+function validateRequestEnvelope(req) {
   assertPlainObject(req, "request");
   validateSchema(req.schema);
   assertNonEmptyString(req.request, "request.request");
   assertU64(req.worker_epoch, "request.worker_epoch");
-  if (!Array.isArray(req.buffers) || req.buffers.length > (limits.maxBuffersPerEnvelope ?? PROTOCOL_LIMITS.maxBuffersPerEnvelope)) {
-    throw new ProtocolError("invalid-request", "request.buffers invalid or exceeds cap");
-  }
-  for (const b of req.buffers) validateBufferRef(b);
   validateRequestOperation(req.operation);
   return req;
 }
@@ -1662,7 +1350,7 @@ function measureSerializedJsonBytes(obj) {
 
 export function encodeRequest(req, options = {}) {
   const limits = { ...PROTOCOL_LIMITS, ...(options.limits ?? {}) };
-  validateRequestEnvelope(req, limits);
+  validateRequestEnvelope(req);
   const { json, byteLength } = measureSerializedJsonBytes(req);
   const maxBytes = options.maxEnvelopeBytes ?? limits.maxFrameBytes;
   if (byteLength > maxBytes) {
@@ -1696,7 +1384,7 @@ export function decodeRequest(raw, options = {}) {
       throw new ProtocolError("envelope-too-large", `Request byte size ${byteLength} exceeds cap ${maxBytes}`);
     }
   }
-  return validateRequestEnvelope(parsed, limits);
+  return validateRequestEnvelope(parsed);
 }
 
 export function encodeResponse(res, options = {}) {
