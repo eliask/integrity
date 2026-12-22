@@ -1,0 +1,458 @@
+"""Build text-policy's release packages for Linux into target/release-packages/, offline, and
+prove that each one installs and runs outside the repository.
+
+    uv run --offline --no-project python -I scripts/package-release.py
+
+Packages, each directory with a SHA256SUMS of its files:
+
+- c/: the header, the shared and the static library, the licenses and example.c;
+- python/: a wheel holding the binding and the shared library;
+- js/: the JavaScript package as a directory and as the .tgz npm installs;
+- rust-docs/: the text-policy API documentation as HTML, without source pages.
+
+Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
+example for that language (text-policy-ffi/README.md) against it and requires the output the
+guide shows; the JavaScript proof also parses a policy string the Python package wrote. The guide's
+install commands must name the files built here. The version comes from text-policy-ffi's
+Cargo.toml. The builds use the gate's offline Cargo cache, so prepare it first
+(text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs strip, gcc, g++,
+node and npm.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FFI = ROOT / "text-policy-ffi"
+README = FFI / "README.md"
+RELEASE = ROOT / "target/release-packages"
+# Scratch for the proofs' installations, removed when they pass.
+WORK = ROOT / "target/release-packages-work"
+# The documentation's own Cargo target directory, kept between runs as Cargo's are.
+DOC_TARGET = ROOT / "target/release-packages-doc"
+CARGO_HOME = ROOT / "target/gate/cargo"
+VERSION = tomllib.loads((FFI / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+# The libraries are built for this machine, so the wheel is tagged for it.
+WHEEL_TAG = f"py3-none-linux_{platform.machine()}"
+TOOLS = ["cargo", "strip", "gcc", "g++", "node", "npm", "uv"]
+# The guide's Python example names the one edition the default build installs.
+EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
+SOURCE_URL = "https://github.com/eliask/integrity"
+BLOB = f"{SOURCE_URL}/blob/master/"
+SUMMARY = "Admit text under a pinned text policy, with the bundled text-policy library."
+ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def unicode_license() -> Path:
+    """The one Unicode license text the bundled UCD data carries."""
+    found = sorted(ROOT.glob("bounded-unicode/tools/ucd-*/UNICODE-LICENSE.txt"))
+    if not found or len({path.read_bytes() for path in found}) != 1:
+        sys.exit(f"expected one Unicode license text, found {found}")
+    return found[0]
+
+
+LICENSES = {
+    "LICENSE": ROOT / "LICENSE",
+    "LICENSES.md": ROOT / "bounded-unicode/src/normalization/LICENSES.md",
+    "UNICODE-LICENSE.txt": unicode_license(),
+}
+
+
+def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None) -> str:
+    print("+", " ".join(command), flush=True)
+    done = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit(f"{command[0]} failed ({done.returncode}):\n{done.stdout}\n{done.stderr}")
+    return done.stdout
+
+
+def cargo(*args: str, target_dir: Path = ROOT / "target") -> None:
+    """Cargo as scripts/gate.sh runs it: offline, from the gate's cache."""
+    env = dict(os.environ)
+    env.update(
+        CARGO_HOME=str(CARGO_HOME),
+        CARGO_TARGET_DIR=str(target_dir),
+        TMPDIR=str(ROOT / "target/gate/tmp"),
+        CARGO_NET_OFFLINE="true",
+        RUSTUP_AUTO_INSTALL="0",
+    )
+    Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
+    run(["cargo", *args, "--locked", "--offline"], env=env)
+
+
+def clean_env() -> dict[str, str]:
+    """The environment without anything that points a binding at this repository."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "TEXT_POLICY", "NODE_"))}
+    env.pop("CARGO_TARGET_DIR", None)
+    return env
+
+
+# README examples ---------------------------------------------------------------------------
+
+
+def blocks() -> list[tuple[str, str]]:
+    """Every fenced block of the README: (language, body)."""
+    return re.findall(r"^```(\w*)\n(.*?)^```$", README.read_text(encoding="utf-8"), re.M | re.S)
+
+
+def example(language: str) -> tuple[str, str]:
+    """The README's one program in `language` and the `text` block after it, its output."""
+    found = blocks()
+    at = [i for i, (lang, _) in enumerate(found) if lang == language]
+    if len(at) != 1 or at[0] + 1 >= len(found) or found[at[0] + 1][0] != "text":
+        sys.exit(f"README needs one {language} program followed by its output")
+    return found[at[0]][1], found[at[0] + 1][1]
+
+
+def install_command(tool: str) -> list[str]:
+    """The README's install command for `tool`, from its sh blocks."""
+    for lang, body in blocks():
+        if lang == "sh" and body.startswith(tool + " "):
+            return body.split()
+    sys.exit(f"README gives no {tool} install command")
+
+
+def released_readme() -> str:
+    """The README with repository-relative links made absolute, for a package outside it."""
+    text = README.read_text(encoding="utf-8")
+    parts = re.split(r"(^```.*?^```$)", text, flags=re.M | re.S)
+
+    def absolute(match: re.Match[str]) -> str:
+        label, target = match.group(1), match.group(2)
+        if target.startswith(("http://", "https://", "#")):
+            return match.group(0)
+        path, _, anchor = target.partition("#")
+        resolved = (FFI / path).resolve().relative_to(ROOT).as_posix()
+        return f"[{label}]({BLOB}{resolved}{'#' + anchor if anchor else ''})"
+
+    return "".join(
+        part if part.startswith("```") else re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", absolute, part) for part in parts
+    )
+
+
+def expect_output(name: str, got: str, want: str) -> None:
+    if got != want:
+        sys.exit(f"{name} printed\n{got}\nbut the README shows\n{want}")
+    print(f"ok: {name} prints what the README shows", flush=True)
+
+
+# Packages ----------------------------------------------------------------------------------
+
+
+def write(path: Path, data: bytes | str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+    path.chmod(mode)
+
+
+def sha256sums(directory: Path) -> None:
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(directory).as_posix()}"
+        for path in sorted(directory.rglob("*"))
+        if path.is_file() and path.name != "SHA256SUMS"
+    ]
+    write(directory / "SHA256SUMS", "\n".join(lines) + "\n")
+
+
+def stripped(library: Path) -> bytes:
+    """`library` without debug sections; its exported symbols stay."""
+    with tempfile.TemporaryDirectory(dir=WORK) as scratch:
+        copy = Path(scratch) / library.name
+        shutil.copyfile(library, copy)
+        run(["strip", "--strip-debug", str(copy)])
+        return copy.read_bytes()
+
+
+def read_leb128(data: bytes, pos: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, pos
+
+
+def strip_custom_sections(data: bytes) -> bytes:
+    """Drop custom sections (id 0): DWARF, names and producers. Code and data stay identical."""
+    if data[:8] != b"\0asm\x01\0\0\0":
+        sys.exit("not a version 1 WebAssembly module")
+    out = bytearray(data[:8])
+    pos = 8
+    while pos < len(data):
+        size, body = read_leb128(data, pos + 1)
+        if data[pos] != 0:
+            out += data[pos : body + size]
+        pos = body + size
+    return bytes(out)
+
+
+def package_c(shared: Path, static: Path) -> Path:
+    c = RELEASE / "c"
+    write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
+    write(c / "lib/libtext_policy_ffi.so", stripped(shared), 0o755)
+    write(c / "lib/libtext_policy_ffi.a", stripped(static))
+    write(c / "example.c", example("c")[0])
+    write(c / "README.md", released_readme())
+    for name, path in LICENSES.items():
+        write(c / name, path.read_bytes())
+    sha256sums(c)
+    return c
+
+
+def record_hash(data: bytes) -> str:
+    return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+
+
+def package_python(shared: Path) -> Path:
+    python = RELEASE / "python"
+    dist = f"text_policy-{VERSION}.dist-info"
+    metadata = "\n".join(
+        [
+            "Metadata-Version: 2.4",
+            "Name: text-policy",
+            f"Version: {VERSION}",
+            f"Summary: {SUMMARY}",
+            "License-Expression: MIT AND Unicode-3.0",
+            *[f"License-File: {name}" for name in LICENSES],
+            "Requires-Python: >=3.11",
+            f"Project-URL: Source, {SOURCE_URL}",
+            "Description-Content-Type: text/markdown",
+            "",
+            released_readme(),
+        ]
+    )
+    wheel = f"Wheel-Version: 1.0\nGenerator: scripts/package-release.py\nRoot-Is-Purelib: false\nTag: {WHEEL_TAG}\n"
+    files: list[tuple[str, bytes, int]] = [
+        ("text_policy/__init__.py", (FFI / "bindings/python/text_policy.py").read_bytes(), 0o644),
+        ("text_policy/libtext_policy_ffi.so", stripped(shared), 0o755),
+        *[(f"{dist}/licenses/{name}", path.read_bytes(), 0o644) for name, path in LICENSES.items()],
+        (f"{dist}/METADATA", metadata.encode("utf-8"), 0o644),
+        (f"{dist}/WHEEL", wheel.encode("utf-8"), 0o644),
+    ]
+    record = "".join(f"{name},{record_hash(data)},{len(data)}\n" for name, data, _ in files) + f"{dist}/RECORD,,\n"
+    files.append((f"{dist}/RECORD", record.encode("utf-8"), 0o644))
+    path = python / f"text_policy-{VERSION}-{WHEEL_TAG}.whl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data, mode in files:
+            info = zipfile.ZipInfo(name, ZIP_TIME)
+            info.external_attr = (0o100000 | mode) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, data)
+    sha256sums(python)
+    return path
+
+
+def package_js(wasm: Path) -> Path:
+    js = RELEASE / "js"
+    manifest = {
+        "name": "text-policy",
+        "version": VERSION,
+        "description": SUMMARY,
+        "type": "module",
+        "exports": "./text-policy.mjs",
+        "files": ["text-policy.mjs", "text_policy_ffi.wasm", "README.md", *LICENSES],
+        "license": "MIT AND Unicode-3.0",
+        "repository": {"type": "git", "url": f"git+{SOURCE_URL}.git", "directory": "text-policy-ffi"},
+        "sideEffects": False,
+    }
+    files = {
+        "package.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
+        "text-policy.mjs": (FFI / "bindings/js/text-policy.mjs").read_bytes(),
+        "text_policy_ffi.wasm": strip_custom_sections(wasm.read_bytes()),
+        "README.md": released_readme().encode("utf-8"),
+        **{name: path.read_bytes() for name, path in LICENSES.items()},
+    }
+    for name, data in files.items():
+        write(js / "text-policy" / name, data)
+    tarball = io.BytesIO()
+    with tarfile.open(fileobj=tarball, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"package/{name}")
+            info.size, info.mode, info.mtime = len(data), 0o644, 499162500  # npm's fixed time
+            archive.addfile(info, io.BytesIO(data))
+    path = js / f"text-policy-{VERSION}.tgz"
+    write(path, gzip.compress(tarball.getvalue(), mtime=0))
+    sha256sums(js)
+    return path
+
+
+SOURCE_LINK = re.compile(r'<a class="src(?: rightside)?" href="[^"]*">Source</a>')
+
+
+def package_docs() -> Path:
+    cargo("doc", "--no-deps", "-p", "text-policy", "--lib", target_dir=DOC_TARGET)
+    docs = RELEASE / "rust-docs"
+    shutil.copytree(DOC_TARGET / "doc", docs, ignore=shutil.ignore_patterns(".lock"))
+    # Without the source: the source pages, their index and sidebar script, and every link to them.
+    shutil.rmtree(docs / "src")
+    (docs / "src-files.js").unlink()
+    for script in (docs / "static.files").glob("src-script-*.js"):
+        script.unlink()
+    removed = 0
+    for page in docs.rglob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        html, count = SOURCE_LINK.subn("", html)
+        removed += count
+        page.write_text(html, encoding="utf-8")
+    left = [
+        f"{path.relative_to(docs)}: {match.group(0)}"
+        for path in docs.rglob("*")
+        if path.is_file()
+        for match in re.finditer(rb".{0,40}(?:src/|src-files|src-script).{0,40}", path.read_bytes())
+    ]
+    if left or (docs / "src").exists():
+        sys.exit("links to source pages remain:\n" + "\n".join(left[:20]))
+    print(f"ok: rust-docs has no source pages; {removed} source links removed", flush=True)
+    sha256sums(docs)
+    return docs
+
+
+# Proofs ------------------------------------------------------------------------------------
+
+
+def prove_c(c: Path) -> None:
+    program, output = example("c")
+    with tempfile.TemporaryDirectory(prefix="c-", dir=WORK) as scratch:
+        work = Path(scratch)
+        shutil.copyfile(c / "example.c", work / "example.c")
+        flags = ["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{c / 'include'}", "example.c"]
+        run([*flags, str(c / "lib/libtext_policy_ffi.so"), f"-Wl,-rpath,{c / 'lib'}", "-o", "shared"], cwd=work)
+        run([*flags, str(c / "lib/libtext_policy_ffi.a"), "-lpthread", "-ldl", "-lm", "-o", "static"], cwd=work)
+        expect_output("C example, shared library", run(["./shared"], cwd=work, env=clean_env()), output)
+        expect_output("C example, static library", run(["./static"], cwd=work, env=clean_env()), output)
+        run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c++", f"-I{c / 'include'}",
+             str(c / "include/text_policy.h")], cwd=work)
+    if (c / "example.c").read_text(encoding="utf-8") != program:
+        sys.exit("example.c is not the README's C program")
+
+
+CHECK_PY = """
+import sys
+from pathlib import Path
+import text_policy as tp
+module = Path(tp.__file__).resolve()
+library = tp._discover_library_path()
+assert module.is_relative_to(Path(sys.prefix).resolve()), module
+assert library == module.parent / "libtext_policy_ffi.so", library
+edition = sys.argv[2]
+assert [entry["id"] for entry in tp.editions()] == [edition], tp.editions()
+with tp.Policy.build(edition=edition, preset="label@1", repertoire="any",
+                     limits={"graphemes": {"max": 80}}) as policy:
+    Path(sys.argv[1]).write_text(policy.policy_string)
+print("installed module and bundled library:", module.parent)
+"""
+
+CHECK_MJS = """
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { loadTextPolicy } from "text-policy";
+const tp = await loadTextPolicy();
+const pinned = await readFile(process.argv[2], "utf8");
+const policy = tp.Policy.parse(pinned);
+if (policy.policyString() !== pinned) throw new Error("the Python pin did not round-trip");
+policy.dispose();
+const editions = tp.editions().map((edition) => edition.id);
+if (JSON.stringify(editions) !== JSON.stringify([process.argv[3]])) throw new Error(editions);
+const resolved = fileURLToPath(import.meta.resolve("text-policy"));
+console.log("installed module:", resolved, "parses the pin Python made");
+"""
+
+
+def prove_python(wheel: Path, edition: str) -> Path:
+    """Install the wheel in a new virtual environment and run the guide's example; return the
+    file holding the policy string the installed package wrote."""
+    program, output = example("python")
+    command = install_command("uv")
+    if command[:3] != ["uv", "pip", "install"] or Path(command[3]).name != wheel.name:
+        sys.exit(f"the README installs {command}, not {wheel.name}")
+    venv = WORK / "venv"
+    run(["uv", "venv", "--offline", "--no-python-downloads", "--python", ">=3.11", str(venv)])
+    run(["uv", "pip", "install", "--offline", "--python", str(venv / "bin/python"), str(wheel)])
+    pin = WORK / "python-pin.txt"
+    with tempfile.TemporaryDirectory(prefix="python-", dir=WORK) as scratch:
+        work = Path(scratch)
+        write(work / "example.py", program)
+        write(work / "check.py", CHECK_PY)
+        python = [str(venv / "bin/python"), "-I"]
+        expect_output("Python example", run([*python, "example.py"], cwd=work, env=clean_env()), output)
+        print(run([*python, "check.py", str(pin), edition], cwd=work, env=clean_env()), end="", flush=True)
+    return pin
+
+
+def prove_js(tgz: Path, pin: Path, edition: str) -> None:
+    program, output = example("js")
+    command = install_command("npm")
+    if command[:2] != ["npm", "install"] or Path(command[2]).name != tgz.name:
+        sys.exit(f"the README installs {command}, not {tgz.name}")
+    with tempfile.TemporaryDirectory(prefix="js-", dir=WORK) as scratch:
+        work = Path(scratch)
+        write(work / "package.json", '{"private": true, "type": "module"}\n')
+        run(["npm", "install", "--offline", "--no-audit", "--no-fund", str(tgz)], cwd=work, env=clean_env())
+        write(work / "example.mjs", program)
+        write(work / "check.mjs", CHECK_MJS)
+        expect_output("JavaScript example", run(["node", "example.mjs"], cwd=work, env=clean_env()), output)
+        print(run(["node", "check.mjs", str(pin), edition], cwd=work, env=clean_env()), end="", flush=True)
+
+
+def guide_edition() -> str:
+    """The edition the guide's Python example names, which each package must install alone."""
+    found = EDITION_LINE.findall(example("python")[0])
+    if len(found) != 1:
+        sys.exit("the README's Python example must set EDITION once")
+    return found[0]
+
+
+def check_prerequisites() -> None:
+    if platform.system() != "Linux":
+        sys.exit("The packages are built for Linux: the shared library and the wheel tag name it.")
+    missing = [tool for tool in TOOLS if shutil.which(tool) is None]
+    if missing:
+        sys.exit(f"Missing from PATH: {', '.join(missing)}.")
+    if not (CARGO_HOME / "registry").is_dir():
+        sys.exit("Prepare the gate's offline Cargo cache first: text-policy/tools/README.md#prepare-the-offline-gate")
+
+
+def main() -> None:
+    check_prerequisites()
+    edition = guide_edition()
+    cargo("build", "-p", "text-policy-ffi", "--release")
+    cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
+    shutil.rmtree(RELEASE, ignore_errors=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
+    WORK.mkdir(parents=True)
+    release = ROOT / "target/release"
+    c = package_c(release / "libtext_policy_ffi.so", release / "libtext_policy_ffi.a")
+    wheel = package_python(release / "libtext_policy_ffi.so")
+    tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm")
+    package_docs()
+    prove_c(c)
+    pin = prove_python(wheel, edition)
+    prove_js(tgz, pin, edition)
+    shutil.rmtree(WORK)
+    for path in sorted(RELEASE.iterdir()):
+        size = sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+        print(f"{path.relative_to(ROOT)}: {size:,} bytes")
+
+
+if __name__ == "__main__":
+    main()

@@ -22,8 +22,10 @@
 //!
 //! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about three seconds. `worst_case_at_the_cap`
 //! (ignored; `scripts/gate.sh --full` runs it in release) runs 64 KiB to 512 KiB and adds
-//! absolute ceilings at 512 KiB for each entry point. The extension's WebAssembly inspection has
-//! the same checks in `browser-extension/tests/worst-case.mjs`.
+//! absolute ceilings at 512 KiB for each entry point. `storage_density_at_the_cap` (ignored too)
+//! finds the mandatory storage per input byte of the densest class at 512 KiB by bisection. The
+//! extension's WebAssembly inspection has the same checks in
+//! `browser-extension/tests/worst-case.mjs`.
 #![allow(unsafe_code)] // The counting allocator.
 #![allow(
     clippy::cast_precision_loss,
@@ -723,4 +725,133 @@ fn worst_case_at_the_cap() {
     }
     eprint!("{report}");
     assert!(failures.is_empty(), "over the ceiling: {failures:?}");
+}
+
+/// Two classes of the storage-density check beyond the suite's own, each another white-space
+/// character before every CR: a no-break space is the densest as native UTF-16.
+const DENSITY_CLASSES: [Class; 2] = [
+    Class {
+        name: "nbsp-before-crs",
+        prefix: "a",
+        unit: "\u{A0}\r",
+        suffix: "a",
+    },
+    Class {
+        name: "tabs-before-crs",
+        prefix: "a",
+        unit: "\t\r",
+        suffix: "a",
+    },
+];
+
+/// The densest class in each encoding, the one the measured costs name.
+const DENSEST: [(Encoding, &str); 2] = [
+    (Encoding::Utf8, "spaces-before-crs"),
+    (Encoding::Utf16, "nbsp-before-crs"),
+];
+
+impl Text {
+    /// The bytes the input cap counts: two per UTF-16 code unit.
+    fn input_bytes(&self) -> u64 {
+        match self {
+            Self::Utf8(text) => text.len() as u64,
+            Self::Utf16(units) => 2 * units.len() as u64,
+        }
+    }
+}
+
+/// Every repairable rule repairing and every other rule refusing: the policy that needs the most
+/// mandatory storage.
+fn repair_everything() -> Policy {
+    let edition = Edition::U18_0_2026;
+    let mut builder = PolicyBuilder::new(edition).repertoire(Repertoire::unrestricted());
+    for &rule in RuleId::ALL {
+        let action = if rule.repair_impact().is_some() {
+            Action::Repair
+        } else {
+            Action::Reject
+        };
+        builder = builder.action(rule, action);
+    }
+    builder.build().unwrap()
+}
+
+/// Whether `policy` completes on `input` with `storage` bytes of mandatory working storage.
+fn completes(policy: &Policy, input: Input<'_>, caps: Options, storage: u64) -> bool {
+    match policy.admit(input, &caps.with_storage_bytes(storage)) {
+        Ok(_) => true,
+        Err(text_policy::OperationError::Capacity {
+            resource: text_policy::Resource::Storage,
+            ..
+        }) => false,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// The smallest storage cap, to within 64 bytes and rounded up, under which `policy` completes.
+fn storage_needed(policy: &Policy, input: Input<'_>, caps: Options) -> u64 {
+    let (mut low, mut high) = (0, caps.storage_bytes());
+    assert!(
+        completes(policy, input, caps, high),
+        "over the default storage cap"
+    );
+    while high - low > 64 {
+        let mid = low + (high - low) / 2;
+        if completes(policy, input, caps, mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    high
+}
+
+/// Mandatory storage per input byte at 512 KiB, the figures of the measured costs: for each
+/// encoding, the smallest storage cap under which the densest class completes under the policy
+/// that repairs every repairable rule, found by bisection and within the default cap. Every
+/// other class, under that policy and the three admission entry points of the suite, completes
+/// within the same storage per input byte, so the named class is the densest.
+#[test]
+#[ignore = "about 20 s in release; scripts/gate.sh --full runs it"]
+fn storage_density_at_the_cap() {
+    let engine = Engine::new();
+    let policies = [
+        ("repair-everything", repair_everything()),
+        (Entry::Admission.name(), engine.admission),
+        (Entry::Prose.name(), engine.prose),
+        (Entry::Label.name(), engine.label),
+    ];
+    let bytes = usize::try_from(OPERATIONAL_CAP).unwrap();
+    let mut report = String::from("Mandatory storage at 524,288 bytes:\n");
+    for (encoding, densest) in DENSEST {
+        let caps = encoding.caps();
+        let classes = || CLASSES.iter().chain(&DENSITY_CLASSES);
+        let class = classes().find(|class| class.name == densest).unwrap();
+        let text = class.text(bytes, encoding);
+        let need = storage_needed(&policies[0].1, text.input(), caps);
+        let _ = writeln!(
+            report,
+            "  {:6} {densest}: {need} bytes, {:.1} per input byte (default cap {:.1} per input byte)",
+            encoding.name(),
+            need as f64 / text.input_bytes() as f64,
+            caps.storage_bytes() as f64 / text.input_bytes() as f64,
+        );
+        for class in classes() {
+            let other = class.text(bytes, encoding);
+            let allowed = u64::try_from(
+                (u128::from(need) * u128::from(other.input_bytes()))
+                    .div_ceil(u128::from(text.input_bytes())),
+            )
+            .unwrap();
+            for (name, policy) in &policies {
+                assert!(
+                    completes(policy, other.input(), caps, allowed),
+                    "{} {} under {name} needs more storage per input byte than {densest}",
+                    encoding.name(),
+                    class.name,
+                );
+            }
+        }
+    }
+    eprint!("{report}");
 }
