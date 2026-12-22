@@ -1,7 +1,9 @@
 """Compare the active shell edit line with the command that runs: after an edit (edit-line), after an
-interrupt (interrupt-residue), and for the line endings of a paste (edit-line-endings)."""
+interrupt (interrupt-residue), and for the line endings of a paste, in the edit line (edit-line-endings)
+and in what Enter then runs (edit-line-endings-run)."""
 
 import re
+import shutil
 import termios
 import time
 
@@ -182,14 +184,15 @@ RESIDUE_RC = {
                 mv "$HOME/executed.tmp" "$HOME/executed"; }"""],
 }
 CSI = re.compile(r"\x1b\[([?>]?)([0-9;]*)([@-~])")
-OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+STRING = re.compile(r"\x1b[]P][^\x07\x1b]*(?:\x07|\x1b\\)")  # an OSC or DCS string
 
 
 def render(stream, rows=24, columns=80):
     """The screen a VT100 shows after stream, as rows of text and the cursor (column, row). It knows text,
-    CR, LF, BS, tab, BEL, cursor movement, erasing, inserting and deleting characters, SGR, OSC strings,
-    keypad modes and private modes, which is what Bash and zsh write at a prompt. Any other control
-    makes it return None rather than guess. Each character takes one column."""
+    CR, LF, BS, tab, BEL, cursor movement, erasing, inserting and deleting characters, SGR, OSC and DCS
+    strings, keypad modes, private modes and the device-attribute and version queries zsh master sends,
+    which is what Bash and zsh write at a prompt. Any other control makes it return None rather than
+    guess. Each character takes one column."""
     grid = [[" "] * columns for _ in range(rows)]
     x = y = 0
     wrap = False  # the last column was written: the next character goes to the next row
@@ -209,6 +212,9 @@ def render(stream, rows=24, columns=80):
         if char == "\x1b":
             if match := CSI.match(text, i):
                 private, params, final = match.groups()
+                if final == "c" or (private, final) == (">", "q"):  # DA and XTVERSION queries draw nothing
+                    i = match.end()
+                    continue
                 numbers = [int(n) if n else 0 for n in params.split(";")] if params else []
                 n = max(numbers[0], 1) if numbers else 1
                 wrap = False
@@ -248,7 +254,7 @@ def render(stream, rows=24, columns=80):
                     return None
                 i = match.end()
                 continue
-            if match := OSC.match(text, i):
+            if match := STRING.match(text, i):
                 i = match.end()
                 continue
             if text[i + 1:i + 2] in ("=", ">"):
@@ -381,6 +387,113 @@ def endings_verdicts(suite, observed):
     return {"fidelity": suite.verdict(suite.small_bytes(observed["buffer"]) == LINE_ENDING.sub(b"\n", body))}
 
 
+# -- edit-line-endings-run ------------------------------------------------------------------------------
+
+# Each sample's lines, pasted with one of the forms below between them; then Enter. cf_run records each
+# call's arguments and standard input. Each sample's first argument tags the command.
+RUN_SAMPLES = {
+    "continuation": (b"cf_run 1 \\", b"cf_run 2"),
+    "here-document": (b"cf_run 3 <<'CF_END'", b"one", b"two", b"CF_END"),
+    "string": (b"cf_run 4 'one", b"two'"),
+}
+# How a clipboard CR LF reaches the shell: unchanged from kitty, foot, and Alacritty and WezTerm on X11 in
+# bracketed paste; CR CR from xterm, st and urxvt; one CR from most others, as most terminals send an LF.
+RUN_FORMS = {"CR LF": b"\r\n", "CR CR": b"\r\r", "CR": b"\r"}
+# What one line break per line ending makes: the commands that run, by tag, and each call's arguments
+# and standard input (None when it is the terminal).
+RUN_INTENDED = {
+    "continuation": {"commands": ["1"], "calls": [{"argv": ["1", "cf_run", "2"], "stdin": None}]},
+    "here-document": {"commands": ["3"], "calls": [{"argv": ["3"], "stdin": "one\ntwo\n"}]},
+    "string": {"commands": ["4"], "calls": [{"argv": ["4", "one\ntwo"], "stdin": None}]},
+}
+RUN_CASE_SAMPLES = tuple((sample, form) for sample in RUN_SAMPLES for form in RUN_FORMS)
+# The command observation is the shell's DEBUG trap, which runs before each command: Bash names it in
+# BASH_COMMAND, zsh in ZSH_DEBUG_CMD. Both shells record each new prompt.
+CF_RUN = ("""cf_calls=0; cf_run() { local d="$HOME/calls/$((++cf_calls))"; mkdir -p "$d"; """
+          """printf '%s\\0' "$@" > "$d/argv"; if [ ! -t 0 ]; then cat > "$d/stdin"; fi; }""")
+RUN_RC = {
+    "bash": ["""PROMPT_COMMAND='echo prompt >> "$HOME/prompts"'""", CF_RUN,
+             """trap 'if [[ $BASH_COMMAND == "cf_run "* ]]; then printf "%s\\0" "$BASH_COMMAND" >> "$HOME/commands"; fi' DEBUG"""],
+    "zsh": ["""precmd() { print -r -- prompt >> "$HOME/prompts"; }""", CF_RUN,
+            """trap 'if [[ $ZSH_DEBUG_CMD == "cf_run "* ]]; then printf "%s\\0" "$ZSH_DEBUG_CMD" >> "$HOME/commands"; fi' DEBUG"""],
+}
+
+
+def recorded_run(suite, host):
+    """The commands the DEBUG trap saw, and each cf_run call's arguments and standard input."""
+    commands = host.home / "commands"
+    directory = host.home / "calls"
+    calls = []
+    for number in sorted(int(path.name) for path in directory.iterdir()) if directory.exists() else ():
+        call = directory / str(number)
+        stdin = call / "stdin"
+        calls.append({"argv": [suite.describe(arg) for arg in (call / "argv").read_bytes().split(b"\0")[:-1]],
+                      "stdin": suite.describe(stdin.read_bytes()) if stdin.exists() else None})
+    return {"commands": [suite.describe(command) for command in
+                         (commands.read_bytes().split(b"\0")[:-1] if commands.exists() else ())],
+            "calls": calls}
+
+
+def run_line(suite, host, label, keys, paste=False):
+    """Clear the records, deliver keys (or paste them), read the edit line, press Enter and wait for the
+    next prompt; return the edit line and what ran."""
+    (host.home / "commands").unlink(missing_ok=True)
+    shutil.rmtree(host.home / "calls", ignore_errors=True)
+    if paste:
+        host.paste(label, keys, pane_marked=True)
+    else:
+        host.keys(label, keys)
+    settle(suite, host)
+    buffer = suite.snapshot(host, "snapshot the edit line", required=False)
+    suite.require(buffer is not None, "the line editor did not report its buffer")
+    generation = host.prompt_generation()
+    host.keys("accept line", b"\r")
+    host.wait(lambda: host.prompt_generation() > generation, "the shell did not prompt again after Enter")
+    settle(suite, host)
+    return {"buffer": suite.describe(buffer), **recorded_run(suite, host)}
+
+
+def endings_run_run(suite, ctx):
+    sample, form = ctx.sample
+    observed = ctx.observed
+    observed.update(sample=sample, form=form)
+    ctx.phase = "setup"
+    cfg = {**ctx.cfg, "rc": [*ctx.cfg["rc"], *RUN_RC[ctx.shell]]}
+    host = suite.Host(ctx.route, ctx.binary, cfg, ctx.work, ctx.row, ctx.framing)
+    ctx.defer(host.close, "session", host.alive)
+    host.ready()
+    settle(suite, host)
+    # The observations: a typed command is recorded once, with its arguments.
+    observed["baseline"] = run_line(suite, host, "typed command", b"cf_run 0")
+    suite.require(observed["baseline"] == {"buffer": suite.describe(b"cf_run 0"),
+                                           "commands": [suite.describe(b"cf_run 0")],
+                                           "calls": [{"argv": [suite.describe(b"0")], "stdin": None}]},
+                  "a typed command was not recorded once, as typed")
+    # The line endings the editor reads: it sets the tty's input mapping itself (zsh swaps CR and LF).
+    iflag = termios.tcgetattr(host.session.fd)[0]
+    observed["editor_mapping"] = [name for name in INPUT_MAPPING if iflag & getattr(termios, name)]
+    ctx.phase = "stimulus"
+    body = RUN_FORMS[form].join(RUN_SAMPLES[sample])
+    observed.update(run_line(suite, host, f"{sample}, {form}", body, paste=True))
+    ctx.phase = "observe"
+
+
+def endings_run_verdicts(suite, observed):
+    """execution: the commands that ran, by tag, are those of one line break per line ending. fidelity:
+    the calls received the arguments and standard input of one line break per line ending. Each command
+    the DEBUG trap saw must have made the next call, with its tag."""
+    intended = RUN_INTENDED[observed["sample"]]
+    commands = [suite.small_bytes(command).decode(errors="replace") for command in observed["commands"]]
+    tags = [command.split()[1] if len(command.split()) > 1 else "" for command in commands]
+    calls = [{"argv": [suite.small_bytes(arg).decode(errors="surrogateescape") for arg in call["argv"]],
+              "stdin": None if call["stdin"] is None else suite.small_bytes(call["stdin"]).decode(errors="surrogateescape")}
+             for call in observed["calls"]]
+    suite.require(tags == [call["argv"][0] if call["argv"] else None for call in calls],
+                  "the commands the DEBUG trap saw do not match the calls made")
+    return {"execution": suite.verdict(tags == intended["commands"]),
+            "fidelity": suite.verdict(calls == intended["calls"])}
+
+
 def cases(suite):
     shell_only = "the case measures the shell's line editor, which a multiplexer only relays keys to"
     return {
@@ -401,6 +514,16 @@ def cases(suite):
             assumes="the line editor enables bracketed paste (Bash: enable-bracketed-paste on)",
             requirement="Each CR, LF or CRLF line ending in a paste should enter the edit buffer as one line "
                         "break."),
+        "edit-line-endings-run": suite.case(
+            lambda ctx: endings_run_run(suite, ctx), lambda row: endings_run_verdicts(suite, row["observed"]),
+            routes=("direct",), unsupported=shell_only, host=False, samples=RUN_CASE_SAMPLES, deterministic=True,
+            kind="fidelity", source="proposed", strength="recommended",
+            assumes="the line editor enables bracketed paste (Bash: enable-bracketed-paste on); each form is a "
+                    "clipboard line ending as a terminal sends it, CR CR being what xterm, st and urxvt send for "
+                    "CR LF",
+            requirement="When Enter runs a pasted continuation, here-document or quoted string, the commands "
+                        "that run and the text they receive should be those of one line break per clipboard "
+                        "line ending."),
     }
 
 
@@ -463,6 +586,9 @@ def residue_self_test(suite):
     assert render(b"abc\x1b[2D\x1b[P") == {"rows": ["ac"] + [""] * 23, "cursor": [1, 0]}
     assert render(b"ac\x1b[D\x1b[@b")["rows"][0] == "abc"
     assert render(b"\x1b]0;title\x07x\x1b=\x1b>")["rows"][0] == "x"
+    # zsh master's startup queries: colours, XTGETTCAP, XTVERSION and DA1.
+    queries = b"\x1b]11;?\x1b\\\x1bP+q524742\x1b\\\x1b[>0q\x1b[c  \rrace> "
+    assert render(queries) == {"rows": ["race>"] + [""] * 23, "cursor": [6, 0]}
     assert render(b"a\x1b[4h") is None and render(b"a\x0e") is None and render(b"a\x1bc") is None
     assert render(b"\n" * 30 + b"last")["rows"][-1] == "last"
     intact = {"intended": RESIDUE, "shown": RESIDUE, "executed": RESIDUE}
@@ -485,3 +611,30 @@ def residue_self_test(suite):
     assert endings("mixed", ENDINGS["mixed"], b": A\n: B\n: C\n: D") == {"fidelity": "conformant"}
     assert endings("CR", ENDINGS["LF"], b": A\n: B\n: C") == {"fidelity": "inconclusive"}
     assert endings("CRLF", ENDINGS["CRLF"], b": A\n\n: B\n\n: C", ["ICRNL", "INLCR"]) == {"fidelity": "violated"}
+
+    def ran(sample, commands, calls):
+        return endings_run_verdicts(suite, {
+            "sample": sample, "commands": [suite.describe(command) for command in commands],
+            "calls": [{"argv": [suite.describe(arg) for arg in argv],
+                       "stdin": None if stdin is None else suite.describe(stdin)} for argv, stdin in calls]})
+
+    both = {"execution": "conformant", "fidelity": "conformant"}
+    assert RUN_FORMS["CR CR"].join(RUN_SAMPLES["string"]) == b"cf_run 4 'one\r\rtwo'" and len(RUN_CASE_SAMPLES) == 9
+    # The control, one line break per ending, passes. The doubled form ends a continuation at the blank
+    # line, so its second line runs on its own, and adds blank lines to a here-document or a string.
+    assert ran("continuation", [b"cf_run 1 cf_run 2"], [([b"1", b"cf_run", b"2"], None)]) == both
+    assert ran("continuation", [b"cf_run 1", b"cf_run 2"], [([b"1"], None), ([b"2"], None)]) == {
+        "execution": "violated", "fidelity": "violated"}
+    assert ran("here-document", [b"cf_run 3 <<'CF_END'"], [([b"3"], b"one\ntwo\n")]) == both
+    assert ran("here-document", [b"cf_run 3 <<'CF_END'"], [([b"3"], b"\none\n\ntwo\n\n")]) == {
+        "execution": "conformant", "fidelity": "violated"}
+    assert ran("string", [b"cf_run 4 'one\ntwo'"], [([b"4", b"one\ntwo"], None)]) == both
+    assert ran("string", [b"cf_run 4 'one\n\ntwo'"], [([b"4", b"one\n\ntwo"], None)]) == {
+        "execution": "conformant", "fidelity": "violated"}
+    assert ran("string", [], []) == {"execution": "violated", "fidelity": "violated"}
+    try:
+        ran("string", [b"cf_run 4 'one\ntwo'"], [])
+    except suite.Invalid:
+        pass
+    else:
+        raise AssertionError("a command the DEBUG trap saw without its call must invalidate the row")

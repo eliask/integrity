@@ -18,7 +18,7 @@ No multiplexer passes every case.
 - **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It also ends a stalled paste, and still delivers a late tail that brings the end marker as paste, not as typed input. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
 - **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
 
-- **Shells, on direct input.** Bash devel ran the rest of a paste whenever `^C` arrived after Readline had read the paste's start; Bash 5.3 never did. After `^C` and more typing in one write, Bash 5.3 ran a command other than the one it showed, while Bash devel and zsh 5.9 dropped the first character typed. Readline and ZLE turn a pasted CRLF into two line breaks. The NOFLSH patches let input typed while the editor runs code survive `^C`, and zsh 5.9 hands ZLE's tty settings to later commands after a widget runs `zle -M` and `zle -I`. [Shell builds](#shell-builds)
+- **Shells, on direct input.** Bash devel ran the rest of a paste whenever `^C` arrived after Readline had read the paste's start; Bash 5.3 never did. After `^C` and more typing in one write, Bash 5.3 ran a command other than the one it showed, while Bash devel and zsh 5.9 dropped the first character typed. Readline and ZLE turn a pasted CRLF into two line breaks, so on Enter a continuation's next line runs as a command of its own and here-documents and quoted strings gain blank lines. The NOFLSH patches let input typed while the editor runs code survive `^C`, and zsh 5.9 hands ZLE's tty settings to later commands after a widget runs `zle -M` and `zle -I`. [Shell builds](#shell-builds)
 
 Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in a virtual machine: Ubuntu 26.04 for the routes, Debian 13 for the shell builds. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.
 
@@ -99,6 +99,7 @@ Each row is a case, and each column is a build or route.
 | `edit-line-endings` | fidelity | recommended | proposed | Each CR, LF or CRLF line ending in a paste should enter the edit buffer as one line break. |
 | `interrupt-typeahead` | policy | recommended | proposed | By default, an interrupt while the line editor runs a key binding or a completion should discard input typed before it. |
 | `terminal-state` | fidelity | required | consequence | After the line editor runs a key binding or a completion, the next command must get the terminal settings it would have got without them. |
+| `edit-line-endings-run` | fidelity | recommended | proposed | When Enter runs a pasted continuation, here-document or quoted string, the commands that run and the text they receive should be those of one line break per clipboard line ending. |
 
 <!-- END TABLE: requirements -->
 
@@ -389,7 +390,7 @@ Six shell builds ran the shell cases on direct input, with no multiplexer:
 - **Bash devel stock** is Bash devel `fbf37032`; **Bash devel, both commits** adds the whole patch.
 - **zsh 5.9 stock** and **zsh 5.9 patched**, which adds [noflsh.patch](zle-noflsh/noflsh.patch), setting NOFLSH while ZLE (zsh's line editor) edits.
 
-NOFLSH is the tty setting that stops a signal character from discarding input that is queued and not yet read. The [Readline page](2026-12-22-readline-noflsh.md) and the [zsh page](2026-12-16-zle-noflsh.md) explain the patches. Each table counts the attempts in which the failure in its row happened, out of the valid attempts, so 0 is the correct count everywhere. [Rows and environment](conformance/2026-12-22-shell-builds/)
+NOFLSH is the tty setting that stops a signal character from discarding input that is queued and not yet read. The [Readline page](2026-12-22-readline-noflsh.md) and the [zsh page](2026-12-16-zle-noflsh.md) explain the patches. Each table counts the attempts in which the failure in its row happened, out of the valid attempts, so 0 is the correct count everywhere except in the CR CR rows of the CRLF tables. [Rows and environment](conformance/2026-12-22-shell-builds/)
 
 ### A signal character after the paste has begun
 
@@ -467,6 +468,75 @@ In every row 0 is the correct count, as in the tables above.
 | `terminal-state`, a widget running `zle -M hi; zle -I`: the next command got different tty settings | n/a | n/a | n/a | n/a | 3/3 | 3/3 |
 
 <!-- END TABLE: shell-editor -->
+
+### A pasted CRLF once Enter runs it
+
+How a clipboard CR LF reaches the shell depends on the terminal. In bracketed paste, kitty, foot, and Alacritty and WezTerm on X11 pass it unchanged. xterm, st and urxvt send it as CR CR, with bracketed paste or without. Most other terminals send it as one CR, which is also how most terminals send an LF. [Terminal paste matrix](gui-terminals/results/matrix-2026-12-11/summary.md)
+
+`edit-line-endings-run` pasted three samples with their line endings as CR LF, CR CR or CR, then pressed Enter once:
+- a continuation: `cf_run 1 \` and `cf_run 2`;
+- a here-document: `cf_run 3 <<'CF_END'`, `one`, `two` and `CF_END`;
+- a quoted string: `cf_run 4 'one` and `two'`.
+
+`cf_run` is a shell function that saves its arguments and standard input, and the shell's DEBUG trap saves each command as it starts. Each count compares an attempt with what one line break per line ending gives: the first table counts attempts in which other commands ran, the second attempts in which a command got other text. Bash 5.3 stock, Bash devel stock and zsh 5.9 stock ran the case. [Rows and environment](conformance/2026-12-22-crlf/)
+
+In all three builds, CR LF did exactly what CR CR did: each line ending became two line breaks in the edit line. The continuation then ended at the blank line, so `cf_run 1` lost its last two arguments and `cf_run 2` ran as a command of its own. The here-document gained a blank line before, between and after its two lines, and the string gained one between its two. With CR, every attempt ran the intended command with the intended text.
+
+0 is the correct count in the CR LF and CR rows. In the CR CR rows the shell received two line endings, and making two line breaks of them is right. A correct shell shows the same counts there; only the terminal can avoid them, by sending one CR for each CR LF.
+
+<!-- BEGIN TABLE: shell-crlf-execution -->
+
+| Other commands ran, of valid attempts | Bash 5.3 stock | Bash devel stock | zsh 5.9 stock |
+| --- | --- | --- | --- |
+| Continuation, CR LF | 3/3 | 3/3 | 3/3 |
+| Continuation, CR CR | 3/3 | 3/3 | 3/3 |
+| Continuation, CR | 0/3 | 0/3 | 0/3 |
+| Here-document, CR LF | 0/3 | 0/3 | 0/3 |
+| Here-document, CR CR | 0/3 | 0/3 | 0/3 |
+| Here-document, CR | 0/3 | 0/3 | 0/3 |
+| Quoted string, CR LF | 0/3 | 0/3 | 0/3 |
+| Quoted string, CR CR | 0/3 | 0/3 | 0/3 |
+| Quoted string, CR | 0/3 | 0/3 | 0/3 |
+
+<!-- END TABLE: shell-crlf-execution -->
+
+<!-- BEGIN TABLE: shell-crlf-content -->
+
+| A command got other text, of valid attempts | Bash 5.3 stock | Bash devel stock | zsh 5.9 stock |
+| --- | --- | --- | --- |
+| Continuation, CR LF | 3/3 | 3/3 | 3/3 |
+| Continuation, CR CR | 3/3 | 3/3 | 3/3 |
+| Continuation, CR | 0/3 | 0/3 | 0/3 |
+| Here-document, CR LF | 3/3 | 3/3 | 3/3 |
+| Here-document, CR CR | 3/3 | 3/3 | 3/3 |
+| Here-document, CR | 0/3 | 0/3 | 0/3 |
+| Quoted string, CR LF | 3/3 | 3/3 | 3/3 |
+| Quoted string, CR CR | 3/3 | 3/3 | 3/3 |
+| Quoted string, CR | 0/3 | 0/3 | 0/3 |
+
+<!-- END TABLE: shell-crlf-content -->
+
+### zsh master
+
+zsh master `9f2a94f1a` of December 21, 2026 ran `interrupt-residue` and `terminal-state`, stock and with [`leak-fix.patch`](zle-master/patches/leak-fix.patch), the `zle -I` fix proposed on zsh-workers. [`zle-master/build.sh`](zle-master/build.sh) built both. 0 is the correct count in every row. [Rows and environment](conformance/2026-12-22-zsh-master/)
+
+Master still drops the first character typed after `^C` in the same write. In all 20 attempts it showed `cho CF_RESIDUE`, and Enter ran that, as on zsh 5.9.
+
+gdb shows where the `e` goes, on a `-g -O0` build of the same commit that still ran `cho CF_RESIDUE` in 3 of 3 traced attempts. SIGINT arrived while ZLE waited in `read()` in `raw_getbyte()`, and `zhandler()` set `errflag`. The `read()` then returned the `e` rather than failing. `selfinsert()` put it in the edit line, `zlecore()` stopped on `errflag`, and `zleread()` dropped that line ([`zle_main.c`, lines 1388–1389][zle-drop]). [`residue-path.py`](zle-master/residue-path.py)
+
+After a widget ran `zle -M hi; zle -I`, the next command on master got INLCR and lost the quit, suspend, discard and literal-next characters in 3 of 3 attempts, the same five changes as on zsh 5.9. With the leak fix, the next command got the settings the command before the widget got, in 3 of 3.
+
+<!-- BEGIN TABLE: shell-zsh-master -->
+
+| Attempts that failed this way, of valid attempts | zsh master | zsh master with the leak fix |
+| --- | --- | --- |
+| `interrupt-residue`: the edit line lost or changed text typed after `^C` | 20/20 | 20/20 |
+| `interrupt-residue`: Enter ran something other than the edit line | 0/20 | 0/20 |
+| `terminal-state`, a key binding: the next command got different tty settings | 0/3 | 0/3 |
+| `terminal-state`, a completion: the next command got different tty settings | 0/3 | 0/3 |
+| `terminal-state`, a widget running `zle -M hi; zle -I`: the next command got different tty settings | 3/3 | 0/3 |
+
+<!-- END TABLE: shell-zsh-master -->
 
 ## What each route does with each byte
 
@@ -556,7 +626,7 @@ The virtual machine ran Ubuntu 26.04 under KVM with 6 vCPUs and 12 GB.
   - A real terminal answers within milliseconds, and a user pastes long after attaching.
 - `completion-screen`, `completion-zellij` and `completion-tmux`: a reader that has received less than the whole paste must now stay idle for 10 s before the bytes count as lost. With 1.5 s, one +PR4 attempt counted a reader paused by the loaded virtual machine as a loss.
 
-**The shell builds.** They ran in a Debian 13 virtual machine under QEMU software emulation with 4 vCPUs, one attempt at a time ([`2026-12-22-shell-builds/`](conformance/2026-12-22-shell-builds/)). Emulation changes timing, so compare the builds with each other, not with the route tables. Each row records its shell's path, version and sha256, and the load average around the attempt. Bash was built by [`readline-noflsh/build.sh`](readline-noflsh/build.sh) and zsh by [`zle-noflsh/build.sh`](zle-noflsh/build.sh).
+**The shell builds.** They ran in a Debian 13 virtual machine under QEMU software emulation with 4 vCPUs, one attempt at a time ([`2026-12-22-shell-builds/`](conformance/2026-12-22-shell-builds/), and for the CRLF and zsh master tables [`2026-12-22-crlf/`](conformance/2026-12-22-crlf/) and [`2026-12-22-zsh-master/`](conformance/2026-12-22-zsh-master/)). Emulation changes timing, so compare the builds with each other, not with the route tables. Each row records its shell's path, version and sha256, and the load average around the attempt. Bash was built by [`readline-noflsh/build.sh`](readline-noflsh/build.sh) and zsh by [`zle-noflsh/build.sh`](zle-noflsh/build.sh).
 - `signals` in `host-split` sets no trap: a Bash trap on `QUIT` or `TSTP` would catch signals that Bash otherwise ignores, and change what it does with them. A control counts as a signal when the shell's tty settings, read just before it was written, turn it into one.
 - `interrupt-residue` reads the edit line from the screen. A key binding that reports the buffer runs shell code, and Bash 5.3 would then act on its pending interrupt and discard the line.
 
@@ -589,3 +659,4 @@ A zsh build moved away from where it was installed also needs `PASTE_ZSH_<NAME>_
 [route-rows]: conformance/2026-12-14/
 [zellij-rows]: conformance/
 [tmux-rows]: conformance/2026-12-14/
+[zle-drop]: https://github.com/zsh-users/zsh/blob/9f2a94f1a97441a55382926b33c4ffc47bb68d7a/Src/Zle/zle_main.c#L1388-L1389
