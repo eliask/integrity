@@ -374,6 +374,10 @@ pub struct DetailRequest {
     pub characters: usize,
     /// Leave U+0020 SPACE and U+000A LINE FEED out of the characters.
     pub skip_plain_whitespace: bool,
+    /// Distinct scalars listed under their `Script_Extensions` value in [`Inspection::scripts`],
+    /// in all, lowest code point first. Zero lists none, and [`ScriptCount::characters`] is then
+    /// `None`.
+    pub script_characters: usize,
 }
 
 impl DetailRequest {
@@ -383,6 +387,7 @@ impl DetailRequest {
         occurrences_per_feature: 0,
         characters: 0,
         skip_plain_whitespace: false,
+        script_characters: 0,
     };
 }
 
@@ -472,10 +477,11 @@ impl CharacterInfo {
 }
 
 /// The scalars of a text that have one `Script_Extensions` value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptCount {
     scripts: ScriptExtensions,
     scalars: u64,
+    characters: Option<Detail<char>>,
 }
 
 impl ScriptCount {
@@ -488,6 +494,14 @@ impl ScriptCount {
     /// How many scalars of the text have this value.
     pub const fn scalars(&self) -> u64 {
         self.scalars
+    }
+
+    /// The distinct scalars with this value, lowest first, when the request listed them
+    /// ([`DetailRequest::script_characters`]). The total counts every distinct scalar with this
+    /// value; the items kept are those among the lowest `script_characters` distinct scalars of
+    /// the whole text.
+    pub const fn characters(&self) -> Option<&Detail<char>> {
+        self.characters.as_ref()
     }
 }
 
@@ -835,7 +849,7 @@ impl Run<'_> {
                 feature_counts.push(FeatureCount { kind, count });
             }
         }
-        let scripts = count_scripts(edition, text, acct)?;
+        let scripts = count_scripts(edition, text, detail.script_characters, acct)?;
         Ok(Inspection {
             edition,
             ingress,
@@ -1069,15 +1083,23 @@ impl<T> Collected<T> {
     }
 }
 
-/// One entry per distinct `Script_Extensions` value of `text`, most scalars first.
+/// One entry per distinct `Script_Extensions` value of `text`, most scalars first. With `listed`
+/// above zero, each entry also lists its distinct scalars, keeping the lowest `listed` of the
+/// whole text.
 pub(crate) fn count_scripts(
     edition: Edition,
     text: &str,
+    listed: usize,
     acct: &mut Accounting<'_>,
 ) -> Result<Vec<ScriptCount>, Exhaustion> {
     // Kept sorted by value while counting, so each scalar costs one binary search.
     let mut counts: Vec<ScriptCount> = Vec::new();
     let mut requested_cap = 0usize;
+    // Every scalar with a script, sorted and deduplicated each time the list fills. It grows only
+    // when that leaves it at least half full, so it holds at most four times the distinct
+    // scalars and each scalar costs O(log n) on average.
+    let mut distinct: Vec<char> = Vec::new();
+    let mut distinct_cap = 0usize;
     for scalar in text.chars() {
         let scripts = edition
             .script_extensions(scalar)
@@ -1100,9 +1122,51 @@ pub(crate) fn count_scripts(
                     ScriptCount {
                         scripts,
                         scalars: 1,
+                        characters: None,
                     },
                 );
             }
+        }
+        if listed > 0 {
+            if distinct.len() == distinct_cap {
+                distinct.sort_unstable();
+                distinct.dedup();
+                if distinct.len().saturating_mul(2) >= distinct_cap {
+                    let room = distinct_cap - distinct.len() + 1;
+                    acct.reserve_tracked_vec(&mut distinct, &mut distinct_cap, room, true)?;
+                }
+            }
+            distinct.push(scalar);
+        }
+    }
+    if listed > 0 {
+        distinct.sort_unstable();
+        distinct.dedup();
+        // The lists are detail: the request's count bounds them, not the storage cap.
+        let mut lists: Vec<(Vec<char>, u64)> = Vec::new();
+        lists
+            .try_reserve_exact(counts.len())
+            .map_err(|_| Exhaustion::AllocationFailed)?;
+        lists.resize_with(counts.len(), || (Vec::new(), 0));
+        for (kept, &scalar) in distinct.iter().enumerate() {
+            let scripts = edition
+                .script_extensions(scalar)
+                .ok_or(Exhaustion::Internal)?;
+            let index = counts
+                .binary_search_by(|entry| entry.scripts.cmp(&scripts))
+                .map_err(|_| Exhaustion::Internal)?;
+            let (items, total) = lists.get_mut(index).ok_or(Exhaustion::Internal)?;
+            *total = total.saturating_add(1);
+            if kept < listed {
+                items
+                    .try_reserve(1)
+                    .map_err(|_| Exhaustion::AllocationFailed)?;
+                items.push(scalar);
+            }
+        }
+        acct.release_tracked_vec(&mut distinct, &mut distinct_cap);
+        for (entry, (items, total)) in counts.iter_mut().zip(lists) {
+            entry.characters = Some(Detail::new(items, total));
         }
     }
     // Values are distinct, so this order is total.

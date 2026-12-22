@@ -7,7 +7,7 @@
  * library's JSON (described in `text_policy.h`) with an `outcome`.
  */
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 export const STATUS_OK = 0;
 export const STATUS_INVALID_ARGUMENT = 1;
@@ -50,8 +50,8 @@ export const POLICY_ERROR_FEATURE_DISABLED = 13;
 
 const OPTIONS_STRUCT_SIZE = 24;
 const POLICY_ERROR_STRUCT_SIZE = 24;
-// wasm32 layout: rules pointer and length, three u32 counts, then three u8 flags.
-const INSPECTION_REQUEST_STRUCT_SIZE = 24;
+// wasm32 layout: rules pointer and length, four u32 counts, then three u8 flags.
+const INSPECTION_REQUEST_STRUCT_SIZE = 28;
 
 // Builder constants of the C ABI, by the names the policy string uses.
 const ACTIONS = { permit: 1, reject: 2, repair: 3 };
@@ -620,11 +620,13 @@ class WasmRuntime {
       occurrencesPerFeature = 0,
       characters = 0,
       skipPlainWhitespace = false,
+      scriptCharacters = 0,
     } = request;
     const counts = [
       toU32(occurrences, "occurrences"),
       toU32(occurrencesPerFeature, "occurrencesPerFeature"),
       toU32(characters, "characters"),
+      toU32(scriptCharacters, "scriptCharacters"),
     ];
     if (rules !== null && !(Array.isArray(rules) && rules.every((rule) => typeof rule === "string"))) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "rules must be an array of rule ID strings or null");
@@ -637,9 +639,9 @@ class WasmRuntime {
         dv.setUint32(requestPtr, rulesPtr, true);
         dv.setUint32(requestPtr + 4, rulesLen, true);
         counts.forEach((count, i) => dv.setUint32(requestPtr + 8 + 4 * i, count, true));
-        dv.setUint8(requestPtr + 20, rules === null ? 1 : 0);
-        dv.setUint8(requestPtr + 21, packs ? 1 : 0);
-        dv.setUint8(requestPtr + 22, skipPlainWhitespace ? 1 : 0);
+        dv.setUint8(requestPtr + 24, rules === null ? 1 : 0);
+        dv.setUint8(requestPtr + 25, packs ? 1 : 0);
+        dv.setUint8(requestPtr + 26, skipPlainWhitespace ? 1 : 0);
         return this.withOptions(options, (optionsPtr) =>
           this.withId(edition, "edition", (edPtr, edLen) =>
             this.withInput(input, units, (inPtr, len) =>
@@ -861,14 +863,16 @@ export async function loadTextPolicy(wasmSource) {
     /**
      * Count what `input` contains under the installed `edition`, with no policy:
      * `inspect(edition, input, options, { encoding, rules, packs, occurrences,
-     * occurrencesPerFeature, characters, skipPlainWhitespace })`. Scalar properties and scripts
-     * are always counted. `rules` names the rules whose matches are counted, such as
-     * `["controls@1"]`; null (the default) counts every rule and `[]` none. `packs` (true
-     * unless false) also counts each pack's repertoire matches. Each rule and pack counted runs
-     * a matcher over the text. The detail counts keep that many occurrences in all and of each
-     * feature, and that many characters with an inspection class. Returns `{ outcome:
+     * occurrencesPerFeature, characters, skipPlainWhitespace, scriptCharacters })`. Scalar
+     * properties and scripts are always counted. `rules` names the rules whose matches are
+     * counted, such as `["controls@1"]`; null (the default) counts every rule and `[]` none.
+     * `packs` (true unless false) also counts each pack's repertoire matches. Each rule and pack
+     * counted runs a matcher over the text. The detail counts keep that many occurrences in all
+     * and of each feature, and that many characters with an inspection class. Returns `{ outcome:
      * INSPECTION_COMPLETE, characters, counts, features, ingress, occurrences, scripts }`, where
-     * `scripts` has one entry per Script_Extensions value, or `{ outcome:
+     * `scripts` has one entry per Script_Extensions value; `scriptCharacters` adds to each entry
+     * `characters: { items, total, truncated }`, its distinct scalars as code points, keeping the
+     * lowest `scriptCharacters` of the whole text. Or it returns `{ outcome:
      * INSPECTION_INVALID_ENCODING, error, location }` for a malformed input. An edition the
      * library does not install or a rule ID it does not know throws STATUS_UNSUPPORTED; the
      * caps throw as in `admit`.

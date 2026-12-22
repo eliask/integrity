@@ -29,6 +29,7 @@ const ALL_DETAIL: DetailRequest = DetailRequest {
     occurrences_per_feature: usize::MAX,
     characters: usize::MAX,
     skip_plain_whitespace: false,
+    script_characters: 0,
 };
 
 macro_rules! data {

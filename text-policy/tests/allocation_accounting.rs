@@ -386,7 +386,8 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
 }
 
 /// Inspection gives the allocation error, never a panic or a partial result, whichever
-/// allocation fails: its counts, scripts, occurrences and characters.
+/// allocation fails: its counts, scripts, occurrences, characters and the characters listed
+/// under each script value.
 #[test]
 fn probe_1d_inspection_survives_each_allocation_failing() {
     let caps = Options::for_max_input(256);
@@ -399,6 +400,7 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
                 occurrences_per_feature: 16,
                 characters: 64,
                 skip_plain_whitespace: false,
+                script_characters: 64,
             },
             ..InspectionRequest::new(Edition::U18_0_2026)
         };
@@ -408,6 +410,9 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
             |outcome| {
                 matches!(outcome, InspectionOutcome::Complete(i)
                     if i.scripts().len() == 5
+                        && i.scripts().iter().all(|count| count
+                            .characters()
+                            .is_some_and(|listed| !listed.is_truncated()))
                         && !i.occurrences().is_truncated()
                         && !i.characters().items().is_empty())
             },

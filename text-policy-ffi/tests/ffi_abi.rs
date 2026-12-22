@@ -272,6 +272,7 @@ const DETAILED: tp_inspection_request_t = tp_inspection_request_t {
     occurrences: 64,
     occurrences_per_feature: 16,
     characters: 16,
+    script_characters: 16,
     every_rule: 1,
     packs: 1,
     skip_plain_whitespace: 1,
@@ -362,7 +363,7 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    assert_eq!(tp_abi_version(), 2);
+    assert_eq!(tp_abi_version(), 3);
     let mut len = 7usize;
     // SAFETY: Null handles are explicitly valid and fail closed.
     unsafe {

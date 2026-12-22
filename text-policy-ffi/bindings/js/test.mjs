@@ -67,14 +67,14 @@ function refusalRecord({ at, counts, diagnostic, violations }) {
 const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
 
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
-  assert.equal(tp.abiVersion, 2);
+  assert.equal(tp.abiVersion, 3);
 
   // Also verify loadTextPolicy() default path and WebAssembly.Module instantiation.
   const tpDefault = await loadTextPolicy();
-  assert.equal(tpDefault.abiVersion, 2);
+  assert.equal(tpDefault.abiVersion, 3);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.abiVersion, 2);
+  assert.equal(tpFromModule.abiVersion, 3);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -143,6 +143,17 @@ test("inspect counts each Script_Extensions value once", () => {
   assert.ok(!result.features.some((f) => f.feature.startsWith("rule/")));
   const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { rules: [], packs: false });
   assert.deepEqual([fromBytes.scripts, fromBytes.counts], [result.scripts, result.counts]);
+  // Each value can list its distinct characters, lowest first, up to a count over all values.
+  assert.ok(result.scripts.every((entry) => !("characters" in entry)));
+  const listed = tp.inspect(EDITION_ID, text, options, { rules: [], packs: false, scriptCharacters: 6 });
+  assert.deepEqual(
+    listed.scripts.map((entry) => entry.characters),
+    [
+      { items: [], total: 6, truncated: true },
+      { items: [0x627, 0x628, 0x62d, 0x631, 0x645], total: 5, truncated: false },
+      { items: [0x60c], total: 1, truncated: false },
+    ],
+  );
 
   assert.deepEqual(tp.inspect(EDITION_ID, "a\u{DC00}", options), {
     outcome: INSPECTION_INVALID_ENCODING,

@@ -52,7 +52,7 @@ static char *inspection_json(const TpInspection *inspection) {
 
 int main(void) {
     check(tp_abi_version() == TP_ABI_VERSION, "abi version");
-    check(TP_ABI_VERSION == 2, "abi version 2");
+    check(TP_ABI_VERSION == 3, "abi version 3");
     check(tp_admission_outcome(NULL) == TP_OUTCOME_INVALID, "null admission invalid");
     check(tp_inspection_outcome(NULL) == TP_INSPECTION_INVALID, "null inspection invalid");
 

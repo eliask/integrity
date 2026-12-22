@@ -18,7 +18,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, ClassVar
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 
 
 class Status(IntEnum):
@@ -245,6 +245,7 @@ class _tp_inspection_request_t(ctypes.Structure):
         ("occurrences", ctypes.c_uint32),
         ("occurrences_per_feature", ctypes.c_uint32),
         ("characters", ctypes.c_uint32),
+        ("script_characters", ctypes.c_uint32),
         ("every_rule", ctypes.c_uint8),
         ("packs", ctypes.c_uint8),
         ("skip_plain_whitespace", ctypes.c_uint8),
@@ -742,6 +743,7 @@ def inspect(
     occurrences_per_feature: int = 0,
     characters: int = 0,
     skip_plain_whitespace: bool = False,
+    script_characters: int = 0,
     lib_path: str | os.PathLike[str] | None = None,
 ) -> Inspection | InvalidEncoding:
     """Count what a text (`str` as native UTF-16 code units) or encoded bytes contains under the
@@ -752,10 +754,12 @@ def inspect(
     each pack's repertoire matches. Each rule and pack counted runs a matcher over the text.
     `occurrences` and `occurrences_per_feature` keep that many occurrences in all and of each
     feature, and `characters` that many characters with an inspection class;
-    `skip_plain_whitespace` leaves U+0020 and U+000A out of them. Counts never depend on what is
-    kept. Returns `Inspection`, or `InvalidEncoding` for a malformed input. An edition the
-    library does not install or a rule ID it does not know raises `TextPolicyError` with
-    `STATUS_UNSUPPORTED`, and the caps in `options` raise as in `Policy.admit`.
+    `skip_plain_whitespace` leaves U+0020 and U+000A out of them. `script_characters` lists, under
+    each entry of `scripts`, its distinct scalars, keeping the lowest `script_characters` of the
+    whole text. Counts never depend on what is kept. Returns `Inspection`, or `InvalidEncoding`
+    for a malformed input. An edition the library does not install or a rule ID it does not know
+    raises `TextPolicyError` with `STATUS_UNSUPPORTED`, and the caps in `options` raise as in
+    `Policy.admit`.
     """
     lib = _get_library(lib_path)
     _check_options(options)
@@ -769,6 +773,7 @@ def inspect(
         _check_u32(occurrences, "occurrences"),
         _check_u32(occurrences_per_feature, "occurrences_per_feature"),
         _check_u32(characters, "characters"),
+        _check_u32(script_characters, "script_characters"),
         int(rules is None),
         int(bool(packs)),
         int(bool(skip_plain_whitespace)),

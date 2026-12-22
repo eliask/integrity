@@ -35,7 +35,7 @@ use text_policy::{
 use json::{Clipped, Sink};
 use records::Style;
 
-pub const TP_ABI_VERSION: u32 = 2;
+pub const TP_ABI_VERSION: u32 = 3;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -119,6 +119,7 @@ pub struct tp_inspection_request_t {
     pub occurrences: u32,
     pub occurrences_per_feature: u32,
     pub characters: u32,
+    pub script_characters: u32,
     pub every_rule: u8,
     pub packs: u8,
     pub skip_plain_whitespace: u8,
@@ -132,6 +133,7 @@ impl Default for tp_inspection_request_t {
             occurrences: 0,
             occurrences_per_feature: 0,
             characters: 0,
+            script_characters: 0,
             every_rule: 0,
             packs: 0,
             skip_plain_whitespace: 0,
@@ -173,7 +175,8 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_options_t>() == 24);
-    assert!(size_of::<tp_inspection_request_t>() == 2 * size_of::<usize>() + 16);
+    // The rule list's pointer and length, four counts and three flags, padded to a pointer.
+    assert!(size_of::<tp_inspection_request_t>() == 3 * size_of::<usize>() + 16);
 };
 
 #[repr(align(8))]
@@ -1108,6 +1111,7 @@ unsafe fn inspect(
             occurrences_per_feature: kept(request.occurrences_per_feature),
             characters: kept(request.characters),
             skip_plain_whitespace: request.skip_plain_whitespace != 0,
+            script_characters: kept(request.script_characters),
         },
     };
     let outcome = inspection::inspect(input, &request, &options_from_ffi(options))
