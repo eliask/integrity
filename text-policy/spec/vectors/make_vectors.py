@@ -116,8 +116,8 @@ REPAIRABLE = {
     "hyphen-variants@1": True, "invisibles@1": False, "line-breaks@1": False,
     "line-end-whitespace@1": True, "mixed-script-words@1": False, "non-nfc@1": True,
     "nonstandard-separators@1": False, "outer-whitespace@1": True, "paste-debris@1": True,
-    "private-use@1": False, "repeated-spaces@1": False, "space-variants@1": True,
-    "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
+    "private-use@1": False, "repeated-spaces@1": False, "soft-hyphens@1": True,
+    "space-variants@1": True, "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
 }
 PACKS = ["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
@@ -126,7 +126,9 @@ COMMON_REJECTS = [
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
     "detached-marks@1",
 ]
-PASTE_REPAIRS = ["cr@1", "paste-debris@1", "space-variants@1", "hyphen-variants@1"]
+# prose@1 keeps the author's spaces, hyphens and soft hyphens; label@1 folds them.
+PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
+FOLDS = ["soft-hyphens@1", "space-variants@1", "hyphen-variants@1"]
 PRESETS = {
     "prose@1": {
         **dict.fromkeys(COMMON_REJECTS, "reject"),
@@ -140,7 +142,7 @@ PRESETS = {
             ],
             "reject",
         ),
-        **dict.fromkeys([*PASTE_REPAIRS, "outer-whitespace@1", "non-nfc@1"], "repair"),
+        **dict.fromkeys([*PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "non-nfc@1"], "repair"),
     },
 }
 

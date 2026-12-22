@@ -138,7 +138,8 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 | Rule | Elementary replacement |
 | --- | --- |
 | `cr@1` | One LF per original CRLF pair or lone CR in the pass input. |
-| `paste-debris@1` | Delete U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`), skipping U+00AD, U+2060, and U+FEFF (not U+200B) on both sides when testing U+200B neighbors. Delete U+200C where, skipping combining marks, U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends. |
+| `soft-hyphens@1` | Delete each U+00AD. |
+| `paste-debris@1` | Delete U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`), skipping U+2060 and U+FEFF (not U+200B) on both sides when testing U+200B neighbors. Delete U+200C where, skipping combining marks, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends. Any other scalar is a neighbor, including a U+00AD that no earlier pass removed. |
 | `space-variants@1` | One U+0020 per matched scalar. |
 | `hyphen-variants@1` | One U+002D per matched scalar. |
 | `line-end-whitespace@1` | Delete each maximal horizontal whitespace run immediately before a hard-break scalar or the end of the pass input. |
@@ -161,7 +162,7 @@ Line-end trimming first examines each line's final grapheme cluster for an attac
 
 A record contains its rule ID, half-open UTF-8 byte range in that rule's pass input, exact replacement text, original attribution, and an optional final UTF-8 output span. The source of a range is always the text value whose units it counts. Preserve each correspondence step independently of the coalesced log.
 
-The rule determines the record's impact. CR and NFC repairs have spelling impact. Paste debris, space variants and hyphen variants have layout impact. Line-end and outer whitespace repairs have discarded-whitespace impact.
+The rule determines the record's impact. CR and NFC repairs have spelling impact. Soft hyphens, paste debris, space variants and hyphen variants have layout impact. Line-end and outer whitespace repairs have discarded-whitespace impact.
 
 1. Copy scalar correspondence across untouched runs. For each changed NFC segment, first preserve the maximal common scalar prefix, then the maximal common scalar suffix of what remains. Keep these edge bytes in the edit range. The rest of the replacement corresponds to the remaining old segment as one block. In other passes, each replacement corresponds to its elementary edited range as one block. A deletion contributes no output bytes.
 2. To attribute an edit to the source, walk its pass-input range backward through the earlier correspondence steps. Intersect with each surviving block. Map a whole block to its whole antecedent and an unchanged scalar to its exact antecedent. If the requested range selects part of a changed block, include its full antecedent and mark the result approximate. A range crossing a prior deletion takes only surviving predecessors. For a nonempty range, a start at a deletion boundary takes the right edge and an end takes the left edge. Map an empty span at that boundary as one `Anchor` with explicit affinity. In the input to the pass that deleted the text, `Left` maps to the beginning of the deleted text and `Right` to its end. If adjacent deletions collapse to one point, use the outermost edges. Project through the ingress map to the original source's offset unit.
@@ -205,14 +206,13 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 | `outer-whitespace@1` | `[7,9)` | `""` | E `[10,13)` | — |
 | `non-nfc@1` | `[2,5)` | `"\u{00E9}"` | E `[7,10)` | `[2,4)` |
 
-**`P`, `"a\u{00A0}\u{200B}\u{2009}\r"` → `"a\n"`.** The source gap came from the paste deletion. The preceding conversion makes both spaces available to line-end trimming in one run.
+**`P`, `"a\u{00A0}\u{200B}\u{2009}\r"` → `"a\n"`.** The source gap came from the paste deletion, which leaves both spaces in one run for line-end trimming.
 
 | Rule | Input bytes | Replacement | Original | Final bytes |
 | --- | --- | --- | --- | --- |
 | `cr@1` | `[9,10)` | `"\n"` | E `[9,10)` | `[1,2)` |
 | `paste-debris@1` | `[3,6)` | `""` | E `[3,6)` | — |
-| `space-variants@1` | `[1,6)` | `"  "` | D `[1,3)`, `[6,9)` | — |
-| `line-end-whitespace@1` | `[1,3)` | `""` | D `[1,3)`, `[6,9)` | — |
+| `line-end-whitespace@1` | `[1,6)` | `""` | D `[1,3)`, `[6,9)` | — |
 
 **`L`, `"\r\u{200B} \ta\u{00A0}"` → `"a"`.** Both edge runs contain results of earlier edits. The leading run's source attribution excludes the deleted U+200B.
 
@@ -230,10 +230,8 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 | --- | --- | --- | --- | --- |
 | `cr@1` | `[3,4)` | `"\n"` | E `[3,4)` | `[1,2)` |
 | `cr@1` | `[8,10)` | `"\n"` | E `[8,10)` | `[2,3)` |
-| `space-variants@1` | `[1,3)` | `" "` | E `[1,3)` | — |
-| `space-variants@1` | `[5,8)` | `" "` | E `[5,8)` | — |
-| `line-end-whitespace@1` | `[1,2)` | `""` | E `[1,3)` | — |
-| `line-end-whitespace@1` | `[3,5)` | `""` | E `[4,8)` | — |
+| `line-end-whitespace@1` | `[1,3)` | `""` | E `[1,3)` | — |
+| `line-end-whitespace@1` | `[4,8)` | `""` | E `[4,8)` | — |
 
 **`-E space-variants -E outer-whitespace`, `"\u{00A0}\u{2009}"` → `""`.** Two adjacent substitutions coalesce. All-whitespace trimming consumes the complete replacement in the later pass.
 
@@ -286,9 +284,9 @@ The domain of each guarantee is pairs of accepted texts under one policy whose r
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
-In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and identify U+200B with the empty spelling except when — skipping any adjacent U+00AD, U+2060, and U+FEFF scalars on either side (without skipping U+200B itself) — it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip U+00AD, U+2060, and U+FEFF, then delete U+200B unless immediately preceded by a Southeast Asian letter/mark and immediately followed by a Southeast Asian letter. Identify U+200C with the empty spelling when, looking past combining marks (`Mn`, `Mc`, `Me`), U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar before it or the nearest scalar after it is `White_Space` or punctuation (`P*`), or no such scalar remains in the body. Decide each U+200C on the body before any identification; a body edge stands for a break token or the end of the text, both of which the repair treats as whitespace. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
+Each field has a set of *deleted scalars*: U+2060 and U+FEFF for `prose@1`, and U+00AD, U+2060 and U+FEFF for `label@1`. In each body identify every deleted scalar with the empty spelling, and identify U+200B with the empty spelling except when — skipping any adjacent deleted scalars on either side (without skipping U+200B itself) — it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip the deleted scalars, then delete U+200B unless immediately preceded by a Southeast Asian letter/mark and immediately followed by a Southeast Asian letter. Identify U+200C with the empty spelling when, looking past combining marks (`Mn`, `Mc`, `Me`), the deleted scalars, U+200B and U+200C, the nearest scalar before it or the nearest scalar after it is `White_Space` or punctuation (`P*`), or no such scalar remains in the body. Decide each U+200C on the body before any identification; a body edge stands for a break token or the end of the text, both of which the repair treats as whitespace. In `label@1` bodies, also identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
 
-- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
+- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+00AD, the space variants and the hyphen variants stay distinct. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
 - **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
 
 | Field | Pair | Equivalent? |
@@ -297,7 +295,10 @@ In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and id
 | Both | `"a\u{200C} b"` and `"a b"` | Yes. U+200C beside a space is declared paste debris. |
 | Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with an unrestricted repertoire. |
 | Both | `"caf\u{00E9}"` and `"cafe\u{0301}"` | Yes. Canonically equivalent. Both pass with `latin@1`. |
-| Both | `"a\u{2011}b"` and `"a-b"` | Yes. The listed hyphen spells a hyphen-minus. |
+| Label | `"a\u{2011}b"` and `"a-b"` | Yes. A label spells the listed hyphen as a hyphen-minus. |
+| Prose | `"a\u{2011}b"` and `"a-b"` | No. Prose keeps the nonbreaking hyphen. |
+| Prose | `"hand\u{00AD}book"` and `"handbook"` | No. Prose keeps the soft hyphen. |
+| Label | `"hand\u{00AD}book"` and `"handbook"` | Yes. A label removes the soft hyphen. |
 | Prose | `"a\r \nb"` and `"a\n\nb"` | Yes. The middle body loses its trailing SPACE and two breaks remain. |
 | Prose | `"a\r \nb"` and `"a\r\nb"` | No. The second spelling has one CRLF token. |
 | Prose | `"a\r\u{200B}\nb"` and `"a\n\nb"` | Yes. Deleting the body between two breaks leaves two breaks. |
@@ -309,6 +310,6 @@ In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and id
 
 The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are canonically equivalent, but the Latin source-spelling guard rejects the former. Structural conflicts can also exclude a spelling, as with `"a\u{200B}\u{0301}"` and `"a\u{0301}"`. [Field rendering assumptions and rules](../docs/policies.md)
 
-The table pairs were checked with the current inspector and `latin@1`, using `--write` to compare accepted output bytes. The last label row returned a `repeated-spaces@1` refusal for the first input.
+The table pairs were checked with the current inspector, with `latin@1` and with an unrestricted repertoire, using `--write` to compare accepted output bytes. With `latin@1`, the last label row returned a `repeated-spaces@1` refusal for the first input.
 
 The policy string vectors spell `prose@1` and `label@1` with unrestricted and pack repertoires, alongside edited presets and policies built rule by rule, all in the edition with digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Independent vectors](vectors/vectors.json)

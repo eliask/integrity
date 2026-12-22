@@ -57,6 +57,7 @@ pub(super) fn scalar_rule(
             RuleId::HYPHEN_VARIANTS_V1 if matches!(scalar, '\u{2010}' | '\u{2011}') => {
                 Event::repair(span, kind, "-")
             }
+            RuleId::SOFT_HYPHENS_V1 if scalar == '\u{00AD}' => Event::repair(span, kind, ""),
             _ => continue,
         };
         emit(event)?;

@@ -293,7 +293,8 @@ const EXPECTED: [Expected; 60] = [
     expect("zwsp-every-char", Label, "pass", 0, 1),
     expect("zwsp-every-char", Facts, "complete", 2, 1),
     expect("nbsp-repairs", Admission, "refuse space-variants@1", 1, 2),
-    expect("nbsp-repairs", Prose, "pass", 1, 1),
+    // prose@1 keeps no-break spaces; only the last one, at the end of the text, is trimmed.
+    expect("nbsp-repairs", Prose, "pass", 0, 1),
     expect("nbsp-repairs", Label, "pass", 1, 1),
     expect("nbsp-repairs", Facts, "complete", 1, 2),
     expect("crlf-lines", Admission, "refuse controls@1", 5, 1),

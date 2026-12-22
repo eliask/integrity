@@ -294,9 +294,9 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
       pinned.slice(0, pinned.lastIndexOf(":")),
       `tp1:${EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
         "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
-        "excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject," +
-        "non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair," +
-        "private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject",
+        "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
+        "nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject," +
+        "tag-payloads@1=reject,unassigned@1=reject",
     );
     const parsed = tp.Policy.parse(pinned);
     try {

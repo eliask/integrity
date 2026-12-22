@@ -404,7 +404,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.match(denseGeom.rulesText, /Direction controls/);
       assert.match(denseGeom.rulesText, /Invisible characters/);
       assert.match(denseGeom.rulesText, /Hidden paste characters/);
-      assert.match(denseGeom.rulesText, /Look-alike spaces/);
+      // prose@1 keeps the no-break spaces, so no rule it selects affects them.
+      assert.doesNotMatch(denseGeom.rulesText, /Look-alike spaces/);
       await capture(`increment-b-dense-${w}x${h}`);
     }
 

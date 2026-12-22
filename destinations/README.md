@@ -1,23 +1,23 @@
 # What readers get from prose and name fields
 
-`prose@1` deletes the two trailing spaces that make a CommonMark line break and turns no-break spaces and nonbreaking hyphens into ordinary ones, so readers see one line where the author wrote two, and numbers and names split across lines in narrow columns. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below instead; each delivered every case for its kind of field except a word with a soft hyphen, which every `prose@1` setting tested deletes.
+`prose@1` deletes the two trailing spaces that make a CommonMark line break, so readers see one line where the author wrote two. It keeps no-break spaces, nonbreaking hyphens and soft hyphens, so numbers and names stay on one line in narrow columns and long words break where the author marked them. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below; each delivered every case for its kind of field.
 
 ## What to configure
 
-- **CommonMark body text:** `prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)`, `.action(RuleId::SPACE_VARIANTS_V1, Action::Permit)` and `.action(RuleId::HYPHEN_VARIANTS_V1, Action::Permit)` to the `prose@1` builder.
-- **Plain multiline text:** `prose@1:any:hyphen-variants@1=permit,space-variants@1=permit`, the same without the first `action`.
+- **CommonMark body text:** `prose@1:any:line-end-whitespace@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)` to the `prose@1` builder.
+- **Plain multiline text:** `prose@1:any`, the preset unchanged.
 - **Required display name:** `label@1:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label@1` builder. Use `label@1` without the minimum only where an empty name is a valid answer.
 - **A field with `maxlength`:** check the text with a maximum in UTF-16 units, the unit `maxlength` counts, before it enters the field, for example `label@1:any:utf16=..5` for `maxlength="5"`. A server-side check cannot help, because the browser has already cut the text.
 
 `text-inspect --policy-string` accepts these short forms and prints the full `tp1:` policy string to keep, since a short form follows the newest Unicode edition. [Policy strings](../text-policy/docs/inspector.md#policy-strings) · [Field profiles](../text-policy/docs/policies.md#field-profiles)
 
-Soft hyphens have no setting yet: `prose@1` deletes them as paste debris, and without that repair its invisible-character rule refuses them, so keeping them means permitting every invisible character. [Copy-paste repairs](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing) · [Invisibles](../text-policy/docs/policies.md#invisibles-and-format-characters)
+To search or compare prose, fold a separate copy, for example with `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1` set to repair, and show readers the accepted text. [Copy-paste repairs](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing)
 
 ## Why the destination decides
 
-Two trailing spaces before a line feed are a line break in CommonMark and show nothing in plain text. A text policy sees the same bytes in both fields and cannot tell which one it is checking, so the field's configuration has to say. `prose@1` assumes plain text and deletes the spaces. Refusing them instead, as the [field guide](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing) advises for Markdown, refuses valid posts, including one whose single trailing space does nothing. Keeping them leaves the decision to the CommonMark parser, which drops the spaces that make no break. Kept spaces stay in the stored source, where they can carry hidden data; readers of the rendered post never see them.
+Two trailing spaces before a line feed are a line break in CommonMark and show nothing in plain text. A text policy sees the same bytes in both fields and cannot tell which one it is checking, so the field's configuration has to say. `prose@1` assumes plain text and deletes the spaces. Refusing them instead refuses valid posts, including one whose single trailing space does nothing. Keeping them leaves the decision to the CommonMark parser, which drops the spaces that make no break. Kept spaces stay in the stored source, where they can carry hidden data; readers of the rendered post never see them.
 
-A no-break space or a nonbreaking hyphen tells the browser not to break the line there, and nothing else carries that instruction. `prose@1` replaces both with their ordinary forms, so the same visible text has one spelling for comparison, and the browser then breaks quantities and names wherever the column ends. A search or comparison can fold a copy of the text instead, leaving the author's spelling for display.
+A no-break space or a nonbreaking hyphen tells the browser not to break the line there, and a soft hyphen tells it where a long word may break. Nothing else carries those instructions, so `prose@1` keeps all three. Replacing them with ordinary spaces and hyphens and deleting soft hyphens gives the same visible text one spelling for comparison, but the browser then breaks quantities and names wherever the column ends and lets long words run past it. A search or comparison can fold a copy of the text instead, leaving the author's spelling for display.
 
 A length limit has to be counted in the destination's unit and applied before the destination acts. HTML's `maxlength` counts UTF-16 code units, where an emoji can take five units and an accented letter two, and Chromium cuts pasted text to fit without a word, even in the middle of an emoji sequence. A limit in characters lets such text through to be cut, and a check after sending sees only what is left.
 
@@ -39,7 +39,6 @@ Keeping line-end spaces delivered all four CommonMark cases as written. `prose@1
 | prose@1 | 3 | 0 | 0 | 1 | 0 | fixed 0, broke 1 |
 | prose@1 keeping line-end spaces | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | prose@1 refusing line-end spaces | 2 | 0 | 2 | 0 | 0 | fixed 0, broke 2 |
-| prose@1 keeping both | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 
 <!-- END TABLE: summary-markdown -->
 
@@ -47,12 +46,12 @@ Each cell gives the result and the lines Chromium showed, with ` / ` between lin
 
 <!-- BEGIN TABLE: results-markdown -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces | prose@1 keeping both |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `markdown-two-space-break` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Fail**: `first second` | **Pass**: `first` / `second` | **Refused, unnecessary** | **Pass**: `first` / `second` |
-| `markdown-backslash-break` | `first\\⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
-| `markdown-soft-break` | `first⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` |
-| `markdown-one-trailing-space` | `first␠⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Refused, unnecessary** | **Pass**: `first second` |
+| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `markdown-two-space-break` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Fail**: `first second` | **Pass**: `first` / `second` | **Refused, unnecessary** |
+| `markdown-backslash-break` | `first\\⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
+| `markdown-soft-break` | `first⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` |
+| `markdown-one-trailing-space` | `first␠⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Refused, unnecessary** |
 
 <!-- END TABLE: results-markdown -->
 
@@ -68,22 +67,21 @@ In plain text every component delivered both cases, except that refusing line-en
 | prose@1 | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | prose@1 keeping line-end spaces | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | prose@1 refusing line-end spaces | 1 | 0 | 1 | 0 | 0 | fixed 0, broke 1 |
-| prose@1 keeping no-break characters | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 
 <!-- END TABLE: summary-plain -->
 
 <!-- BEGIN TABLE: results-plain -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces | prose@1 keeping no-break characters |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `plain-trailing-spaces` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Refused, unnecessary** | **Pass**: `first` / `second` |
-| `plain-lines` | `first⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
+| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plain-trailing-spaces` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Refused, unnecessary** |
+| `plain-lines` | `first⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
 
 <!-- END TABLE: results-plain -->
 
 ## No-break spaces and hyphens in narrow columns
 
-Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. Keeping no-break characters kept the quantity and the name on one line at every width, while `prose@1` split the quantity at 6 widths and the name at 11. Every `prose@1` setting deleted the soft hyphen, so the long word ran past a 160-pixel column instead of breaking where the author marked it. Delivery is right for all five cases, so a right row reads 5 delivered.
+Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@1` kept the quantity and the name on one line at every width and broke the long word at its soft hyphen in a 160-pixel column. Replacing the space and hyphen variants and deleting the soft hyphen, as the last row does, split the quantity at 6 widths and the name at 11, and the long word ran past the column. Delivery is right for all five cases, so a right row reads 5 delivered.
 
 <!-- BEGIN TABLE: summary-narrow-prose -->
 
@@ -92,21 +90,21 @@ Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. Keeping
 | Pass-through | 5 | 0 | 0 | 0 | 0 | reference |
 | NFC only | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | LF only | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 | 2 | 0 | 0 | 3 | 0 | fixed 0, broke 3 |
-| prose@1 keeping no-break characters | 4 | 0 | 0 | 1 | 0 | fixed 0, broke 1 |
-| prose@1 keeping both | 4 | 0 | 0 | 1 | 0 | fixed 0, broke 1 |
+| prose@1 | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose@1 keeping line-end spaces | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose@1 replacing space and hyphen variants, deleting soft hyphens | 2 | 0 | 0 | 3 | 0 | fixed 0, broke 3 |
 
 <!-- END TABLE: summary-narrow-prose -->
 
 <!-- BEGIN TABLE: results-narrow-prose -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping no-break characters | prose@1 keeping both |
+| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 replacing space and hyphen variants, deleting soft hyphens |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `quantity-no-break-space` | `Total 10\u{00A0}000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` |
+| `quantity-no-break-space` | `Total 10\u{00A0}000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR` |
 | `quantity-ordinary-space` | `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` |
-| `hyphenated-name-nonbreaking` | `Dear Jean\u{2011}Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` |
+| `hyphenated-name-nonbreaking` | `Dear Jean\u{2011}Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin` |
 | `hyphenated-name-ascii` | `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` |
-| `word-soft-hyphen` | `Donaudampfschiff\u{00AD}fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column | **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column | **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column |
+| `word-soft-hyphen` | `Donaudampfschiff\u{00AD}fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column |
 
 <!-- END TABLE: results-narrow-prose -->
 
@@ -242,23 +240,23 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 
 **Finding.** Keeping line-end spaces delivered 4 of 4 CommonMark cases and 2 of 2 plain-text cases, with no refusals. `prose@1` delivered 3 of 4 CommonMark cases: markdown-it-py and pandoc both parsed its output of the two-space break as a soft break, and Chromium showed one line. Refusing line-end spaces turned away 2 of 4 CommonMark cases and 1 of 2 plain cases. The cases are single short paragraphs; lists, code blocks and other Markdown dialects are untested.
 
-**Alternatives.** Today, `prose@1` delivers 1 of 6 cases wrongly. The field guide's advice, refusing line-end spaces, refuses 3 of 6 that needed no refusal. Keeping them has neither problem. Applying the policy to each parsed paragraph and writing it back as Markdown is not built; it could also drop the spaces that make no break.
+**Alternatives.** `prose@1` alone delivers 1 of 6 cases wrongly. Refusing line-end spaces refuses 3 of 6 that needed no refusal. Keeping them has neither problem. Applying the policy to each parsed paragraph and writing it back as Markdown is not built; it could also drop the spaces that make no break.
 
 **Retirement.** Retire this if the field uses a Markdown dialect where trailing spaces mean something else, or if stored line-end spaces turn out to carry hidden data that someone reading the source acts on.
 
 **Challenge.** A dialect that breaks on every line feed; trailing spaces at the end of a paragraph or inside a code block; a page that shows the Markdown source instead of the rendered post.
 
-### No-break characters
+### No-break characters and soft hyphens
 
-**Decision.** Keep no-break spaces and nonbreaking hyphens in prose that readers see, and fold them only in a separate copy used for search or comparison.
+**Decision.** Keep no-break spaces, nonbreaking hyphens and soft hyphens in prose that readers see, and fold them only in a separate copy used for search or comparison. `prose@1` does this.
 
-**Promise.** A number or name the author tied together stays on one line at every column width, and ordinary spellings are unchanged.
+**Promise.** A number or name the author tied together stays on one line at every column width, a long word breaks where the author marked it, and ordinary spellings are unchanged.
 
-**Boundary.** Only the author knows whether a space or hyphen must hold, and only the browser acts on it, at layout. Folding the character before storage removes the one signal the browser had. A search or comparison can fold its own copy without changing what readers see.
+**Boundary.** Only the author knows whether a space or hyphen must hold or where a word may break, and only the browser acts on it, at layout. Folding or deleting the character before storage removes the one signal the browser had. A search or comparison can fold its own copy without changing what readers see.
 
-**Finding.** `prose@1` split the quantity at 6 of 16 widths and the name at 11 of 16. Keeping no-break characters kept both together at all 16 and left the ordinary spellings unchanged. Every setting deleted the soft hyphen, so the word overflowed a 160-pixel column. Copying and in-page search were not observed, so the cost of keeping two spellings of the same visible text is unmeasured.
+**Finding.** `prose@1` delivered 5 of 5 cases: it kept the quantity and the name together at all 16 widths, broke the long word at its soft hyphen in a 160-pixel column and left the ordinary spellings unchanged. Replacing the variants and deleting the soft hyphen split the quantity at 6 of 16 widths and the name at 11 of 16, and the word overflowed the column. Copying and in-page search were not observed, so the cost of keeping two spellings of the same visible text is unmeasured.
 
-**Alternatives.** Today, `prose@1` delivers 2 of 5 cases. Keeping no-break characters delivers 4 of 5. Keeping soft hyphens as well requires permitting every invisible character. Folding only in a search or comparison copy is not built.
+**Alternatives.** Replacing the variants and deleting soft hyphens, which `label@1` does for compact labels, delivers 2 of 5 cases. Folding only in a search or comparison copy is not built into text-policy.
 
 **Retirement.** Retire this if search or comparison over the stored text misses matches that readers need and cannot use a folded copy, or if browsers stop honouring these characters.
 
@@ -411,8 +409,7 @@ The baselines and broken components are written in Python without text-policy. t
 | prose@1 | `text-inspect --field prose@1 --unrestricted` |
 | prose@1 keeping line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=permit` |
 | prose@1 refusing line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject` |
-| prose@1 keeping no-break characters | `text-inspect --policy-string prose@1:any:hyphen-variants@1=permit,space-variants@1=permit` |
-| prose@1 keeping both | `text-inspect --policy-string prose@1:any:hyphen-variants@1=permit,line-end-whitespace@1=permit,space-variants@1=permit` |
+| prose@1 replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose@1:any:hyphen-variants@1=repair,soft-hyphens@1=repair,space-variants@1=repair` |
 | label@1 | `text-inspect --field label@1 --unrestricted` |
 | label@1 with at least 1 character | `text-inspect --policy-string label@1:any:graphemes=1..` |
 | label@1 up to 5 characters | `text-inspect --policy-string label@1:any:graphemes=..5` |
@@ -434,7 +431,7 @@ The baselines and broken components are written in Python without text-policy. t
 
 <!-- END TABLE: observers -->
 
-[suite.toml](suite.toml) pins each observer by version and digest and defines the components and destinations; [the cases](cases) hold the requirements, and [the evidence](evidence/2026-12-22.jsonl) holds every observation.
+[suite.toml](suite.toml) pins each observer by version and digest and defines the components and destinations; [the cases](cases) hold the requirements, and [the evidence](evidence/2026-12-22-typography.jsonl) holds every observation.
 
 ## Reproduce
 

@@ -177,9 +177,12 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             combining_class[i] = columns[3].parse().unwrap();
             categories[i] = category;
             marks[i] = category == b'M';
-            shared[i] = value <= 0x7F
+            // ASCII digits, punctuation, symbols, space and LF, and every space separator
+            // (Zs) except the Ogham and ideographic spaces, which other rules decide.
+            shared[i] = (value <= 0x7F
                 && (matches!(category, b'N' | b'P' | b'S')
-                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value)));
+                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value))))
+                || (columns[2] == "Zs" && !matches!(value, 0x1680 | 0x3000));
             if (category != b'L' && !is_letter_number)
                 || ignorables.contains(&value)
                 || non_nfc.contains(&value)
@@ -239,7 +242,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    for ch in "‘’‚“”„«»‹›–—…¿¡€£°§·".chars() {
+    // The listed quotes, dashes and signs, and the hyphens and soft hyphen that prose@1 keeps.
+    let listed = "‘’‚“”„«»‹›–—…¿¡€£°§·\u{2010}\u{2011}\u{00AD}";
+    for ch in listed.chars() {
         shared[ch as usize] = true;
     }
     let mut members = std::array::from_fn(|pack| {

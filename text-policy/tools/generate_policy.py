@@ -124,8 +124,11 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     ])
 
     extra = "‘’‚“”„«»‹›–—…¿¡€£°§·"
+    # The typographic spaces, hyphens and soft hyphen that prose@1 keeps. Every pack admits
+    # them, but rules match them, so they never take the clean fast path.
+    typography = {0xA0, 0xAD, *range(0x2000, 0x200B), 0x2010, 0x2011, 0x202F, 0x205F}
     cjkpun = "、。「」『』【】・〜！？（），：；"
-    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, extra)}
+    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, extra), *typography}
     exceptions = {
         0xAD, 0x200B, 0x2060, 0xFEFF,
         0xA0, *range(0x2000, 0x200B), 0x202F, 0x205F,
@@ -133,7 +136,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         0x2800, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x180E, 0x034F, 0x200C, 0x200D,
         0x1680, 0x3000, 0x2028, 0x2029,
     }
-    assert not exceptions & shared
+    assert exceptions & shared == typography
 
     def pattern(cp):
         if cp in canonical:
@@ -168,7 +171,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         if name == "CJK_LIMITED":
             allcp |= set(map(ord, cjkpun))
         good = {cp for cp in allcp if is_clean_singleton(cp)}
-        assert good == allcp, name
+        assert allcp - good == typography, name
         sets[name] = good
 
     checks = edition(data)["checks"]

@@ -387,7 +387,10 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 };
                 let refuses = match rule {
                     RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl),
-                    RuleId::INVISIBLES_V1 => has(Class::Format) || has(Class::DefaultIgnorable),
+                    // U+00AD has its own rule, soft-hyphens@1.
+                    RuleId::INVISIBLES_V1 => {
+                        (has(Class::Format) || has(Class::DefaultIgnorable)) && c != '\u{00AD}'
+                    }
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
@@ -491,14 +494,10 @@ fn joiner_contexts_match_unicode_data() {
     };
     let letter = |c: char| category[c as usize].starts_with('L');
     let mark = |c: char| category[c as usize].starts_with('M');
-    // Characters the debris test looks past, and those that open the text beside them.
-    let passed = |c: char| {
-        mark(c)
-            || matches!(
-                c,
-                '\u{200B}' | '\u{200C}' | '\u{00AD}' | '\u{2060}' | '\u{FEFF}'
-            )
-    };
+    // Characters the debris test looks past, and those that open the text beside them. A soft
+    // hyphen is not paste debris, so the test reads it as a neighbour.
+    let passed =
+        |c: char| mark(c) || matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}');
     let opens = |c: char| white_space[c as usize] || category[c as usize].starts_with('P');
     let cursive_pair = |a: char, b: char| {
         letter(a)

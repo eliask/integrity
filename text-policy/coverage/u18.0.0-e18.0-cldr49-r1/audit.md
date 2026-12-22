@@ -66,7 +66,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/tag-payloads@1` | 95 | 1 | Cf 95 |
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
 | `rule/bidi-controls@1` | 12 | 4 | Cf 12 |
-| `rule/invisibles@1` | 4,206 | 25 | Cn 3,769, Mn 263, Cf 170, Lo 4 |
+| `rule/invisibles@1` | 4,205 | 24 | Cn 3,769, Mn 263, Cf 169, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
@@ -76,7 +76,8 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/non-nfc@1` | 1,120 | 73 | Lo 1,061, Mn 15, So 13, Ll 10 |
 | `rule/cr@1` | 1 | 1 | Cc 1 |
 | `rule/line-breaks@1` | 7 | 3 | Cc 5, Zl 1, Zp 1 |
-| `rule/paste-debris@1` | 5 | 4 | Cf 5 |
+| `rule/soft-hyphens@1` | 1 | 1 | Cf 1 |
+| `rule/paste-debris@1` | 4 | 3 | Cf 4 |
 | `rule/space-variants@1` | 14 | 4 | Zs 14 |
 | `rule/hyphen-variants@1` | 2 | 1 | Pd 2 |
 | `rule/nonstandard-separators@1` | 4 | 3 | Zs 2, Zl 1, Zp 1 |
@@ -87,10 +88,10 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/excessive-marks@1` | 0 | 0 |  |
 | `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
-| `repertoire/cjk-limited@1` | 1,077,302 | 3,035 | Cn 801,723, Co 137,468, Lo 118,722, So 7,560 |
-| `repertoire/cyrillic-limited@1` | 1,111,823 | 31 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/greek-limited@1` | 1,111,911 | 28 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/latin@1` | 1,110,680 | 47 | Cn 801,723, Lo 153,377, Co 137,468, So 7,560 |
+| `repertoire/cjk-limited@1` | 1,077,285 | 3,040 | Cn 801,723, Co 137,468, Lo 118,722, So 7,560 |
+| `repertoire/cyrillic-limited@1` | 1,111,806 | 36 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
+| `repertoire/greek-limited@1` | 1,111,894 | 33 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
+| `repertoire/latin@1` | 1,110,663 | 52 | Cn 801,723, Lo 153,377, Co 137,468, So 7,560 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
@@ -127,12 +128,13 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/White_Space@1` | 25 | rule | `blank@1` | subset | With the rule's listed blank-looking scalars, such as U+2800 and U+3164. |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |
 | `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | exact |  |
-| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | subset |  |
-| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | subset | Includes unassigned default-ignorable code points, which unassigned@1 also matches. |
+| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1. |
+| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | conditional: [invisible-contexts](#mechanisms) |  |
 | `prop/Join_Control@1` | 2 | rule | `invisibles@1` | subset |  |
 | `prop/Variation_Selector@1` | 260 | rule | `invisibles@1` | subset |  |
-| `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+00AD, U+200B, U+200C, U+2060 and U+FEFF. |
+| `prop/gc/Cf@1` | 170 | rule | `soft-hyphens@1` | superset | Only U+00AD. |
+| `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+200B, U+200C, U+2060 and U+FEFF. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text. |
 | `exempt/invisibles@1/*` | 5 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | exact |  |

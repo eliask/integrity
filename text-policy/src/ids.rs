@@ -132,6 +132,11 @@ impl RuleDescriptor {
     pub const fn is_repairable(&self) -> bool {
         self.repair_priority.is_some()
     }
+
+    /// Where the rule's repair pass runs, counting from 1; `None` when it has no repair.
+    pub(crate) const fn repair_priority(&self) -> Option<u16> {
+        self.repair_priority
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
@@ -149,6 +154,7 @@ enum RuleIdInner {
     NonNfcV1,
     CrV1,
     LineBreaksV1,
+    SoftHyphensV1,
     PasteDebrisV1,
     SpaceVariantsV1,
     HyphenVariantsV1,
@@ -180,6 +186,7 @@ impl RuleId {
     pub const NON_NFC_V1: Self = Self(RuleIdInner::NonNfcV1);
     pub const CR_V1: Self = Self(RuleIdInner::CrV1);
     pub const LINE_BREAKS_V1: Self = Self(RuleIdInner::LineBreaksV1);
+    pub const SOFT_HYPHENS_V1: Self = Self(RuleIdInner::SoftHyphensV1);
     pub const PASTE_DEBRIS_V1: Self = Self(RuleIdInner::PasteDebrisV1);
     pub const SPACE_VARIANTS_V1: Self = Self(RuleIdInner::SpaceVariantsV1);
     pub const HYPHEN_VARIANTS_V1: Self = Self(RuleIdInner::HyphenVariantsV1);
@@ -207,6 +214,7 @@ impl RuleId {
         Self::NON_NFC_V1,
         Self::CR_V1,
         Self::LINE_BREAKS_V1,
+        Self::SOFT_HYPHENS_V1,
         Self::PASTE_DEBRIS_V1,
         Self::SPACE_VARIANTS_V1,
         Self::HYPHEN_VARIANTS_V1,
@@ -304,7 +312,7 @@ impl RuleId {
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
                 matcher_priority: 11,
-                repair_priority: Some(7),
+                repair_priority: Some(8),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
@@ -319,69 +327,75 @@ impl RuleId {
                 repair_priority: None,
                 impact: None,
             },
-            RuleIdInner::PasteDebrisV1 => &RuleDescriptor {
-                id: "paste-debris@1",
+            RuleIdInner::SoftHyphensV1 => &RuleDescriptor {
+                id: "soft-hyphens@1",
                 matcher_priority: 14,
                 repair_priority: Some(2),
                 impact: Some(RepairImpact::Layout),
             },
-            RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
-                id: "space-variants@1",
+            RuleIdInner::PasteDebrisV1 => &RuleDescriptor {
+                id: "paste-debris@1",
                 matcher_priority: 15,
                 repair_priority: Some(3),
                 impact: Some(RepairImpact::Layout),
             },
-            RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
-                id: "hyphen-variants@1",
+            RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
+                id: "space-variants@1",
                 matcher_priority: 16,
                 repair_priority: Some(4),
                 impact: Some(RepairImpact::Layout),
             },
+            RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
+                id: "hyphen-variants@1",
+                matcher_priority: 17,
+                repair_priority: Some(5),
+                impact: Some(RepairImpact::Layout),
+            },
             RuleIdInner::NonstandardSeparatorsV1 => &RuleDescriptor {
                 id: "nonstandard-separators@1",
-                matcher_priority: 17,
+                matcher_priority: 18,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::LineEndWhitespaceV1 => &RuleDescriptor {
                 id: "line-end-whitespace@1",
-                matcher_priority: 18,
-                repair_priority: Some(5),
-                impact: Some(RepairImpact::DiscardedWhitespace),
-            },
-            RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
-                id: "outer-whitespace@1",
                 matcher_priority: 19,
                 repair_priority: Some(6),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
+            RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
+                id: "outer-whitespace@1",
+                matcher_priority: 20,
+                repair_priority: Some(7),
+                impact: Some(RepairImpact::DiscardedWhitespace),
+            },
             RuleIdInner::RepeatedSpacesV1 => &RuleDescriptor {
                 id: "repeated-spaces@1",
-                matcher_priority: 20,
+                matcher_priority: 21,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::DetachedMarksV1 => &RuleDescriptor {
                 id: "detached-marks@1",
-                matcher_priority: 21,
+                matcher_priority: 22,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::ExcessiveMarksV1 => &RuleDescriptor {
                 id: "excessive-marks@1",
-                matcher_priority: 22,
+                matcher_priority: 23,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::BlankV1 => &RuleDescriptor {
                 id: "blank@1",
-                matcher_priority: 23,
+                matcher_priority: 24,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::MixedScriptWordsV1 => &RuleDescriptor {
                 id: "mixed-script-words@1",
-                matcher_priority: 25,
+                matcher_priority: 26,
                 repair_priority: None,
                 impact: None,
             },
@@ -456,7 +470,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 24 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 25 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

@@ -26,7 +26,8 @@ pub(crate) enum NonJoinerContext {
 
 /// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners and the
 /// other characters `paste-debris@1` deletes. Every one of them beside a non-joiner is deleted
-/// with it, so a single repair pass leaves no debris behind.
+/// with it, so a single repair pass leaves no debris behind. A soft hyphen is not among them: it
+/// stays unless `soft-hyphens@1` removed it in an earlier pass, so the test reads it as text.
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
     matches!(scalar, '\u{200B}' | '\u{200C}')
         || is_unconditional_paste_debris(scalar)
@@ -134,11 +135,12 @@ pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet 
 }
 
 pub(crate) const fn is_unconditional_paste_debris(scalar: char) -> bool {
-    matches!(scalar, '\u{00AD}' | '\u{2060}' | '\u{FEFF}')
+    matches!(scalar, '\u{2060}' | '\u{FEFF}')
 }
 
 /// Whether a U+200B after `prev` and before `rest` stands between Southeast Asian letters,
-/// past the characters `paste-debris@1` always deletes.
+/// past the characters `paste-debris@1` always deletes. A soft hyphen counts as the neighbour it
+/// is, since it stays in the text unless `soft-hyphens@1` removed it before this pass.
 pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) -> bool {
     let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
     let prev_ok = prev.is_some_and(|ch| {

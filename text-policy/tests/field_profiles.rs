@@ -271,6 +271,7 @@ fn pack_configuration_and_frozen_identity() {
 fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
         .action(RuleId::NON_NFC_V1, Action::Repair)
@@ -830,6 +831,167 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
     }
 }
 
+/// `prose@1` keeps the author's line-breaking choices, `label@1` folds them, and each
+/// typographic rule still applies when a field selects it.
+#[test]
+fn line_breaking_characters_follow_the_field_and_their_own_rules() {
+    let unrestricted = |preset: PresetId| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+    };
+    let prose = unrestricted(PresetId::PROSE_V1).build().unwrap();
+    let label = unrestricted(PresetId::LABEL_V1).build().unwrap();
+
+    // A soft hyphen passes prose unchanged, labels remove it, and soft-hyphens@1 alone can
+    // refuse it, at its original range, before the paste repair could touch it.
+    assert_eq!(
+        accepted(&prose, "hand\u{00AD}book").as_str(),
+        "hand\u{00AD}book"
+    );
+    let removed = accepted(&label, "hand\u{00AD}book");
+    assert_eq!(removed.as_str(), "handbook");
+    let [record] = removed.repairs().iter().collect::<Vec<_>>()[..] else {
+        panic!("one repair");
+    };
+    assert_eq!(record.rule(), RuleId::SOFT_HYPHENS_V1);
+    assert_eq!(
+        record.attribution(),
+        text_policy::Attribution::Exact(span(4, 6))
+    );
+    let refusing = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .build()
+        .unwrap();
+    assert_eq!(
+        describe(&refuse(&refusing, "hand\u{00AD}book")),
+        "candidate: soft-hyphens@1 [4,6)"
+    );
+    // Removing it is checked like any repair: here it would attach the accent to the e.
+    assert_eq!(
+        describe(&refuse(&label, "e\u{00AD}\u{0301}")),
+        "repair:soft-hyphens@1: soft-hyphens@1 [0,1)[3,5)"
+    );
+
+    // Keeping soft hyphens keeps the other invisible-character checks: prose refuses an
+    // invisible operator and still deletes a zero-width space inside a Latin word.
+    assert_eq!(
+        describe(&refuse(&prose, "a\u{2062}b hand\u{00AD}book")),
+        "candidate: invisibles@1 [1,4)"
+    );
+    assert_eq!(
+        accepted(&prose, "a\u{200B}b hand\u{00AD}book").as_str(),
+        "ab hand\u{00AD}book"
+    );
+
+    // No-break and figure spaces and the two hyphens survive prose and fold under the variant
+    // repairs when a field selects them.
+    let typography = "10\u{00A0}000 10\u{202F}000 10\u{2007}000 Jean\u{2011}Pierre co\u{2010}op";
+    assert_eq!(accepted(&prose, typography).as_str(), typography);
+    let folding = unrestricted(PresetId::PROSE_V1)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
+        .build()
+        .unwrap();
+    assert_eq!(
+        accepted(&folding, typography).as_str(),
+        "10 000 10 000 10 000 Jean-Pierre co-op"
+    );
+
+    // Every pack admits them, so prose keeps them under a pack as well, and labels still fold
+    // them before the pack check.
+    let latin = "10\u{00A0}000 10\u{202F}000 co\u{2010}op Jean\u{2011}Pierre hand\u{00AD}book";
+    assert_eq!(accepted(&field(PresetId::PROSE_V1), latin).as_str(), latin);
+    assert_eq!(
+        accepted(&field(PresetId::LABEL_V1), latin).as_str(),
+        "10 000 10 000 co-op Jean-Pierre handbook"
+    );
+    let typeset = "10\u{00A0}000 10\u{202F}000 10\u{2007}000 1\u{2009}2 1\u{205F}2 \
+                   1\u{2010}2 1\u{2011}2 1\u{00AD}2";
+    for &pack in PackId::ALL {
+        let with_pack = |preset: PresetId| {
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::packs(pack.into()))
+                .build()
+                .unwrap()
+        };
+        assert_eq!(
+            accepted(&with_pack(PresetId::PROSE_V1), typeset).as_str(),
+            typeset,
+            "prose@1 with {pack}"
+        );
+        assert_eq!(
+            accepted(&with_pack(PresetId::LABEL_V1), typeset).as_str(),
+            "10 000 10 000 10 000 1 2 1 2 1-2 1-2 12",
+            "label@1 with {pack}"
+        );
+    }
+}
+
+/// The required-name minimum and the `maxlength` maximum compose, and the pinned string keeps
+/// both. Setting a unit's bounds again replaces both of them.
+#[test]
+fn a_minimum_and_a_utf16_maximum_compose_and_round_trip() {
+    let builder = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Utf16Units,
+            LimitBounds {
+                min: None,
+                max: Some(5),
+            },
+        );
+    let policy = builder.clone().build().unwrap();
+    assert_eq!(policy.preset(), Some(PresetId::LABEL_V1));
+    let short = Policy::parse_or_expand("label@1:any:graphemes=1..,utf16=..5", Edition::U18_0_2026)
+        .unwrap();
+    assert_eq!(short, policy);
+    assert_eq!(Policy::parse(policy.as_str()).unwrap(), policy);
+    assert!(policy.as_str().contains(",graphemes=1..,"));
+    assert!(policy.as_str().contains(",utf16=..5:"));
+
+    assert_eq!(accepted(&policy, "Rene\u{0301}e").as_str(), "Ren\u{00E9}e");
+    assert_eq!(
+        describe(&refuse(&policy, "   ")),
+        "output: graphemes:min field"
+    );
+    assert_eq!(
+        describe(&refuse(&policy, "Li \u{1F469}\u{200D}\u{1F4BB}")),
+        "output: utf16:max field"
+    );
+
+    // A second call for graphemes replaces the minimum with the new bounds.
+    let replaced = builder
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(80),
+            },
+        )
+        .build()
+        .unwrap();
+    assert_eq!(
+        replaced.limit(Unit::Graphemes),
+        LimitBounds {
+            min: None,
+            max: Some(80),
+        }
+    );
+    assert_eq!(accepted(&replaced, "   ").as_str(), "");
+}
+
 #[test]
 fn frozen_profiles_have_exact_ordered_rules() {
     use Action::{Reject, Repair};
@@ -841,14 +1003,12 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::CR_V1, Repair),
         (RuleId::DETACHED_MARKS_V1, Reject),
         (RuleId::EXCESSIVE_MARKS_V1, Reject),
-        (RuleId::HYPHEN_VARIANTS_V1, Repair),
         (RuleId::INVISIBLES_V1, Reject),
         (RuleId::LINE_END_WHITESPACE_V1, Repair),
         (RuleId::NON_NFC_V1, Repair),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
-        (RuleId::SPACE_VARIANTS_V1, Repair),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
     ];
@@ -872,6 +1032,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
         (RuleId::REPEATED_SPACES_V1, Reject),
+        (RuleId::SOFT_HYPHENS_V1, Repair),
         (RuleId::SPACE_VARIANTS_V1, Repair),
         (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
@@ -1094,13 +1255,23 @@ fn multilingual_display_name_and_prose_corpus() {
         ("‼️", "‼️"),
         ("#\u{FE0F}\u{20E3}", "#\u{FE0F}\u{20E3}"),
         ("ကာ", "ကာ"),
-        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
+        // prose@1 keeps the soft hyphen, which then stands between the zero-width space and
+        // the Thai letter, so the space is no word break and is deleted.
+        ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข"),
     ] {
         assert_eq!(
             accepted(&prose_unrestricted, input).as_str(),
             expected,
             "prose@1 on {input:?}"
+        );
+    }
+    // label@1 removes the soft hyphen first, so the zero-width space is a word break and stays.
+    for input in ["ก\u{00AD}\u{200B}ข", "ก\u{200B}\u{00AD}ข"] {
+        assert_eq!(
+            accepted(&label_unrestricted, input).as_str(),
+            "ก\u{200B}ข",
+            "label@1 on {input:?}"
         );
     }
     assert_eq!(accepted(&prose_latin, "Kalāʻau\r\n").as_str(), "Kalāʻau\n");

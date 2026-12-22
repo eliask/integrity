@@ -100,9 +100,9 @@ Length limits: bytes, scalars, utf16, graphemes. Repeat --limit for different un
 --unrestricted selects an unrestricted repertoire for --field prose@1 or --field label@1.
 Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
 Repeat --allow to select a union of writing-system packs (defaults to unrestricted when no --field is given).
-Repairs run in fixed core@1 order: cr@1, paste-debris@1, space-variants@1, hyphen-variants@1,
-line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the candidate before NFC
-and every selected rule must pass on the output.
+Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-variants@1,
+hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the
+candidate before NFC and every selected rule must pass on the output.
 --write writes passing accepted output bytes to stdout and a status headline to stderr.
 A refusal names its first violation, the check that failed and the exact count per rule, limit
 or repertoire; --detail lists the violations kept and the refused value at that check.

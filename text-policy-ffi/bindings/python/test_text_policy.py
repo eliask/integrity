@@ -283,9 +283,9 @@ class TestTextPolicyBindings(unittest.TestCase):
                 pinned.rsplit(":", 1)[0],
                 f"tp1:{EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
                 "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
-                "excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,"
-                "non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,"
-                "private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject",
+                "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
+                "nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,"
+                "tag-payloads@1=reject,unassigned@1=reject",
             )
             with tp.Policy.parse(pinned) as parsed:
                 self.assertEqual(parsed.policy_string, pinned)
@@ -575,23 +575,23 @@ class TestCaps(unittest.TestCase):
             self.assertEqual((result.outcome, result.text), (tp.OUTCOME_PASS, ""))
 
     def test_output_and_storage_caps_raise_their_own_status(self) -> None:
-        nbsp = "a\u00a0b".encode("utf-8")
+        crlf = "a\r\nb".encode("utf-8")
         with tp.Policy.build(**PROSE_STRIP) as policy:
-            # The repaired output "a b" is 3 bytes.
+            # The repaired output "a\nb" is 3 bytes.
             short_output = tp.Options.for_max_input(64)
             short_output.output_bytes = 2
             self.assertEqual(
-                self._status(lambda: policy.admit(nbsp, short_output, encoding="utf-8")),
+                self._status(lambda: policy.admit(crlf, short_output, encoding="utf-8")),
                 tp.STATUS_OUTPUT_CAPACITY,
             )
             enough_output = tp.Options.for_max_input(64)
             enough_output.output_bytes = 3
-            self.assertEqual(policy.admit(nbsp, enough_output, encoding="utf-8").text, "a b")
+            self.assertEqual(policy.admit(crlf, enough_output, encoding="utf-8").text, "a\nb")
 
             no_storage = tp.Options.for_max_input(64)
             no_storage.storage_bytes = 0
             self.assertEqual(
-                self._status(lambda: policy.admit(nbsp, no_storage, encoding="utf-8")),
+                self._status(lambda: policy.admit(crlf, no_storage, encoding="utf-8")),
                 tp.STATUS_STORAGE_CAPACITY,
             )
             self.assertEqual(
