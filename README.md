@@ -39,7 +39,7 @@ The incident began with a character nobody could see: on screen, U+0003 looked l
 
 `text-policy` is a Rust library and command with no external runtime dependencies ([why](text-policy/docs/design.md#why-the-crate-builds-its-own-unicode-tables)). It reports what the original bytes contain, including malformed UTF-8, controls, white space and invisible or direction-changing characters, without changing anything. Choose a field profile to refuse matches or apply repairs that record what changed. Set length limits in the units the destination uses. [text-policy](text-policy/README.md) · [Field profiles and rules](text-policy/docs/policies.md) · [Inspector guide](text-policy/docs/inspector.md)
 
-Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md).
+Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md). See what readers receive under each setting in Markdown posts, narrow columns and browser form fields in the [destination results](destinations/README.md).
 
 ## License
 

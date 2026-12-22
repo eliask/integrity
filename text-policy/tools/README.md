@@ -9,9 +9,10 @@ Run these commands from the repository root on a connected machine. Put `uv`, lo
 ```sh
 rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
 CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
+uv run --no-project --with markdown-it-py==4.3.0 --with mdurl==0.1.2 python -I -c ''
 ```
 
-Run `./scripts/gate.sh` after preparation. It checks every commit's work, and CI runs it on each push to master.
+The last command puts markdown-it-py, which the destination results use to parse Markdown again, in uv's cache. Run `./scripts/gate.sh` after preparation. It checks every commit's work, and CI runs it on each push to master.
 
 `./scripts/gate.sh --full` adds the slow checks: RustSec advisories through cargo-deny 0.20.2, the ICU4X comparison below, the behaviour digests of every assigned scalar in context, and worst-case growth up to the input caps. Run it after regenerating the Unicode tables, after changing how the engine matches, repairs or allocates, and before a release; CI runs it for release tags and manual runs. Prepare it with cargo-deny on `PATH` (a release binary or `cargo install --locked --version 0.20.2 cargo-deny`) and:
 
