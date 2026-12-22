@@ -16,7 +16,7 @@ The check uses the [text-policy](../text-policy/README.md) engine, compiled to W
 
 Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), more than 65,536 findings or a check that needs more memory than its caps gives "Could not finish checking this text", never an ordinary result. So does a mixed-script word or a non-joiner beside a space in a text with more than 65,536 different letters and symbols. [`createInspector` in inspect.mjs](src/inspect.mjs)
 
-A text at the cap takes at most about 0.7 seconds of CPU time and 60 MiB of WebAssembly memory to inspect in Node.js, measured on thirteen adversarial texts such as a zero-width space after every character. `scripts/gate.sh --full` keeps them under 2.8 seconds and 96 MiB and checks that both grow no faster than n log n as the text doubles. [Worst-case check](tests/worst-case.mjs)
+A text at the cap takes at most about 0.75 seconds of CPU time and 29 MiB of WebAssembly memory to inspect in Node.js, measured on fifteen adversarial texts such as a zero-width space after every character. `scripts/gate.sh --full` keeps them under 2.8 seconds and 43 MiB and checks that both grow no faster than n log n as the text doubles. [Worst-case check](tests/worst-case.mjs)
 
 ## What it cannot see
 

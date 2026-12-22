@@ -88,9 +88,12 @@ const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
 const RUNS = 3;
 const CPU_SLACK = 1.6;
 const MEMORY_SLACK = 1.2;
-/** Set about four times above the CPU time and 1.6 times above the memory measured at low load. */
+/**
+ * About four times the CPU time measured at low load, and 1.5 times the largest memory measured,
+ * 28.4 MiB for a zero-width space at every position, rounded up to a whole MiB.
+ */
 const CPU_CEILING_MS = 2800;
-const MEMORY_CEILING = 96 * 2 ** 20;
+const MEMORY_CEILING = 43 * 2 ** 20;
 
 function text([, prefix, unit, suffix = ""], units) {
   if (typeof unit === "function") {
