@@ -746,16 +746,16 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
         (bad.as_str(), "checksum-mismatch", check_start, bad.len()),
         (tp2.as_str(), "unsupported-version", 0, 3),
         (
-            "tp1:u19.0.0-e19.0-cldr50-r1:any:0123456789abcdef",
+            "tp1:u19.0.0-e19.0-cldr50-r1:any:c6815be1306675fc",
             "unsupported-edition",
             4,
             27,
         ),
         (
-            "label@1:latin@1+greek-limited@1:graphemes=..80",
-            "noncanonical",
+            "label@1:latin@1+latin@1:graphemes=..80",
+            "duplicate",
             16,
-            31,
+            23,
         ),
         (
             "prose@1:any:line-end-whitespace@1=repair",

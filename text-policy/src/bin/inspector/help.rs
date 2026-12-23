@@ -128,6 +128,11 @@ POLICY is one of:
   [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=BOUND]... [--edition ID]
                                 the named rules alone
 
+Presets: prose@1 for multiline text, label@1 for single-line names and labels, and source@1
+for source code: source@1 checks the literal bytes and cannot tell an identifier from a string
+or a comment; it refuses direction controls, hidden characters, tag text and terminal controls
+and changes nothing.
+
 Check the input as a field with this policy would. The headline names the policy by what it
 checks (a preset, \"prose@1, modified (...)\", \"Selected checks (...)\", \"Writing systems
 only (...)\", \"Length only (...)\" or \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
@@ -190,8 +195,8 @@ its input; erase keys, TAB completion, escape sequences and a bracketed-paste en
 change what runs.
 The headline names the most serious finding. Each finding says what can happen in plain words;
 --detail lists them all with the terminal terms. Exit 1 when anything was found.
-To refuse literal direction controls in source code, check it against a policy:
---reject bidi-controls@1 now, or the source@1 preset once it is available.
+To refuse literal direction controls in source code, check it against a policy: the source@1
+preset (--field source@1), or --reject bidi-controls@1 for direction controls alone.
 
 Examples:
   text-inspect target terminal-output app.log

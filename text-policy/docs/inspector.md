@@ -88,7 +88,8 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `explain --field prose@1 --allow latin@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
 | `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8, and which input ended there when one is a prefix of the other |
-| `--reject bidi-controls@1 FILE` | Refuse literal direction controls in source code; ASCII escape spellings such as `\u202E` pass. The `source@1` preset, once available, checks source text more widely. |
+| `--field source@1 FILE` | Check source code as stored: refuse direction controls, hidden characters, tag text and terminal controls, and change nothing. It cannot tell an identifier from a string or a comment. |
+| `--reject bidi-controls@1 FILE` | Refuse literal direction controls alone; ASCII escape spellings such as `\u202E` pass. |
 | `target terminal-output FILE` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. |
 | `target terminal-paste FILE` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
@@ -123,7 +124,7 @@ The string spells out every rule, so `prose@1` with `latin@1` is 347 bytes: `tp1
 
 You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. Only `--policy-string` and debugger links expand short forms, always under the newest edition the build installs; a policy file must hold a pinned string. `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin@1:`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. Policy reports from `--json` include the pinned string as `policy.policy_string`.
 
-`text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, and in a short form no setting that repeats what the preset already does. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
+A short form takes packs and settings in any order, each once, and no setting that repeats what the preset already does; a preset alone, such as `prose@1`, selects the unrestricted repertoire. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
 
 ## Ranges and shortened lists
 

@@ -708,16 +708,18 @@ pub unsafe extern "C" fn tp_policy_parse(
 }
 
 /// The byte range of the edition a refused pinned string names, when the reader got far enough
-/// to know it. Every kind but these two comes from step 4 of the reader or later, so the second
+/// to know it. Every kind but these three comes from step 6 of the reader or later, so the second
 /// `:`-separated section is a well-formed edition ID: the one refused for
 /// `UnsupportedEdition` and `FeatureDisabled` there, or an installed one. An `InvalidSyntax` can
-/// come from before step 4, and an `UnsupportedVersion` comes from step 1.
+/// come from before step 6, an `UnsupportedVersion` comes from step 1 and a `ChecksumMismatch`
+/// from step 5, before the edition is read.
 /// [Read a pinned string](../../text-policy/spec/policy-string-1.md#read-a-pinned-string)
 fn named_edition(pinned: &[u8], kind: PolicyStringErrorKind) -> Option<std::ops::Range<usize>> {
     if matches!(
         kind,
         PolicyStringErrorKind::InvalidSyntax { .. }
             | PolicyStringErrorKind::UnsupportedVersion
+            | PolicyStringErrorKind::ChecksumMismatch
             | PolicyStringErrorKind::AllocationFailed
     ) {
         return None;
@@ -923,16 +925,7 @@ pub unsafe extern "C" fn tp_policy_with_edition(
             unsafe { write_diagnostic(&shown, err_buf, err_cap, err_len) };
             return TP_STATUS_UNSUPPORTED;
         };
-        let mut builder = PolicyBuilder::new(edition)
-            .repertoire(policy.repertoire().clone())
-            .bom(policy.bom());
-        for (rule, action) in policy.rules() {
-            builder = builder.action(rule, action);
-        }
-        for unit in UNITS {
-            builder = builder.limit(unit, policy.limit(unit));
-        }
-        match builder.build() {
+        match policy.with_edition(edition) {
             // SAFETY: `out_policy` is non-null and writable.
             Ok(policy) => unsafe { store_policy(policy, out_policy) },
             Err(BuildError::AllocationFailed) => TP_STATUS_ALLOCATION_FAILED,
@@ -944,14 +937,6 @@ pub unsafe extern "C" fn tp_policy_with_edition(
         }
     })
 }
-
-/// Every length unit a policy can limit.
-const UNITS: [Unit; 4] = [
-    Unit::Bytes,
-    Unit::Scalars,
-    Unit::Utf16Units,
-    Unit::Graphemes,
-];
 
 /// The diagnostic for an edition this build does not install.
 struct EditionNotInstalled<'a>(&'a str);

@@ -99,6 +99,23 @@ mkdir -p target
 
 The gate compares all seven regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
 
+## Check a rule, pack or preset change against the battery
+
+Run the battery after every change to a rule, pack or preset, and commit its updated outcomes with the change. It admits three kinds of text at once, so a change cannot fix one side and silently break another, and it fails when any outcome differs from the recorded one:
+
+- **Threats:** the field trials' attack samples and planted CI files, written as U+XXXX in [cases.json](battery/cases.json). Each lists the presets under which it must not pass unchanged.
+- **Usage:** the FLORES-200 sentences per language, under `prose@1` and `source@1` and under `prose@1` with the language's packs; the hand-made names per language under `label@1`, with and without packs; the constructed Japanese labels and posts; and the benign samples, each with the presets it must pass.
+- **Expected outcomes:** every refusal and repair, per preset and pack combination, in [expected.json](battery/expected.json). A difference prints each sentence, name or sample that flipped, from what to what, and the counts per language with their denominators.
+
+It runs offline, outside CI, and reads the corpus that `corpus/prepare.py` writes, which it checks against its SHA-256. From the repository root:
+
+```sh
+uv run --offline --no-project python -I text-policy/tools/corpus/prepare.py
+uv run --offline --no-project python -I text-policy/tools/battery/run.py
+```
+
+Exit status 2 means a threat passed unchanged or a usage sample was refused: fix the change. Exit status 1 means outcomes differ from the record: read every flip, and if each is intended, record the new outcomes with `--write`, which refuses while any threat or usage check fails, and give the reasons in the commit message. The battery's evaluator is the `battery_runner` example, built from this checkout. [run.py](battery/run.py) · [runner.rs](battery/runner.rs)
+
 ## Independent property comparison
 
 `./scripts/gate.sh --full` builds and runs the comparison offline and fails if the build or the comparison fails. Fetch its separately locked dependencies during gate preparation. [Offline gate fetches](#prepare-the-offline-gate)

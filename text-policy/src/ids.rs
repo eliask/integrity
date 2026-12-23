@@ -124,13 +124,17 @@ enum RuleIdInner {
     TagPayloadsV1,
     EmojiV1,
     BidiControlsV1,
+    DirectionMarksV1,
     InvisiblesV1,
     ControlsV1,
     ControlsExceptTabLfV1,
+    ControlsExceptTabLfCrV1,
     ControlsExceptLfV1,
     StyledAlphanumericsV1,
+    WidthFormsV1,
     PrivateUseV1,
     UnassignedV1,
+    ObjectReplacementsV1,
     NonNfcV1,
     CrV1,
     LineBreaksV1,
@@ -145,6 +149,7 @@ enum RuleIdInner {
     DetachedMarksV1,
     ExcessiveMarksV1,
     BlankV1,
+    BlankSubstitutesV1,
     MixedScriptWordsV1,
 }
 
@@ -156,13 +161,17 @@ impl RuleId {
     pub const TAG_PAYLOADS_V1: Self = Self(RuleIdInner::TagPayloadsV1);
     pub const EMOJI_V1: Self = Self(RuleIdInner::EmojiV1);
     pub const BIDI_CONTROLS_V1: Self = Self(RuleIdInner::BidiControlsV1);
+    pub const DIRECTION_MARKS_V1: Self = Self(RuleIdInner::DirectionMarksV1);
     pub const INVISIBLES_V1: Self = Self(RuleIdInner::InvisiblesV1);
     pub const CONTROLS_V1: Self = Self(RuleIdInner::ControlsV1);
     pub const CONTROLS_EXCEPT_TAB_LF_V1: Self = Self(RuleIdInner::ControlsExceptTabLfV1);
+    pub const CONTROLS_EXCEPT_TAB_LF_CR_V1: Self = Self(RuleIdInner::ControlsExceptTabLfCrV1);
     pub const CONTROLS_EXCEPT_LF_V1: Self = Self(RuleIdInner::ControlsExceptLfV1);
     pub const STYLED_ALPHANUMERICS_V1: Self = Self(RuleIdInner::StyledAlphanumericsV1);
+    pub const WIDTH_FORMS_V1: Self = Self(RuleIdInner::WidthFormsV1);
     pub const PRIVATE_USE_V1: Self = Self(RuleIdInner::PrivateUseV1);
     pub const UNASSIGNED_V1: Self = Self(RuleIdInner::UnassignedV1);
+    pub const OBJECT_REPLACEMENTS_V1: Self = Self(RuleIdInner::ObjectReplacementsV1);
     pub const NON_NFC_V1: Self = Self(RuleIdInner::NonNfcV1);
     pub const CR_V1: Self = Self(RuleIdInner::CrV1);
     pub const LINE_BREAKS_V1: Self = Self(RuleIdInner::LineBreaksV1);
@@ -177,6 +186,7 @@ impl RuleId {
     pub const DETACHED_MARKS_V1: Self = Self(RuleIdInner::DetachedMarksV1);
     pub const EXCESSIVE_MARKS_V1: Self = Self(RuleIdInner::ExcessiveMarksV1);
     pub const BLANK_V1: Self = Self(RuleIdInner::BlankV1);
+    pub const BLANK_SUBSTITUTES_V1: Self = Self(RuleIdInner::BlankSubstitutesV1);
     pub const MIXED_SCRIPT_WORDS_V1: Self = Self(RuleIdInner::MixedScriptWordsV1);
 
     /// Every catalogue rule.
@@ -184,13 +194,17 @@ impl RuleId {
         Self::TAG_PAYLOADS_V1,
         Self::EMOJI_V1,
         Self::BIDI_CONTROLS_V1,
+        Self::DIRECTION_MARKS_V1,
         Self::INVISIBLES_V1,
         Self::CONTROLS_V1,
         Self::CONTROLS_EXCEPT_TAB_LF_V1,
+        Self::CONTROLS_EXCEPT_TAB_LF_CR_V1,
         Self::CONTROLS_EXCEPT_LF_V1,
         Self::STYLED_ALPHANUMERICS_V1,
+        Self::WIDTH_FORMS_V1,
         Self::PRIVATE_USE_V1,
         Self::UNASSIGNED_V1,
+        Self::OBJECT_REPLACEMENTS_V1,
         Self::NON_NFC_V1,
         Self::CR_V1,
         Self::LINE_BREAKS_V1,
@@ -205,6 +219,7 @@ impl RuleId {
         Self::DETACHED_MARKS_V1,
         Self::EXCESSIVE_MARKS_V1,
         Self::BLANK_V1,
+        Self::BLANK_SUBSTITUTES_V1,
         Self::MIXED_SCRIPT_WORDS_V1,
     ];
 
@@ -247,135 +262,165 @@ impl RuleId {
                 repair_priority: None,
                 impact: None,
             },
+            RuleIdInner::DirectionMarksV1 => &RuleDescriptor {
+                id: "direction-marks@1",
+                matcher_priority: 4,
+                repair_priority: None,
+                impact: None,
+            },
             RuleIdInner::InvisiblesV1 => &RuleDescriptor {
                 id: "invisibles@1",
-                matcher_priority: 4,
+                matcher_priority: 5,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::ControlsV1 => &RuleDescriptor {
                 id: "controls@1",
-                matcher_priority: 5,
+                matcher_priority: 6,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::ControlsExceptTabLfV1 => &RuleDescriptor {
                 id: "controls-except-tab-lf@1",
-                matcher_priority: 6,
+                matcher_priority: 7,
+                repair_priority: None,
+                impact: None,
+            },
+            RuleIdInner::ControlsExceptTabLfCrV1 => &RuleDescriptor {
+                id: "controls-except-tab-lf-cr@1",
+                matcher_priority: 8,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::ControlsExceptLfV1 => &RuleDescriptor {
                 id: "controls-except-lf@1",
-                matcher_priority: 7,
+                matcher_priority: 9,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::StyledAlphanumericsV1 => &RuleDescriptor {
                 id: "styled-alphanumerics@1",
-                matcher_priority: 8,
+                matcher_priority: 10,
+                repair_priority: None,
+                impact: None,
+            },
+            RuleIdInner::WidthFormsV1 => &RuleDescriptor {
+                id: "width-forms@1",
+                matcher_priority: 11,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::PrivateUseV1 => &RuleDescriptor {
                 id: "private-use@1",
-                matcher_priority: 9,
+                matcher_priority: 12,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::UnassignedV1 => &RuleDescriptor {
                 id: "unassigned@1",
-                matcher_priority: 10,
+                matcher_priority: 13,
+                repair_priority: None,
+                impact: None,
+            },
+            RuleIdInner::ObjectReplacementsV1 => &RuleDescriptor {
+                id: "object-replacements@1",
+                matcher_priority: 14,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
-                matcher_priority: 11,
+                matcher_priority: 15,
                 repair_priority: Some(8),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
                 id: "cr@1",
-                matcher_priority: 12,
+                matcher_priority: 16,
                 repair_priority: Some(1),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::LineBreaksV1 => &RuleDescriptor {
                 id: "line-breaks@1",
-                matcher_priority: 13,
+                matcher_priority: 17,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::SoftHyphensV1 => &RuleDescriptor {
                 id: "soft-hyphens@1",
-                matcher_priority: 14,
+                matcher_priority: 18,
                 repair_priority: Some(2),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::PasteDebrisV1 => &RuleDescriptor {
                 id: "paste-debris@1",
-                matcher_priority: 15,
+                matcher_priority: 19,
                 repair_priority: Some(3),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
                 id: "space-variants@1",
-                matcher_priority: 16,
+                matcher_priority: 20,
                 repair_priority: Some(4),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
                 id: "hyphen-variants@1",
-                matcher_priority: 17,
+                matcher_priority: 21,
                 repair_priority: Some(5),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::NonstandardSeparatorsV1 => &RuleDescriptor {
                 id: "nonstandard-separators@1",
-                matcher_priority: 18,
+                matcher_priority: 22,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::LineEndWhitespaceV1 => &RuleDescriptor {
                 id: "line-end-whitespace@1",
-                matcher_priority: 19,
+                matcher_priority: 23,
                 repair_priority: Some(6),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
                 id: "outer-whitespace@1",
-                matcher_priority: 20,
+                matcher_priority: 24,
                 repair_priority: Some(7),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::RepeatedSpacesV1 => &RuleDescriptor {
                 id: "repeated-spaces@1",
-                matcher_priority: 21,
+                matcher_priority: 25,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::DetachedMarksV1 => &RuleDescriptor {
                 id: "detached-marks@1",
-                matcher_priority: 22,
+                matcher_priority: 26,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::ExcessiveMarksV1 => &RuleDescriptor {
                 id: "excessive-marks@1",
-                matcher_priority: 23,
+                matcher_priority: 27,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::BlankV1 => &RuleDescriptor {
                 id: "blank@1",
-                matcher_priority: 24,
+                matcher_priority: 28,
+                repair_priority: None,
+                impact: None,
+            },
+            RuleIdInner::BlankSubstitutesV1 => &RuleDescriptor {
+                id: "blank-substitutes@1",
+                matcher_priority: 29,
                 repair_priority: None,
                 impact: None,
             },
             RuleIdInner::MixedScriptWordsV1 => &RuleDescriptor {
                 id: "mixed-script-words@1",
-                matcher_priority: 26,
+                matcher_priority: 31,
                 repair_priority: None,
                 impact: None,
             },
@@ -450,7 +495,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 25 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 30 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

@@ -460,9 +460,9 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
         (cjk, "　ᄀ!", 0..3, MatchKind::IdeographicSpaceContext),
         (
             greek,
-            "ἀ",
-            0..3,
-            MatchKind::OutsideRepertoire { scalar: 'ἀ' },
+            "ϝ",
+            0..2,
+            MatchKind::OutsideRepertoire { scalar: 'ϝ' },
         ),
         (
             greek,
@@ -476,8 +476,8 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             0..2,
             MatchKind::OutsideRepertoire { scalar: 'ϐ' },
         ),
-        (greek, "α\u{0341}", 0..4, MatchKind::InvalidMarkSequence),
-        (cjk, "ｱ", 0..3, MatchKind::OutsideRepertoire { scalar: 'ｱ' }),
+        (greek, "α\u{0341}", 0..4, MatchKind::UnsupportedSpelling),
+        (cjk, "ﾡ", 0..3, MatchKind::OutsideRepertoire { scalar: 'ﾡ' }),
         (
             cjk,
             "ゟ",
@@ -504,9 +504,9 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
         ),
         (
             multi,
-            "Ａ",
+            "ﾡ",
             0..3,
-            MatchKind::OutsideRepertoire { scalar: 'Ａ' },
+            MatchKind::OutsideRepertoire { scalar: 'ﾡ' },
         ),
         (
             cjk,
@@ -725,13 +725,17 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
             "{text:?}"
         );
     }
-    for (text, range) in [
-        ("é\u{0301}", 0..4),
-        ("x\u{0301}\u{0300}", 0..5),
-        ("\u{0301}\u{0300}x", 0..4),
-        ("a\u{102B}\u{0301}", 1..6),
-        ("\u{FEFF}x\u{0301}", 3..6),
-        ("!\u{0301}", 0..3),
+    // A mark run with an admitted base is a spelling the pack does not support; one with no
+    // base is an invalid sequence.
+    let unsupported = MatchKind::UnsupportedSpelling;
+    let invalid = MatchKind::InvalidMarkSequence;
+    for (text, range, kind) in [
+        ("é\u{0301}", 0..4, unsupported),
+        ("x\u{0301}\u{0300}", 0..5, unsupported),
+        ("\u{0301}\u{0300}x", 0..4, invalid),
+        ("a\u{102B}\u{0301}", 1..6, invalid),
+        ("\u{FEFF}x\u{0301}", 3..6, unsupported),
+        ("!\u{0301}", 0..3, unsupported),
     ] {
         let refused_rep = refuse(&repertoire_only, text);
         assert_eq!(refused_rep.at(), CheckPoint::Candidate, "{text:?}");
@@ -742,9 +746,7 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
                 &exact(range.start, range.end)
             )
             .reason(),
-            &Reason::OutsideRepertoire {
-                kind: MatchKind::InvalidMarkSequence,
-            },
+            &Reason::OutsideRepertoire { kind },
             "{text:?}"
         );
 
@@ -811,7 +813,7 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
             )
             .reason(),
             &Reason::OutsideRepertoire {
-                kind: MatchKind::InvalidMarkSequence,
+                kind: MatchKind::UnsupportedSpelling,
             },
             "{input:?}"
         );
@@ -1022,6 +1024,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::LINE_END_WHITESPACE_V1, Repair),
         (RuleId::NON_NFC_V1, Repair),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
+        (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
@@ -1032,10 +1035,12 @@ fn frozen_profiles_have_exact_ordered_rules() {
     let label_rules = PresetId::LABEL_V1.expansion().to_vec();
     let expected_label = vec![
         (RuleId::BIDI_CONTROLS_V1, Reject),
+        (RuleId::BLANK_SUBSTITUTES_V1, Reject),
         (RuleId::BLANK_V1, Reject),
         (RuleId::CONTROLS_EXCEPT_LF_V1, Reject),
         (RuleId::CR_V1, Repair),
         (RuleId::DETACHED_MARKS_V1, Reject),
+        (RuleId::DIRECTION_MARKS_V1, Reject),
         (RuleId::EXCESSIVE_MARKS_V1, Reject),
         (RuleId::HYPHEN_VARIANTS_V1, Repair),
         (RuleId::INVISIBLES_V1, Reject),
@@ -1043,6 +1048,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::MIXED_SCRIPT_WORDS_V1, Reject),
         (RuleId::NON_NFC_V1, Repair),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
+        (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
         (RuleId::OUTER_WHITESPACE_V1, Repair),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
@@ -1054,6 +1060,15 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::UNASSIGNED_V1, Reject),
     ];
     assert_eq!(label_rules, expected_label, "label@1");
+
+    let source_rules = PresetId::SOURCE_V1.expansion().to_vec();
+    let expected_source = vec![
+        (RuleId::BIDI_CONTROLS_V1, Reject),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Reject),
+        (RuleId::INVISIBLES_V1, Reject),
+        (RuleId::TAG_PAYLOADS_V1, Reject),
+    ];
+    assert_eq!(source_rules, expected_source, "source@1");
 }
 
 #[test]
@@ -1358,8 +1373,8 @@ fn multilingual_display_name_and_prose_corpus() {
             RuleId::EXCESSIVE_MARKS_V1,
         ),
         (
-            RuleId::BLANK_V1,
-            "\u{2800}",
+            RuleId::BLANK_SUBSTITUTES_V1,
+            "a\u{2800}b",
             "a\u{3000}b",
             RuleId::NONSTANDARD_SEPARATORS_V1,
         ),

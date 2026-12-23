@@ -366,9 +366,11 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             RuleId::INVISIBLES_V1,
             RuleId::CONTROLS_V1,
             RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1,
             RuleId::STYLED_ALPHANUMERICS_V1,
             RuleId::PRIVATE_USE_V1,
             RuleId::UNASSIGNED_V1,
+            RuleId::OBJECT_REPLACEMENTS_V1,
         ] {
             let mut actual = refusals(&isolated, rule).into_iter();
             for (at, c) in isolated.char_indices().step_by(2) {
@@ -377,16 +379,24 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     let i = classes.iter().position(|&value| value == class).unwrap();
                     mask & (1 << i) != 0
                 };
+                // The direction marks have their own rule, direction-marks@1.
+                let direction_mark = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
                 let refuses = match rule {
-                    RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl),
+                    RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl) && !direction_mark,
                     // U+00AD has its own rule, soft-hyphens@1.
                     RuleId::INVISIBLES_V1 => {
-                        (has(Class::Format) || has(Class::DefaultIgnorable)) && c != '\u{00AD}'
+                        (has(Class::Format) || has(Class::DefaultIgnorable))
+                            && c != '\u{00AD}'
+                            && !direction_mark
                     }
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
                     }
+                    RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => {
+                        has(Class::Control) && !matches!(c, '\t' | '\n' | '\r')
+                    }
+                    RuleId::OBJECT_REPLACEMENTS_V1 => c == '\u{FFFC}',
                     RuleId::PRIVATE_USE_V1 => has(Class::PrivateUse),
                     RuleId::UNASSIGNED_V1 => has(Class::Unassigned) || has(Class::Noncharacter),
                     RuleId::STYLED_ALPHANUMERICS_V1 => styles.contains_key(&(c as usize)),
@@ -593,7 +603,7 @@ fn flag_ids() -> BTreeSet<String> {
 }
 
 #[test]
-fn complete_flag_and_legacy_tag_contexts() {
+fn complete_flag_contexts_and_every_other_tag_payload() {
     let codes = flag_ids();
     assert_eq!(codes.len(), 5684);
     for id in codes {
@@ -612,16 +622,9 @@ fn complete_flag_and_legacy_tag_contexts() {
             "{id}"
         );
     }
-    for s in [
-        format!("\u{E0001}{}日本語", tag("ja-JP")),
-        "\u{E0001}\u{E006A}\u{E0061}".into(),
-        format!("\u{E0001}{}x", tag("a-12-bCd")),
-        "\u{E007F}".into(),
-        "\u{E0001}".into(),
-        "\u{E002}".into(),
-        "\u{E0002}".into(),
-    ] {
-        assert!(hidden_passes(&s));
+    // Markers without a payload pass: the rule matches payload runs.
+    for s in ["\u{E007F}", "\u{E0001}", "\u{E002}", "\u{E0002}"] {
+        assert!(hidden_passes(s));
     }
     for (before, payload, after) in [
         ("ok", "secret", ""),
@@ -630,6 +633,10 @@ fn complete_flag_and_legacy_tag_contexts() {
         ("🏴", "gbeng", "\u{E007E}"),
         ("🏴", "gbzzz", "\u{E007F}"),
         ("🏴", "USCA", "\u{E007F}"),
+        // A language tag no longer exempts its payload, however well formed.
+        ("\u{E0001}", "ja-JP", "日本語"),
+        ("\u{E0001}", "ja", ""),
+        ("\u{E0001}", "a-12-bCd", "x"),
         ("\u{E0001}", "ja--JP", ""),
         ("\u{E0001}", "123", ""),
         ("\u{E0001}", "abcdefghi", ""),

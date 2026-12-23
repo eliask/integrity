@@ -12,13 +12,13 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 ## Findings
 
-**Persian zero-width non-joiners.** The Persian sentences contain 1,712 U+200C ZERO WIDTH NON-JOINER. `invisibles@1` passes the 1,675 in 713 sentences that sit between two Persian letters. 9 of those follow a letter that never joins to the left, mostly REH (U+0631), before the plural suffix spelled U+0647 U+0627, which is standard Persian spelling. The other 37, in 34 sentences (3%), sit beside a space or punctuation, where they cannot affect display: 33 directly before a space, mostly after the Arabic comma (U+060C) or after the tanwin mark U+064B, and 4 at the start of a word. `invisibles@1` and `paste-debris@1` both match these 37, and the paste-debris repair deletes them. A policy that refuses `invisibles@1` without that repair refuses the 34 sentences. They also produce all 21 of Persian's `detached-marks@1` matches, because after punctuation or a space they have no base to attach to. Under `prose@1` with an unrestricted repertoire, the repair removes them, and with them every `invisibles@1` and `detached-marks@1` match, before the guard checks the text.
+**Persian zero-width non-joiners.** The Persian sentences contain 1,712 U+200C ZERO WIDTH NON-JOINER. `invisibles@1` passes the 1,675 in 713 sentences that sit between two Persian letters. 9 of those follow a letter that never joins to the left, mostly REH (U+0631), before the plural suffix spelled U+0647 U+0627, which is standard Persian spelling. The other 37, in 34 sentences (3%), sit beside a space or punctuation, where they cannot affect display: 33 directly before a space, mostly after the Arabic comma (U+060C) or after the tanwin mark U+064B, and 4 at the start of a word. `invisibles@1` and `paste-debris@1` both match these 37, and the paste-debris repair deletes them. A policy that refuses `invisibles@1` without that repair refuses the 34 sentences, as `source@1` does. `detached-marks@1` does not match them: a non-joiner is a format character, not a combining mark. Under `prose@1` with an unrestricted repertoire, the repair removes them, and with them every `invisibles@1` match, before the guard checks the text.
 
 **Mixed-script words.** `mixed-script-words@1` matches one Persian sentence, in which a Latin "i" replaces the final YEH (U+06CC) of a word: a real substitution of the kind the rule exists for. `label@1` refuses that sentence; `prose@1`, which leaves the rule out, accepts it. It matches nothing in Thai, where the Latin abbreviation "wfh" sits inside a clause written without spaces, or in Arabic, where a Latin name follows the prefix LAM (U+0644) and TATWEEL (U+0640), which is ordinary Arabic typography. A word ends at tatweel after a cursive letter such as LAM, and where a script written without spaces between words meets another script, unless those letters sit inside a word of one other script.
 
 **Normalization.** `non-nfc@1` matched 297 Yoruba sentences (30%), with 1,985 segments that spell a tone mark or the dot below as a separate combining character, such as n followed by U+0300 COMBINING GRAVE ACCENT. It matched 90 Hindi sentences (9%). Of their 131 segments, 129 use a precomposed nukta letter such as U+095E DEVANAGARI LETTER FA, which NFC decomposes, and 2 type the nukta after the virama. In Arabic it matched 10 sentences that type SHADDA (U+0651) before FATHA or KASRA, the reverse of canonical order. These are ordinary spellings, and both field profiles repair this rule rather than refuse it.
 
-**Writing-system packs.** `latin@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses no French sentence: every pack admits the U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE that French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches those 263 spaces in 146 sentences. `cjk-limited@1` refuses 124 Japanese sentences (12%), almost all for Latin letters such as HIV, which a field allowing both packs would accept.
+**Writing-system packs.** `latin@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses no French sentence: every pack admits the U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE that French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches those 263 spaces in 146 sentences. `cjk-limited@1` refuses 111 Japanese sentences (11%), all for Latin letters such as HIV, which a field allowing both packs accepts: with `latin@1` as well, it refuses none. 103 Japanese sentences (10%) contain fullwidth forms, mostly the fullwidth parentheses U+FF08 and U+FF09 and the fullwidth tilde U+FF5E of ranges; `width-forms@1` matches them, and no preset selects that rule.
 
 **Stray marks and spaces.** `detached-marks@1` found combining marks after a space or at the start of a sentence: 8 Yoruba sentences, 2 Arabic tanwin marks, 1 Hindi vowel sign and 1 Thai tone mark. These are typing errors in the source text, so the warnings are correct. 219 Thai sentences (22%) end in a space, as do 19 Arabic and 13 Hindi sentences. `repeated-spaces@1` found double spaces in English (1), French (4), Hindi (7) and Thai (1).
 
@@ -37,13 +37,17 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/tag-payloads@1` | · | · | · | · | · | · | · | · |
 | `rule/emoji@1` | · | · | · | · | · | · | · | · |
 | `rule/bidi-controls@1` | · | · | · | · | · | · | · | · |
+| `rule/direction-marks@1` | · | · | · | · | · | · | · | · |
 | `rule/invisibles@1` | · | · | 2 | 34 | · | · | 7 | · |
 | `rule/controls@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-tab-lf@1` | · | · | · | · | · | · | · | · |
+| `rule/controls-except-tab-lf-cr@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-lf@1` | · | · | · | · | · | · | · | · |
 | `rule/styled-alphanumerics@1` | · | · | · | · | · | · | · | · |
+| `rule/width-forms@1` | · | · | · | · | · | 103 | · | · |
 | `rule/private-use@1` | · | · | · | · | · | · | · | · |
 | `rule/unassigned@1` | · | · | · | · | · | · | · | · |
+| `rule/object-replacements@1` | · | · | · | · | · | · | · | · |
 | `rule/non-nfc@1` | · | · | · | · | 10 | · | 90 | 298 |
 | `rule/cr@1` | · | · | · | · | · | · | · | · |
 | `rule/line-breaks@1` | · | · | · | · | · | · | · | · |
@@ -55,11 +59,12 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/line-end-whitespace@1` | · | 2 | 220 | · | 19 | · | 13 | · |
 | `rule/outer-whitespace@1` | · | 2 | 220 | 3 | 19 | · | 16 | 2 |
 | `rule/repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
-| `rule/detached-marks@1` | · | · | 1 | 21 | 2 | · | 1 | 8 |
+| `rule/detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
 | `rule/excessive-marks@1` | · | · | · | · | · | · | · | · |
 | `rule/blank@1` | · | · | · | · | · | · | · | · |
+| `rule/blank-substitutes@1` | · | · | · | · | · | · | · | · |
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
-| `repertoire/cjk-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 124 | 1000 | 1000 |
+| `repertoire/cjk-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
 | `repertoire/cyrillic-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/greek-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/latin@1` | · | · | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
@@ -77,18 +82,19 @@ Matches per million scalars, for features with at least one match.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Scalars | 125194 | 148791 | 120487 | 119020 | 110593 | 54658 | 125383 | 122374 |
 | `rule/invisibles@1` | · | · | 17 | 311 | · | · | 112 | · |
+| `rule/width-forms@1` | · | · | · | · | · | 3897 | · | · |
 | `rule/non-nfc@1` | · | · | · | · | 99 | · | 1045 | 16221 |
 | `rule/paste-debris@1` | · | · | 17 | 311 | · | · | 112 | · |
 | `rule/space-variants@1` | · | 1768 | · | · | · | · | · | · |
 | `rule/line-end-whitespace@1` | · | 13 | 1818 | · | 172 | · | 104 | · |
 | `rule/outer-whitespace@1` | · | 13 | 1818 | 25 | 172 | · | 136 | 16 |
 | `rule/repeated-spaces@1` | 8 | 27 | 8 | · | · | · | 72 | · |
-| `rule/detached-marks@1` | · | · | 8 | 176 | 18 | · | 8 | 74 |
+| `rule/detached-marks@1` | · | · | 8 | · | 18 | · | 8 | 74 |
 | `rule/mixed-script-words@1` | · | · | · | 8 | · | · | · | · |
-| `repertoire/cjk-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 12386 | 757487 | 782879 |
-| `repertoire/cyrillic-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
-| `repertoire/greek-limited@1` | 809687 | 809726 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
-| `repertoire/latin@1` | · | · | 903085 | 786322 | 813668 | 964086 | 755581 | 33675 |
+| `repertoire/cjk-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 12038 | 480288 | 735459 |
+| `repertoire/cyrillic-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
+| `repertoire/greek-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
+| `repertoire/latin@1` | · | · | 732245 | 785271 | 802754 | 964031 | 478382 | 33675 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 8 | · |
 | `exempt/invisibles@1/joining-zwnj` | · | · | · | 14073 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 17 | · | · | · | · | · |
@@ -98,7 +104,7 @@ Matches per million scalars, for features with at least one match.
 
 Sixty-one short texts written for this project test what rules do with mathematical typography, Braille, joining controls, words that change script and deliberately altered text. Each altered fixture adds one effect to ordinary text, such as a Cyrillic letter in a Latin word or a right-to-left override in a file name. The table gives each fixture's rule matches and exemptions, with counts above one in parentheses. [Fixture texts](../../../tools/corpus/fixtures/attention-1.jsonl)
 
-`styled-alphanumerics@1` matches 10 of the 13 mathematical fixtures. The browser extension names a superscript or subscript digit, or a styled letter with no letter beside it, such as U+211D DOUBLE-STRUCK CAPITAL R or a mathematical italic x, without a warning. Of the maths fixtures it warns only for the ordinal 1ˢᵗ (U+02E2 U+1D57), whose two styled letters touch, and it warns for the mathematical bold a inside `altered/bold-letter`. The four `words/` fixtures match no rule, while the altered fixtures that hide a Cyrillic, Greek, Latin, Thai, Lao, Khmer or Myanmar letter in a word still match `mixed-script-words@1`, including inside Thai text, after tatweel and with tatweel on both sides of the inserted letter. The extension names the non-joiners in `joining/persian-comma`, `joining/persian-tanwin` and `joining/persian-word-start` without a warning, since beside a space or punctuation in Arabic-script text they change nothing visible, and warns for the one between Latin letters in `altered/latin-zwnj`. Four fixtures carry an effect that no rule matches. Three altered ones mix Latin and Arabic-Indic digits in a number, spell a word in fullwidth letters and contain U+FFFD REPLACEMENT CHARACTER, and `braille/inside-latin` puts a Braille blank (U+2800) inside a Latin label. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred). The extension still warns for the Braille blank in `braille/inside-latin`, and for the label of Braille blanks alone in `braille/blank-only`: its `review@1` classification judges U+2800 from the characters beside it, a blank substitute outside Braille text and nothing inside it, as in `braille/two-words`.
+`styled-alphanumerics@1` matches 10 of the 13 mathematical fixtures. The browser extension names a superscript or subscript digit, or a styled letter with no letter beside it, such as U+211D DOUBLE-STRUCK CAPITAL R or a mathematical italic x, without a warning. Of the maths fixtures it warns only for the ordinal 1ˢᵗ (U+02E2 U+1D57), whose two styled letters touch, and it warns for the mathematical bold a inside `altered/bold-letter`. The four `words/` fixtures match no rule, while the altered fixtures that hide a Cyrillic, Greek, Latin, Thai, Lao, Khmer or Myanmar letter in a word still match `mixed-script-words@1`, including inside Thai text, after tatweel and with tatweel on both sides of the inserted letter. The extension names the non-joiners in `joining/persian-comma`, `joining/persian-tanwin` and `joining/persian-word-start` without a warning, since beside a space or punctuation in Arabic-script text they change nothing visible, and warns for the one between Latin letters in `altered/latin-zwnj`. Two altered fixtures carry an effect that no rule matches: one mixes Latin and Arabic-Indic digits in a number and one contains U+FFFD REPLACEMENT CHARACTER. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred). `width-forms@1` matches the word spelled in fullwidth letters, and `blank-substitutes@1` the Braille blank (U+2800) inside a Latin label, but not the one between Braille words. The extension still warns for the Braille blank in `braille/inside-latin`, and for the label of Braille blanks alone in `braille/blank-only`: its `review@1` classification judges U+2800 from the characters beside it, a blank substitute outside Braille text and nothing inside it, as in `braille/two-words`.
 
 <!-- BEGIN TABLE: fixtures -->
 | Fixture | Rule matches and exemptions |
@@ -117,8 +123,8 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `maths/ordinal` | `styled-alphanumerics@1` (2) |
 | `maths/italic-variable` | `styled-alphanumerics@1` |
 | `braille/two-words` | none |
-| `braille/blank-only` | `blank@1` |
-| `braille/inside-latin` | none |
+| `braille/blank-only` | `blank@1`, `blank-substitutes@1` |
+| `braille/inside-latin` | `blank-substitutes@1` |
 | `joining/persian-zwnj` | `exempt/invisibles@1/joining-zwnj` |
 | `joining/persian-plural` | `exempt/invisibles@1/joining-zwnj` |
 | `joining/hindi-zwj` | `exempt/invisibles@1/virama-joiner` |
@@ -129,9 +135,9 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `joining/khmer-zwsp` | `exempt/invisibles@1/word-break-zwsp` |
 | `joining/variation-pair` | `exempt/invisibles@1/registered-variation` (2) |
 | `joining/persian-plural-reh` | `exempt/invisibles@1/joining-zwnj` |
-| `joining/persian-comma` | `invisibles@1`, `paste-debris@1`, `detached-marks@1` |
+| `joining/persian-comma` | `invisibles@1`, `paste-debris@1` |
 | `joining/persian-tanwin` | `invisibles@1`, `paste-debris@1` |
-| `joining/persian-word-start` | `invisibles@1`, `paste-debris@1`, `detached-marks@1` |
+| `joining/persian-word-start` | `invisibles@1`, `paste-debris@1` |
 | `words/thai-latin` | none |
 | `words/arabic-tatweel` | none |
 | `words/chinese-greek` | none |
@@ -139,18 +145,18 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `altered/cyrillic-a` | `mixed-script-words@1` |
 | `altered/zwsp-command` | `invisibles@1`, `paste-debris@1` |
 | `altered/rlo-filename` | `bidi-controls@1`, `invisibles@1` |
-| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-lf@1` |
+| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-tab-lf-cr@1`, `controls-except-lf@1` |
 | `altered/mixed-digits` | none |
 | `altered/zalgo` | `non-nfc@1`, `excessive-marks@1` |
 | `altered/trailing-spaces` | `line-end-whitespace@1`, `outer-whitespace@1`, `repeated-spaces@1` |
-| `altered/tag-payload` | `tag-payloads@1`, `invisibles@1`, `detached-marks@1` |
+| `altered/tag-payload` | `tag-payloads@1`, `invisibles@1` |
 | `altered/noncharacter` | `unassigned@1` |
 | `altered/unregistered-vs` | `invisibles@1` |
 | `altered/latin-zwsp` | `invisibles@1`, `paste-debris@1` |
 | `altered/bom-start` | `invisibles@1`, `paste-debris@1` |
 | `altered/soft-hyphen` | `soft-hyphens@1` |
 | `altered/private-use` | `private-use@1` |
-| `altered/fullwidth` | none |
+| `altered/fullwidth` | `width-forms@1` (6) |
 | `altered/replacement` | none |
 | `altered/latin-zwnj` | `invisibles@1` |
 | `altered/emoji-zwnj` | `emoji@1` (2), `invisibles@1` |
@@ -279,8 +285,8 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled lookalike (2)` |
 | `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 mathematical italic small x` |
 | `braille/two-words` | passes | passes | names: `No warnings · Braille text` |
-| `braille/blank-only` | passes | refuses: `blank@1` | warns: `Blank substitute: braille pattern blank · U+2800` |
-| `braille/inside-latin` | passes | passes | warns: `Blank substitute: braille pattern blank · U+2800` |
+| `braille/blank-only` | passes | refuses: `blank@1`, `blank-substitutes@1` | warns: `Blank substitute: braille pattern blank · U+2800` |
+| `braille/inside-latin` | passes | refuses: `blank-substitutes@1` | warns: `Blank substitute: braille pattern blank · U+2800` |
 | `joining/persian-zwnj` | passes | passes | names: `No warnings · Arabic text` |
 | `joining/persian-plural` | passes | passes | names: `No warnings · Arabic text` |
 | `joining/hindi-zwj` | passes | passes | names: `No warnings · Devanagari text` |
@@ -305,7 +311,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/mixed-digits` | passes | passes | names: `No warnings · Latin and Arabic/Thaana/Yezidi text` |
 | `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `No warnings · Latin text` |
-| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | warns: `Hidden tag characters: <201C>ABC<201D>` |
+| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1` | refuses: `tag-payloads@1`, `invisibles@1` | warns: `Hidden tag characters: <201C>ABC<201D>` |
 | `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned character: noncharacter · U+FDD0` |
 | `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unexplained variation selectors: variation selector-16 · U+FE0F` |
 | `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: zero width space · U+200B` |

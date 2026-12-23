@@ -179,7 +179,7 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
     let rows = table("### Negative examples", "| String | Error | Range | Why |");
     for row in &rows {
         check(row, |input| Policy::parse(input));
-        // The checksum is correct unless the reason says otherwise, so the body error wins.
+        // The checksum is correct unless the reason says otherwise, so the body error shows.
         if row.why.contains("checksum") {
             continue;
         }
@@ -192,7 +192,7 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
             row.input
         );
     }
-    assert_eq!(rows.len(), 28);
+    assert_eq!(rows.len(), 29);
 }
 
 #[test]

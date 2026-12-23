@@ -168,11 +168,12 @@ test("plain English has no warnings and names its script", () => {
   assert.equal(view.loud, false);
 });
 
-test("a copied text's trailing line feed is layout, described without a warning", () => {
+test("a copied text's one trailing line feed is not outer whitespace", () => {
   const { view } = check("First paragraph.\nSecond paragraph.\n");
-  assert.deepEqual(reasons(view), [["outer-whitespace", 1]]);
-  assert.equal(view.items[0].level, "layout");
-  assert.equal(view.headline, "No warnings · Latin text");
+  assert.deepEqual(reasons(view), []);
+  assert.equal(view.loud, false);
+  // A second one is.
+  assert.deepEqual(reasons(check("First paragraph.\n\n").view), [["outer-whitespace", 1]]);
 });
 
 test("moderator samples: each warns with the right place first", async () => {
@@ -392,7 +393,7 @@ test("the paste box keeps the line endings of what was pasted", async () => {
   assert.equal(pasted, "one\r\ntwo\r\n");
   assert.equal(textToCheck(asTextareaValue(pasted), pasted), pasted);
   assert.deepEqual(reasons(check(pasted).view), [["line-ending", 2]]);
-  assert.deepEqual(reasons(check(asTextareaValue(pasted)).view), [["outer-whitespace", 1]]);
+  assert.deepEqual(reasons(check(asTextareaValue(pasted)).view), []);
   // A second paste lands in the right place of a text that has CRLF before it.
   const second = spliceKeepingLineEndings(pasted, 4, 4, "X\r\n");
   assert.equal(second, "one\r\nX\r\ntwo\r\n");

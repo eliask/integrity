@@ -179,6 +179,7 @@ impl Limits {
 enum PresetIdInner {
     LabelV1,
     ProseV1,
+    SourceV1,
 }
 
 /// A versioned preset: a fixed rule map that a builder can start from. A policy keeps no record
@@ -189,14 +190,16 @@ pub struct PresetId(PresetIdInner);
 impl PresetId {
     pub const LABEL_V1: Self = Self(PresetIdInner::LabelV1);
     pub const PROSE_V1: Self = Self(PresetIdInner::ProseV1);
+    pub const SOURCE_V1: Self = Self(PresetIdInner::SourceV1);
 
     /// Every preset, in ASCII ID order.
-    pub const ALL: &'static [Self] = &[Self::LABEL_V1, Self::PROSE_V1];
+    pub const ALL: &'static [Self] = &[Self::LABEL_V1, Self::PROSE_V1, Self::SOURCE_V1];
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
             PresetIdInner::LabelV1 => "label@1",
             PresetIdInner::ProseV1 => "prose@1",
+            PresetIdInner::SourceV1 => "source@1",
         }
     }
 
@@ -216,6 +219,7 @@ impl PresetId {
         match self.0 {
             PresetIdInner::LabelV1 => LABEL_V1_RULES,
             PresetIdInner::ProseV1 => PROSE_V1_RULES,
+            PresetIdInner::SourceV1 => SOURCE_V1_RULES,
         }
     }
 
@@ -223,6 +227,7 @@ impl PresetId {
         match self.0 {
             PresetIdInner::LabelV1 => LABEL_V1_TABLE,
             PresetIdInner::ProseV1 => PROSE_V1_TABLE,
+            PresetIdInner::SourceV1 => SOURCE_V1_TABLE,
         }
     }
 }
@@ -269,6 +274,7 @@ const PROSE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::LINE_END_WHITESPACE_V1, Action::Repair),
     (RuleId::NON_NFC_V1, Action::Repair),
     (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
@@ -277,10 +283,12 @@ const PROSE_V1_RULES: &[(RuleId, Action)] = &[
 
 const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::BIDI_CONTROLS_V1, Action::Reject),
+    (RuleId::BLANK_SUBSTITUTES_V1, Action::Reject),
     (RuleId::BLANK_V1, Action::Reject),
     (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
     (RuleId::CR_V1, Action::Repair),
     (RuleId::DETACHED_MARKS_V1, Action::Reject),
+    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
     (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
     (RuleId::HYPHEN_VARIANTS_V1, Action::Repair),
     (RuleId::INVISIBLES_V1, Action::Reject),
@@ -288,6 +296,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
     (RuleId::NON_NFC_V1, Action::Repair),
     (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
     (RuleId::OUTER_WHITESPACE_V1, Action::Repair),
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
@@ -297,6 +306,14 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
+];
+
+/// Literal source text: no repairs, so the accepted text is the input.
+const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
+    (RuleId::BIDI_CONTROLS_V1, Action::Reject),
+    (RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Action::Reject),
+    (RuleId::INVISIBLES_V1, Action::Reject),
+    (RuleId::TAG_PAYLOADS_V1, Action::Reject),
 ];
 
 /// The action of every catalogue rule, indexed by rule.
@@ -318,6 +335,7 @@ const fn rule_table(entries: &[(RuleId, Action)]) -> RuleTable {
 
 const PROSE_V1_TABLE: RuleTable = rule_table(PROSE_V1_RULES);
 const LABEL_V1_TABLE: RuleTable = rule_table(LABEL_V1_RULES);
+const SOURCE_V1_TABLE: RuleTable = rule_table(SOURCE_V1_RULES);
 
 const fn str_lt_ascii(a: &str, b: &str) -> bool {
     let mut a = a.as_bytes();
@@ -375,6 +393,7 @@ const fn valid_expansion(rules: &[(RuleId, Action)]) -> bool {
 const _: () = {
     assert!(valid_expansion(PROSE_V1_RULES));
     assert!(valid_expansion(LABEL_V1_RULES));
+    assert!(valid_expansion(SOURCE_V1_RULES));
 };
 
 /// Whether this build can run `rule`. Every installed edition has the data the enabled features
@@ -555,6 +574,25 @@ impl Policy {
             .iter()
             .copied()
             .find(|preset| preset.table() == self.rules)
+    }
+
+    /// The policy with the same definitions (repertoire, rule actions, limits and BOM handling)
+    /// under `edition`, with its own pinned string. Another edition's Unicode data can change
+    /// decisions, so admit stored values under the new policy before storing its pin. An
+    /// [`Edition`] is always an installed one: look up an edition ID with [`Edition::from_id`],
+    /// which gives `None` for one this build does not install.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::AllocationFailed`] when the new pinned string cannot be allocated.
+    pub fn with_edition(&self, edition: Edition) -> Result<Self, BuildError> {
+        Self::from_parts(
+            edition,
+            self.repertoire.clone(),
+            self.rules,
+            self.limits,
+            self.bom,
+        )
     }
 
     /// A builder that starts from this policy.

@@ -155,6 +155,7 @@ pub(crate) const fn match_kind_id(kind: MatchKind) -> &'static str {
         MatchKind::OuterWhitespace => "outer_whitespace",
         MatchKind::RepeatedSpaces => "repeated_spaces",
         MatchKind::OutsideRepertoire { .. } => "outside_repertoire",
+        MatchKind::UnsupportedSpelling => "unsupported_spelling",
         MatchKind::InvalidMarkSequence => "invalid_mark_sequence",
         MatchKind::ExcessiveMarks => "excessive_marks",
         MatchKind::BlankField => "blank_field",

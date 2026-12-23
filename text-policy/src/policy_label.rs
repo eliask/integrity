@@ -25,7 +25,9 @@ pub(crate) enum Detail {
 /// What `policy` checks:
 ///
 /// - the preset whose rules it has exactly, such as `prose@1`;
-/// - `prose@1, modified`, for the preset it differs from in at most three rules;
+/// - `prose@1, modified`, for the preset it differs from in at most three rules, when it keeps
+///   more of that preset's rules than it changes: `--reject bidi-controls@1` alone is a selected
+///   check, not `source@1` with three rules permitted;
 /// - `Selected checks (2 rules)`, or with [`Detail::Full`] and at most three rules
 ///   `Selected checks (rejects bidi-controls@1)`;
 /// - `Writing systems only (latin@1)`;
@@ -52,6 +54,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
     if rules > 0
         && let Some((mut changed, preset)) = nearest
         && changed.len() <= MODIFIED_RULES
+        && kept(policy, preset) > changed.len()
     {
         if !full {
             changed.clear();
@@ -79,6 +82,15 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         return with_parts("Length only", &extras);
     }
     "No field restrictions".to_owned()
+}
+
+/// How many of `preset`'s rules `policy` keeps with the same action.
+fn kept(policy: &Policy, preset: PresetId) -> usize {
+    preset
+        .expansion()
+        .iter()
+        .filter(|&&(rule, action)| policy.action(rule) == action)
+        .count()
 }
 
 /// Each rule whose action differs from `preset`'s, as `rejects ID`, `repairs ID` or

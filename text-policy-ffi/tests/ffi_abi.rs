@@ -757,7 +757,8 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
             "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,\
              bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
-             non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,\
+             non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
+             paste-debris@1=repair,\
              private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject"
         )
     );
@@ -1308,11 +1309,12 @@ fn policy_strings_parse_build_and_refuse_like_the_vectors() {
             u8::from(unavailable.contains(&kind.as_str())),
             "{name}"
         );
-        // The edition is known from the reader's edition step on: the second section.
+        // The edition is known from the reader's edition step on, after the checksum: the second
+        // section.
         let edition = string
             .get(index(error.edition_start)..index(error.edition_end))
             .unwrap_or_default();
-        if kind == "InvalidSyntax" || kind == "UnsupportedVersion" {
+        if ["InvalidSyntax", "UnsupportedVersion", "ChecksumMismatch"].contains(&kind.as_str()) {
             assert_eq!((error.edition_start, error.edition_end), (0, 0), "{name}");
         } else {
             assert_eq!(Some(edition), string.split(':').nth(1), "{name}");
@@ -1704,8 +1706,9 @@ fn a_changed_checksum_is_refused_at_its_bytes() {
             kind: TP_POLICY_ERROR_CHECKSUM_MISMATCH,
             start,
             end: start + 16,
-            edition_start: 4,
-            edition_end: 4 + EDITION.len() as u64,
+            // The checksum is checked before the edition is read.
+            edition_start: 0,
+            edition_end: 0,
         }
     );
     assert_eq!(

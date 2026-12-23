@@ -1,5 +1,5 @@
-Selected checks (rejects tag-payloads@1): refused (tag-payloads@1 matched tag payload outside a flag or legacy language tag at bytes 7..31) | edition u18.0.0-e18.0-cldr49-r1
+Selected checks (rejects tag-payloads@1): refused (tag-payloads@1 matched tag payload outside a valid flag at bytes 7..31) | edition u18.0.0-e18.0-cldr49-r1
   Refused at the candidate check: 1 violation (tag-payloads@1 1)
-  bytes 7..31  tag-payloads@1 matched tag payload outside a flag or legacy language tag
+  bytes 7..31  tag-payloads@1 matched tag payload outside a valid flag
   Refused value at the candidate check  visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}
   Source "tags.input"  visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}

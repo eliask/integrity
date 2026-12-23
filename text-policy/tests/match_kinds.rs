@@ -43,6 +43,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     ("any:emoji@1=reject", "a\u{2764}\u{FE0F}", &["emoji"]),
     ("any:bidi-controls@1=reject", "a\u{202E}b", &["scalar"]),
+    ("any:direction-marks@1=reject", "a\u{200F}b", &["scalar"]),
     ("any:invisibles@1=reject", "a\u{2064}b", &["scalar"]),
     (
         "any:invisibles@1=reject",
@@ -51,14 +52,25 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     ("any:controls@1=reject", "a\tb", &["scalar"]),
     ("any:controls-except-tab-lf@1=reject", "a\rb", &["scalar"]),
+    (
+        "any:controls-except-tab-lf-cr@1=reject",
+        "a\u{001B}b",
+        &["scalar"],
+    ),
     ("any:controls-except-lf@1=reject", "a\tb", &["scalar"]),
     (
         "any:styled-alphanumerics@1=reject",
         "\u{1D400}b",
         &["styled_compatibility"],
     ),
+    ("any:width-forms@1=reject", "a\u{FF41}", &["scalar"]),
     ("any:private-use@1=reject", "a\u{E000}", &["scalar"]),
     ("any:unassigned@1=reject", "a\u{0378}", &["scalar"]),
+    (
+        "any:object-replacements@1=reject",
+        "a\u{FFFC}b",
+        &["scalar"],
+    ),
     ("any:non-nfc@1=reject", "ae\u{0301}", &["non_nfc"]),
     ("any:cr@1=reject", "a\rb", &["cr"]),
     ("any:cr@1=reject", "a\r\nb", &["crlf"]),
@@ -97,6 +109,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         &["excessive_marks"],
     ),
     ("any:blank@1=reject", "  ", &["blank_field"]),
+    ("any:blank-substitutes@1=reject", "a\u{2800}b", &["scalar"]),
     (
         "any:mixed-script-words@1=reject",
         "pa\u{0443}pal",
@@ -104,6 +117,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     ("latin@1", "a\u{0434}", &["outside_repertoire"]),
     ("latin@1", "\u{0301}a", &["invalid_mark_sequence"]),
+    ("latin@1", "\u{1ECD}\u{0301}", &["unsupported_spelling"]),
     (
         "cjk-limited@1",
         "a\u{3000}b",

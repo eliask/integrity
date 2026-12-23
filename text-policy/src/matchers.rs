@@ -11,8 +11,10 @@ use std::ops::Range;
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::{Edition, Exhaustion, MatchKind, PackSet, PolicyMatcher, RuleId};
 
+mod blanks;
 pub(crate) mod context;
 mod debris;
+mod direction;
 mod emoji;
 mod invisibles;
 mod marks;
@@ -123,13 +125,18 @@ fn rule_matches(
         RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
         RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
         RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, emit),
+        RuleId::DIRECTION_MARKS_V1 => direction::direction_marks(edition, text, emit),
+        RuleId::BLANK_SUBSTITUTES_V1 => blanks::blank_substitutes(edition, text, emit),
         RuleId::BIDI_CONTROLS_V1
         | RuleId::CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+        | RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1
         | RuleId::CONTROLS_EXCEPT_LF_V1
         | RuleId::STYLED_ALPHANUMERICS_V1
+        | RuleId::WIDTH_FORMS_V1
         | RuleId::PRIVATE_USE_V1
         | RuleId::UNASSIGNED_V1
+        | RuleId::OBJECT_REPLACEMENTS_V1
         | RuleId::SPACE_VARIANTS_V1
         | RuleId::HYPHEN_VARIANTS_V1
         | RuleId::SOFT_HYPHENS_V1 => scalars::scalar_rule(edition, text, rule, emit),

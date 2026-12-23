@@ -167,6 +167,17 @@ Admit each field of a multi-field request with its own call, and keep any limit 
 | `Utf16Units` | UTF-16 code units, as HTML `maxlength` counts | 5 |
 | `Graphemes` | Extended grapheme clusters, such as a letter with its accents | 1 |
 
+Pick the unit from the interface that stores or shows the text, not from the language or database alone: each counts in more than one way.
+
+| What the destination limits | `Unit` | Examples |
+| --- | --- | --- |
+| UTF-8 storage or a byte-oriented protocol | `Bytes` | PostgreSQL `octet_length()`; MySQL `LENGTH()` and index key prefixes; SQL Server `varchar(n)` with a UTF-8 collation; Oracle `VARCHAR2(n BYTE)`, the default; Rust `str::len()`; Go `len(s)` on a string |
+| Unicode code points | `Scalars` | PostgreSQL `varchar(n)` and `char_length()`; MySQL `VARCHAR(n)` with `utf8mb4` and `CHAR_LENGTH()`; Oracle `VARCHAR2(n CHAR)`; SQLite `length()`; Python `len(s)` on a `str`; Rust `chars().count()` |
+| UTF-16 code units | `Utf16Units` | JavaScript `s.length`; HTML `maxlength`; Java `String.length()`; C# `string.Length`; SQL Server `nvarchar(n)`, which counts byte pairs |
+| Characters as a reader perceives them | `Graphemes` | Swift `String.count`; JavaScript `Intl.Segmenter` with `granularity: "grapheme"`; a visible character limit in a form |
+
+NFC changes counts in both directions: it composes, decomposes and reorders. Of 997 Hindi sentences in the multilingual corpus, 90 change under NFC and 88 grow, because NFC decomposes the nukta letters U+0958 to U+095F into a letter and U+093C. Limits count the accepted text, after NFC, so set them on what the destination receives. [Normalization and lines](policies.md#normalization-and-lines)
+
 A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` for each bound the output violates, a maximum and a minimum at once included. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 ## Inspect a text (experimental)

@@ -231,6 +231,8 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                     char::from_u32(value),
                     Some('ѝ' | 'Ѝ' | 'ѐ' | 'Ѐ' | 'ㄱ'..='ㅣ')
                 )
+                // Polytonic Greek: the Greek Extended block.
+                || (0x1F00..=0x1FFF).contains(&value)
             {
                 for (set, wanted) in letters.iter_mut().zip(PACK_SCRIPTS).skip(1).take(3) {
                     set[i] = wanted.contains(&scripts[i])
@@ -242,8 +244,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    // The listed quotes, dashes and signs, and the hyphens and soft hyphen that prose@1 keeps.
-    let listed = "‘’‚“”„«»‹›–—…¿¡€£°§·\u{2010}\u{2011}\u{00AD}";
+    // The listed quotes, dashes and ordinary symbols, and the hyphens and soft hyphen that
+    // prose@1 keeps.
+    let listed = "‘’‚“”„«»‹›–—…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2010}\u{2011}\u{00AD}";
     for ch in listed.chars() {
         shared[ch as usize] = true;
     }
@@ -256,6 +259,14 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     });
     for ch in CJK_PUNCTUATION.chars() {
         members[3][ch as usize] = true;
+    }
+    // Fullwidth ASCII forms, halfwidth katakana, the postal mark and the eighth note; the
+    // halfwidth voicing marks U+FF9E and U+FF9F count only after a kana that takes them.
+    for cp in (0xFF01..=0xFF5E)
+        .chain(0xFF61..=0xFF9D)
+        .chain([0x3012, 0x266A])
+    {
+        members[3][cp] = true;
     }
     let mut reference = Reference {
         members,
@@ -284,6 +295,14 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                 spelling
             })
             .collect();
+        if PACKS[pack] == PackId::CYRILLIC_LIMITED_V1 {
+            // Russian stress: a vowel followed by U+0301.
+            reference.marked[pack].extend(
+                "аеиоуыэюяАЕИОУЫЭЮЯ"
+                    .chars()
+                    .map(|vowel| format!("{vowel}\u{0301}")),
+            );
+        }
         reference.admitted_marks[pack] = reference.marked[pack]
             .iter()
             .flat_map(|spelling| spelling.chars().skip(1))
@@ -350,6 +369,30 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                     continue;
                 }
             }
+            if has_cjk && matches!(scalar, '\u{FF9E}' | '\u{FF9F}') {
+                let base = input[..start].chars().next_back();
+                let voiced = base.is_some_and(|base| {
+                    let dakuten = "ｳｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾊﾋﾌﾍﾎﾜｦ";
+                    if scalar == '\u{FF9E}' {
+                        dakuten.contains(base)
+                    } else {
+                        "ﾊﾋﾌﾍﾎ".contains(base)
+                    }
+                });
+                if !voiced {
+                    match base.filter(|&base| {
+                        !matches!(base, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+                    }) {
+                        Some(base) => findings.push((
+                            start - base.len_utf8()..letter_end,
+                            MatchKind::UnsupportedSpelling,
+                        )),
+                        None => findings.push((start..letter_end, MatchKind::InvalidMarkSequence)),
+                    }
+                }
+                previous_cjk = false;
+                continue;
+            }
             previous_cjk = has_cjk && (cjk_scalar(scalar) || hangul.is_some());
             if !mark
                 && !space
@@ -358,7 +401,13 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                     .iter()
                     .any(|&i| REFERENCE.members[i][scalar as usize])
             {
-                findings.push((start..letter_end, MatchKind::OutsideRepertoire { scalar }));
+                // The marks attached to the letter belong to its violation.
+                let mut end = letter_end;
+                while let Some((at, next)) = chars.next_if(|&(_, ch)| REFERENCE.marks[ch as usize])
+                {
+                    end = cluster.start + at + next.len_utf8();
+                }
+                findings.push((start..end, MatchKind::OutsideRepertoire { scalar }));
                 continue;
             }
             let mut end = letter_end;
@@ -378,7 +427,14 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                 if !mark && indexes.iter().copied().any(admitted) {
                     continue;
                 }
-                findings.push((start..end, MatchKind::InvalidMarkSequence));
+                findings.push((
+                    start..end,
+                    if mark {
+                        MatchKind::InvalidMarkSequence
+                    } else {
+                        MatchKind::UnsupportedSpelling
+                    },
+                ));
             }
         }
     }
@@ -422,47 +478,47 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (
             PackId::LATIN_V1,
             "e\u{0340}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::LATIN_V1,
             "e\u{0341}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::LATIN_V1,
             "i\u{0344}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "α\u{0340}\u{0345}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "α\u{0341}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "Ω\u{0343}\u{0345}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::GREEK_LIMITED_V1,
             "ι\u{0344}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::CYRILLIC_LIMITED_V1,
             "и\u{0340}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
         (
             PackId::CYRILLIC_LIMITED_V1,
             "г\u{0341}",
-            MatchKind::InvalidMarkSequence,
+            MatchKind::UnsupportedSpelling,
         ),
     ]
     .into_iter()

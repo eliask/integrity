@@ -108,23 +108,26 @@ def digest_vector(domain, value):
 
 
 # The catalogue, as policy-string-1.md and policies.md describe it: every rule with whether it has
-# a repair, every pack and the two presets.
+# a repair, every pack and the three presets.
 REPAIRABLE = {
-    "bidi-controls@1": False, "blank@1": False, "controls-except-lf@1": False,
+    "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
+    "controls-except-lf@1": False, "controls-except-tab-lf-cr@1": False,
     "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
-    "detached-marks@1": False, "emoji@1": False, "excessive-marks@1": False,
-    "hyphen-variants@1": True, "invisibles@1": False, "line-breaks@1": False,
-    "line-end-whitespace@1": True, "mixed-script-words@1": False, "non-nfc@1": True,
-    "nonstandard-separators@1": False, "outer-whitespace@1": True, "paste-debris@1": True,
-    "private-use@1": False, "repeated-spaces@1": False, "soft-hyphens@1": True,
-    "space-variants@1": True, "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
+    "detached-marks@1": False, "direction-marks@1": False, "emoji@1": False,
+    "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
+    "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
+    "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
+    "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
+    "repeated-spaces@1": False, "soft-hyphens@1": True, "space-variants@1": True,
+    "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
+    "width-forms@1": False,
 }
 PACKS = ["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
-    "detached-marks@1",
+    "detached-marks@1", "object-replacements@1",
 ]
 # prose@1 keeps the author's spaces, hyphens and soft hyphens; label@1 folds them.
 PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
@@ -138,12 +141,18 @@ PRESETS = {
         **dict.fromkeys(
             [
                 *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
-                "styled-alphanumerics@1", "mixed-script-words@1",
+                "styled-alphanumerics@1", "mixed-script-words@1", "direction-marks@1",
+                "blank-substitutes@1",
             ],
             "reject",
         ),
         **dict.fromkeys([*PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "non-nfc@1"], "repair"),
     },
+    # Literal source text: rejects only, no repairs.
+    "source@1": dict.fromkeys(
+        ["bidi-controls@1", "invisibles@1", "tag-payloads@1", "controls-except-tab-lf-cr@1"],
+        "reject",
+    ),
 }
 
 
@@ -197,14 +206,19 @@ def policy(repertoire="any", rules=None, limits=None, bom="text", edition=EDITIO
 
 
 def expand_short(text):
-    """The policy a short form `[PRESET:]REPERTOIRE[:SETTINGS]` stands for under the edition."""
+    """The policy a short form `[PRESET:][REPERTOIRE][:SETTINGS]` stands for under the edition:
+    packs and settings in any order, and a preset alone selecting the unrestricted repertoire."""
     sections = text.split(":")
     if len(sections) == 3:
         preset, repertoire, settings = sections
+    elif len(sections) == 2 and "=" in sections[1] and sections[0] in PRESETS:
+        preset, repertoire, settings = sections[0], "any", sections[1]
     elif len(sections) == 2 and "=" in sections[1]:
         preset, (repertoire, settings) = None, sections
     elif len(sections) == 2:
         (preset, repertoire), settings = sections, ""
+    elif sections[0] in PRESETS:
+        preset, repertoire, settings = sections[0], "any", ""
     else:
         preset, repertoire, settings = None, sections[0], ""
     rules = dict(PRESETS[preset]) if preset else {}
@@ -234,6 +248,7 @@ def valid_examples():
         ["latin@1", "greek-limited@1"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
+    yield "source-any", policy("any", PRESETS["source@1"])
     yield "markdown-comment", policy(
         "any", {**prose, "line-end-whitespace@1": "reject"}, {"bytes": {"max": 65535}},
     )
@@ -272,6 +287,7 @@ def short_examples():
     for text in [
         "prose@1:any",
         "label@1:any",
+        "source@1:any",
         "any",
         "latin@1",
         "any:invisibles@1=reject",
@@ -282,6 +298,13 @@ def short_examples():
         "prose@1:any:line-end-whitespace@1=permit",
         "label@1:any:bom=strip,outer-whitespace@1=permit",
         "label@1:greek-limited@1+latin@1:graphemes=..80",
+        # Any order, canonicalized, and a preset alone.
+        "label@1:latin@1+greek-limited@1",
+        "any:emoji@1=reject,bidi-controls@1=reject",
+        "label@1:any:outer-whitespace@1=permit,bom=strip",
+        "prose@1",
+        "source@1",
+        "prose@1:mixed-script-words@1=reject",
     ]:
         yield text, pinned(expand_short(text))
 
@@ -307,6 +330,9 @@ def invalid_examples(valid):
     yield "checksum-uppercase", good[:-16] + good[-16:].upper(), "InvalidSyntax"
     yield "checksum-too-short", good[:-1], "InvalidSyntax"
     yield "checksum-missing", prose_body, "InvalidSyntax"
+    # The checksum is checked before any edition or ID is resolved: an edited pin is invalid.
+    yield "unknown-rule-edited", f"{head}any:emoji@2=reject:{check(head + 'any:emoji@1=reject')}", "ChecksumMismatch"
+    yield "unknown-edition-edited", f"tp1:u19.0.0-e19.0-cldr50-r1:any:{check(head + 'any')}", "ChecksumMismatch"
     # Version and edition
     yield "unsupported-version", "tp2" + good[3:], "UnsupportedVersion"
     yield "unsupported-version-other-bytes", "tp2:Prose_1~Any", "UnsupportedVersion"
@@ -365,11 +391,10 @@ def short_invalid_examples():
     yield "off", "prose@1:any:paste-debris@1=off", "InvalidSyntax"
     yield "custom", "custom:any", "InvalidSyntax"
     yield "custom-base", "custom+prose@1:latin@1:emoji@1=reject", "InvalidSyntax"
-    yield "pack-order", "label@1:latin@1+greek-limited@1", "Noncanonical"
-    yield "setting-order", "any:emoji@1=reject,bidi-controls@1=reject", "Noncanonical"
     yield "duplicate-setting", "any:emoji@1=reject,emoji@1=reject", "Duplicate"
+    yield "contradictory-setting", "any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit", "Duplicate"
+    yield "duplicate-pack", "latin@1+cjk-limited@1+latin@1", "Duplicate"
     yield "unknown-preset", "prose@9:any", "UnknownId"
-    yield "preset-without-repertoire", "prose@1", "InvalidSyntax"
     yield "with-edition", f"{EDITION_ID}:prose@1:latin@1", "InvalidSyntax"
     yield "too-many-sections", "prose@1:any:emoji@1=reject:bom=strip", "InvalidSyntax"
 

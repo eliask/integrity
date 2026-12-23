@@ -469,7 +469,7 @@ test("every options object refuses a member it does not take", () => {
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
   withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":b6fc11c21839b916"));
+    assert.ok(policy.policyString().endsWith(":73cc84c52aa1f7a1"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -672,7 +672,7 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
       `tp1:${EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
         "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
         "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
-        "nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject," +
+        "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
         "tag-payloads@1=reject,unassigned@1=reject",
     );
     const parsed = tp.Policy.parse(pinned);
@@ -727,7 +727,9 @@ test("policy strings parse, build and refuse like the vectors", async () => {
     assert.ok(kind !== undefined, entry.error);
     const unavailable = ["UnsupportedVersion", "UnsupportedEdition", "UnknownId", "FeatureDisabled"];
     // From the reader's edition step on, the error names the pin's edition.
-    const named = ["InvalidSyntax", "UnsupportedVersion"].includes(entry.error) ? null : entry.string.split(":")[1];
+    const named = ["InvalidSyntax", "UnsupportedVersion", "ChecksumMismatch"].includes(entry.error)
+      ? null
+      : entry.string.split(":")[1];
     assert.throws(
       () => tp.Policy.parse(entry.string),
       (error) =>

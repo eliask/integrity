@@ -64,15 +64,19 @@ FIELD_TABLE_ORDER = [
     "non-nfc@1",
     "repertoire@1",
     "bidi-controls@1",
+    "direction-marks@1",
     "invisibles@1",
     "controls-except-lf@1",
+    "controls-except-tab-lf-cr@1",
     "tag-payloads@1",
     "private-use@1",
     "unassigned@1",
+    "object-replacements@1",
     "nonstandard-separators@1",
     "detached-marks@1",
     "excessive-marks@1",
     "blank@1",
+    "blank-substitutes@1",
     "line-end-whitespace@1",
     "outer-whitespace@1",
     "line-breaks@1",
@@ -80,8 +84,8 @@ FIELD_TABLE_ORDER = [
     "styled-alphanumerics@1",
     "mixed-script-words@1",
 ]
-# How the field table names each field when only one selects a rule.
-FIELD_TABLE_SCOPE = {"prose@1": "prose only", "label@1": "labels only"}
+# How the field table names each field when only some fields select a rule.
+FIELD_TABLE_SCOPE = {"prose@1": "prose", "label@1": "labels", "source@1": "source text"}
 
 
 def slug(text):
@@ -337,14 +341,16 @@ def rust_opt_str(val) -> str:
 
 
 def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
-    """The field table's action for a rule: "Refuses" or "Repairs", scoped when one field selects it."""
+    """The field table's action for a rule: "Refuses" or "Repairs", scoped to the fields that select
+    it when not all do."""
     actions = {field: rules[rid] for field, rules in field_rules.items() if rid in rules}
     if len(set(actions.values())) != 1:
         raise ValueError(f"{rid}: the fields select it with different actions {actions}; the field table cannot show that")
     action = {"reject": "Refuses", "repair": "Repairs"}[next(iter(actions.values()))]
     if len(actions) == len(field_rules):
         return action
-    return f"{action}, {FIELD_TABLE_SCOPE[next(iter(actions))]}"
+    scope = " and ".join(FIELD_TABLE_SCOPE[field] for field in sorted(actions, key=list(FIELD_TABLE_SCOPE).index))
+    return f"{action}, {scope} only"
 
 
 def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -> tuple[str, str]:

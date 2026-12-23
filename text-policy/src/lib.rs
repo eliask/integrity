@@ -318,18 +318,32 @@ impl DecompositionTag {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum MatchKind {
-    Scalar { scalar: char, classes: Classes },
-    StyledCompatibility { scalar: char, tag: DecompositionTag },
+    Scalar {
+        scalar: char,
+        classes: Classes,
+    },
+    StyledCompatibility {
+        scalar: char,
+        tag: DecompositionTag,
+    },
     TagPayload,
     Emoji,
     NonNfc,
     CrLf,
     Cr,
-    HardBreak { scalar: char },
+    HardBreak {
+        scalar: char,
+    },
     LineEndWhitespace,
     OuterWhitespace,
     RepeatedSpaces,
-    OutsideRepertoire { scalar: char },
+    OutsideRepertoire {
+        scalar: char,
+    },
+    /// A combining sequence whose base the packs admit but whose spelling no pack supports, such
+    /// as Yoruba U+1ECD U+0301 under `latin@1`.
+    UnsupportedSpelling,
+    /// A combining mark with no base to attach to.
     InvalidMarkSequence,
     ExcessiveMarks,
     BlankField,
@@ -374,6 +388,7 @@ impl MatchKind {
             Self::OuterWhitespace => "outer whitespace",
             Self::RepeatedSpaces => "repeated spaces",
             Self::OutsideRepertoire { .. } => "character outside the selected repertoire",
+            Self::UnsupportedSpelling => "spelling not supported by the selected packs",
             Self::InvalidMarkSequence => "invalid combining mark sequence",
             Self::ExcessiveMarks => "excessive combining marks",
             Self::BlankField => "blank field",

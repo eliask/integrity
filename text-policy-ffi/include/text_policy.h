@@ -180,9 +180,9 @@ typedef uint32_t tp_bom_t;
  * `TP_POLICY_ERROR_UNKNOWN_ID` and `TP_POLICY_ERROR_FEATURE_DISABLED`;
  * `tp_policy_error_is_unavailable()` returns 1 for them. Keep the pin and change
  * the build, or migrate the pin. Every other kind says the string is not a
- * policy. A mistyped ID or edition is also `UNKNOWN_ID` or
- * `UNSUPPORTED_EDITION`: a build cannot tell an ID it never heard of from one a
- * later release defines.
+ * policy. The checksum is checked before the edition and the IDs, so a
+ * mistyped or edited pin is `CHECKSUM_MISMATCH`, and `UNKNOWN_ID` or
+ * `UNSUPPORTED_EDITION` come only from an intact pin.
  */
 typedef uint32_t tp_policy_error_kind_t;
 /* The bytes do not match the grammar. */
@@ -227,8 +227,8 @@ typedef struct tp_options_t {
 /*
  * A refused policy string: the kind of defect and the half-open byte range that
  * shows it, and the byte range of the edition ID the string names when the
- * reader got that far. That is every kind but `INVALID_SYNTAX` and
- * `UNSUPPORTED_VERSION`: the refused edition for `UNSUPPORTED_EDITION` and for
+ * reader got that far. That is every kind but `INVALID_SYNTAX`,
+ * `UNSUPPORTED_VERSION` and `CHECKSUM_MISMATCH`: the refused edition for `UNSUPPORTED_EDITION` and for
  * `FEATURE_DISABLED` over it, and an installed one otherwise. With no edition,
  * `edition_start == edition_end`.
  */

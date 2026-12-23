@@ -378,11 +378,14 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
             assert_eq!(switched.limit(Unit::Graphemes), graphemes_1_80);
             assert_eq!(switched.bom(), BomMode::StripEncodedSignature);
 
+            let [(rule, action), ..] = preset.expansion() else {
+                panic!("{preset} sets no rule");
+            };
             let back = switched
                 .clone()
                 .into_builder()
-                .action(RuleId::PASTE_DEBRIS_V1, Action::Permit)
-                .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+                .action(*rule, Action::Permit)
+                .action(*rule, *action)
                 .repertoire(repertoire)
                 .build()
                 .unwrap();
@@ -390,7 +393,7 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
 
             let dropped = switched
                 .into_builder()
-                .action(RuleId::DETACHED_MARKS_V1, Action::Permit)
+                .action(*rule, Action::Permit)
                 .build()
                 .unwrap();
             assert_eq!(dropped.preset(), None);
@@ -1065,4 +1068,36 @@ fn strip_encoded_signature_keeps_original_coordinates() {
     assert_eq!(nfc.as_str(), "é @name");
     assert_eq!(signature(nfc.ingress()), Some(0..3));
     assert_eq!(repairs(&nfc), [(RuleId::NON_NFC_V1, 3..6)]);
+}
+
+#[test]
+fn with_edition_keeps_every_definition_and_writes_its_own_pin() {
+    let policy = PolicyBuilder::new(ED)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(latin_repertoire())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: Some(80),
+            },
+        )
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .unwrap();
+    for &edition in Edition::installed() {
+        let moved = policy.with_edition(edition).unwrap();
+        assert_eq!(moved.edition(), edition);
+        assert_eq!(moved.preset(), policy.preset());
+        assert_eq!(moved.repertoire(), policy.repertoire());
+        assert_eq!(
+            moved.rules().collect::<Vec<_>>(),
+            policy.rules().collect::<Vec<_>>()
+        );
+        assert_eq!(moved.limit(Unit::Graphemes), policy.limit(Unit::Graphemes));
+        assert_eq!(moved.bom(), policy.bom());
+        assert!(moved.as_str().contains(edition.id()));
+        assert_eq!(Policy::parse(moved.as_str()).unwrap(), moved);
+    }
+    assert_eq!(policy.with_edition(ED).unwrap(), policy);
 }

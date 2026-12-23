@@ -286,23 +286,24 @@ fn mentions(review: &Review, reason: Reason) -> bool {
 }
 
 #[test]
-fn a_files_final_line_terminator_is_not_outer_whitespace() {
-    for text in ["hello\n", "hello\r\n"] {
-        let file = run(Medium::File, text);
-        assert!(
-            !mentions(&file, Reason::OuterWhitespace),
-            "{text:?}: {file:?}"
-        );
-        assert!(mentions(&string(text), Reason::OuterWhitespace));
+fn one_final_line_ending_is_not_outer_whitespace_in_either_medium() {
+    // A file ends in its line terminator, and a copied line almost always brings one along.
+    for medium in [Medium::File, Medium::String] {
+        for text in ["hello\n", "hello\r\n"] {
+            let review = run(medium, text);
+            assert!(
+                !mentions(&review, Reason::OuterWhitespace),
+                "{medium:?} {text:?}: {review:?}"
+            );
+            assert_eq!(review.outcome(), Outcome::Clear, "{medium:?} {text:?}");
+        }
+        for text in ["hello\n\n", "hello \n", "\nhello"] {
+            assert!(
+                mentions(&run(medium, text), Reason::OuterWhitespace),
+                "{medium:?} {text:?}"
+            );
+        }
     }
-    assert!(mentions(
-        &run(Medium::File, "hello\n\n"),
-        Reason::OuterWhitespace
-    ));
-    assert!(mentions(
-        &run(Medium::File, "hello \n"),
-        Reason::OuterWhitespace
-    ));
 }
 
 #[test]
@@ -320,8 +321,8 @@ fn the_medium_decides_a_leading_byte_order_mark() {
     );
 }
 
-/// The scalars whose rule is moving in the catalogue get their reason from scalar facts: the
-/// rules a review runs today may match them or not.
+/// The scalars of the direction-mark, Braille-blank and placeholder rules get their reason from
+/// scalar facts, whichever rules match them.
 #[test]
 fn split_scalars_are_classified_from_scalar_facts() {
     let review = string("a \u{200F}b\u{2800}c\u{FFFC}");
@@ -333,14 +334,22 @@ fn split_scalars_are_classified_from_scalar_facts() {
             Reason::DirectionMark
         ]
     );
+    // Each now has its own rule; the scan classifies the scalar either way.
     let mark = &review.locations().items()[2];
-    // bidi-controls@1 and invisibles@1 match U+200F today; the scan classifies it either way.
     assert_eq!(
         mark.rules().iter().collect::<Vec<_>>(),
-        [RuleId::BIDI_CONTROLS_V1, RuleId::INVISIBLES_V1]
+        [RuleId::DIRECTION_MARKS_V1]
     );
     let placeholder = &review.locations().items()[1];
-    assert_eq!(placeholder.rules().iter().count(), 0);
+    assert_eq!(
+        placeholder.rules().iter().collect::<Vec<_>>(),
+        [RuleId::OBJECT_REPLACEMENTS_V1]
+    );
+    let blank = &review.locations().items()[0];
+    assert_eq!(
+        blank.rules().iter().collect::<Vec<_>>(),
+        [RuleId::BLANK_SUBSTITUTES_V1]
+    );
 }
 
 #[test]
@@ -443,13 +452,14 @@ fn ranks_by_class_then_severity_then_position() {
 }
 
 #[test]
-fn a_run_of_debris_under_one_mark_sequence_stays_separate_locations() {
-    // detached-marks@1 matches the whole run of non-joiners at the start; each is its own place.
+fn a_run_of_debris_stays_separate_locations_and_is_no_detached_mark() {
+    // Each non-joiner of a run at the start is its own place. A non-joiner is a format
+    // character, not a combining mark, so detached-marks@1 does not match the run.
     let text = format!("{}hi", "\u{200C}".repeat(5));
     let review = string(&text);
     assert_eq!(reasons(&review), [Reason::Joiner; 5]);
     for location in review.locations().items() {
-        assert!(location.secondary().contains(Reason::DetachedMark));
+        assert!(!location.secondary().contains(Reason::DetachedMark));
     }
 }
 

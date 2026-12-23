@@ -8,6 +8,13 @@ pub(crate) const fn is_line_break(scalar: char) -> bool {
     matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
+/// U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK: the
+/// direction marks, which `direction-marks@1` matches and `bidi-controls@1` and `invisibles@1`
+/// leave to it.
+pub(crate) const fn is_direction_mark(scalar: char) -> bool {
+    matches!(scalar, '\u{200E}' | '\u{200F}' | '\u{061C}')
+}
+
 pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
 }

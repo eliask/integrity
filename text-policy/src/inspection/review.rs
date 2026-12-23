@@ -74,16 +74,22 @@ const ODD_LETTERS_KEPT: usize = 8;
 /// Characters looked past on each side of a non-joiner to find the letter beside it.
 const NON_JOINER_REACH: usize = 4;
 
-/// The rules a review runs, in catalogue order. The control rules and `line-breaks@1` are left
-/// out: controls, TAB and line feeds come from the scan of scalar facts.
-pub const RULES: [RuleId; 21] = [
+/// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
+/// `controls-except-lf@1` and `line-breaks@1` are left out: controls, TAB and line feeds come from
+/// the scan of scalar facts, which also classifies what `controls-except-tab-lf-cr@1`,
+/// `direction-marks@1`, `object-replacements@1` and `blank-substitutes@1` match; those four run so
+/// that a review counts their matches.
+pub const RULES: [RuleId; 25] = [
     RuleId::TAG_PAYLOADS_V1,
     RuleId::EMOJI_V1,
     RuleId::BIDI_CONTROLS_V1,
+    RuleId::DIRECTION_MARKS_V1,
     RuleId::INVISIBLES_V1,
+    RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1,
     RuleId::STYLED_ALPHANUMERICS_V1,
     RuleId::PRIVATE_USE_V1,
     RuleId::UNASSIGNED_V1,
+    RuleId::OBJECT_REPLACEMENTS_V1,
     RuleId::NON_NFC_V1,
     RuleId::CR_V1,
     RuleId::PASTE_DEBRIS_V1,
@@ -97,11 +103,12 @@ pub const RULES: [RuleId; 21] = [
     RuleId::DETACHED_MARKS_V1,
     RuleId::EXCESSIVE_MARKS_V1,
     RuleId::BLANK_V1,
+    RuleId::BLANK_SUBSTITUTES_V1,
     RuleId::MIXED_SCRIPT_WORDS_V1,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
-#[allow(clippy::cast_possible_truncation, reason = "21 rules")]
+#[allow(clippy::cast_possible_truncation, reason = "25 rules")]
 const SCAN: u8 = RULES.len() as u8;
 
 /// Where the text came from, which decides what a leading U+FEFF is.
@@ -1050,7 +1057,7 @@ impl Classifier<'_> {
                         return Ok(());
                     };
                     *count = count.saturating_add(1);
-                    if rule == RuleId::OUTER_WHITESPACE_V1 && self.file_terminator(span.clone()) {
+                    if rule == RuleId::OUTER_WHITESPACE_V1 && self.final_line_ending(span.clone()) {
                         return Ok(());
                     }
                     let reason = self.rule_reason(rule, span.clone(), kind);
@@ -1152,6 +1159,12 @@ impl Classifier<'_> {
             RuleId::EMOJI_V1 => Reason::Emoji,
             // Every bidi control has a scalar reason; an unknown one counts as the worst.
             RuleId::BIDI_CONTROLS_V1 => Reason::DirectionOverride,
+            // These match single scalars that the scalar facts classify; the arms name the
+            // reason a match without one would get.
+            RuleId::DIRECTION_MARKS_V1 => Reason::DirectionMark,
+            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => Reason::Control,
+            RuleId::OBJECT_REPLACEMENTS_V1 => Reason::ObjectPlaceholder,
+            RuleId::BLANK_SUBSTITUTES_V1 => Reason::BlankSubstitute,
             RuleId::INVISIBLES_V1 | RuleId::PASTE_DEBRIS_V1 => match kind {
                 MatchKind::Scalar {
                     scalar: '\u{200C}', ..
@@ -1220,12 +1233,11 @@ impl Classifier<'_> {
         inside
     }
 
-    /// Whether `span` is exactly the one LF or CRLF that ends a file: the file's line
-    /// terminator, not outer whitespace of its text.
-    fn file_terminator(&self, span: Range<usize>) -> bool {
-        self.medium == Medium::File
-            && span.end == self.text.len()
-            && matches!(self.text.get(span), Some("\n" | "\r\n"))
+    /// Whether `span` is exactly the one LF or CRLF that ends the text: a file's line
+    /// terminator, or the line ending that copying a line almost always brings along, not outer
+    /// whitespace of the text.
+    fn final_line_ending(&self, span: Range<usize>) -> bool {
+        span.end == self.text.len() && matches!(self.text.get(span), Some("\n" | "\r\n"))
     }
 
     /// Whether the nearest scalars other than U+2800 on either side of the one at `at` include a

@@ -655,7 +655,7 @@ impl fmt::Display for ReasonText<'_> {
             return out.write_str(if invisibles {
                 "tag payload outside a valid flag that covers the whole grapheme cluster"
             } else {
-                "tag payload outside a flag or legacy language tag"
+                "tag payload outside a valid flag"
             });
         }
         if let Some(scalar) = kind.scalar() {

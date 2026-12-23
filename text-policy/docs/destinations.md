@@ -11,24 +11,28 @@ Choose the configuration for what the destination does with the text, store its 
 | Required display name | `label@1:any:graphemes=1..` | `label@1` trims a blank name to an empty one, which the minimum refuses. |
 | Optional single-line label, where empty is a valid answer | `label@1:any` | The same repairs with no minimum. |
 | Required name in an HTML input with `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5` | `maxlength` counts UTF-16 code units and cuts longer text without a word. |
+| Source file, configuration or code review in CI | `source@1:any` | It checks the stored bytes and changes nothing; it cannot tell an identifier from a string or a comment, so it refuses only what is wrong anywhere: direction controls, hidden characters and terminal controls. |
 
-Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the five configurations are:
+Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the six configurations are:
 
 ```text
 prose@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:7a9cccc692f2efee
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d
 
 prose@1:any:line-end-whitespace@1=permit
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b6fc11c21839b916
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:73cc84c52aa1f7a1
 
 label@1:any:graphemes=1..
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:3e954de5e1966e7e
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:40482104a6c33c44
 
 label@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:20563957539a7d1e
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de
 
 label@1:any:graphemes=1..,utf16=..5
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5:1813adf380c60f75
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5:e6cf5acb1b25a2c6
+
+source@1:any
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-tab-lf-cr@1=reject,invisibles@1=reject,tag-payloads@1=reject:7dd329d2a6ee2f7d
 ```
 
 In Rust, the builder gives the same pinned strings:
@@ -56,8 +60,13 @@ let name_for_maxlength_5 = required_name
     .into_builder()
     .limit(Unit::Utf16Units, LimitBounds { min: None, max: Some(5) })
     .build()?;
-assert!(commonmark_body.as_str().ends_with(":b6fc11c21839b916"));
-assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:1813adf380c60f75"));
+let source_file = PolicyBuilder::new(edition)
+    .preset(PresetId::SOURCE_V1)
+    .repertoire(Repertoire::unrestricted())
+    .build()?;
+assert!(commonmark_body.as_str().ends_with(":73cc84c52aa1f7a1"));
+assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:e6cf5acb1b25a2c6"));
+assert!(source_file.as_str().ends_with(":7dd329d2a6ee2f7d"));
 ```
 
 In Chromium and two CommonMark parsers, each configuration got every case measured for its kind of field right: 4 of 4 CommonMark posts, 2 of 2 plain texts, 5 of 5 prose texts in narrow columns, and 9 of 9 required names, whether typed into a form or sent by a program. A five-unit UTF-16 maximum checked before the field got 4 of 4 names right, delivering the two that fit and refusing the two that do not; checked after sending, every configuration got 1 of 4 right. [Destination results](../../destinations/README.md) · [Cases and their sources](../../destinations/README.md#cases-and-their-sources) · [Why the destination decides](../../destinations/README.md#why-the-destination-decides) · [Field profiles](policies.md#field-profiles)
@@ -70,6 +79,8 @@ In Chromium and two CommonMark parsers, each configuration got every case measur
 
 These results cover pasted text in one Chromium field with `maxlength="5"`; typed text, other `maxlength` values and other browsers are untested. [Not covered yet](../../destinations/README.md#not-covered-yet)
 
+Count in the destination's own unit: [Choose a count](design.md#choose-a-count) lists the unit of common databases and languages, several of which count in more than one way.
+
 ## Adapters
 
 A policy checks one field and knows nothing of the platform. Keep these in the application or an adapter layer around text-policy:
@@ -80,4 +91,4 @@ A policy checks one field and knows nothing of the platform. Keep these in the a
 
 ### Preset IDs
 
-`prose@1` and `label@1` are field presets, not destination presets, and text-policy ships no destination presets. An adapter that versions a destination contract gives it its own identifier, such as `name@YYYY-MM` with `-rN` for a revision within a month, outside the policy string. [Policy string](../spec/policy-string-1.md)
+`prose@1`, `label@1` and `source@1` are field presets, not destination presets, and text-policy ships no destination presets. An adapter that versions a destination contract gives it its own identifier, such as `name@YYYY-MM` with `-rN` for a revision within a month, outside the policy string. [Policy string](../spec/policy-string-1.md)
