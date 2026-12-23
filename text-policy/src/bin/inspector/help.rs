@@ -129,8 +129,8 @@ POLICY is one of:
                                 the named rules alone
 
 Check the input as a field with this policy would. The headline names the policy by what it
-checks (a preset, \"prose@1, modified (...)\", \"Selected checks (...)\", \"Length only (...)\"
-or \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
+checks (a preset, \"prose@1, modified (...)\", \"Selected checks (...)\", \"Writing systems
+only (...)\", \"Length only (...)\" or \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
 output differs)\" or \"refused\", naming the first violation. --require-unchanged refuses a text
 the policy would repair (outcome changed, exit 1), for CI checks that must not rewrite. --write
 puts the accepted bytes alone on standard output, and its status on standard error, instead of

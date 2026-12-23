@@ -143,8 +143,13 @@ export function buildReviewView({ review, phase, sourceMap, markers = [] }) {
   }
 
   const items = review.locations.items;
-  const lines = sourceMap?.lines?.length ?? 1;
-  const size = `${plural(review.counts.scalars, "character")}, ${plural(lines, "line")}`;
+  // Counted as text-inspect counts them: grapheme clusters, and line feeds plus one for text
+  // after the last, so an empty final line after a line feed is not a line.
+  const lineInfos = sourceMap?.lines ?? [];
+  const last = lineInfos[lineInfos.length - 1];
+  const emptyLast = lineInfos.length > 1 && last && last.nativeStart === last.nativeEnd;
+  const lines = Math.max(lineInfos.length - (emptyLast ? 1 : 0), review.counts.bytes > 0 ? 1 : 0);
+  const size = `${plural(review.counts.graphemes, "character")}, ${plural(lines, "line")}`;
   const markerAt = (span) =>
     markers.find((m) => m.nativeStart === span[0] && m.nativeEnd === span[1]) ??
     markers.find((m) => m.nativeStart >= span[0] && m.nativeEnd <= span[1]) ??

@@ -889,7 +889,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
         ),
         (
             r#"{"limits":{"graphemes":{"max":40,"min":1}},"repertoire":{"mode":"unrestricted"}}"#,
-            "Length only (1\u{2013}40 graphemes)",
+            "Length only (1 to 40 graphemes)",
         ),
         (
             r#"{"repertoire":{"mode":"packs","packs":["latin@1"]}}"#,

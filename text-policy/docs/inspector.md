@@ -35,11 +35,11 @@ The source line doubles a literal backslash, shows nonprinting and non-ASCII cha
 A policy refuses a text at the first check that fails: decoding, a repair, the candidate before NFC, or the output. The headline names the first violation in source order; the next line names the check and counts every violation there, per rule, limit or repertoire.
 
 ```text
-prose@1 (latin@1 pack): refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
+prose@1 (latin@1): refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
   Refused at the candidate check: 2 violations (controls-except-lf@1 1; repertoire@1 1)
 ```
 
-The headline starts with what the policy checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin@1 pack)`; `prose@1, modified (rejects emoji@1)` for a preset changed rule by rule; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin@1 pack)` for rules chosen one by one; `Length only (1 to 40 graphemes)`; or `No field restrictions`.
+The headline starts with what the policy checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin@1)` otherwise; `Writing systems only (latin@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The label depends on the policy alone, so a pinned string gets the label its rules give it, and the debugger shows the same one.
 
 A length limit counts once, so its entry gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`.
 

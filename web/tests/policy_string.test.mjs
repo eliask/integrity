@@ -121,7 +121,7 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
   );
   assert.equal(
     units.policyPanel.applied.label,
-    "Selected checks (1 rule, 1\u201340 graphemes, at least 1 scalar, 2\u201350 UTF-16 units, at most 96 bytes)",
+    "Selected checks (1 rule, 1 to 40 graphemes, at least 1 scalar, 2 to 50 UTF-16 units, at most 96 bytes)",
   );
 });
 

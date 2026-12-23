@@ -11,12 +11,18 @@ use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewLocation, ReviewOutcome, ReviewRequest, write_json,
 };
 use text_policy::{
-    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
-    EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy,
-    PolicyBuilder, PresetId, Reason, Refused, Repair, Repertoire, Resource, RuleId, Subject, Unit,
-    Violation, escape,
+    Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
+    EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
+    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, escape,
 };
 
+use super::policy_label::{Detail, policy_label as shared_label};
+
+/// The label a policy check names its policy by: everything it checks, since the headline is
+/// the only place the inspector describes the policy.
+pub(super) fn policy_label(policy: &Policy) -> String {
+    shared_label(policy, Detail::Full)
+}
 use super::records::{self, Style};
 use super::terminal::Check;
 use super::{Args, Status, names};
@@ -534,95 +540,6 @@ pub(super) fn json_edition(out: &mut impl Write, edition: Edition, cut: Cut) -> 
         )?;
     }
     Ok(())
-}
-
-/// The label a reader sees for a policy, saying what it checks: the preset whose rules it has
-/// exactly, `prose@1, modified (...)` for one built from `base` with changed rules, or a
-/// summary: `Selected checks (rejects bidi-controls@1, latin@1 pack)`, `Selected checks (5 rules)`, `Length only (1 to 40 graphemes)` or `No
-/// field restrictions`. Packs and length limits follow a preset's name in parentheses.
-pub(super) fn policy_label(policy: &Policy, base: Option<PresetId>) -> String {
-    let mut extras: Vec<String> = Vec::new();
-    if let Some(packs) = policy.repertoire().pack_set() {
-        extras.extend(packs.iter().map(|pack| format!("{} pack", pack.as_str())));
-    }
-    extras.extend(policy_limits(policy).map(|(unit, bounds)| length_words(unit, bounds)));
-    if let Some(preset) = policy.preset() {
-        return with_extras(preset.as_str().to_owned(), &extras);
-    }
-    let preset_rules = base.and_then(|base| {
-        PolicyBuilder::new(policy.edition())
-            .preset(base)
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .ok()
-    });
-    if let (Some(base), Some(preset)) = (base, preset_rules) {
-        let mut changes: Vec<String> = RuleId::ALL
-            .iter()
-            .filter(|&&rule| policy.action(rule) != preset.action(rule))
-            .map(|&rule| {
-                let verb = match policy.action(rule) {
-                    Action::Reject => "rejects",
-                    Action::Repair => "repairs",
-                    Action::Permit => "permits",
-                };
-                format!("{verb} {}", rule.as_str())
-            })
-            .collect();
-        changes.extend(extras);
-        return with_extras(format!("{}, modified", base.as_str()), &changes);
-    }
-    let rules = policy.rules().count();
-    if rules == 0 && policy.repertoire().pack_set().is_none() {
-        let limits: Vec<String> = policy_limits(policy)
-            .map(|(unit, bounds)| length_words(unit, bounds))
-            .collect();
-        return if limits.is_empty() {
-            "No field restrictions".to_owned()
-        } else {
-            with_extras("Length only".to_owned(), &limits)
-        };
-    }
-    let mut parts = Vec::new();
-    if rules > 3 {
-        parts.push(format!("{rules} rules"));
-    } else {
-        parts.extend(policy.rules().map(|(rule, action)| {
-            let verb = if action == Action::Repair {
-                "repairs"
-            } else {
-                "rejects"
-            };
-            format!("{verb} {}", rule.as_str())
-        }));
-    }
-    parts.extend(extras);
-    with_extras("Selected checks".to_owned(), &parts)
-}
-
-fn with_extras(mut label: String, extras: &[String]) -> String {
-    if !extras.is_empty() {
-        label.push_str(" (");
-        label.push_str(&extras.join(", "));
-        label.push(')');
-    }
-    label
-}
-
-/// `1 to 40 graphemes`, `at most 40 bytes` or `at least 1 scalar`.
-fn length_words(unit: Unit, bounds: LimitBounds) -> String {
-    let noun = match unit {
-        Unit::Bytes => "byte",
-        Unit::Scalars => "scalar",
-        Unit::Utf16Units => "UTF-16 unit",
-        _ => "grapheme",
-    };
-    match (bounds.min, bounds.max) {
-        (Some(min), Some(max)) => format!("{min} to {max} {noun}{}", s(max)),
-        (Some(min), None) => format!("at least {min} {noun}{}", s(min)),
-        (None, Some(max)) => format!("at most {max} {noun}{}", s(max)),
-        (None, None) => format!("any number of {noun}s"),
-    }
 }
 
 /// How a policy check passed: `requirements met`, `valid UTF-8` for a policy that checks

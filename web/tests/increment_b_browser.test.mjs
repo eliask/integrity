@@ -327,7 +327,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
     );
     const zwspAfterF01 = await captureNormalizedDom();
-    assert.doesNotMatch(zwspAfterF01.result, /Refused|Direction controls|Invisible characters/);
+    // The policy's name says Direction controls are permitted; no refusal is left.
+    assert.doesNotMatch(zwspAfterF01.result, /Refused|refused by|Invisible characters/);
     assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls set to Permit/);
 
     // Reset policy cleanly

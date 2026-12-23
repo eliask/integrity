@@ -48,7 +48,6 @@ and checks, printing one line per check and then every failure:
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -545,15 +544,10 @@ def check_cli(cases, pins, installs) -> None:
 
 def check_extension(cases, installs) -> None:
     before = len(failures)
-    spec = importlib.util.spec_from_file_location("build_extension", ROOT / "scripts/build-extension.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    catalogue = WORK / "catalogue.json"
-    catalogue.write_bytes(module.generate_catalogue())
     texts = json.dumps(cases["inputs"])
     replies = {}
     for name in cases["installations"]:
-        out = run(["node", str(HERE / "extension.mjs"), str(catalogue), str(installs[name]["wasm"]), texts])
+        out = run(["node", str(HERE / "extension.mjs"), str(installs[name]["wasm"]), texts])
         replies[name] = parse(out.stdout.decode("utf-8"))
     real = cases["editions"]["real"]
     for name, reply in replies.items():

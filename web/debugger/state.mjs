@@ -36,11 +36,16 @@ import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
 const NO_RESTRICTIONS_LABEL = "No field restrictions";
 
 /**
- * The engine's policy label in the page's words: each preset and pack ID it names becomes the
- * name the page shows for it, so "prose@1, modified" reads "Multiline prose, modified".
+ * The engine's policy label in the page's words: each rule, preset and pack ID it names becomes
+ * the name the page shows for it, so "prose@1, modified (rejects emoji@1)" reads "Multiline
+ * prose, modified (rejects Emoji)". Longer IDs go first, so no ID is replaced inside another.
  */
 function readerPolicyLabel(label, state) {
   let text = label;
+  const ruleIds = Object.keys(state.catalogueRules ?? {}).sort((a, b) => b.length - a.length);
+  for (const ruleId of ruleIds) {
+    text = text.split(ruleId).join(presentRule(ruleId, state.catalogueRules).name);
+  }
   for (const fieldId of Object.keys(state.catalogueFields ?? {})) {
     text = text.split(fieldId).join(presentFieldProfile(fieldId, state.catalogueFields).name);
   }

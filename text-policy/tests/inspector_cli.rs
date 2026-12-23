@@ -72,7 +72,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 8);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1 pack)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
     assert_eq!(report.field("outcome").text(), "pass");
     let policy = report.field("policy");
     assert_eq!(policy.field("semantics").text(), "core@1");
@@ -88,7 +88,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1 (latin@1 pack, at most 2 scalars)"
+        "prose@1 (latin@1, at most 2 scalars)"
     );
     assert_eq!(report.field("outcome").text(), "refuse");
     assert_eq!(
@@ -114,7 +114,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "Selected checks (latin@1 pack)"
+        "Writing systems only (latin@1)"
     );
     let first = first_violation(&report);
     assert_eq!(first.field("reason").field("kind").text(), "repertoire");
@@ -126,7 +126,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "Selected checks (latin@1 pack): refused (repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside \
+            "Writing systems only (latin@1): refused (repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside \
              the selected repertoire at bytes 1..3)"
         ),
         "{}",
@@ -180,7 +180,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1, modified (rejects line-end-whitespace@1, latin@1 pack)"
+        "prose@1, modified (rejects line-end-whitespace@1, latin@1)"
     );
     assert_eq!(
         first_violation(&report)
@@ -248,7 +248,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(report.field("schema").num(), 8);
     assert_eq!(
         report.field("label").text(),
-        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin@1 pack, 2 to 5 graphemes)"
+        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin@1, 2 to 5 graphemes)"
     );
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
@@ -282,7 +282,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "label@1 (latin@1 pack)");
+    assert_eq!(report.field("label").text(), "label@1 (latin@1)");
 
     // Conflicting flags and double-stdin are rejected with exit code 2.
     for (args, expected) in [
@@ -882,8 +882,8 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
         (
             &["--field", "prose@1", "--allow", "latin@1", f][..],
             "admit",
-            Some("prose@1 (latin@1 pack)"),
-            "prose@1 (latin@1 pack)",
+            Some("prose@1 (latin@1)"),
+            "prose@1 (latin@1)",
         ),
         (
             &["target", "terminal-output", f][..],
@@ -957,7 +957,7 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
         (
             &["--field", "prose@1", "--allow", "latin@1"][..],
             "admit",
-            "prose@1 (latin@1 pack)",
+            "prose@1 (latin@1)",
         ),
         (
             &["explain", "--repair", "cr@1"][..],
@@ -2194,7 +2194,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     );
     assert_eq!(latin_v1.status.code(), Some(0));
     let report = Json::parse(&latin_v1.stdout);
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1 pack)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(
         report
@@ -2790,7 +2790,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1 pack)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
     assert_eq!(report.field("policy").field("policy_string").text(), pinned);
 
     // A short form expands under the newest installed edition to the same pinned string, which

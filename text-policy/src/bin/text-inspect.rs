@@ -38,6 +38,9 @@ mod inventory;
 mod json;
 #[path = "inspector/names.rs"]
 mod names;
+// Shared with the debugger, so a policy gets one label in both.
+#[path = "../policy_label.rs"]
+mod policy_label;
 #[allow(dead_code)]
 #[path = "../records.rs"]
 mod records;
@@ -650,7 +653,7 @@ impl PolicySelectors {
             let announce = (policy.as_str().as_bytes() != text.as_encoded_bytes())
                 .then(|| policy.as_str().to_owned());
             return Ok(Selected {
-                label: render::policy_label(&policy, None),
+                label: render::policy_label(&policy),
                 policy: Box::new(policy),
                 announce,
             });
@@ -694,7 +697,7 @@ impl PolicySelectors {
                 }
             })?;
             return Ok(Selected {
-                label: render::policy_label(&policy, None),
+                label: render::policy_label(&policy),
                 policy: Box::new(policy),
                 announce: None,
             });
@@ -728,7 +731,7 @@ impl PolicySelectors {
         }
         let policy = builder.build().map_err(|error| error.to_string())?;
         Ok(Selected {
-            label: render::policy_label(&policy, self.field),
+            label: render::policy_label(&policy),
             policy: Box::new(policy),
             announce: None,
         })

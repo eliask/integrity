@@ -9,6 +9,7 @@ use text_policy::{
 
 use crate::codec::{FallibleString, write_str};
 use crate::json::JcsValue;
+use crate::policy_label::{Detail, policy_label};
 
 /// The length units, in ASCII order of their IDs.
 const UNITS: [Unit; 4] = [
@@ -297,89 +298,6 @@ fn write_repertoire_json(repertoire: &Repertoire, out: &mut FallibleString) -> f
     out.write_str("]}")
 }
 
-/// What a policy checks, in a few words, for its headline: the preset its rules equal, such as
-/// `label@1`; `prose@1, modified` for at most three rules changed from a preset; `Selected
-/// checks (2 rules, latin@1)`; `Writing systems only (latin@1)`; `Length only (1\u{2013}40
-/// graphemes)`; or `No field restrictions` for a policy that checks only that the text decodes.
-pub(crate) fn policy_label(policy: &Policy) -> String {
-    let packs: Vec<&str> = policy
-        .repertoire()
-        .pack_set()
-        .map(|packs| packs.iter().map(|pack| pack.as_str()).collect())
-        .unwrap_or_default();
-    let length = length_words(policy);
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(preset) = policy.preset() {
-        return preset.as_str().to_owned();
-    }
-    let active = policy.rules().count();
-    let nearest = PresetId::ALL
-        .iter()
-        .map(|preset| {
-            let differing = RuleId::ALL
-                .iter()
-                .filter(|&&rule| {
-                    let preset_action = preset
-                        .expansion()
-                        .iter()
-                        .find(|(listed, _)| *listed == rule)
-                        .map_or(Action::Permit, |&(_, action)| action);
-                    preset_action != policy.action(rule)
-                })
-                .count();
-            (differing, *preset)
-        })
-        .min_by_key(|&(differing, _)| differing);
-    if let Some((differing, preset)) = nearest
-        && active > 0
-        && differing <= 3
-    {
-        return format!("{}, modified", preset.as_str());
-    }
-    if active > 0 {
-        parts.push(format!(
-            "{active} rule{}",
-            if active == 1 { "" } else { "s" }
-        ));
-    }
-    parts.extend(packs.iter().map(|&pack| pack.to_owned()));
-    if active > 0 {
-        parts.extend(length);
-        return format!("Selected checks ({})", parts.join(", "));
-    }
-    if !packs.is_empty() {
-        parts.extend(length);
-        return format!("Writing systems only ({})", parts.join(", "));
-    }
-    if !length.is_empty() {
-        return format!("Length only ({})", length.join(", "));
-    }
-    "No field restrictions".to_owned()
-}
-
-/// Each length bound of `policy`, such as `1\u{2013}40 graphemes` or `at most 64 bytes`.
-fn length_words(policy: &Policy) -> Vec<String> {
-    [
-        (Unit::Graphemes, "grapheme", "graphemes"),
-        (Unit::Scalars, "scalar", "scalars"),
-        (Unit::Utf16Units, "UTF-16 unit", "UTF-16 units"),
-        (Unit::Bytes, "byte", "bytes"),
-    ]
-    .into_iter()
-    .filter_map(|(unit, one, many)| {
-        let LimitBounds { min, max } = policy.limit(unit);
-        let name = |n: u64| if n == 1 { one } else { many };
-        match (min, max) {
-            (Some(min), Some(max)) if min == max => Some(format!("exactly {min} {}", name(max))),
-            (Some(min), Some(max)) => Some(format!("{min}\u{2013}{max} {}", name(max))),
-            (Some(min), None) => Some(format!("at least {min} {}", name(min))),
-            (None, Some(max)) => Some(format!("at most {max} {}", name(max))),
-            (None, None) => None,
-        }
-    })
-    .collect()
-}
-
 /// A compiled policy as the debugger shows it: the pinned string, the label that says what it
 /// checks ([`policy_label`]), and each part of the policy. The edition is its ID, an
 /// edition this build installs; the `capabilities` reply gives each installed edition's digest.
@@ -389,7 +307,7 @@ pub(crate) fn write_policy_json(policy: &Policy, out: &mut FallibleString) -> fm
     out.write_str(",\"edition\":")?;
     write_str(out, policy.edition().id())?;
     out.write_str(",\"label\":")?;
-    write_str(out, &policy_label(policy))?;
+    write_str(out, &policy_label(policy, Detail::Compact))?;
     out.write_str(",\"limits\":{")?;
     let mut separator = "";
     for unit in UNITS {
