@@ -14,6 +14,7 @@ Build a policy once, when you configure the field, and store its pinned `tp1:` s
 uv pip install text_policy-0.1.0-py3-none-linux_x86_64.whl
 ```
 
+<!-- packaged example: python -->
 ```python
 import text_policy as tp
 
@@ -68,6 +69,7 @@ inspection-experimental-3 [4, 1] 6
 npm install ./text-policy-0.1.0.tgz
 ```
 
+<!-- packaged example: js -->
 ```js
 import { OUTCOME_PASS, TextPolicyError, loadTextPolicy } from "text-policy";
 
@@ -140,6 +142,7 @@ A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not fo
 
 Compile with `-std=c11 -Iinclude` (the header also compiles as C++17) and link `lib/libtext_policy_ffi.so`, or `lib/libtext_policy_ffi.a` with `-lpthread -ldl -lm`. The package's `example.c` is this program:
 
+<!-- packaged example: c -->
 ```c
 #include "text_policy.h"
 

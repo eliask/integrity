@@ -303,6 +303,11 @@ if $full; then
     # combining or half installing an edition changes no pinned string's results.
     echo "== Edition matrix =="
     "${run_python[@]}" text-policy/tests/edition-matrix/run.py
+
+    # The release packages build from this tree, install outside it and print what the FFI README's
+    # packaged examples show, so the release path cannot break unnoticed.
+    echo "== Release packages =="
+    "${run_python[@]}" scripts/package-release.py
 fi
 
 echo "== Destination results =="

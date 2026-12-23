@@ -124,12 +124,20 @@ def blocks() -> list[tuple[str, str]]:
 
 
 def example(language: str) -> tuple[str, str]:
-    """The README's one program in `language` and the `text` block after it, its output."""
-    found = blocks()
-    at = [i for i, (lang, _) in enumerate(found) if lang == language]
-    if len(at) != 1 or at[0] + 1 >= len(found) or found[at[0] + 1][0] != "text":
-        sys.exit(f"README needs one {language} program followed by its output")
-    return found[at[0]][1], found[at[0] + 1][1]
+    """The README's packaged program in `language` and the `text` block after it, its output.
+
+    The program is the block right after a `<!-- packaged example: LANGUAGE -->` line, so other
+    snippets in the same language can be added freely.
+    """
+    text = README.read_text(encoding="utf-8")
+    marker = f"<!-- packaged example: {language} -->\n```{language}\n"
+    if text.count(marker) != 1:
+        sys.exit(f"README needs exactly one '<!-- packaged example: {language} -->' line right before its {language} program")
+    rest = text[text.index(marker) + len(marker) - len(f"```{language}\n"):]
+    found = re.findall(r"^```(\w*)\n(.*?)^```$", rest, re.M | re.S)
+    if len(found) < 2 or found[0][0] != language or found[1][0] != "text":
+        sys.exit(f"README's packaged {language} program must be followed by a text block, its output")
+    return found[0][1], found[1][1]
 
 
 def install_command(tool: str) -> list[str]:
