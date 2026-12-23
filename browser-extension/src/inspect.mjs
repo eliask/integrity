@@ -9,6 +9,9 @@
  * The text is reviewed as a copied string, so a leading U+FEFF is hidden spacing. A second call
  * counts the text's scripts and White_Space characters, which only describe it.
  *
+ * What each reason means for a reader comes from the engine's shared catalogue, the words the
+ * command line, the debugger and the bindings show.
+ *
  * Both calls get the caps for the longest text inspected. A text longer than that, or a call
  * that needs more than its caps, gives status "incomplete" with the reason, never a review that
  * could read as clear. Pure ES module: pass in the loaded text-policy binding.
@@ -46,6 +49,16 @@ export function createInspector(tp, options = {}) {
   if (!tp.editions().some((installed) => installed.id === EDITION)) {
     throw new Error(`the engine does not install edition ${EDITION}`);
   }
+
+  // What each review@1 reason means and what to do about it, in the catalogue's plain words.
+  const explanations = Object.freeze(
+    Object.fromEntries(
+      tp.catalogue().review_reasons.map((reason) => [
+        reason.id,
+        Object.freeze({ explanation: reason.explanation, nextStep: reason.next_step }),
+      ]),
+    ),
+  );
 
   // The call's caps are sized for the longest allowed input, never for the input at hand.
   const caps = tp.Options.forMaxInput(maxUnits * 2);
@@ -107,7 +120,7 @@ export function createInspector(tp, options = {}) {
     if (described.stopped) {
       return { ...base, ...described.stopped };
     }
-    return { ...base, status: "complete", review, ...described.value };
+    return { ...base, status: "complete", review, explanations, ...described.value };
   }
 
   return { inspect };

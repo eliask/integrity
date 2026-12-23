@@ -122,6 +122,7 @@ export function createInitialState(initial = {}) {
     cataloguePackOrder: Object.freeze([]),
     catalogueRules: Object.freeze({}),
     catalogueRuleOrder: Object.freeze([]),
+    catalogueReasons: Object.freeze({}),
     ruleOverrides: Object.freeze({ ...(initial.ruleOverrides ?? {}) }),
     example: null,
     inputSource: Object.freeze({ kind: "loading" }),
@@ -156,10 +157,16 @@ export function catalogueStateFromProtocol(catalogue) {
       summary: rule.summary,
       description: rule.description ?? "",
       repairEffect: rule.repair_effect ?? null,
+      nextStep: rule.next_step,
       docTarget: rule.doc_target ?? null,
       examples: Array.isArray(rule.examples) ? rule.examples : [],
       supportsRepair: Boolean(rule.supports_repair),
     };
+  }
+  // What every other refusal reason means and what to do about it, by its `kind:member` ID.
+  const catalogueReasons = {};
+  for (const reason of catalogue.reasons) {
+    catalogueReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
   }
   // The presets, which the field selector offers as starting points.
   const catalogueFields = {};
@@ -193,6 +200,7 @@ export function catalogueStateFromProtocol(catalogue) {
   return {
     catalogueRules,
     catalogueRuleOrder,
+    catalogueReasons,
     catalogueFields,
     catalogueFieldOrder,
     cataloguePacks,
@@ -269,6 +277,7 @@ export function reduce(state, action) {
         cataloguePackOrder: Object.freeze([...(action.cataloguePackOrder ?? Object.keys(action.cataloguePacks ?? {}))]),
         catalogueRules: Object.freeze({ ...(action.catalogueRules ?? {}) }),
         catalogueRuleOrder: Object.freeze([...(action.catalogueRuleOrder ?? Object.keys(action.catalogueRules ?? {}))]),
+        catalogueReasons: Object.freeze({ ...(action.catalogueReasons ?? {}) }),
       });
 
     case "EVAL_STARTED":
@@ -749,6 +758,18 @@ function ledgerCount(evaluationVm) {
 
 // A refusal reports only the stage that failed: the checks after it did not run. What the reader
 // should know about them, or null when the stage was the last.
+/**
+ * What the person who typed the text can do about a refusal's reason, in the engine catalogue's
+ * words: a rule's next step, or the one of the reason's `kind:member` ID, such as `limit:max`.
+ */
+function refusalNextStep(reason, catalogueRules, catalogueReasons) {
+  if (reason?.kind === "rule") {
+    return catalogueRules?.[reason.rule]?.nextStep ?? null;
+  }
+  const member = { repertoire: reason?.match?.kind, repair_conflict: reason?.cause, limit: reason?.direction, invalid_encoding: reason?.error }[reason?.kind];
+  return catalogueReasons?.[`${reason?.kind}:${member}`]?.nextStep ?? null;
+}
+
 function laterChecksSentence(refusal, policy, catalogueRules) {
   const at = refusal?.at;
   if (at?.stage === "ingress") {
@@ -1578,6 +1599,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       heading: "Refused",
       summary: refExplain.headline,
       orderNote: refExplain.orderNote,
+      nextStep: refusalNextStep(selected.reason, state.catalogueRules, state.catalogueReasons),
       refusalLocation,
       overlapSentence,
       otherViolations,

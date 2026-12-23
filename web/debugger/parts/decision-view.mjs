@@ -106,6 +106,11 @@ export function createDecisionView(container, callbacks = {}) {
           el("p", { className: "itd-result-note", "data-role": "result-order-note", textContent: dec.orderNote }),
         );
       }
+      if (dec.nextStep) {
+        children.push(
+          el("p", { className: "itd-result-note", "data-role": "result-next-step", textContent: dec.nextStep }),
+        );
+      }
       if (dec.overlapSentence) {
         children.push(
           el("p", { className: "itd-result-overlap", "data-role": "result-overlap", textContent: dec.overlapSentence }),

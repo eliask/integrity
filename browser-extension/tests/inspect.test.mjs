@@ -400,3 +400,14 @@ test("the paste box keeps the line endings of what was pasted", async () => {
   // Once the box shows something else, what it holds is checked.
   assert.equal(textToCheck("one\ntwo", pasted), "one\ntwo");
 });
+
+test("each item says what it means, and a warning what to do, in the engine catalogue's words", () => {
+  const { view } = check("pay‮lad.exe and m²");
+  const override = view.items.find((item) => item.reason === "direction-override");
+  const words = tp.explain("direction-override");
+  assert.deepEqual([override.explanation, override.nextStep], [words.explanation, words.nextStep]);
+  // A described item explains itself but asks for nothing.
+  const typography = view.items.find((item) => item.reason === "typography");
+  assert.equal(typography.explanation, tp.explain("typography").explanation);
+  assert.equal(typography.nextStep, null);
+});

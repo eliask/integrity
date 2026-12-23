@@ -32,32 +32,6 @@ const RUN_SHOWN = 6;
  */
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
 
-/** What each warning reason means for a reader, in plain words. */
-const EXPLANATIONS = {
-  "direction-override": "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
-  "direction-embedding": "Changes the direction in which the text after it is displayed.",
-  "direction-isolate": "Displays the text after it in a direction of its own, which can reorder what you see.",
-  "direction-terminator": "Ends direction formatting. On its own it suggests the text was cut from something longer.",
-  escape: "Starts a terminal command. Pasted into a terminal, it can change the screen or act as keys.",
-  control: "An invisible control character. Pasted into a terminal or another program, it can act as a key such as Ctrl+C.",
-  "tag-payload": "Invisible tag characters that spell hidden text, which some programs and AI tools read.",
-  "variation-selectors": "Invisible selectors that no registered character variant explains. A run of them can hide data.",
-  joiner: "An invisible joiner where no writing system needs one.",
-  "zero-width-space": "Invisible spacing that splits words for search and filters without showing.",
-  invisible: "An invisible character.",
-  "mixed-script-word": "A word mixes letters from different alphabets, as look-alike web addresses do.",
-  "direction-mark-in-word":
-    "A direction mark between letters or digits. In right-to-left text it can reorder what is displayed, so a file name can seem to end differently.",
-  "styled-letter": "A styled letter that looks like an ordinary one but is a different character.",
-  "blank-substitute": "A character that looks blank but is not a space, used to fake an empty name.",
-  "object-placeholder": "A placeholder for an embedded object that is missing; it is usually left over from copying.",
-  "detached-mark": "An accent with no letter to sit on.",
-  "excessive-marks": "Many accents stacked on one letter, which can spill over other lines.",
-  unassigned: "A code point that has no character in this edition of Unicode.",
-  separator: "A line or paragraph separator, or a space outside the writing system it belongs to.",
-  "direction-mark": "An invisible direction mark. Names and quotations use it; it can change how nearby right-to-left text displays.",
-};
-
 export function codePointLabel(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 }
@@ -288,14 +262,21 @@ function joinedExcerpts(text, locations) {
   return { excerpts, drawn };
 }
 
-/** One reason of a review as an item: its label, exact count, level and what to draw. */
-function describeItem(reason, locations, text) {
+/**
+ * One reason of a review as an item: its label, exact count, level, what it means and, for a
+ * warning, what to do, from the engine's catalogue (`explanations`, by reason ID), and what to
+ * draw.
+ */
+function describeItem(reason, locations, text, explanations) {
+  const level = levelOf(reason.class);
+  const words = explanations[reason.reason];
   const view = {
     reason: reason.reason,
     title: reason.label,
     count: reason.locations,
-    level: levelOf(reason.class),
-    explanation: EXPLANATIONS[reason.reason] ?? null,
+    level,
+    explanation: words?.explanation ?? null,
+    nextStep: level === "loud" ? (words?.nextStep ?? null) : null,
     samples: samplesOf(reason.reason, locations, text),
     excerpts: [],
     drawnPlaces: 0,
@@ -444,7 +425,9 @@ export function presentInspection(result, text) {
     }
     byReason.get(location.reason).push(location);
   }
-  const items = review.reasons.map((reason) => describeItem(reason, byReason.get(reason.reason) ?? [], text));
+  const items = review.reasons.map((reason) =>
+    describeItem(reason, byReason.get(reason.reason) ?? [], text, result.explanations),
+  );
   const writing = scriptLine(result, text);
   const loudItems = items.filter((item) => item.level === "loud");
   const quietItems = items.filter((item) => item.level === "quiet");
