@@ -140,8 +140,8 @@ does = "Converts each CRLF and lone CR to a line feed."
 [component.prose]
 kind = "text-policy"
 label = "prose@1"
-does = "text-inspect --field prose@1 --unrestricted"
-args = ["--field", "prose@1", "--unrestricted"]
+does = "text-inspect --policy prose@1"
+args = ["--policy", "prose@1"]
 policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d"
 
 [component.prose-keep-line-end]
@@ -170,8 +170,8 @@ policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except
 [component.label]
 kind = "text-policy"
 label = "label@1"
-does = "text-inspect --field label@1 --unrestricted"
-args = ["--field", "label@1", "--unrestricted"]
+does = "text-inspect --policy label@1"
+args = ["--policy", "label@1"]
 policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de"
 
 [component.label-min-1]

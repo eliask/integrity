@@ -31,7 +31,7 @@ An edition is unavailable to a build when the build does not install it: it was 
 | Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files) | `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature; in C, Python and JavaScript, the policy error status with that kind. Either means the pin is unavailable, not invalid. [Unavailable or invalid](policy-string-1.md#unavailable-or-invalid) |
 | `Edition::from_id` | `None` |
 | Starting a C, Python or JavaScript builder, or inspecting, under an edition ID | The unsupported status (`TP_STATUS_UNSUPPORTED` in C) |
-| `text-inspect --edition ID`, `--policy` or `--policy-string` | A usage error, exit status 2, naming the installed editions or the policy string error |
+| `text-inspect --edition ID`, `--policy` or `--policy-string` | Exit status 4, naming the installed editions or the policy string error; a JSON error document under `--format json` |
 | Debugger links | An `unsupported-edition` error; the link does not open under another edition |
 
 A short form names no edition, and `text-inspect` and debugger links expand it under the newest installed one, so installing a newer edition can change what a newly typed short form means. It never changes what a stored `tp1:` string means. [Short forms](policy-string-1.md#short-forms)

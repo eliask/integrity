@@ -16,7 +16,7 @@ use super::render::{
     human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source, report,
     s, utf16_hint, write_policy_human,
 };
-use super::{Args, ByteSpan, InputEncoding, Status};
+use super::{Args, ByteSpan, CliError, Failure, InputEncoding, Status};
 
 /// Whether `span` overlaps `range`. An empty span is in the range when it sits inside it.
 fn overlaps(span: &Range<usize>, range: &ByteSpan) -> bool {
@@ -168,26 +168,23 @@ pub(super) fn run_explain(
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
-) -> Result<u8, (u8, String)> {
+) -> Result<Status, Failure> {
     let head = Head::explain(label, Status::Pass);
-    let input = super::read(file, super::input_cap(args.caps))?;
+    let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         return super::stop(out, args, head, &[("path", file)], error);
     }
     if let Some(span) = &range
         && span.end > input.len()
     {
-        return Err((
-            2,
-            format!(
-                "range {}..{} exceeds input length {}",
-                span.start,
-                span.end,
-                input.len()
-            ),
-        ));
+        return Err(Failure::Fatal(CliError::usage(format!(
+            "range {}..{} exceeds input length {}",
+            span.start,
+            span.end,
+            input.len()
+        ))));
     }
-    let options = args.caps.with_diagnostic(args.detail);
+    let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let admission = match policy.admit(encoding.to_input(&input), &options) {
         Ok(admission) => admission,
         Err(error) => return super::stop(out, args, head, &[("path", file)], error),
@@ -207,13 +204,13 @@ pub(super) fn run_explain(
         encoding,
     };
     let status = report(out, args, head, &[("path", file)], |out, cut| {
-        if args.json {
+        if args.format.json() {
             explained.json(out, cut)
         } else {
             explained.human(out, cut, file)
         }
     })?;
-    Ok(status.exit())
+    Ok(status)
 }
 
 struct Explained<'a> {
@@ -233,7 +230,15 @@ impl Explained<'_> {
             Some(range) => write!(out, "[{},{}]", range.start, range.end)?,
             None => out.write_str("null")?,
         }
-        json_admission(out, self.args, cut, self.policy, self.admission, true)?;
+        json_admission(
+            out,
+            self.args,
+            cut,
+            self.policy,
+            self.admission,
+            self.input,
+            true,
+        )?;
         if let Some(range) = self.range
             && let Some(slice) = self.input.get(range.clone())
             && cut.detail()
@@ -248,7 +253,7 @@ impl Explained<'_> {
                 range.end
             )?;
         }
-        if self.args.detail && cut.detail() {
+        if self.args.full_source && cut.detail() {
             json_source(out, "source", self.input)?;
         }
         Ok(())
@@ -361,12 +366,12 @@ impl Explained<'_> {
                     writeln!(out, "  {skipped} violation{} outside --range", s(skipped))?;
                 }
                 further_violations(out, kept, refused, self.args.findings_cap)?;
-                if self.args.detail && cut.detail() {
+                if self.args.full_source && cut.detail() {
                     human_diagnostic(out, refused)?;
                 }
             }
         }
-        if self.args.detail && cut.detail() {
+        if self.args.full_source && cut.detail() {
             writeln!(
                 out,
                 "  Source {}  {}",

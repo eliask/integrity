@@ -1,136 +1,170 @@
-# Inspect a text file
+# Check text files from the command line
 
-Run `text-inspect copied.txt` to learn what in a file deserves attention: it exits 1 and says "review recommended" when it finds hidden, deceptive or controlling characters, and exits 0 with "no inspection warnings" otherwise. Add a policy, such as `--field prose@1 --unrestricted` for a multiline field or `--field label@1 --unrestricted` for a display name, to check the file as that field would, and add `--json` when a program reads the result.
+Run `text-inspect FILE...` to learn what in each file deserves attention, and `text-inspect --policy PRESET FILE...` to check the files as a field with that policy would. Each finding is a line `PATH:LINE:COL: warning[ID]: U+XXXX NAME`, the exit status says whether every file passed, and `--format json`, `jsonl` or `github` gives the same results to a program or a CI system. For source code in CI, run `git ls-files -z | text-inspect --policy source@1 --files-from - --null --format github`. [Recipes](recipes.md)
 
-The release packages do not include the inspector: build it from the source repository. From the root of a checkout, with Rust 1.95 and a system linker, run the following command with the path to your copy in place of `copied.txt`.
+The release packages do not include the inspector: build it once from the root of a checkout, with Rust 1.95 or newer and a system linker, then run the binary it writes.
 
 ```sh
-cargo run --locked -p text-policy --bin text-inspect -- copied.txt
+cargo build --release --locked -p text-policy --bin text-inspect
+target/release/text-inspect copied.txt
 ```
 
-For a file with a TAB, 150 zero-width spaces and, on line 4, a RIGHT-TO-LEFT OVERRIDE (U+202E), the report reads as follows.
+The examples below write `text-inspect` for `target/release/text-inspect`.
+
+## Terms
+
+- **Scalar**: one Unicode code point other than a surrogate, the unit a column counts. **UTF-16 unit**: one 16-bit code unit, the unit JavaScript string lengths count; a scalar above U+FFFF takes two. **Grapheme** (grapheme cluster): what a reader sees as one character, such as `e` with a combining accent or a flag; one grapheme can hold several scalars.
+- **Policy**: what a field accepts. It starts from a **preset**, such as `prose@1` for multiline text, `label@1` for names and labels or `source@1` for source code, which sets an action for each rule. A rule **rejects** what it matches, or **repairs** it, as `cr@1` turns CR line endings into LF.
+- **Repertoire**: the characters a policy allows. It is unrestricted unless you allow writing-system **packs**, such as `latin-text@1`.
+- **Edition**: the Unicode data a check used, such as `u18.0.0-e18.0-cldr49-r1`; every report names it.
+- **`tp1:` string** (pinned string): one exact policy with its edition and a checksum, for storing. A **short form**, such as `label@1:latin-text@1`, leaves out the edition and the checksum, for typing.
+- **Admission**: checking a text against a policy. It refuses at the first check that fails: decoding (ingress), a repair, the **candidate check** of the repaired text before NFC normalization, or the **output check** of the text it would accept.
+
+## Read a report
+
+Without a policy, each file gets a headline and one line per kind of warning, at its first location:
 
 ```text
-draft.txt: review recommended: 151 warning locations
-  Direction override     1  4:4  U+202E RIGHT-TO-LEFT OVERRIDE
-  Hidden spacing       150  1:4  U+200B ZERO WIDTH SPACE
+copied.txt: review recommended: 2 warning locations
+copied.txt:2:1: warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)
   Layout: Tab (1)
-  2 of 151 warning locations shown
+  1 of 2 warning locations shown
 ```
 
-Each line names one kind of warning, how many places have it and the first of them as line:column, counting characters from 1. Warnings come first by kind: direction controls and other control characters, then hidden content (tag characters, unexplained variation selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled lookalikes, U+2800 and U+FFFC, a direction mark between two letters or digits), then other unusual text (detached or excessive combining marks, unassigned characters, nonstandard separators). Typography (direction marks elsewhere, superscripts such as m², emoji, Persian non-joiners, private use, non-NFC) and layout (TAB, CR line endings, repeated, outer and line-end spaces) are described on one line each and never warn. A mixed-script word names its odd letter, such as `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`, and hidden tag characters say what they spell. The counts are exact; the last line says how many of the warning locations the report showed. Ordinary text gives `copied.txt: no inspection warnings` and its length, such as `UTF-8, 382 characters, 6 lines`. A leading U+FEFF is read as the file's signature, not as hidden spacing. [The review@1 classes](design.md#inspect-a-text-experimental)
+A location is `PATH:LINE:COL`, a line and a column counted from 1, which editors and CI systems link to. LF ends a line, so CRLF is one line break and a lone CR is not; a column counts Unicode scalars, a TAB as one. A file that is not valid UTF-8 is located at its first malformed byte, by line and column and by byte offset, as in `invalid UTF-8 at byte 4`. Standard input is `<stdin>` unless `--stdin-filename NAME` names it.
 
-`--detail` lists every location kept, up to `--findings`, with its byte range, what else was found there and the source in printable ASCII:
+Warnings come first by kind: direction controls and other control characters, then hidden content (tag characters, unexplained variation selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled lookalikes, U+2800 and U+FFFC, a direction mark between two letters or digits), then other unusual text (detached or excessive combining marks, unassigned characters, nonstandard separators). Typography (direction marks elsewhere, superscripts such as m², emoji, Persian non-joiners, private use, non-NFC) and layout (TAB, CR line endings, repeated, outer and line-end spaces) are described on one line each and never warn. A mixed-script word names its odd letter, such as `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`, and hidden tag characters say what they spell. The counts are exact. A file with nothing unusual says `copied.txt: no inspection warnings` and its length, such as `UTF-8, 382 characters, 6 lines`. A leading U+FEFF is read as the file's signature, not as hidden spacing. Inspection never decides whether a field accepts a text; a policy does. [The review@1 classes](design.md#inspect-a-text-experimental)
+
+`--detail` lists every location kept, up to `--findings`, each with an excerpt of its line in the escaped notation, cut at 60 bytes on each side of the finding, and carets under the finding; described locations are `note` lines:
 
 ```text
-copied.txt: review recommended: 1 warning location
-  1:2  bytes 2..5  Direction override  U+202E RIGHT-TO-LEFT OVERRIDE
-  Source "copied.txt"  \u{00E9}\u{202E}x\u{000A}
+copied.txt:2:1: warning[zero-width-space]: U+200B ZERO WIDTH SPACE
+    \u{200B}\u{200B}x
+    ^^^^^^^^
 ```
 
-The source line doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and shows malformed bytes as escapes such as `\xFF`. Input that is not valid UTF-8 is reported as malformed with the place decoding failed, such as `invalid UTF-8 at bytes 1..2`, and exits 1; `--detail` still shows the whole source escaped, and `anatomy` lists the scalars before the failure. A file that starts with a UTF-16 byte-order mark adds the hint `looks like UTF-16LE (byte-order mark); use anatomy or explain with --encoding utf16le`, since those two operations decode UTF-16. Inspection never decides whether a field accepts a text; a policy does. [Counting units](design.md#choose-a-count)
+The escaped notation doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and malformed bytes as escapes such as `\xFF`, so no file can act on the terminal showing the report. `--full-source` adds the whole input in that notation. A file that starts with a UTF-16 byte-order mark adds the hint `looks like UTF-16LE (byte-order mark); check it with --encoding utf16le`; other malformed input gets advice to find its real encoding and convert it. `--encoding utf8|utf16le|utf16be` decodes the input of inspect, measure, a policy check, `explain` and `anatomy`. [Counting units](design.md#choose-a-count)
 
-## Read a refusal
+## Check files against a policy
 
-A policy refuses a text at the first check that fails: decoding, a repair, the candidate before NFC, or the output. The headline names the first violation in source order; the next line names the check and counts every violation there, per rule, limit or repertoire.
+```sh
+text-inspect --policy source@1 src/main.rs src/lib.rs
+```
 
 ```text
-prose@1 (latin-text@1): refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
-  Refused at the candidate check: 2 violations (controls-except-lf@1 1; repertoire@1 1)
+src/main.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1
+src/main.rs:2:17: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
+src/lib.rs: source@1: requirements met | output 3 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
+checked 2 inputs: 1 refuse, 1 pass
 ```
 
-The headline starts with what the policy checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin-text@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin-text@1)` otherwise; `Writing systems only (latin-text@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The label depends on the policy alone, so a pinned string gets the label its rules give it, and the debugger shows the same one.
+The headline names the policy by what it checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin-text@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin-text@1)` otherwise; `Writing systems only (latin-text@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The debugger shows the same label. A refusal names the check that failed and the exact count of violations per rule, limit or repertoire, then one line per location kept, naming every rule that matched there. A length limit counts once, so its count gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`. A refusal keeps its first 64 violations, whatever `--findings` asks for, and its last line says how many were left out, such as `36 further violations not listed (a refusal keeps its first 64)`.
 
-A length limit counts once, so its entry gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`.
+`source@1` checks the literal bytes of source code: it refuses direction controls, hidden characters, tag text and terminal controls, and changes nothing. It cannot tell an identifier from a string or a comment. `--reject bidi-controls@1` alone refuses literal direction controls; ASCII escape spellings such as `\u202E` pass.
 
-`--detail` lists the violations kept (the first 64, within `--findings`), the refused value at the failing check and the source. When the refusal holds more violations than it keeps, the last line says so, such as `85936 further violations not listed (a refusal keeps its first 64)`. The refused value is what the check saw, after any repairs before it. It is never accepted text.
+A pass says `requirements met` when the policy changed nothing, `valid UTF-8` for a policy with no field restrictions, and `accepted with N repairs (the output differs)` when it repaired the text, with each repair's original bytes, replacement and what it changes. Its counts are those of the accepted output. For CI checks that must not rewrite a file, add `--require-unchanged`: a text the policy would repair is then refused with outcome `changed` and exit 1.
 
 ```text
-  bytes 9..10  controls-except-lf@1 matched END OF TEXT (U+0003)
-  bytes 9..10  repertoire@1 matched END OF TEXT (U+0003) outside the selected repertoire
-  Refused value at the candidate check  Total: 12\u{0003} EUR\u{000A}
-  Source "draft.txt"  Total: 12\u{0003} EUR\u{000A}
+<stdin>: prose@1: accepted with 3 repairs (the output differs) | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
+  bytes 1..3  cr@1 -> "\u{000A}" (spelling)
+  bytes 6..8  cr@1 -> "\u{000A}" (spelling)
+  bytes 5..6  line-end-whitespace@1 -> "" (discarded_whitespace)
 ```
 
-A pass says `requirements met` when the policy changed nothing, `valid UTF-8` for a policy with no field restrictions, and `accepted with N repairs (the output differs)` when it repaired the text, with each repair's original bytes, replacement and what it changes. `--detail` adds the source and the output. For CI checks that must not rewrite the file, add `--require-unchanged`: a text the policy would repair is then refused with outcome `changed` and exit 1.
+`explain` shows one admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
+
+## Build a policy
+
+A policy is one base changed by modifiers, built in a fixed order whatever the order of the options: the edition, the base, the modifiers, then validation.
+
+| Base | Policy |
+| --- | --- |
+| `--policy prose@1`, `label@1` or `source@1` | A preset: multiline prose, single-line names and labels, or source code, in any writing system |
+| `--policy FILE` | The pinned `tp1:` string in a policy file; write `./prose@1` for a file named like a preset |
+| `--policy-string STRING` | A pinned `tp1:` string, or a short form such as `label@1:latin-text@1:graphemes=1..64` |
+| none | Only what the modifiers select |
+
+| Modifier | Change |
+| --- | --- |
+| `--allow PACK`, repeated | The repertoire is that union of writing-system packs, such as `latin-text@1` and `east-asian-text@1` |
+| `--reject RULE`, `--repair RULE`, `--permit RULE` | One rule's action; `--permit` removes the rule |
+| `--limit UNIT=BOUND` | Bounds of the accepted output: `UNIT=MAX`, `MIN..MAX`, `MIN..` or `..MAX` in `bytes`, `scalars`, `utf16` or `graphemes` |
+| `--bom text` or `--bom strip-encoded-signature` | Whether a leading U+FEFF is text or a signature to remove |
+| `--edition ID` | The Unicode edition of a preset, a short form or modifiers alone; a pinned string names its own |
+
+```sh
+text-inspect --policy label@1 --permit mixed-script-words@1 name.txt
+text-inspect --policy label@1 --limit graphemes=1..40 name.txt
+text-inspect --policy prose@1 --reject paste-debris@1 draft.txt
+```
+
+Each subject takes one value: two different actions for one rule, two limits for one unit or two bases are errors, never resolved by order. A changed policy is labelled modified. `text-inspect --help` lists the rule, preset and pack IDs with their titles, and repairs run in a fixed order. [Field profiles and rules](policies.md)
+
+## Write the accepted text
+
+```sh
+text-inspect --policy prose@1 -o clean.txt draft.txt
+```
+
+`-o PATH` writes the accepted text to a new file once the check has passed, and the report says `wrote N bytes to "clean.txt"`. It refuses an existing file unless `--overwrite` is given, and never writes over the input under any name. `--in-place` replaces the input file: it writes the accepted text to a new file in the same directory with the same permissions, flushes it, checks that the input did not change meanwhile, and renames it over the input in one step. It refuses a symbolic link and a file with several hard links, and leaves an unchanged file alone. `--write` puts the accepted bytes alone on standard output and a concise summary on standard error. A refusal writes nothing.
+
+Never redirect the output onto the input, as in `text-inspect --policy prose@1 --write f > f`: the shell empties `f` before `text-inspect` starts, so the check reads nothing, passes, and the text is lost. Use `--in-place`, or `-o` with another file.
+
+## Check how a file ends
+
+`--final-newline=one`, beside inspect or a policy, checks that each file ends with exactly one conventional line ending, LF or CRLF. `--final-newline=optional`, which `--final-newline` alone selects, allows a file without one, and `--final-newline=none` allows none. Three findings are distinct: a missing ending, extra endings (blank lines at the end), and an unusual one, such as a lone CR, VT, FF, NEL, U+2028 or U+2029. A finding is a `warning[final-newline]` line and makes the file's exit status 1, while the outcome of the inspection or the policy stays its own. An empty file has no finding. Text policies treat a final line feed as text: `outer-whitespace@1` matches it, so a source scan checks file endings with this option instead.
 
 ```text
-prose@1: accepted with 4 repairs (the output differs) | output 9 bytes, 8 scalars, 8 UTF-16 units, 8 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
-  bytes 7..9  cr@1 -> "\u{000A}" (spelling)
-  bytes 11..13  cr@1 -> "\u{000A}" (spelling)
-  bytes 6..7  line-end-whitespace@1 -> "" (discarded_whitespace)
-  bytes 3..6  non-nfc@1 -> "\u{00E9}" (spelling)
+extra.txt:2:1: warning[final-newline]: 2 extra line endings at the end of the file (blank lines)
 ```
 
-`explain` shows the same admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
+## Choose the inputs
+
+Inputs are each `FILE` in order, then each path that `--files-from PATH` lists, one per line, or ended by NUL with `--null`. List entries are literal paths, so an entry `-` is a file of that name. `-` as a `FILE` is standard input, as is no `FILE` at all, and `--files-from -` reads the list from it; standard input can be read once. Put `--` before a `FILE` that starts with `-`. `text-inspect` has no recursive mode and no ignore file: choose the files with the tools that already do, such as `git ls-files` or `find -print0`.
+
+Each input is checked on its own with its own caps. An input that cannot be read is reported, on standard error in a text report, and the others are still checked; an invalid option or policy stops the run before any input is read. A run over several inputs ends with a summary such as `checked 443 inputs: 440 pass, 2 refuse, 1 not-evaluated`. `inspect`, `measure`, `target` and policy checks take several inputs; `anatomy`, `explain`, writing and `compare` take their own.
+
+`--quiet`, or `-q`, prints nothing but errors, for scripts that read the exit status alone.
 
 ## Choose an operation
 
-Replace `copied.txt` in the Cargo command with the arguments below. Use `-` for standard input. Bare `text-inspect` also reads standard input. `text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help` and `-V` is `--version`.
-
-For `compare` or `--policy`, use `-` for at most one input. For example, `compare - saved.txt` reads the first input from standard input and the second from `saved.txt`.
+`text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help`, `-V` is `--version`, `-q` is `--quiet` and `-o` is `--output`.
 
 | Arguments | Result |
 | --- | --- |
-| `FILE` or `inspect FILE` | What deserves attention, by `review@1`: warnings, typography and layout, with exact counts |
-| `measure FILE` | UTF-8 validity and the four counts |
-| `--policy POLICY_FILE FILE` | Check against the `tp1:` string in a policy file |
-| `--policy-string STRING FILE` | Check against a `tp1:` policy string or a short form |
-| `--print-policy-string --policy-string SHORT_FORM` | Print the pinned `tp1:` string to store. Works with any policy selector in place of `--policy-string`. |
-| `--field prose@1 FILE` | Check multiline prose in any writing system |
-| `--field label@1 FILE` | Check a display name or single-line label in any writing system |
-| `--field prose@1 --allow latin-text@1 FILE` | Check multiline prose restricted to `latin-text@1` and report coalesced paste repairs |
-| `--field label@1 --allow latin-text@1 FILE` | Check a single-line title or label restricted to `latin-text@1` |
-| `--allow latin-text@1 FILE` | Check the Latin repertoire on its own |
-| `--field prose@1 --allow east-asian-text@1 --allow latin-text@1 FILE` | Check prose that uses CJK and Latin. Repeat `--allow` for additional packs. |
-| `--reject tag-payloads@1 FILE` | Refuse an unexplained Unicode tag payload |
-| `--repair non-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write accepted normalized UTF-8 bytes if they pass |
-| `explain --field prose@1 --allow latin-text@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
+| `FILE...` or `inspect FILE...` | What deserves attention, by `review@1`: warnings, typography and layout, with exact counts |
+| `--policy PRESET FILE...` | Check against a preset, changed by any modifiers |
+| `--print-policy-string POLICY` | Print the pinned `tp1:` string to store, for any base and modifiers |
+| `measure FILE...` | Validity and the four counts |
+| `explain POLICY FILE` | One check with the bytes and provenance behind each violation and repair |
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
-| `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8, and which input ended there when one is a prefix of the other |
-| `--field source@1 FILE` | Check source code as stored: refuse direction controls, hidden characters, tag text and terminal controls, and change nothing. It cannot tell an identifier from a string or a comment. |
-| `--reject bidi-controls@1 FILE` | Refuse literal direction controls alone; ASCII escape spellings such as `\u202E` pass. |
-| `target terminal-output FILE` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. |
-| `target terminal-paste FILE` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
+| `compare BEFORE AFTER` | Byte equality or the first differing offset, malformed UTF-8 included, and which input ended there when one is a prefix of the other; `--detail` shows both around it |
+| `target terminal-output FILE...` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. |
+| `target terminal-paste FILE...` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
-
-Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs; without `--allow` the repertoire is unrestricted, which `--unrestricted` states explicitly (it cannot be combined with `--allow`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`, such as `--limit graphemes=1..64` for a required name; limits count the accepted output. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
 ## Editions
 
-Every report names the Unicode edition whose data it used, such as `edition u18.0.0-e18.0-cldr49-r1`; character names, categories, scripts and grapheme counts all come from that edition. A policy file or `tp1:` string names its own edition. For everything else, `--edition ID` selects one: `inspect`, `measure`, `anatomy`, `facts`, `target` and a policy built from `--field`, `--allow`, `--reject`, `--repair` or `--limit`. Without it, `text-inspect` uses the newest edition the build installs. `--edition` cannot be combined with `--policy` or `--policy-string`.
-
-An edition the build does not install is refused with exit status 2, never replaced by another:
+Every report names the Unicode edition whose data it used; character names, categories, scripts and grapheme counts all come from that edition. A policy file or `tp1:` string names its own edition. For everything else `--edition ID` selects one, and without it `text-inspect` uses the newest edition the build installs. An edition the build does not install is refused with exit status 4, never replaced by another, and the message lists the installed editions:
 
 ```text
 text-inspect: edition "u18.0.0-e18.0-cldr49-r2" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)
-text-inspect: invalid policy string: edition "u18.0.0-e18.0-cldr49-r2" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1) (bytes 4..27)
 ```
 
-The first line answers `--edition u18.0.0-e18.0-cldr49-r2`, the second a `tp1:` string naming that edition. [Unavailable editions](../spec/edition-manifest-1.md#unavailable-editions)
+[Unavailable editions](../spec/edition-manifest-1.md#unavailable-editions)
 
 ## Policy strings
 
-A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action of every rule it uses, its length limits and byte-order-mark handling, ending in a checksum. It fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy in any build that installs its edition. A build that cannot reproduce the policy refuses the string. A policy file holds the string on a line of its own, which is what `--print-policy-string` writes.
-
-`text-inspect` reads a policy file line by line, so the file survives editors and checkouts: the policy line may end in LF, CRLF or nothing, and the file may add blank lines and comment lines whose first character other than spaces and tabs is `#`. Anything else, such as white space around the string, a comment after it or a second policy line, is refused with the line number and the cause. The string itself is parsed as strictly as `--policy-string` parses a `tp1:` string, and the library's `Policy::parse` takes the string alone, without a line ending.
+A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action of every rule it uses, its length limits and byte-order-mark handling, ending in a checksum. It fits in one shell argument, a URL fragment, a config file or a ticket. Get one from `--print-policy-string` with any base and modifiers, or from the Policy string card of the text policy debugger, whose page link carries the same string; JSON reports give it as `policy.policy_string`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. A build that cannot reproduce the policy refuses the string.
 
 ```sh
-text-inspect --print-policy-string --field prose@1 --allow latin-text@1 > prose-latin.txt
-text-inspect --policy prose-latin.txt copied.txt
+text-inspect --print-policy-string --policy prose@1 --allow latin-text@1 > prose-latin.policy
+text-inspect --policy prose-latin.policy copied.txt
 ```
 
-The string spells out every rule, so `prose@1` with `latin-text@1` is 347 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,…,unassigned@1=reject:884a6cef731c30a4`. Reports name a policy `prose@1` or `label@1` when its rules are exactly that preset's, adding its packs and limits, and otherwise describe what it checks, as [Read a refusal](#read-a-refusal) shows.
+A policy file holds the string on a line of its own, which may end in LF, CRLF or nothing, with any blank lines and lines whose first character other than spaces and tabs is `#`. Anything else, such as white space around the string, a comment after it or a second policy line, is refused with the line number and the cause. The string itself is parsed as strictly as `--policy-string` parses a `tp1:` string, and the library's `Policy::parse` takes the string alone, without a line ending.
 
-You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin-text@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. Only `--policy-string` and debugger links expand short forms, always under the newest edition the build installs; a policy file must hold a pinned string. `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. Policy reports from `--json` include the pinned string as `policy.policy_string`.
-
-A short form takes packs and settings in any order, each once, and no setting that repeats what the preset already does; a preset alone, such as `prose@1`, selects the unrestricted repertoire. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
-
-## Ranges and shortened lists
-
-Every range of the input the inspector reports counts bytes of the file, half-open from zero, also when `explain` or `anatomy` decodes it with `--encoding utf16le` or `utf16be`; `anatomy` adds each scalar's UTF-16 code units, as in `[4..6) u16[2..3)`. `explain` counts the accepted output, and gives each repair's range in its pass and in the output, in UTF-8 bytes of the decoded text; for UTF-16 input it says so in a `units` line.
-
-Counts are always exact; lists can be shortened. `--findings` (default 100) bounds every list a report shows, and a refusal keeps at most its first 64 violations. A human report ends a shortened list with a line such as `2 further violations not listed`, adding `(a refusal keeps its first 64)` when that ceiling, not `--findings`, left them out. In JSON, a shortened list has `total` beside its `items` and `"truncated":true`, and a pass lists at most `--findings` repairs, with `repair_count` counting all of them. To check a whole ledger, raise `--findings` until the listed repairs equal `repair_count`.
+A short form leaves out `tp1:`, the edition and the checksum and can start from a preset, such as `prose@1:latin-text@1:emoji@1=reject`, or `any:invisibles@1=reject` for one rule alone. Its packs and settings come in any order, each once, and `RULE=permit` removes one of the preset's rules. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
 
 ## Count what texts contain
 
@@ -151,42 +185,52 @@ text-inspect facts --manifest
 
 ## Outcomes and exit codes
 
-Each conclusion has its own outcome, which `--json` gives as `outcome` and the human headline as its verdict.
+Each conclusion has its own outcome, which JSON gives as `outcome` and the human headline as its verdict.
 
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
 | `clear` | 0 | `inspect` found nothing that warns |
-| `pass` | 0 | An accepted text, valid UTF-8 for `measure` or `anatomy`, identical bytes, or nothing for a terminal target to flag |
+| `pass` | 0 | An accepted text, valid input for `measure` or `anatomy`, identical bytes, or nothing for a terminal target to flag |
 | `attention` | 1 | `inspect` found a warning, or a terminal target found something that can act on a terminal or the program reading it |
 | `refuse` | 1 | The policy refuses the text, including malformed input it refuses at decoding |
 | `changed` | 1 | With `--require-unchanged`, the policy accepts the text only with repairs |
 | `invalid` | 1 | `inspect`, `measure`, `anatomy` or a terminal target read malformed input |
 | `different` | 1 | `compare` found a differing byte |
 | `not-evaluated` | 3 | An input is longer than `--input-bytes` |
-| `stopped` | 3 | The operation or its report needs more output or storage than its cap, or an allocation failed |
+| `stopped` | 3 | The check needs more working storage, output or report than its cap, or an allocation failed |
+| `error` | 2 | A usage error, an invalid policy, an input that cannot be read, or an internal failure |
+| `error` | 4 | An edition this build does not install |
 
-Usage, I/O and internal errors exit 2, as does an invalid policy or an edition the build does not install. When the program reading standard output stops early, as `head` does, a report ends quietly with the exit status of its outcome, and `--write` exits 2 quietly, since the accepted bytes were not all delivered. A standard output that cannot be written, such as one opened read-only, is an error. `compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts the accepted bytes on standard output and a status headline on standard error. Redirect it to a separate file to keep your draft available. `--write` never writes refused text; if the accepted bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
+A final-newline finding makes a file exit 1 even when its outcome passed. Several inputs exit with the first status present in the order 2, 4, 3, 1, 0, so one unreadable file fails the run even when another was refused, and each input keeps its own outcome. When the program reading standard output stops early, as `head` does, a report ends quietly with the exit status of its outcome, and `--write` exits 2 quietly, since the accepted bytes were not all delivered. A standard output that cannot be written, such as one opened read-only, is an error.
 
 ## Machine-readable output
 
-The human report is for people and can change between releases. For programs, add `--json` to write one report object, and check the exit code and standard output before parsing. For the accepted bytes themselves, use `--write` by itself, since `--json` and `--detail` use standard output for the report. `facts` writes JSON without `--json`.
+The human report is for people and can change between releases. For programs, use `--format json` for one document, `--format jsonl` for one document per input on its own line, suited to long lists, or `--format github` for GitHub workflow annotations. Check the exit status, then parse standard output. `facts` writes JSON without `--format`.
 
-Every `--json` report starts with `schema` (`8`), `operation` (`inspect`, `measure`, `anatomy`, `explain`, `admit` for a policy check, `compare` or `target`), `label` for a policy check or target (the policy's description, as the human headline gives it, or the target, `terminal-output` or `terminal-paste`), and `outcome`. A report with no result adds `error` (`output_capacity`, `storage_capacity`, `allocation_failed` or `internal`; none for `not-evaluated`) and `limit`, then names only the input `path` (`before` and `after` for `compare`). An input's name is a JSON string; a name that is not UTF-8 has U+FFFD in place of each malformed sequence, and `path_bytes_hex` (`before_bytes_hex`, `after_bytes_hex`) gives its exact bytes in hex.
+Every JSON report starts with `schema` (`9`), `operation` (`inspect`, `measure`, `anatomy`, `explain`, `admit` for a policy check, `compare` or `target`), `label` for a policy check or target (the policy's description, as the human headline gives it, or the target), `outcome` and `exit`, the input's own exit status. With several inputs, `--format json` writes one envelope, `{"schema":9,"results":[...],"inputs":N,"outcomes":{"pass":N,...},"exit":N}`, whose `results` holds each input's report in order; the envelope is used whenever `--files-from` is given or there are two or more `FILE`s, so a list of one still gets it. Under `--format json` or `jsonl`, every error is a JSON document too: `{"schema":9,"outcome":"error","exit":2,"error":{"kind":"usage","message":"..."}}`, with kind `usage`, `policy`, `io` or `internal`, or `edition_unavailable` with exit 4, `requested_edition` and `installed_editions`. An input that cannot be read gets that document as its result, with its `operation` and `path`. An error message is cut at 2,048 bytes, so the document always fits a small allowance.
 
-- A policy check and `explain` give `path`, `policy` (`edition`, `policy_string`, then `semantics`, the edition's digest and versions, `repertoire`, `rules`, `limits` and `bom`) and either a pass or a refusal. A pass gives `repair_count` and `accepted`: its `counts`, `ingress` (encoding, offset unit and any byte-order mark removed) and `repairs`. A refusal gives `ingress` and `refusal`: `at` (the check that failed), `counts` (the exact number of violations per rule, limit, repertoire or encoding), `violations` (`items` in order, `total` and `truncated`) and, when `--detail` asked for it, `diagnostic`, the refused value at that check. With `--detail` a pass adds `output`, the accepted text; `explain` always does. `explain` adds `encoding`, `range` and `range_excerpt`. These are the same admission records the C library writes. [C, Python and WebAssembly](../../text-policy-ffi/README.md)
-- `inspect` gives `path` and `review`, the `review@1` record the debugger and the browser extension read too: `classification`, `edition`, `format` (`inspection-experimental-3`), `medium` (`file`), `outcome`, `warnings`, `classes` (locations per class), `reasons` (locations per reason, with its label), `rules` (raw matches per rule), `counts`, `ingress` and `locations` (`items` in rank order, `total`, `truncated`), each with its `class`, `reason`, `secondary` reasons, `rules`, `span`, `line`, `column`, `scalars` and, where they apply, `tags`, `possible_bytes` and `word`. Malformed input gives a `review` with `error` and `location`. The record is experimental: read it only after checking `format`. [The review record](design.md#inspect-a-text-experimental) `measure` gives `edition` and `counts`, or `failure` (`location` and `reason`) for malformed input.
-- Locations are half-open byte ranges of the original input: `{"kind":"exact","span":[2,5]}`, `disjoint` with `spans`, `covering`, or `whole_field` for a length limit. A repair gives `rule`, `before` (UTF-8 bytes of the text its pass read), `replacement`, `source` (in the original input) and `surviving` (UTF-8 bytes of the accepted text, or `null` when no single range survives). [Coordinates](design.md#coordinates)
-- `--detail` adds `source`, the input bytes in the escaped notation of the human report. `compare` gives `first_difference`, `ended` (`before` or `after`) when that input is a prefix of the other, and with `--detail` `before_source` and `after_source`. `anatomy` gives its scalars and clusters with the number left out. A terminal target gives `total`, `kinds` (each kind found and its count, most serious first) and `findings`, each with its `kind`, `source`, plain `message` and terminal `detail`, and for an escape sequence whether it is `complete` and an escaped `excerpt`. [Report fixtures](../tests/fixtures/inspector)
+An input's name is `path`, a JSON string; a name that is not UTF-8 has U+FFFD in place of each malformed sequence, and `path_bytes_hex` gives its exact bytes in hex. A report with no result adds `error`, with its `kind` (`input_too_large`, `storage_capacity`, `output_capacity`, `report_capacity`, `allocation_failed` or `internal`), the `resource`, its `limit`, the `option` that raises it and a `message`.
 
-A report longer than `--output-bytes` leaves out optional detail first (texts, the decoded policy, edition versions), then list entries beyond a refusal's first violation, and adds `"cut":true`; a human report ends with `(report cut to the N-byte output cap)`. Everything else stays: the outcome, `operation`, `label`, paths, the policy string and edition, a refusal's `at`, `counts`, total and first violation, a pass's counts and `repair_count`, and an `inspect` record's counts. When that does not fit, the report is the output capacity error: outcome `stopped`, `error` `output_capacity`, `limit`, exit 3. When even that does not fit, a JSON report is the error alone, `{"schema":8,"operation":"inspect","outcome":"stopped","error":"output_capacity","limit":50}`, whatever its length, so a program always reads a document; a human report's headline goes to standard error.
+- A policy check and `explain` give `path`, `policy` (`edition`, `policy_string`, then `semantics`, the edition's digest and versions, `repertoire`, `rules`, `limits` and `bom`) and either a pass or a refusal. A pass gives `repair_count` and `accepted`: its `counts`, `ingress` (encoding, offset unit and any byte-order mark removed) and `repairs`. A refusal gives `ingress` and `refusal`: `at` (the check that failed), `counts` (the exact number of violations per rule, limit, repertoire or encoding) and `violations` (`items` in order, `total` and `truncated`), each with its `line` and `column` beside its `location`, except for a length limit, which locates the whole text. `--detail` adds a pass's `output`, the accepted text, and a refusal's `diagnostic`, the refused value at the failing check; `explain` always gives `output`, and adds `encoding`, `range` and `range_excerpt`. `-o` and `--in-place` add `written`, with the `path` and `bytes` written, or `null`. These are the admission records the C library writes, with lines and columns added. [C, Python and WebAssembly](../../text-policy-ffi/README.md)
+- `inspect` gives `path` and `review`, the `review@1` record the debugger and the browser extension read too: `classification`, `edition`, `format` (`inspection-experimental-3`), `medium` (`file`), `outcome`, `warnings`, `classes` (locations per class), `reasons` (locations per reason, with its label), `rules` (raw matches per rule), `counts`, `ingress` and `locations` (`items` in rank order, `total`, `truncated`), each with its `class`, `reason`, `secondary` reasons, `rules`, `span`, `line`, `column`, `scalars` and, where they apply, `tags`, `possible_bytes` and `word`. Malformed input gives a `review` with `error` and `location`. The record is experimental: read it only after checking `format`. [The review record](design.md#inspect-a-text-experimental) `measure` gives `edition` and `counts`, or `failure` (`location`, `line`, `column` and `reason`) for malformed input.
+- `--final-newline` adds `final_newline`: the `mode` and the `finding` (`missing`, `extra`, `unusual` or `null`), with its `line`, `column` and `span`.
+- Locations are half-open byte ranges of the original input: `{"kind":"exact","span":[2,5]}`, `disjoint` with `spans`, `covering`, or `whole_field` for a length limit. A repair gives `rule`, `before` (UTF-8 bytes of the text its pass read), `replacement`, `source` (in the original input) with the `line` and `column` where it starts, and `surviving` (UTF-8 bytes of the accepted text, or `null` when no single range survives). [Coordinates](design.md#coordinates)
+- `--full-source` adds `source`, the input bytes in the escaped notation of the human report. `compare` gives `first_difference`, `ended` (`before` or `after`) when that input is a prefix of the other, and with `--full-source` `before_source` and `after_source`. `anatomy` gives its scalars and clusters with the number left out. A terminal target gives `total`, `kinds` (each kind found and its count, most serious first) and `findings`, each with its `kind`, `source`, `line`, `column`, plain `message` and terminal `detail`, and for an escape sequence whether it is `complete` and an escaped `excerpt`. [Report fixtures](../tests/fixtures/inspector)
+
+`--format github` writes one `::warning file=PATH,line=L,col=C,title=ID::MESSAGE` command per finding kept, one `::error` command for each input with no result, and the summary line; files that pass print nothing. It percent-encodes the characters GitHub decodes and escapes a file name that holds a control or format character, so no file name or text can issue a command of its own.
+
+A report longer than `--report-bytes` leaves out optional detail first (texts, the decoded policy, edition versions), then list entries beyond a refusal's first violation, and adds `"cut":true`; a human report ends with `(report cut to the N-byte report cap)`. Everything else stays: the outcome, `operation`, `label`, paths, the policy string and edition, a refusal's `at`, `counts`, total and first violation, a pass's counts and `repair_count`, and an `inspect` record's counts. When that does not fit, the report is the error `report_capacity` alone, head and path, which always fits a small allowance past the cap, so a program always reads a document.
 
 ## Caps
 
+Each cap applies to each input on its own, and each option means one thing.
+
 | Flag | Default | Scope |
 | --- | ---: | --- |
-| `--input-bytes` | 131,072 | Bytes of each input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it and the flag that raises the cap; the inspector reads at most one byte past the cap. |
-| `--output-bytes` | 16 per input byte, at least 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused value longer than the cap is left out. The default grows with `--input-bytes`, so a check of a large file that `--input-bytes` admits is not stopped by its own accepted copy. |
+| `--input-bytes` | 131,072 | Bytes of the input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it, the cap and the option; the inspector reads at most one byte past the cap. |
 | `--storage-bytes` | 72 per input byte plus 65,536: 9,502,720 for the default input cap | Working storage the engine holds at once in `inspect`, `measure`, a policy check and `explain`. A check that copies nothing, such as a pass with no repairs, needs none. `anatomy`, `compare` and the terminal targets use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag. |
+| `--output-bytes` | 4 per input byte | The accepted text that `--write`, `-o` or `--in-place` writes, and each text the engine makes on the way. A check that writes nothing is never stopped by its accepted copy, and the flag needs one of those three. |
+| `--report-bytes` | 16 per input byte, at least 2,097,152 | Bytes of each report. A longer report is cut as [Machine-readable output](#machine-readable-output) describes. |
 | `--findings` | 100 | Entries listed per list: inspection locations, violations, repairs, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation and keeps at most its first 64. Counts and verdicts never depend on it. |
 
-An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is cut as [Machine-readable output](#machine-readable-output) describes.
+When a cap stops a check, the report says which input, the resource, its amount and the option that raises it, such as `big.rs: source@1: not evaluated: longer than the 131072-byte input cap; to check it, raise --input-bytes`, and the input exits 3. An incomplete check never passes.

@@ -85,7 +85,7 @@ class = "Bidi controls"
 description = "Overrides, embeddings, isolates and marks modify display order."
 example = "\\u{202E}, \\u{202B}, \\u{2067}, \\u{200F}"
 consequence = "Readers can see a different order from the underlying text."
-handling = "`text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --field source@1 FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls@1 FILE` for direction controls alone."
+handling = "`text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source@1 FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls@1 FILE` for direction controls alone."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/inspector_cli.rs::rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates", rule = "bidi-controls@1", scalar = "U+202E" },
@@ -620,7 +620,7 @@ class = "Terminal escapes"
 description = "A text field contains terminal control syntax."
 example = "\\x1B[31m"
 consequence = "Displaying the text can act on the terminal."
-handling = "Reject controls@1 at intake. To display the original bytes as text, run `text-inspect --json --detail -`."
+handling = "Reject controls@1 at intake. To display the original bytes as text, run `text-inspect --format json --full-source -`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
@@ -1106,7 +1106,7 @@ class = "Misleading previews"
 description = "A preview omits controls or shows another clipboard representation."
 example = "A preview omits \\u{202E} present in the copied text"
 consequence = "A user may approve bytes they never saw."
-handling = "Inspect the actual source bytes with `text-inspect --json --detail -`."
+handling = "Inspect the actual source bytes with `text-inspect --format json --full-source -`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/inspector_cli.rs::inspect_reviews_what_deserves_attention_with_original_ranges", scalar = "U+202E" },

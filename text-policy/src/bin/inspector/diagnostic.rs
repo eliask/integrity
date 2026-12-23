@@ -1,0 +1,421 @@
+//! Diagnostics: where a finding is, as `PATH:LINE:COL` with one-based lines and columns counted
+//! in Unicode scalars, a bounded excerpt around it, and the line a reader or a CI system reads:
+//! `PATH:LINE:COL: warning[ID]: MESSAGE`, or a GitHub workflow command.
+//!
+//! LF ends a line, so CRLF is one line boundary and a lone CR is not; TAB counts as one column.
+
+use std::collections::VecDeque;
+use std::fmt::{self, Write};
+use std::ops::Range;
+
+use text_policy::{Edition, escape};
+
+use super::InputEncoding;
+
+/// A one-based line and a one-based column in scalars from the start of the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Position {
+    pub(super) line: u64,
+    pub(super) column: u64,
+}
+
+/// One scalar of the input and its range there, or a malformed sequence, which counts as one.
+#[derive(Clone)]
+struct Item {
+    range: Range<usize>,
+    scalar: Option<char>,
+}
+
+/// The scalars of `input` in `encoding`, from byte `at`.
+struct Scalars<'a> {
+    encoding: InputEncoding,
+    input: &'a [u8],
+    at: usize,
+}
+
+impl Iterator for Scalars<'_> {
+    type Item = Item;
+
+    fn next(&mut self) -> Option<Item> {
+        let rest = self.input.get(self.at..).filter(|rest| !rest.is_empty())?;
+        let start = self.at;
+        let (len, scalar) = match self.encoding {
+            InputEncoding::Utf8 => {
+                let width = match rest.first().copied().unwrap_or(0) {
+                    0x00..=0x7F => 1,
+                    0xC2..=0xDF => 2,
+                    0xE0..=0xEF => 3,
+                    0xF0..=0xF4 => 4,
+                    _ => 0,
+                };
+                match rest.get(..width).map(std::str::from_utf8) {
+                    Some(Ok(text)) if width > 0 => (width, text.chars().next()),
+                    _ => (1, None),
+                }
+            }
+            InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
+                let unit = |i: usize| match (rest.get(i), rest.get(i + 1)) {
+                    (Some(&a), Some(&b)) if self.encoding == InputEncoding::Utf16Le => {
+                        Some(u16::from_le_bytes([a, b]))
+                    }
+                    (Some(&a), Some(&b)) => Some(u16::from_be_bytes([a, b])),
+                    _ => None,
+                };
+                match (unit(0), unit(2)) {
+                    (None, _) => (rest.len(), None),
+                    (Some(high @ 0xD800..=0xDBFF), Some(low @ 0xDC00..=0xDFFF)) => {
+                        let code = 0x10000
+                            + ((u32::from(high) - 0xD800) << 10)
+                            + (u32::from(low) - 0xDC00);
+                        (4, char::from_u32(code))
+                    }
+                    (Some(unit), _) => (2, char::from_u32(u32::from(unit))),
+                }
+            }
+        };
+        self.at = start + len;
+        Some(Item {
+            range: start..self.at,
+            scalar,
+        })
+    }
+}
+
+/// Finds the line and column of offsets of one input, walking forward from the last offset
+/// asked for, so findings in order cost one pass.
+pub(super) struct Locator<'a> {
+    encoding: InputEncoding,
+    input: &'a [u8],
+    at: usize,
+    line: u64,
+    column: u64,
+    line_start: usize,
+}
+
+/// The most bytes of escaped text an excerpt shows on each side of its finding.
+const EXCERPT_SIDE: usize = 60;
+/// The most bytes of escaped text an excerpt shows of the finding itself.
+const EXCERPT_SPAN: usize = 120;
+
+impl<'a> Locator<'a> {
+    pub(super) const fn new(encoding: InputEncoding, input: &'a [u8]) -> Self {
+        Self {
+            encoding,
+            input,
+            at: 0,
+            line: 1,
+            column: 1,
+            line_start: 0,
+        }
+    }
+
+    const fn scalars(&self, at: usize) -> Scalars<'a> {
+        Scalars {
+            encoding: self.encoding,
+            input: self.input,
+            at,
+        }
+    }
+
+    /// How many lines the input has: its line feeds, and one more for text after the last.
+    pub(super) fn lines(&self) -> usize {
+        let (mut feeds, mut open) = (0, false);
+        for item in self.scalars(0) {
+            open = item.scalar != Some('\n');
+            feeds += usize::from(!open);
+        }
+        feeds + usize::from(open)
+    }
+
+    /// The position of byte `offset`.
+    pub(super) fn at(&mut self, offset: usize) -> Position {
+        if offset < self.at {
+            *self = Self::new(self.encoding, self.input);
+        }
+        let mut scalars = self.scalars(self.at);
+        while self.at < offset {
+            let Some(item) = scalars.next() else { break };
+            if item.scalar == Some('\n') {
+                self.line += 1;
+                self.column = 1;
+                self.line_start = item.range.end;
+            } else {
+                self.column += 1;
+            }
+            self.at = item.range.end;
+        }
+        Position {
+            line: self.line,
+            column: self.column,
+        }
+    }
+
+    /// Two lines: the escaped text of the line `span` starts on, at most [`EXCERPT_SIDE`] bytes
+    /// of it on each side of the span and [`EXCERPT_SPAN`] of the span, and carets under the
+    /// span. Each starts with `indent`. An excerpt cut short says so with `...`.
+    pub(super) fn excerpt(
+        &mut self,
+        out: &mut impl Write,
+        indent: &str,
+        span: &Range<usize>,
+    ) -> fmt::Result {
+        self.at(span.start);
+        let mut before: VecDeque<String> = VecDeque::new();
+        let (mut before_len, mut before_cut) = (0, false);
+        let (mut inside, mut inside_cut) = (String::new(), false);
+        let (mut after, mut after_cut) = (String::new(), false);
+        for item in self.scalars(self.line_start) {
+            if item.scalar == Some('\n') && item.range.start >= span.start {
+                break;
+            }
+            let piece = self.escaped(&item);
+            if item.range.start < span.start {
+                before_len += piece.len();
+                before.push_back(piece);
+                while before_len > EXCERPT_SIDE {
+                    before_len -= before.pop_front().map_or(0, |dropped| dropped.len());
+                    before_cut = true;
+                }
+            } else if item.range.start < span.end {
+                if inside_cut || inside.len() + piece.len() > EXCERPT_SPAN {
+                    inside_cut = true;
+                } else {
+                    inside.push_str(&piece);
+                }
+            } else if after.len() + piece.len() <= EXCERPT_SIDE {
+                after.push_str(&piece);
+            } else {
+                after_cut = true;
+                break;
+            }
+        }
+        let ellipsis = |cut: bool| if cut { "..." } else { "" };
+        let pad = ellipsis(before_cut).len() + before_len;
+        let marked = inside.len() + ellipsis(inside_cut).len();
+        writeln!(
+            out,
+            "{indent}{}{}{inside}{}{after}{}",
+            ellipsis(before_cut),
+            before.iter().map(String::as_str).collect::<String>(),
+            ellipsis(inside_cut),
+            ellipsis(after_cut)
+        )?;
+        writeln!(out, "{indent}{:pad$}{}", "", "^".repeat(marked.max(1)))
+    }
+
+    /// `item` in the escaped notation.
+    fn escaped(&self, item: &Item) -> String {
+        let mut text = String::new();
+        match item.scalar {
+            Some(scalar) => {
+                let mut bytes = [0; 4];
+                let _ = write!(
+                    text,
+                    "{}",
+                    escape(scalar.encode_utf8(&mut bytes).as_bytes())
+                );
+            }
+            None => {
+                for byte in self.input.get(item.range.clone()).unwrap_or_default() {
+                    let _ = write!(text, "\\x{byte:02X}");
+                }
+            }
+        }
+        text
+    }
+}
+
+/// A file name as a reader sees it: as it is when it is UTF-8 with no control, format,
+/// separator, private-use, surrogate or unassigned character, and in the escaped notation
+/// otherwise, so a name can never act on a terminal or hide what it is.
+pub(super) fn display_name(name: &[u8]) -> String {
+    let printable = |c: char| match c {
+        ' '..='~' => true,
+        '\0'..='\u{9F}' => false,
+        _ => Edition::newest()
+            .and_then(|edition| edition.unicode().general_category(c))
+            .is_some_and(|gc| {
+                let code = gc.code();
+                !code.starts_with('C') && code != "Zl" && code != "Zp"
+            }),
+    };
+    match std::str::from_utf8(name) {
+        Ok(text) if !text.is_empty() && text.chars().all(printable) => text.to_owned(),
+        _ => escape(name).to_string(),
+    }
+}
+
+/// How a diagnostic line is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Style {
+    /// `PATH:LINE:COL: warning[ID]: MESSAGE`
+    Text,
+    /// `::warning file=PATH,line=LINE,col=COL,title=ID::MESSAGE`
+    Github,
+}
+
+/// One diagnostic line, with `severity` `warning` or `note`. `position` is absent for a finding about the whole text.
+pub(super) fn line(
+    out: &mut impl Write,
+    style: Style,
+    name: &str,
+    severity: &str,
+    position: Option<Position>,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    match style {
+        Style::Text => {
+            out.write_str(name)?;
+            if let Some(Position { line, column }) = position {
+                write!(out, ":{line}:{column}")?;
+            }
+            writeln!(out, ": {severity}[{id}]: {message}")
+        }
+        Style::Github => {
+            write!(out, "::{severity} file=")?;
+            github_property(out, name)?;
+            if let Some(Position { line, column }) = position {
+                write!(out, ",line={line},col={column}")?;
+            }
+            out.write_str(",title=")?;
+            github_property(out, id)?;
+            out.write_str("::")?;
+            github_data(out, message)?;
+            out.write_char('\n')
+        }
+    }
+}
+
+/// A GitHub `::error` line for an input that has no result, such as one that cannot be read.
+pub(super) fn github_error(out: &mut impl Write, name: Option<&str>, message: &str) -> fmt::Result {
+    out.write_str("::error")?;
+    if let Some(name) = name {
+        out.write_str(" file=")?;
+        github_property(out, name)?;
+    }
+    out.write_str("::")?;
+    github_data(out, message)?;
+    out.write_char('\n')
+}
+
+/// The message of a workflow command, with the characters GitHub decodes percent-encoded.
+fn github_data(out: &mut impl Write, text: &str) -> fmt::Result {
+    for c in text.chars() {
+        match c {
+            '%' => out.write_str("%25")?,
+            '\r' => out.write_str("%0D")?,
+            '\n' => out.write_str("%0A")?,
+            _ => out.write_char(c)?,
+        }
+    }
+    Ok(())
+}
+
+/// A property value of a workflow command, which also encodes its separators.
+fn github_property(out: &mut impl Write, text: &str) -> fmt::Result {
+    for c in text.chars() {
+        match c {
+            ':' => out.write_str("%3A")?,
+            ',' => out.write_str("%2C")?,
+            _ => github_data(out, c.encode_utf8(&mut [0; 4]))?,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn lines_end_at_lf_and_columns_count_scalars() {
+        let input = "a\tb\r\n\u{00E9}\u{202E}x\rz".as_bytes();
+        let mut at = Locator::new(InputEncoding::Utf8, input);
+        assert_eq!(at.at(2), Position { line: 1, column: 3 });
+        assert_eq!(at.at(5), Position { line: 2, column: 1 });
+        // After a two-byte scalar.
+        assert_eq!(at.at(7), Position { line: 2, column: 2 });
+        // A lone CR is not a line boundary.
+        assert_eq!(at.at(12), Position { line: 2, column: 5 });
+        // Backwards restarts.
+        assert_eq!(at.at(1), Position { line: 1, column: 2 });
+        assert_eq!(at.lines(), 2);
+        assert_eq!(Locator::new(InputEncoding::Utf8, b"a\n").lines(), 1);
+        assert_eq!(Locator::new(InputEncoding::Utf8, b"").lines(), 0);
+    }
+
+    #[test]
+    fn malformed_bytes_count_one_column_each() {
+        let mut at = Locator::new(InputEncoding::Utf8, b"\xFF\xFFa\xE2\x80");
+        assert_eq!(at.at(2), Position { line: 1, column: 3 });
+        let mut out = String::new();
+        at.excerpt(&mut out, "", &(1..2)).unwrap();
+        assert_eq!(out, "\\xFF\\xFFa\\xE2\\x80\n    ^^^^\n");
+    }
+
+    #[test]
+    fn utf16_columns_count_a_surrogate_pair_once() {
+        let text = "\u{1F600}x\ny";
+        let input: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut at = Locator::new(InputEncoding::Utf16Le, &input);
+        assert_eq!(at.lines(), 2);
+        assert_eq!(at.at(4), Position { line: 1, column: 2 });
+        assert_eq!(at.at(8), Position { line: 2, column: 1 });
+    }
+
+    #[test]
+    fn excerpts_mark_the_span_and_stay_bounded() {
+        let input = "let s = \"abc\u{202E}def\";\nnext".as_bytes();
+        let mut out = String::new();
+        Locator::new(InputEncoding::Utf8, input)
+            .excerpt(&mut out, "  ", &(12..15))
+            .unwrap();
+        assert_eq!(
+            out,
+            "  let s = \"abc\\u{202E}def\";\n              ^^^^^^^^\n"
+        );
+        let long = format!("{}\u{200B}{}", "a".repeat(100), "b".repeat(100));
+        let mut out = String::new();
+        Locator::new(InputEncoding::Utf8, long.as_bytes())
+            .excerpt(&mut out, "", &(100..103))
+            .unwrap();
+        let first = out.lines().next().unwrap();
+        assert_eq!(
+            first,
+            format!("...{}\\u{{200B}}{}...", "a".repeat(60), "b".repeat(60))
+        );
+        assert_eq!(
+            out.lines().nth(1).unwrap(),
+            format!("{}^^^^^^^^", " ".repeat(63))
+        );
+    }
+
+    #[test]
+    fn github_commands_encode_their_syntax() {
+        let mut out = String::new();
+        line(
+            &mut out,
+            Style::Github,
+            "a,b:c%.txt",
+            "warning",
+            Some(Position { line: 2, column: 3 }),
+            "bidi-controls@1",
+            "50% done\nnext",
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "::warning file=a%2Cb%3Ac%25.txt,line=2,col=3,title=bidi-controls@1::50%25 done%0Anext\n"
+        );
+    }
+
+    #[test]
+    fn names_with_controls_or_bad_bytes_are_escaped() {
+        assert_eq!(display_name(b"src/main.rs"), "src/main.rs");
+        assert_eq!(display_name(b"a\x1b[31m"), "a\\u{001B}[31m");
+        assert_eq!(display_name(b"bad\xFF"), "bad\\xFF");
+    }
+}

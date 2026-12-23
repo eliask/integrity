@@ -1,0 +1,93 @@
+# Recipes
+
+Each recipe below is a command to copy, with what it checks and what a failure looks like. They assume `text-inspect` is on your `PATH`; build it once with `cargo build --release --locked -p text-policy --bin text-inspect` and copy `target/release/text-inspect`, or write that path instead. Exit status 0 means every input passed, 1 that a check found something, 2 a usage or read error, 3 a check stopped by a cap and 4 an edition this build lacks. [Inspector guide](inspector.md)
+
+## Refuse hidden characters in a commit
+
+Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them.
+
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+status=0
+while IFS= read -r -d '' path; do
+  git show ":$path" | text-inspect --policy source@1 --stdin-filename "$path" - || status=1
+done < <(git diff --cached --name-only --diff-filter=ACMR -z |
+         xargs -0 -r git grep --cached -I -l -z -e '' --)
+exit "$status"
+```
+
+A refused commit shows the file, line and column:
+
+```text
+trojan.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1
+trojan.rs:1:11: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
+```
+
+`source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
+
+## Scan a repository in CI
+
+One process checks every tracked file and annotates each finding on the pull request:
+
+```sh
+git ls-files -z | text-inspect --policy source@1 --files-from - --null --format github
+```
+
+In a GitHub Actions workflow, after checking out the repository and installing Rust:
+
+```yaml
+- run: cargo build --release --locked -p text-policy --bin text-inspect
+- run: git ls-files -z | target/release/text-inspect --policy source@1 --files-from - --null --format github
+```
+
+A repository with images or other binary files would see each refused as malformed text; list only the files git treats as text with `git grep -I -l -z -e ''` in place of `git ls-files -z`. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
+
+## Check a display name
+
+```sh
+printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --write -
+```
+
+`label@1` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
+
+```text
+<stdin>: label@1 (1 to 64 graphemes): refused at the candidate check: 1 violation (mixed-script-words@1 1) | edition u18.0.0-e18.0-cldr49-r1
+<stdin>:1:1: warning[mixed-script-words@1]: word with incompatible scripts
+```
+
+To see which letter is out of place, run `text-inspect` without a policy: it names `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`. Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as PRECIS. [Choose a field profile](../README.md#choose-a-field-profile)
+
+## Check a comment body
+
+```sh
+text-inspect --policy prose@1 --limit graphemes=..10000 -o comment.txt comment-draft.txt
+```
+
+`prose@1` takes multiline text in any writing system: it turns CR and CRLF into LF, removes paste debris and line-end spaces, normalizes to NFC, and refuses control characters, direction controls and hidden characters. `-o` writes the accepted text to a new file only when the check passes. Store the policy's pinned string, from `--print-policy-string --policy prose@1 --limit graphemes=..10000`, wherever the comment is checked again. [Field profiles and rules](policies.md)
+
+## Check text for a language model
+
+Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. Refuse them, with direction controls and terminal controls, and leave everything else as it is:
+
+```sh
+text-inspect --policy-string 'any:invisibles@1=reject,tag-payloads@1=reject' \
+  --reject bidi-controls@1 --reject controls-except-tab-lf-cr@1 prompt.txt
+```
+
+Those four rules are the rules of `source@1`, so the headline names it. To read what hidden tag characters spell, run `text-inspect prompt.txt`:
+
+```text
+prompt.txt: review recommended: 1 warning location
+prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters spelling "IGNORE" (1 location)
+```
+
+## Check the clipboard before you paste
+
+Before pasting copied text at a shell prompt, check what it would do there. `nothing to flag` means it runs nothing by itself; a line break, Ctrl+C or an escape sequence is named with what it can do.
+
+```sh
+xclip -o -selection clipboard | text-inspect target terminal-paste -
+```
+
+On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead.

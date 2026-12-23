@@ -406,11 +406,11 @@ The baselines and broken components are written in Python without text-policy. t
 | Pass-through | Stores the text unchanged. |
 | NFC only | Normalizes the text to Unicode Normalization Form C with Python's unicodedata. |
 | LF only | Converts each CRLF and lone CR to a line feed. |
-| prose@1 | `text-inspect --field prose@1 --unrestricted` |
+| prose@1 | `text-inspect --policy prose@1` |
 | prose@1 keeping line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=permit` |
 | prose@1 refusing line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject` |
 | prose@1 replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose@1:any:hyphen-variants@1=repair,soft-hyphens@1=repair,space-variants@1=repair` |
-| label@1 | `text-inspect --field label@1 --unrestricted` |
+| label@1 | `text-inspect --policy label@1` |
 | label@1 with at least 1 character | `text-inspect --policy-string label@1:any:graphemes=1..` |
 | label@1 up to 5 characters | `text-inspect --policy-string label@1:any:graphemes=..5` |
 | label@1 up to 5 UTF-16 units | `text-inspect --policy-string label@1:any:utf16=..5` |
