@@ -355,7 +355,8 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
         ? `${plural(clean.total, "change")}; the first ${count(changes.length)} are listed, in text order:`
         : `${plural(clean.total, "change")}, in text order:`;
 
-  const left = warningsLeft(state.review, clean.changes);
+  // The review of the cleaned text: what the steps and the field's repairs leave in it.
+  const left = warningsLeft(clean.review);
   const unfixed = unfixedWarnings(left, state.catalogueReviewReasons);
   // What the steps leave in the text is said above the copy. When they change nothing there is
   // no cleaned copy to offer, and the card says what the steps cannot do.

@@ -384,8 +384,12 @@ export function createDebuggerSession(options = {}) {
           }
 
           let acceptedText = null;
+          let acceptedReview = null;
           if (evaluationVm.verdictKind === "pass" && evaluationVm.acceptedValue) {
             acceptedText = await readAcceptedText(settled, evaluationVm);
+            if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
+            // What the review says of the text the field would store, for its acceptance.
+            acceptedReview = await reviewOutput(acceptedText, `accepted-${targetSeq}`);
             if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
           }
 
@@ -408,6 +412,7 @@ export function createDebuggerSession(options = {}) {
             evaluationVm,
             anatomyFrame,
             acceptedText,
+            acceptedReview,
           });
           await refreshClean();
         } catch (err) {
@@ -442,6 +447,9 @@ export function createDebuggerSession(options = {}) {
     if (state.policyDraftError || state.policyLinkError) return;
     const recipe = cleaningRecipe(policy.edition, state.cleanSteps);
     if (!recipe) return;
+    // The output reviews below register texts of their own, which can push the checked text out
+    // of the engine's specimen store; registering it again restores it.
+    await client.registerSpecimen(specimen);
     const settled = await client.run({
       op: "clean",
       key: {
@@ -455,12 +463,55 @@ export function createDebuggerSession(options = {}) {
       shown: CLEAN_SHOWN,
     });
     if (disposed || evalSeq !== state.evalSeq || cleanSeq !== state.cleanSeq) return;
+    const clean = readCleanReply(settled, recipe, state.sourceMap);
+    // What the review says of the cleaned text, for the card's verdict and what remains in it.
+    const review = clean.error ? null : await reviewOutput(clean.text, `clean-${evalSeq}-${cleanSeq}`);
+    if (disposed || evalSeq !== state.evalSeq || cleanSeq !== state.cleanSeq) return;
     dispatch({
       type: "CLEAN_SETTLED",
       evalSeq,
       cleanSeq,
-      clean: readCleanReply(settled, recipe, state.sourceMap),
+      clean: Object.freeze({ ...clean, review }),
     });
+  };
+
+  /**
+   * The review@1 result for a text the page produced, such as the text a field would store, as
+   * a string; null when there is none, the text is past the input cap or the engine gave none.
+   * Each is registered as a new revision of one output specimen.
+   */
+  const reviewOutput = async (text, tag) => {
+    const edition = reviewEdition();
+    if (typeof text !== "string" || !edition) return null;
+    let specimen;
+    try {
+      specimen = createSpecimen({
+        id: `${sessionId}-output`,
+        revision: nextRevision(),
+        kind: "utf16-units",
+        data: stringToUtf16Units(text),
+      });
+    } catch (err) {
+      if (err instanceof SpecimenError) return null;
+      throw err;
+    }
+    await client.registerSpecimen(specimen);
+    const settled = await client.run({
+      op: "review",
+      key: {
+        run: `${sessionId}-review-${tag}-${client.workerEpoch}-r${specimen.revision}`,
+        specimen: { id: specimen.id, revision: specimen.revision },
+        interpretation: specimen.defaultInterpretation,
+      },
+      edition,
+      medium: "string",
+      core_options: coreOptions(),
+      shown: REVIEW_SHOWN,
+    });
+    if (settled.host.kind === "finished" && settled.response?.status === "ok") {
+      return settled.response.operation.review;
+    }
+    return null;
   };
 
   /**
@@ -529,6 +580,8 @@ export function createDebuggerSession(options = {}) {
 
   // The anatomy of a text under one edition: the edition of the policy the text was checked with.
   const fetchAnatomyFrame = async (specimen, evalSeq, edition, windowRange = null) => {
+    // An output review may have pushed the checked text out of the engine's specimen store.
+    await client.registerSpecimen(specimen);
     const start = Math.max(0, windowRange?.start ?? 0);
     const end = Math.min(specimen.length, windowRange?.end ?? specimen.length);
     const settled = await client.run({

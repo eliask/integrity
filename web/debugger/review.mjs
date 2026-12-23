@@ -221,32 +221,16 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
 }
 
 /**
- * The review's warnings that `changes` leave in the text, by kind. A change fixes a location when
- * their spans overlap. A kind whose locations are all listed is counted exactly. Of a kind listed
- * only in part, the unlisted locations count as left, unless every listed one was fixed: then
- * nothing is known about the rest, and `complete` is false. Null while there is no finished
- * review, since nothing is then known to be clear.
+ * The warnings of a review of a text the page produced, such as the text a field would store:
+ * how many places warn, and each warning kind once. Null while there is no finished review of
+ * that text, since nothing is then known to be clear.
  */
-export function warningsLeft(review, changes) {
+export function warningsLeft(review) {
   if (!review || (review.outcome !== "clear" && review.outcome !== "attention")) return null;
-  const fixes = (span) => changes.some((c) => c.nativeStart < span[1] && span[0] < c.nativeEnd);
-  const kinds = [];
-  let total = 0;
-  let complete = true;
-  for (const reason of review.reasons) {
-    if (reason.class > 4) continue;
-    const listed = review.locations.items.filter((item) => item.reason === reason.reason);
-    const fixed = listed.filter((item) => fixes(item.span)).length;
-    if (fixed > 0 && fixed === listed.length && listed.length < reason.locations) {
-      complete = false;
-      continue;
-    }
-    const left = reason.locations - fixed;
-    if (left <= 0) continue;
-    total += left;
-    kinds.push(Object.freeze({ reason: reason.reason, label: reason.label, left }));
-  }
-  return Object.freeze({ total, kinds: Object.freeze(kinds), complete });
+  const kinds = review.reasons
+    .filter((reason) => reason.class <= 4 && reason.locations > 0)
+    .map((reason) => Object.freeze({ reason: reason.reason, label: reason.label }));
+  return Object.freeze({ total: review.warnings, kinds: Object.freeze(kinds) });
 }
 
 /**
@@ -257,7 +241,7 @@ export function acceptedHeading(heading, left) {
   return left && left.total > 0 ? `${heading}; the review still warns: ${count(left.total)}` : heading;
 }
 
-/** Whether an acceptance may be shown as all clear: a finished review, with nothing known left. */
+/** Whether an acceptance may be shown as all clear: a finished review of its text, with no warning. */
 export function nothingLeft(left) {
-  return Boolean(left && left.complete && left.total === 0);
+  return Boolean(left && left.total === 0);
 }

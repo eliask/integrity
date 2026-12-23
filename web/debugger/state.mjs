@@ -141,6 +141,7 @@ export function createInitialState(initial = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     // The cleaning steps the reader chose, which stay as the text and policy change; the engine's
     // cleaning of the current text with them, null until it arrives; and `cleanSeq`, bumped by
     // each change of steps so an older cleaning never shows.
@@ -280,6 +281,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     clean: null,
     cleanCopied: false,
     selectedViolation: 0,
@@ -333,6 +335,7 @@ export function reduce(state, action) {
         evaluationVm: action.evaluationVm,
         anatomyFrame: action.anatomyFrame ?? null,
         acceptedText: action.acceptedText ?? null,
+        acceptedReview: action.acceptedReview ?? null,
         selectedViolation: 0,
         errorMessage: null,
       });
@@ -350,6 +353,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
@@ -362,6 +366,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not open this input.",
       });
 
@@ -427,6 +432,7 @@ export function reduce(state, action) {
         policyLinkError: null,
         evaluationVm: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: null,
       });
 
@@ -480,6 +486,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         selectedMarkerId: null,
         errorMessage: null,
       });
@@ -1700,8 +1707,9 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     ? buildChangedLineDiffPreview(sourceMap, repairs, acceptedText)
     : { beforeSegments: Object.freeze([]), afterPreview: acceptedText };
   const beforeSegments = Object.freeze(diffPreview.beforeSegments);
-  // The review's warnings the repairs leave, so an acceptance never reads as all clear beside one.
-  const left = warningsLeft(state.review, repairs);
+  // The review of the text the field would store, so an acceptance never reads as all clear
+  // beside a warning.
+  const left = warningsLeft(state.acceptedReview);
   const heading = acceptedHeading(
     repairCount === 0 ? "Accepted unchanged" : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`,
     left,

@@ -56,6 +56,13 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // The steps change nothing, so there is no copy of the same text to take away as clean.
     assert.equal(await cdp.evaluate(`document.querySelector('[data-part="cleaning"] button[data-role^="copy"]')`), null);
 
+    // A repair inside the warned word, here composing a + U+0301, leaves the odd letter: the
+    // review of the text the field would store still warns, so neither card is green.
+    await type("Verify at https://p\u0430ypa\u0301l.com now");
+    await settled("Accepted with 1 repair; the review still warns: 1", "Accepted after cleaning; the review still warns: 1");
+    assert.equal(await greenPills(), 0);
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-role="verdict-heading"]').className`), "itd-verdict-pill is-neutral");
+
     // A text the review leaves clear is still green, so the check above is not vacuous.
     await type("Plain words.");
     await settled("Accepted unchanged", "Accepted");
