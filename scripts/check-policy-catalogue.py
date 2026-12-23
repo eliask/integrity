@@ -77,6 +77,8 @@ REASON_IDS = [
     "resource:input",
     "resource:output",
     "resource:storage",
+    # A finding's explanation for a rule's match of U+FEFF at the start of the input.
+    "signature:byte_order_mark",
 ]
 # Checks in the order admission runs them, and units in the order of a policy string's limits.
 CHECK_IDS = ["repairs", "rules", "normalization", "limits"]

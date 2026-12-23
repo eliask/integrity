@@ -1625,6 +1625,15 @@ next_step = "Send a shorter text."
 noun = "too much text to check in the memory allowed"
 found = "needs more memory to check than this application allows"
 
+# Not a reason of its own: a finding's explanation when its rule matched a U+FEFF at the very
+# start of the input, where it is the byte-order mark that marks a file's encoding.
+[[reasons]]
+id = "signature:byte_order_mark"
+explanation = "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text."
+next_step = "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it."
+noun = "a byte-order mark at the start"
+found = "starts with a byte-order mark"
+
 # ---------------------------------------------------------------------------
 # Checks a refusal can leave unrun, in the order admission runs them. A refusal reports only the
 # first stage that fails, so a form can say which requirements it has not checked yet.

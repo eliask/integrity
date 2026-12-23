@@ -212,6 +212,14 @@ pub fn reason(reason: &Reason) -> Explanation {
     text::REASONS[index]
 }
 
+/// The explanation of a byte-order mark at the very start of an input, which a rule matched
+/// because the policy reads it as text: what [`Finding::explanation`](crate::Finding::explanation)
+/// gives instead of the rule's own.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn byte_order_mark() -> &'static Explanation {
+    &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK]
+}
+
 /// The stable ID a reason's explanation is keyed by: the rule ID for a rule, otherwise
 /// `kind:member`, such as `limit:max`.
 pub fn reason_id(reason: &Reason) -> &'static str {

@@ -381,7 +381,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 15] = [
+pub(crate) static REASONS: [Explanation; 16] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -487,6 +487,13 @@ pub(crate) static REASONS: [Explanation; 15] = [
         noun: "too much text to check in the memory allowed",
         found: "needs more memory to check than this application allows",
     },
+    Explanation {
+        id: "signature:byte_order_mark",
+        explanation: "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text.",
+        next_step: "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it.",
+        noun: "a byte-order mark at the start",
+        found: "starts with a byte-order mark",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -504,6 +511,7 @@ pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 11;
 pub(crate) const RESOURCE_INPUT: usize = 12;
 pub(crate) const RESOURCE_OUTPUT: usize = 13;
 pub(crate) const RESOURCE_STORAGE: usize = 14;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
 
 /// In `review::Reason::ALL` order.
 pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
