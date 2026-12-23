@@ -47,7 +47,7 @@ For a correction within an edition's release, verify each replacement against th
 To add an edition, verify the new files against their upstream releases and put them, with `UNICODE-LICENSE.txt`, in a new `bounded-unicode/tools/ucd-<version>/` directory. Then update the following together. The existing editions and their tables stay as they are.
 
 - Write the directory's `edition.json`: the edition ID, the Unicode, Emoji and CLDR versions, the algorithm revisions and the generator counts. A generator stops with the count it found when one differs; check that the change is expected before recording it.
-- Generate the edition's tables into new modules, such as `generated_properties_u19.rs`, with the commands under [Regenerate the tables](#regenerate-the-tables). Run the normalization generator into a scratch directory: when its output matches the committed tables, the edition shares them and their feature gate in `tables.rs` widens to include the edition; otherwise the edition needs its own normalization modules. [Normalizer tables](../../bounded-unicode/src/normalization/tables.rs)
+- Generate the edition's tables into new modules, such as `generated_properties_u19.rs`, with the commands under [Regenerate the tables](#regenerate-the-tables). Run the normalization generator into a scratch directory: when its output matches the committed tables, the edition shares them and their feature gate in `tables.rs` widens to include the edition; otherwise the edition needs its own normalization modules. The transform tables in `src/transform/compat/tables.rs` serve edition 1 only, so `nfkc` and `fold-width` need the new edition's own module before they run under it. [Normalizer tables](../../bounded-unicode/src/normalization/tables.rs)
 - In bounded-unicode, add an `edition-<name>` Cargo feature, the generated modules, the name and anatomy table statics, a backend static made with `edition_backend!` and an `Edition` constant, following the edition-1 ones. [Backends in lib.rs](../../bounded-unicode/src/lib.rs)
 - In text-policy, add a feature that enables bounded-unicode's, the generated module, and an `install!` entry, an `INSTALLED` entry and a `KNOWN` entry in the registry, oldest first. The newest installed edition is the default for short policies and builders. Compilation stops if the policy tables and the Unicode backend are for different editions. [Installed editions](../src/editions.rs)
 - Add the feature to `text-policy-ffi` and to the debugger's dependencies. The browser extension keeps its pinned edition until `EDITION` in its inspector and `EDITION_FEATURE` in its build script change together. [FFI features](../../text-policy-ffi/Cargo.toml) · [Extension inspector](../../browser-extension/src/inspect.mjs) · [Extension build](../../scripts/build-extension.py)
@@ -90,14 +90,14 @@ mkdir -p target
     "$ucd" bounded-unicode/src/generated_properties.rs bounded-unicode/src/generated_scalar_names.rs \
     bounded-unicode/src/generated_anatomy.rs
   uv run --offline --no-project python -I text-policy/tools/generate_policy.py \
-    "$ucd" text-policy/src/generated_properties.rs
+    "$ucd" text-policy/src/generated_properties.rs text-policy/src/transform/compat/tables.rs
   rustc --edition 2024 -O -D warnings bounded-unicode/src/normalization/generate.rs -o "$scratch/generate-normalization"
   "$scratch/generate-normalization" "$ucd" bounded-unicode/src/normalization
   ./scripts/gate.sh
 )
 ```
 
-The gate compares all seven regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
+The gate compares all eight regenerated files byte for byte, including the inspector's Unicode names and the compatibility mappings of the `nfkc` and `fold-width` transforms. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API. [Compatibility tables](../docs/cleaning.md#compatibility-tables)
 
 ## Check a rule, pack or preset change against the battery
 
