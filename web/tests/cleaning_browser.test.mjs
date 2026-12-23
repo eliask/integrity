@@ -267,7 +267,7 @@ test("a refusal says which checks it did not run, in the library's list and the 
       max.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      `() => document.querySelector('[data-role="result-checks-note"]')?.innerText === "Accented letters were not normalized, so the final text was not checked."`,
+      `() => document.querySelector('[data-role="result-checks-note"]')?.innerText === "The final text, after normalization, was not checked."`,
       "the one check not run",
     );
     // A text the policy accepts ran every check.

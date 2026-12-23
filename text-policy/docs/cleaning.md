@@ -15,7 +15,7 @@ draft.txt:4:43: change[line-end-whitespace@1]: removed "  "
   preview only: nothing written; add -o PATH or --in-place to write the accepted text
 ```
 
-Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. The transforms run in the order you give them. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls. [C, Python and JavaScript](../../text-policy-ffi/README.md)
+Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. The transforms run in the order you give them. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
 
 ```rust
 use text_policy::changes::cleaned_changes;
