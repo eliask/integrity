@@ -3645,12 +3645,12 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     assert!(
         report.contains(&format!(
             "<stdin>:1:301: warning[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
-            "a".repeat(40),
-            "b".repeat(40)
+            "a".repeat(60),
+            "b".repeat(60)
         )),
         "{report}"
     );
-    assert!(report.len() < 400, "{report}");
+    assert!(report.len() < 500, "{report}");
     let full = pipe(
         &["--reject", "bidi-controls@1", "--full-source"],
         line.as_bytes(),

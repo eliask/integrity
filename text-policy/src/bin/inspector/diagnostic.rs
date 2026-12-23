@@ -4,6 +4,7 @@
 //!
 //! LF ends a line, so CRLF is one line boundary and a lone CR is not; TAB counts as one column.
 
+use std::collections::VecDeque;
 use std::fmt::{self, Write};
 use std::ops::Range;
 
@@ -91,8 +92,10 @@ pub(super) struct Locator<'a> {
     line_start: usize,
 }
 
-/// The most scalars an excerpt shows on each side of its finding.
-const EXCERPT_SIDE: usize = 40;
+/// The most bytes of escaped text an excerpt shows on each side of its finding.
+const EXCERPT_SIDE: usize = 60;
+/// The most bytes of escaped text an excerpt shows of the finding itself.
+const EXCERPT_SPAN: usize = 120;
 
 impl<'a> Locator<'a> {
     pub(super) const fn new(encoding: InputEncoding, input: &'a [u8]) -> Self {
@@ -137,9 +140,9 @@ impl<'a> Locator<'a> {
         }
     }
 
-    /// Two lines: the escaped text of the line `span` starts on, at most [`EXCERPT_SIDE`] scalars
-    /// on each side of the span, and carets under the span's part of that line. Each starts with
-    /// `indent`.
+    /// Two lines: the escaped text of the line `span` starts on, at most [`EXCERPT_SIDE`] bytes
+    /// of it on each side of the span and [`EXCERPT_SPAN`] of the span, and carets under the
+    /// span. Each starts with `indent`. An excerpt cut short says so with `...`.
     pub(super) fn excerpt(
         &mut self,
         out: &mut impl Write,
@@ -147,69 +150,68 @@ impl<'a> Locator<'a> {
         span: &Range<usize>,
     ) -> fmt::Result {
         self.at(span.start);
-        let (mut before, mut inside, mut after) = (Vec::new(), Vec::new(), Vec::new());
+        let mut before: VecDeque<String> = VecDeque::new();
+        let (mut before_len, mut before_cut) = (0, false);
+        let (mut inside, mut inside_cut) = (String::new(), false);
+        let (mut after, mut after_cut) = (String::new(), false);
         for item in self.scalars(self.line_start) {
             if item.scalar == Some('\n') && item.range.start >= span.start {
                 break;
             }
+            let piece = self.escaped(&item);
             if item.range.start < span.start {
-                before.push(item);
+                before_len += piece.len();
+                before.push_back(piece);
+                while before_len > EXCERPT_SIDE {
+                    before_len -= before.pop_front().map_or(0, |dropped| dropped.len());
+                    before_cut = true;
+                }
             } else if item.range.start < span.end {
-                inside.push(item);
-            } else if after.len() < EXCERPT_SIDE {
-                after.push(item);
+                if inside_cut || inside.len() + piece.len() > EXCERPT_SPAN {
+                    inside_cut = true;
+                } else {
+                    inside.push_str(&piece);
+                }
+            } else if after.len() + piece.len() <= EXCERPT_SIDE {
+                after.push_str(&piece);
             } else {
+                after_cut = true;
                 break;
             }
         }
-        let skipped = before.len().saturating_sub(EXCERPT_SIDE);
-        let before = before.get(skipped..).unwrap_or_default();
-        let seen = [after.last(), inside.last(), before.last()]
-            .into_iter()
-            .flatten()
-            .next()
-            .map_or(self.line_start, |last| last.range.end);
-        let cut_after = self
-            .scalars(seen)
-            .next()
-            .is_some_and(|next| next.scalar != Some('\n'));
-        let mut text = String::new();
-        if skipped > 0 {
-            text.push_str("...");
-        }
-        let lead = self.escaped(&mut text, before);
-        let marked = self.escaped(&mut text, &inside);
-        self.escaped(&mut text, &after);
-        if cut_after {
-            text.push_str("...");
-        }
-        let pad = lead + if skipped > 0 { 3 } else { 0 };
-        writeln!(out, "{indent}{text}")?;
+        let ellipsis = |cut: bool| if cut { "..." } else { "" };
+        let pad = ellipsis(before_cut).len() + before_len;
+        let marked = inside.len() + ellipsis(inside_cut).len();
+        writeln!(
+            out,
+            "{indent}{}{}{inside}{}{after}{}",
+            ellipsis(before_cut),
+            before.iter().map(String::as_str).collect::<String>(),
+            ellipsis(inside_cut),
+            ellipsis(after_cut)
+        )?;
         writeln!(out, "{indent}{:pad$}{}", "", "^".repeat(marked.max(1)))
     }
 
-    /// Append `items` to `text` in the escaped notation and return how many bytes they took.
-    fn escaped(&self, text: &mut String, items: &[Item]) -> usize {
-        let start = text.len();
-        for item in items {
-            match item.scalar {
-                Some('\n') => text.push_str("\\u{000A}"),
-                Some(scalar) => {
-                    let mut bytes = [0; 4];
-                    let _ = write!(
-                        text,
-                        "{}",
-                        escape(scalar.encode_utf8(&mut bytes).as_bytes())
-                    );
-                }
-                None => {
-                    for byte in self.input.get(item.range.clone()).unwrap_or_default() {
-                        let _ = write!(text, "\\x{byte:02X}");
-                    }
+    /// `item` in the escaped notation.
+    fn escaped(&self, item: &Item) -> String {
+        let mut text = String::new();
+        match item.scalar {
+            Some(scalar) => {
+                let mut bytes = [0; 4];
+                let _ = write!(
+                    text,
+                    "{}",
+                    escape(scalar.encode_utf8(&mut bytes).as_bytes())
+                );
+            }
+            None => {
+                for byte in self.input.get(item.range.clone()).unwrap_or_default() {
+                    let _ = write!(text, "\\x{byte:02X}");
                 }
             }
         }
-        text.len() - start
+        text
     }
 }
 
@@ -369,11 +371,11 @@ mod tests {
         let first = out.lines().next().unwrap();
         assert_eq!(
             first,
-            format!("...{}\\u{{200B}}{}...", "a".repeat(40), "b".repeat(40))
+            format!("...{}\\u{{200B}}{}...", "a".repeat(60), "b".repeat(60))
         );
         assert_eq!(
             out.lines().nth(1).unwrap(),
-            format!("{}^^^^^^^^", " ".repeat(43))
+            format!("{}^^^^^^^^", " ".repeat(63))
         );
     }
 

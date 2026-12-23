@@ -35,7 +35,7 @@ A location is `PATH:LINE:COL`, a line and a column counted from 1, which editors
 
 Warnings come first by kind: direction controls and other control characters, then hidden content (tag characters, unexplained variation selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled lookalikes, U+2800 and U+FFFC, a direction mark between two letters or digits), then other unusual text (detached or excessive combining marks, unassigned characters, nonstandard separators). Typography (direction marks elsewhere, superscripts such as m², emoji, Persian non-joiners, private use, non-NFC) and layout (TAB, CR line endings, repeated, outer and line-end spaces) are described on one line each and never warn. A mixed-script word names its odd letter, such as `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`, and hidden tag characters say what they spell. The counts are exact. A file with nothing unusual says `copied.txt: no inspection warnings` and its length, such as `UTF-8, 382 characters, 6 lines`. A leading U+FEFF is read as the file's signature, not as hidden spacing. Inspection never decides whether a field accepts a text; a policy does. [The review@1 classes](design.md#inspect-a-text-experimental)
 
-`--detail` lists every location kept, up to `--findings`, each with an excerpt of its line, at most 40 characters on each side, in the escaped notation, and carets under the finding; described locations are `note` lines:
+`--detail` lists every location kept, up to `--findings`, each with an excerpt of its line in the escaped notation, cut at 60 bytes on each side of the finding, and carets under the finding; described locations are `note` lines:
 
 ```text
 copied.txt:2:1: warning[zero-width-space]: U+200B ZERO WIDTH SPACE
