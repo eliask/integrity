@@ -282,6 +282,10 @@ struct Args {
     require_unchanged: bool,
     /// The name standard input is reported under.
     stdin_name: Option<OsString>,
+    /// The options that selected the policy, as given, for a command a report suggests.
+    policy_args: Vec<OsString>,
+    /// The command `--format github` annotates findings with: `warning` or `error`.
+    github_level: &'static str,
 }
 
 /// What each input is checked by.
@@ -455,6 +459,7 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
 /// Every long option, and whether it takes a value. `--final-newline` takes one only after `=`.
 const OPTIONS: &[(&str, bool)] = &[
     ("--format", true),
+    ("--github-level", true),
     ("--detail", false),
     ("--full-source", false),
     ("--quiet", false),
@@ -605,6 +610,7 @@ fn unknown_option(arg: &OsStr) -> String {
 fn missing_value(option: &str) -> String {
     let what = match option {
         "--format" => "text, json, jsonl or github",
+        "--github-level" => "warning or error",
         "--output" => "a path",
         "--files-from" => "a path, or - for standard input",
         "--stdin-filename" => "a name",
@@ -1058,6 +1064,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         writing: Writing::None,
         require_unchanged: false,
         stdin_name: None,
+        policy_args: Vec::new(),
+        github_level: "warning",
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1072,6 +1080,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut storage_bytes: Option<u64> = None;
     let mut report_bytes: Option<u64> = None;
     let mut format: Option<Format> = None;
+    let mut github_level: Option<&'static str> = None;
     let mut write = false;
     let mut output: Option<OsString> = None;
     let (mut overwrite, mut in_place, mut null) = (false, false, false);
@@ -1128,6 +1137,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         if POLICY_OPTIONS.contains(&option) {
             policy_option.get_or_insert(option);
         }
+        if POLICY_OPTIONS.contains(&option) || option == "--edition" {
+            options
+                .policy_args
+                .extend([OsString::from(option), value.clone()]);
+        }
         if CLEAN_OPTIONS.contains(&option) {
             let text = value
                 .to_str()
@@ -1151,6 +1165,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 format = Some(value.to_str().and_then(Format::parse).ok_or_else(|| {
                     invalid_value(option, &value, "expected text, json, jsonl or github")
                 })?);
+            }
+            "--github-level" => {
+                once(github_level.is_some())?;
+                github_level = Some(match value.to_str() {
+                    Some("warning") => "warning",
+                    Some("error") => "error",
+                    _ => {
+                        return Err(
+                            invalid_value(option, &value, "expected warning or error").into()
+                        );
+                    }
+                });
             }
             "--detail" => options.detail = true,
             "--full-source" => options.full_source = true,
@@ -1292,6 +1318,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
     }
     options.format = format.unwrap_or(Format::Text);
+    if let Some(level) = github_level {
+        if options.format != Format::Github {
+            return Err("--github-level sets the annotation command of --format github".into());
+        }
+        options.github_level = level;
+    }
     options.writing = match (write, output, in_place) {
         (false, None, false) => Writing::None,
         (true, None, false) => Writing::Stdout,
@@ -1440,6 +1472,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
         return Err(format!(
             "--final-newline applies to inspect and policy checks, not {operation}"
+        )
+        .into());
+    }
+    if options.format == Format::Github && matches!(operation, "anatomy" | "explain") {
+        return Err(format!(
+            "{operation} shows one input in detail and writes no annotations; use --format text, \
+             json or jsonl"
         )
         .into());
     }
@@ -1685,6 +1724,15 @@ impl Status {
             Self::Invalid => "invalid",
             Self::Stopped(stop) => stop.outcome_id(),
         }
+    }
+}
+
+/// The outcome of a report with `status`: `attention` when a file check found something in a
+/// file whose check otherwise passed.
+const fn outcome_id(status: Status, file_finding: bool) -> &'static str {
+    match status.exit() {
+        0 if file_finding => "attention",
+        _ => status.outcome_id(),
     }
 }
 
@@ -2396,7 +2444,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut out = render::Output::new(args.report_bytes);
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => (
-                checked.status.outcome_id(),
+                outcome_id(checked.status, checked.file_finding),
                 checked.exit(),
                 checked.file_finding,
             ),
@@ -2578,16 +2626,20 @@ fn run_compare(
 }
 
 /// Report `error` the way the requested format reports errors: a JSON document under a JSON
-/// format, a line on standard error otherwise.
+/// format, a GitHub `::error` command under `github`, a line on standard error otherwise.
 fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
     if error.message.is_empty() {
         return;
     }
-    if format.json()
+    if format != Format::Text
         && let Some(stdout) = stdout
     {
         let mut doc = String::new();
-        let _ = render::error_document(&mut doc, error);
+        let _ = if format.json() {
+            render::error_document(&mut doc, error)
+        } else {
+            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {}", error.message))
+        };
         if stdout.send(doc.as_bytes()).is_ok() {
             return;
         }

@@ -299,6 +299,12 @@ impl<'a> Head<'a> {
             code => code,
         }
     }
+
+    /// The JSON outcome: the status's, or `attention` when a file check failed a check that
+    /// otherwise passed, so that no outcome that passes comes with a failing exit status.
+    const fn outcome_id(&self) -> &'static str {
+        super::outcome_id(self.status, self.file_finding)
+    }
 }
 
 /// Whether the report is for people, with headlines and indented detail.
@@ -436,7 +442,7 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             write!(
                 out,
                 ",\"outcome\":\"{}\",\"exit\":{}",
-                head.status.outcome_id(),
+                head.outcome_id(),
                 head.exit()
             )?;
             if let Status::Stopped(stop) = head.status {
@@ -1017,6 +1023,43 @@ pub(super) fn further(out: &mut impl Write, shown: usize, total: u64, item: &str
     Ok(())
 }
 
+/// For `--format github`, one annotation saying how many `item`s of `total` were left out when
+/// `shown` were listed, and why, so a cut list never looks complete. It belongs to the report's
+/// mandatory part: a report too small for it stops instead.
+pub(super) fn github_further(
+    out: &mut impl Write,
+    args: &Args,
+    name: &str,
+    shown: usize,
+    total: u64,
+    item: &str,
+    why: &str,
+) -> fmt::Result {
+    let rest = total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+    if args.format != Format::Github || rest == 0 {
+        return Ok(());
+    }
+    let message = format!("{rest} further {item}{} not listed ({why})", s(rest));
+    diagnostic::line(
+        out,
+        diagnostic::Style::Github,
+        name,
+        args.github_level,
+        None,
+        "text-inspect",
+        &message,
+    )
+}
+
+/// How to list more of a list that kept `kept` of the `listed` entries `--findings` allowed.
+const fn list_more(kept: usize, listed: usize) -> &'static str {
+    if kept < listed {
+        "the report cap cut the list; raise --report-bytes to list more"
+    } else {
+        "raise --findings to list more"
+    }
+}
+
 /// [`further`] for the violations of a refusal, `shown` of them listed where `requested` were
 /// asked for. When a refusal keeps fewer than were asked for, its ceiling is the reason.
 pub(super) fn further_violations(
@@ -1379,10 +1422,10 @@ fn finding(
     message: &str,
 ) -> fmt::Result {
     let position = range.map(|range| locator.at(range.start));
-    let style = match args.format {
+    let (style, severity) = match args.format {
         Format::Github if severity != "warning" => return Ok(()),
-        Format::Github => diagnostic::Style::Github,
-        _ => diagnostic::Style::Text,
+        Format::Github => (diagnostic::Style::Github, args.github_level),
+        _ => (diagnostic::Style::Text, severity),
     };
     diagnostic::line(out, style, name, severity, position, id, message)?;
     if let (Some(range), true, diagnostic::Style::Text) = (range, args.detail, style) {
@@ -1526,12 +1569,27 @@ pub(super) fn admission(
                         writeln!(out, "    what to do: {}", group.next_step)?;
                     }
                 }
+                let listed = violations.len().min(args.findings_cap.max(1));
+                let why = if kept == violations.len() && args.findings_cap > kept {
+                    format!("a refusal keeps its first {}", text_policy::WITNESSES)
+                } else {
+                    list_more(kept, listed).to_owned()
+                };
+                github_further(
+                    out,
+                    args,
+                    &source.display,
+                    kept,
+                    refused.total(),
+                    "violation",
+                    &why,
+                )?;
                 if text(args) {
                     further_violations(out, kept, refused, args.findings_cap)?;
                     if refused.at() == CheckPoint::Ingress {
                         utf16_hint(out, input)?;
                     }
-                    if let Some(command) = clean_command(policy, refused, recipe, source) {
+                    if let Some(command) = clean_command(args, refused, recipe, source) {
                         writeln!(out, "  to preview a cleaning: {command}")?;
                     }
                 }
@@ -1614,7 +1672,7 @@ fn human_pass(
 /// `text-inspect clean …` with the operations that would remove or replace what a plain policy
 /// check refused, as a runnable preview, or `None` when none would.
 fn clean_command(
-    policy: &Policy,
+    args: &Args,
     refused: &Refused,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
@@ -1623,13 +1681,16 @@ fn clean_command(
         return None;
     }
     let operations = change_list::suggested_operations(refused)?;
-    let mut words = vec!["text-inspect".to_owned(), "clean".to_owned()];
-    words.extend(change_list::policy_args(policy));
-    words.extend(operations);
-    words.push(if source.stdin {
-        "-".to_owned()
-    } else {
-        source.path.to_string_lossy().into_owned()
+    let mut words: Vec<&[u8]> = vec![b"text-inspect", b"clean"];
+    words.extend(args.policy_args.iter().map(|arg| arg.as_encoded_bytes()));
+    words.extend(operations.iter().map(String::as_bytes));
+    // A path that starts with `-` would read as an option, or as standard input.
+    let path = source.path.as_encoded_bytes();
+    let dotted = [&b"./"[..], path].concat();
+    words.push(match path {
+        _ if source.stdin => b"-",
+        [b'-', ..] => &dotted,
+        _ => path,
     });
     Some(change_list::shell_line(&words))
 }
@@ -1876,6 +1937,15 @@ pub(super) fn review(
             review_rows(out, source, edition, review, items)?
         };
         file_checks(out, args, edition, &source.display, &mut locator, checks)?;
+        github_further(
+            out,
+            args,
+            &source.display,
+            shown,
+            warnings,
+            "warning location",
+            list_more(kept, review.locations().items().len()),
+        )?;
         if !text(args) {
             return Ok(());
         }
@@ -2139,6 +2209,15 @@ pub(super) fn terminal(
                 writeln!(out, "      {}", found.detail)?;
             }
         }
+        github_further(
+            out,
+            args,
+            &source.display,
+            kept,
+            check.total,
+            "finding",
+            list_more(kept, check.findings.len()),
+        )?;
         if !text(args) {
             return Ok(());
         }
@@ -2369,6 +2448,42 @@ pub(super) fn compare(
                 json_source(out, "after_source", b)?;
             }
             return Ok(());
+        }
+        if args.format == Format::Github {
+            // One annotation per difference, on the AFTER file, where a review reads the change.
+            let Some(aligned) = aligned else {
+                return Ok(());
+            };
+            let name = diagnostic::display_name(after.as_encoded_bytes());
+            let total = aligned.hunks.len();
+            let kept = cut.keep(total, args.findings_cap, 0);
+            for hunk in aligned.hunks.iter().take(kept) {
+                let Position { line, column } = before_at.at(hunk.before.start);
+                let message = format!(
+                    "before {line}:{column}: {}",
+                    difference_words(aligned, hunk, a, b)
+                );
+                let position = after_at.at(hunk.after.start);
+                diagnostic::line(
+                    out,
+                    diagnostic::Style::Github,
+                    &name,
+                    args.github_level,
+                    Some(position),
+                    "compare",
+                    &message,
+                )?;
+            }
+            let total = u64::try_from(total).unwrap_or(u64::MAX);
+            return github_further(
+                out,
+                args,
+                &name,
+                kept,
+                total,
+                "difference",
+                list_more(kept, aligned.hunks.len().min(args.findings_cap)),
+            );
         }
         if let Some(offset) = difference {
             write!(out, " at byte {offset}")?;

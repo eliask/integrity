@@ -285,8 +285,9 @@ Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line) or github (workflow annotations);
-JSON reports have schema {SCHEMA} and every error is a JSON document too. --quiet prints
+\"results\"), jsonl (one document per input, per line) or github (workflow annotations,
+::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
+error is a JSON document or a github ::error command too. --quiet prints
 nothing but errors: the exit status is the answer. --detail adds an excerpt of the line around
 each finding and lists more; --full-source adds the whole input escaped.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
@@ -331,7 +332,8 @@ Outcomes (JSON \"outcome\" and exit status):
   stopped        3  the check needs more storage, output or report than its cap
   error          2  usage, a malformed policy, an input that cannot be read, or an internal
                     failure; 4 for an edition this build does not install
-A file check that finds something exits 1 even when the outcome passed. Several inputs exit
+A file check that finds something in a file that otherwise passed makes its outcome
+attention, exit 1. Several inputs exit
 with the first status present in the order 2, 4, 3, 1, 0, and each keeps its own outcome.
 When the reader of standard output stops early, as head does, a report ends quietly with its
 outcome's exit status, and --write exits 2 quietly, since the accepted bytes were not all

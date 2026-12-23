@@ -1588,10 +1588,6 @@ fn usage_errors_name_the_real_problem() {
         ),
         (&["--null", file][..], "--null applies only to --files-from"),
         (
-            &["--quiet", "--format", "github", file][..],
-            "--quiet reports nothing",
-        ),
-        (
             &["--stdin-filename", "x.txt", file][..],
             "--stdin-filename names standard input, which is not an input here",
         ),
@@ -3459,6 +3455,122 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// GitHub annotations keep the statuses of the other formats: a cut list ends with an annotation
+/// saying how much it left out, a report too small even for that stops with exit 3, errors are
+/// `::error` commands, and `--github-level error` makes findings errors.
+#[test]
+fn github_annotations_say_what_they_left_out_and_keep_every_status() {
+    let many: Vec<u8> = b"x\xE2\x80\xAEy\n".repeat(500);
+    let dir = scratch(
+        "github-cut",
+        &[
+            ("many.rs", &many),
+            ("ctl.txt", b"a\x01b\x02c\x03\n"),
+            ("old.rs", b"abc\n"),
+            ("new.rs", "a\u{202E}bc\n".as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| {
+        let output = command()
+            .current_dir(&dir)
+            .arg("--format=github")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty(), "{args:?}");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (code, out) = run(&["--policy", "source@1", "many.rs"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        out.ends_with(
+            "::warning file=many.rs,title=text-inspect::936 further violations not listed (a \
+             refusal keeps its first 64)\n"
+        ),
+        "{out}"
+    );
+    let (code, out) = run(&["--detail", "many.rs"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        out.ends_with(
+            "::warning file=many.rs,title=text-inspect::400 further warning locations not listed \
+             (raise --findings to list more)\n"
+        ),
+        "{out}"
+    );
+    let (code, out) = run(&["--findings", "0", "ctl.txt"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "::warning file=ctl.txt,title=text-inspect::3 further warning locations not listed (raise \
+         --findings to list more)\n"
+    );
+    // A report cap too small for the findings and that annotation stops, as text and JSON do.
+    for args in [
+        &["--report-bytes", "10", "ctl.txt"][..],
+        &["--report-bytes", "100", "ctl.txt"][..],
+    ] {
+        let (code, out) = run(args);
+        assert_eq!(code, Some(3), "{args:?}");
+        assert!(
+            out.starts_with("::error file=ctl.txt::stopped: the report does not fit"),
+            "{out}"
+        );
+    }
+    let (code, out) = run(&["--github-level", "error", "--policy", "source@1", "new.rs"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "::error file=new.rs,line=1,col=2,title=bidi-controls@1%2C invisibles@1::U+202E \
+         RIGHT-TO-LEFT OVERRIDE\n"
+    );
+    let (code, out) = run(&["compare", "old.rs", "new.rs"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "::warning file=new.rs,line=1,col=2,title=compare::before 1:2: added U+202E RIGHT-TO-LEFT \
+         OVERRIDE\n"
+    );
+    assert_eq!(
+        run(&["compare", "old.rs", "old.rs"]),
+        (Some(0), String::new())
+    );
+    // Usage, policy and edition errors are annotations on standard output too.
+    for (args, exit, message) in [
+        (&["--quiet", "ctl.txt"][..], 2, "--quiet reports nothing"),
+        (&["--policy", "prose"][..], 2, "prose"),
+        (
+            &["--edition", "u99.0.0-e99.0-cldr99-r1", "ctl.txt"][..],
+            4,
+            "is not installed",
+        ),
+        (&["anatomy", "ctl.txt"][..], 2, "writes no annotations"),
+        (
+            &["--github-level", "notice", "ctl.txt"][..],
+            2,
+            "expected warning or error",
+        ),
+    ] {
+        let (code, out) = run(args);
+        assert_eq!(code, Some(exit), "{args:?}");
+        assert!(
+            out.starts_with("::error::text-inspect: "),
+            "{args:?}: {out}"
+        );
+        assert!(out.contains(message), "{args:?}: {out}");
+    }
+    let output = command()
+        .current_dir(&dir)
+        .args(["--github-level", "error", "ctl.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn every_error_is_a_json_document_under_json_formats() {
     for (args, exit, kind) in [
@@ -3769,8 +3881,9 @@ fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
         let output = check(mode, file);
         assert_eq!(output.status.code(), Some(exit), "{mode} {file}");
         let report = Json::parse(&output.stdout);
-        // The policy's own outcome is kept; the file check adds to the exit status.
-        assert_eq!(report.field("outcome").text(), "pass", "{mode} {file}");
+        // A file check that finds something turns a passing outcome into attention.
+        let outcome = if exit == 0 { "pass" } else { "attention" };
+        assert_eq!(report.field("outcome").text(), outcome, "{mode} {file}");
         assert_eq!(
             Some(report.field("exit").num()),
             usize::try_from(exit).ok(),
@@ -3948,4 +4061,476 @@ fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped
         "{}",
         text(&early)
     );
+}
+
+// Output safety and exit status are each one invariant over every operation, format, message,
+// hint and error, so each is held here by one sweep with hostile names, values and contents
+// rather than by examples of the places that once leaked.
+#[cfg(target_os = "linux")]
+mod hostile {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+    use std::process::Output;
+
+    use super::{Json, command, scratch};
+
+    /// Every hazard a report could pass on: ESC with an OSC title and a CSI colour, BEL, C1 CSI,
+    /// a direction override and isolate, a zero width space, a tag letter, a line feed, a GitHub
+    /// command, DEL and a malformed byte.
+    const HOSTILE: &[u8] =
+        b"h\x1b]0;T\x07\x1b[31m\xc2\x9b\xe2\x80\xae\xe2\x81\xa6\xe2\x80\x8b\xf3\xa0\x81\x81\n::error::x\x7f\xff";
+
+    /// A text with each hazard, and characters every preset refuses or repairs, so reports list
+    /// findings, changes, refusals and cleaning hints.
+    const CONTENT: &[u8] = b"ok\tx\x03y a\xe2\x80\x8bb  c\r\n\x1b]0;T\x07 \x1b[31m \xc2\x9b \xe2\x80\xae \
+        \xe2\x81\xa6 \x7f \xe2\x80\xa8 \xef\xbb\xbf\n\xf3\xa0\x81\x93\xf3\xa0\x80\x9b\xf3\xa0\x81\x99 \
+        ::error::x %0A p\xd0\xb0ypal\n";
+
+    fn os(parts: &[&[u8]]) -> OsString {
+        OsString::from_vec(parts.concat())
+    }
+
+    /// A character that must never reach a terminal or a log raw: a control other than LF, a
+    /// format, surrogate, private-use or unassigned character, or a line or paragraph separator.
+    fn hazard(c: char) -> bool {
+        if c == '\n' {
+            return false;
+        }
+        let edition = text_policy::Edition::newest().unwrap();
+        edition
+            .unicode()
+            .general_category(c)
+            .is_none_or(|gc| gc.code().starts_with('C') || matches!(gc.code(), "Zl" | "Zp"))
+    }
+
+    /// The first raw hazard in `bytes`, if any, with the text around it.
+    fn raw_hazard(bytes: &[u8]) -> Option<String> {
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => return Some(format!("malformed UTF-8 at byte {}", error.valid_up_to())),
+        };
+        let (at, c) = text.char_indices().find(|&(_, c)| hazard(c))?;
+        let start = text.floor_char_boundary(at.saturating_sub(60));
+        Some(format!(
+            "U+{:04X} after {:?}",
+            u32::from(c),
+            text.get(start..at).unwrap_or_default()
+        ))
+    }
+
+    struct Run {
+        args: Vec<OsString>,
+        /// Standard output carries accepted bytes, not a report.
+        writes_bytes: bool,
+        output: Output,
+    }
+
+    fn run(dir: &Path, args: Vec<OsString>, stdin: &[u8]) -> Run {
+        use std::io::Write;
+        let mut child = command()
+            .current_dir(dir)
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(stdin);
+        let output = child.wait_with_output().unwrap();
+        let writes_bytes = args.iter().any(|arg| arg == "--write");
+        Run {
+            args,
+            writes_bytes,
+            output,
+        }
+    }
+
+    const FORMATS: [&str; 4] = ["text", "json", "jsonl", "github"];
+
+    /// The operations each input goes through, before the input and the format.
+    fn checks() -> Vec<Vec<&'static [u8]>> {
+        vec![
+            vec![],
+            vec![b"inspect", b"--final-newline=one"],
+            vec![b"measure"],
+            vec![b"anatomy"],
+            vec![b"target", b"terminal-output"],
+            vec![b"target", b"terminal-paste"],
+            vec![b"--policy", b"label@1"],
+            vec![b"--policy", b"prose@1"],
+            vec![b"--policy", b"prose@1", b"--final-newline=one"],
+            vec![b"--policy", b"prose@1", b"--require-unchanged"],
+            vec![b"--policy", b"source@1"],
+            vec![b"--policy", b"label@1", b"--allow", b"latin-text@1"],
+            vec![b"explain", b"--policy", b"label@1"],
+            vec![b"clean", b"--policy", b"label@1", b"--remove", b"U+0003"],
+            vec![
+                b"clean",
+                b"--policy",
+                b"prose@1",
+                b"--remove",
+                b"controls-except-line-endings",
+            ],
+        ]
+    }
+
+    /// Options that change how much a report says, including the caps that cut or stop it.
+    const EXTRAS: [&[&[u8]]; 5] = [
+        &[],
+        &[b"--detail"],
+        &[b"--full-source", b"--detail"],
+        &[b"--findings", b"0"],
+        &[b"--report-bytes", b"300"],
+    ];
+
+    /// Every run of the sweep, grouped so that each group differs only in its format.
+    fn sweep(scratch_name: &str) -> (PathBuf, Vec<Vec<Run>>) {
+        let name = os(&[HOSTILE, b".txt"]);
+        let list: Vec<u8> = [name.as_bytes(), b"\0ok.txt\0missing", HOSTILE, b"\0"].concat();
+        let samples = [
+            &br#"{"id":"a\u001b]0;T\u0007","text":"x\u202ey\u007f"}"#[..],
+            b"\n",
+            br#"{"id":"b","text":"\u001b[31m\udb40\udc41"}"#,
+            b"\n",
+        ]
+        .concat();
+        let dir = scratch(
+            scratch_name,
+            &[
+                ("ok.txt", b"ok\n"),
+                ("nonl.txt", b"ok"),
+                ("plain.txt", CONTENT),
+                ("bad.txt", &[CONTENT, b"\xff\xfe tail\n"].concat()),
+                ("list", &list),
+                ("samples.jsonl", &samples),
+                (
+                    "evil.policy",
+                    &[b"# ", HOSTILE, b"\n", HOSTILE, b"\n"].concat(),
+                ),
+            ],
+        );
+        std::fs::write(dir.join(&name), CONTENT).unwrap();
+        let mut groups: Vec<Vec<Run>> = Vec::new();
+        let mut group = |dir: &Path, base: Vec<OsString>, stdin: &[u8], formats: &[&str]| {
+            groups.push(
+                formats
+                    .iter()
+                    .map(|format| {
+                        let mut args = vec![OsString::from("--format"), OsString::from(format)];
+                        args.extend(base.iter().cloned());
+                        run(dir, args, stdin)
+                    })
+                    .collect(),
+            );
+        };
+        let files: [&[&[u8]]; 4] = [
+            &[name.as_bytes()],
+            &[b"bad.txt"],
+            &[b"--stdin-filename", HOSTILE, b"-"],
+            &[name.as_bytes(), b"ok.txt", b"missing"],
+        ];
+        for check in checks() {
+            for input in files {
+                let single = !(check.first() == Some(&&b"anatomy"[..])
+                    || check.first() == Some(&&b"explain"[..]));
+                if !single && input.len() != 1 {
+                    continue;
+                }
+                for extra in EXTRAS {
+                    let base: Vec<OsString> = check
+                        .iter()
+                        .chain(extra.iter())
+                        .chain(input.iter())
+                        .map(|part| os(&[part]))
+                        .collect();
+                    let formats = if single { &FORMATS[..] } else { &FORMATS[..3] };
+                    group(&dir, base, CONTENT, formats);
+                }
+            }
+        }
+        // Lists, comparisons and cut or stopped reports.
+        let bases: Vec<Vec<OsString>> = vec![
+            vec![os(&[b"--files-from"]), os(&[b"list"]), os(&[b"--null"])],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--files-from"]),
+                os(&[b"list"]),
+                os(&[b"--null"]),
+            ],
+            vec![os(&[b"compare"]), name.clone(), os(&[b"plain.txt"])],
+            vec![os(&[b"compare"]), name.clone(), os(&[b"bad.txt"])],
+            vec![
+                os(&[b"compare"]),
+                os(&[b"--detail"]),
+                os(&[b"ok.txt"]),
+                name.clone(),
+            ],
+            vec![os(&[b"--report-bytes"]), os(&[b"10"]), name.clone()],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"10"]),
+                os(&[b"ok.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"10"]),
+                name.clone(),
+            ],
+            vec![os(&[b"--input-bytes"]), os(&[b"4"]), name.clone()],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"nonl.txt"]),
+            ],
+            vec![os(&[b"--final-newline=one"]), os(&[b"nonl.txt"])],
+            vec![
+                os(&[b"--final-newline=none"]),
+                os(&[b"nonl.txt"]),
+                os(&[b"ok.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--storage-bytes"]),
+                os(&[b"10"]),
+                name.clone(),
+            ],
+        ];
+        for base in bases {
+            group(&dir, base, b"", &FORMATS);
+        }
+        // Errors that quote a value: every option that takes one, a policy file and string, an
+        // unknown option, operation, help page or target, and values that are not UTF-8.
+        let values: [&[u8]; 3] = [
+            HOSTILE,
+            b"U+0041=\x1b[31m\xe2\x80\xae",
+            b"prose@1:\x1b\xe2\x80\xae",
+        ];
+        let options = [
+            "--format",
+            "--output",
+            "--files-from",
+            "--stdin-filename",
+            "--range",
+            "--encoding",
+            "--policy",
+            "--policy-string",
+            "--edition",
+            "--allow",
+            "--reject",
+            "--repair",
+            "--permit",
+            "--limit",
+            "--bom",
+            "--input-bytes",
+            "--storage-bytes",
+            "--output-bytes",
+            "--report-bytes",
+            "--findings",
+            "--remove",
+            "--replace",
+        ];
+        for value in values {
+            for option in options {
+                for op in [&b""[..], b"clean"] {
+                    let mut base = Vec::new();
+                    if !op.is_empty() {
+                        base.extend([os(&[op]), os(&[b"--policy"]), os(&[b"prose@1"])]);
+                    }
+                    base.extend([os(&[option.as_bytes()]), os(&[value]), os(&[b"ok.txt"])]);
+                    group(&dir, base, b"", &FORMATS[..3]);
+                }
+            }
+            for base in [
+                vec![os(&[value])],
+                vec![os(&[b"--", value])],
+                vec![os(&[b"--final-newline=", value]), os(&[b"ok.txt"])],
+                vec![os(&[b"--", value, b"=1"]), os(&[b"ok.txt"])],
+                vec![os(&[b"help"]), os(&[value])],
+                vec![os(&[b"target"]), os(&[value]), os(&[b"ok.txt"])],
+                vec![os(&[b"--policy"]), os(&[b"evil.policy"]), os(&[b"ok.txt"])],
+                vec![os(&[b"--policy"]), name.clone(), os(&[b"ok.txt"])],
+                vec![
+                    os(&[b"--policy"]),
+                    os(&[b"prose@1"]),
+                    os(&[b"-o"]),
+                    name.clone(),
+                    os(&[b"ok.txt"]),
+                ],
+                vec![os(&[b"compare"]), os(&[value])],
+                vec![os(&[b"--help"])],
+                vec![os(&[b"help"]), os(&[b"policy"])],
+                vec![os(&[b"--version"])],
+            ] {
+                group(&dir, base, b"", &FORMATS);
+            }
+        }
+        // Writing: the report goes to standard error beside the accepted bytes.
+        for base in [
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--write"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"clean"]),
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--remove"]),
+                os(&[b"U+0003"]),
+                os(&[b"--write"]),
+                name.clone(),
+            ],
+        ] {
+            group(&dir, base, b"", &FORMATS[..1]);
+        }
+        // facts reads its own options and writes JSON.
+        for base in [
+            vec![os(&[b"facts"]), name.clone()],
+            vec![os(&[b"facts"]), os(&[b"--edition"]), os(&[HOSTILE])],
+            vec![
+                os(&[b"facts"]),
+                os(&[b"--samples"]),
+                os(&[b"samples.jsonl"]),
+                os(&[b"--by"]),
+                os(&[HOSTILE]),
+            ],
+            vec![
+                os(&[b"facts"]),
+                os(&[b"--samples"]),
+                os(&[b"samples.jsonl"]),
+            ],
+            vec![os(&[b"facts"]), os(&[b"--", HOSTILE])],
+        ] {
+            groups.push(vec![run(&dir, base, CONTENT)]);
+        }
+        (dir, groups)
+    }
+
+    #[test]
+    fn no_raw_control_or_bidi_character_reaches_any_output() {
+        let (dir, groups) = sweep("hostile-output");
+        let mut leaks = Vec::new();
+        let mut runs = 0;
+        for one in groups.iter().flatten() {
+            runs += 1;
+            let streams = [
+                ("stdout", &one.output.stdout, !one.writes_bytes),
+                ("stderr", &one.output.stderr, true),
+            ];
+            for (stream, bytes, checked) in streams {
+                if let (true, Some(found)) = (checked, raw_hazard(bytes)) {
+                    leaks.push(format!("{:?} {stream}: {found}", one.args));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(runs > 1000, "{runs}");
+        assert!(
+            leaks.is_empty(),
+            "{} of {runs} runs leak:\n{}",
+            leaks.len(),
+            leaks.join("\n")
+        );
+    }
+
+    /// The exit statuses the documented table holds.
+    const EXITS: [i32; 5] = [0, 1, 2, 3, 4];
+
+    /// Each `outcome` and `exit` pair in a JSON value: a report's, and each of an envelope's.
+    fn outcomes<'a>(value: &'a Json, found: &mut Vec<(&'a str, usize)>) {
+        match value {
+            Json::Object(map) => {
+                if let (Some(Json::String(outcome)), Some(Json::Number(exit))) =
+                    (map.get("outcome"), map.get("exit"))
+                {
+                    found.push((outcome, *exit));
+                }
+                map.values().for_each(|value| outcomes(value, found));
+            }
+            Json::Array(items) => items.iter().for_each(|item| outcomes(item, found)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_exit_is_in_the_table_and_agrees_with_its_outcome_in_every_format() {
+        let (dir, groups) = sweep("hostile-exit");
+        let mut faults = Vec::new();
+        for group in &groups {
+            for one in group {
+                let code = one.output.status.code();
+                if !code.is_some_and(|code| EXITS.contains(&code)) {
+                    faults.push(format!("{:?}: exit {code:?}", one.args));
+                    continue;
+                }
+                let json = one.args.get(1).is_some_and(|f| f == "json" || f == "jsonl")
+                    || one.args.first().is_some_and(|f| f == "facts");
+                // Help and version pages are pages whatever the format.
+                let page = one
+                    .args
+                    .iter()
+                    .any(|arg| arg == "--help" || arg == "help" || arg == "--version");
+                if !json || page || one.output.stdout.is_empty() {
+                    continue;
+                }
+                // A facts summary spans lines; every other report is one document per line.
+                let docs: Vec<&[u8]> = if one.args[0] == "facts" {
+                    vec![&one.output.stdout]
+                } else {
+                    one.output
+                        .stdout
+                        .split(|&b| b == b'\n')
+                        .filter(|l| !l.is_empty())
+                        .collect()
+                };
+                for doc in docs {
+                    let Ok(doc) = std::panic::catch_unwind(|| Json::parse(doc)) else {
+                        faults.push(format!("{:?}: not a JSON document", one.args));
+                        continue;
+                    };
+                    let mut found = Vec::new();
+                    outcomes(&doc, &mut found);
+                    for (outcome, exit) in found {
+                        if matches!(outcome, "pass" | "clear") != (exit == 0) {
+                            faults.push(format!(
+                                "{:?}: outcome {outcome} with exit {exit}",
+                                one.args
+                            ));
+                        }
+                    }
+                }
+            }
+            // The same check exits alike in every format. A report cap counts the bytes of the
+            // report in its own format, so a cap near a report's size can stop one format alone.
+            if group[0].args.iter().any(|arg| arg == "--report-bytes") {
+                continue;
+            }
+            let codes: Vec<(String, Option<i32>)> = group
+                .iter()
+                .map(|one| {
+                    (
+                        one.args[1].to_string_lossy().into_owned(),
+                        one.output.status.code(),
+                    )
+                })
+                .collect();
+            if codes.windows(2).any(|pair| pair[0].1 != pair[1].1) {
+                faults.push(format!(
+                    "{:?}: exits differ by format {codes:?}",
+                    &group[0].args[2..]
+                ));
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 }
