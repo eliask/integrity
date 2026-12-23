@@ -1147,10 +1147,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut print_policy_string = false;
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
-    let mut input_bytes = DEFAULT_INPUT_BYTES;
+    let mut input_bytes: Option<u64> = None;
     let mut output_bytes: Option<u64> = None;
     let mut storage_bytes: Option<u64> = None;
     let mut report_bytes: Option<u64> = None;
+    let mut findings: Option<u64> = None;
     let mut format: Option<Format> = None;
     let mut github_level: Option<&'static str> = None;
     let mut write = false;
@@ -1370,17 +1371,33 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     None => selectors.actions.push((rule, action)),
                 }
             }
-            "--input-bytes" => input_bytes = parse_count(option, &value)?,
-            "--output-bytes" => output_bytes = Some(parse_count(option, &value)?),
-            "--storage-bytes" => storage_bytes = Some(parse_count(option, &value)?),
-            "--report-bytes" => report_bytes = Some(parse_count(option, &value)?),
+            "--input-bytes" => {
+                once(input_bytes.is_some())?;
+                input_bytes = Some(parse_count(option, &value)?);
+            }
+            "--output-bytes" => {
+                once(output_bytes.is_some())?;
+                output_bytes = Some(parse_count(option, &value)?);
+            }
+            "--storage-bytes" => {
+                once(storage_bytes.is_some())?;
+                storage_bytes = Some(parse_count(option, &value)?);
+            }
+            "--report-bytes" => {
+                once(report_bytes.is_some())?;
+                report_bytes = Some(parse_count(option, &value)?);
+            }
             _ => {
-                let count = parse_count(option, &value)?;
-                options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
+                once(findings.is_some())?;
+                findings = Some(parse_count(option, &value)?);
             }
         }
     }
     options.format = format.unwrap_or(Format::Text);
+    let input_bytes = input_bytes.unwrap_or(DEFAULT_INPUT_BYTES);
+    if let Some(count) = findings {
+        options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
+    }
     if let Some(level) = github_level {
         if options.format != Format::Github {
             return Err("--github-level sets the annotation command of --format github".into());

@@ -252,7 +252,7 @@ A report longer than `--report-bytes` leaves out optional detail first (texts, t
 
 ## Caps
 
-Each cap applies to each input on its own, and each option means one thing.
+Each cap applies to each input on its own, each option means one thing, and each is given at most once.
 
 | Flag | Default | Scope |
 | --- | ---: | --- |

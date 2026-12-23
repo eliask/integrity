@@ -1623,6 +1623,19 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
+        // A cap takes one value, as every other option does, never the last of several.
+        (
+            &["--input-bytes", "100", "--input-bytes", "1", file][..],
+            "--input-bytes is given twice; give it once",
+        ),
+        (
+            &["--findings", "1", "--findings", "2", file][..],
+            "--findings is given twice; give it once",
+        ),
+        (
+            &["--report-bytes", "1000", "--report-bytes", "2000", file][..],
+            "--report-bytes is given twice; give it once",
+        ),
         // A policy value that names no file and looks like a preset or a string gets a hint.
         (
             &["--policy", "prose", file][..],
