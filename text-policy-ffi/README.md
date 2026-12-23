@@ -53,7 +53,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :bcf477eff355a75b
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control. Right-to-left text displays correctly without it.
@@ -120,7 +120,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :bcf477eff355a75b
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control. Right-to-left text displays correctly without it.
@@ -258,7 +258,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :bcf477eff355a75b
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept "Café de Paris"
 refuse: bidi-controls@1 at bytes 5..8
 Remove the direction control. Right-to-left text displays correctly without it.

@@ -116,9 +116,10 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 7] = [
+pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 8] = [
     RuleId::CR_V1,
     RuleId::SOFT_HYPHENS_V1,
+    RuleId::DIRECTION_MARKS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
@@ -448,6 +449,7 @@ mod tests {
         let pieces = [
             "a",
             "é",
+            "\u{200F}",
             "e\u{301}",
             "e\u{323}\u{302}",
             "\u{1FEF}",

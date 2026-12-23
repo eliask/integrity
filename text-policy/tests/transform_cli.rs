@@ -189,7 +189,8 @@ fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
         text(&output),
         "pdf.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 \
          units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
-         pdf.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT\n\
+         pdf.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood \
+         for a character; consider --replace\n\
          pdf.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
          pdf.txt:4:43: change[line-end-whitespace@1]: removed \"  \"\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
@@ -216,7 +217,8 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
         text(&output),
         "pdf.txt: prose@1: refused after cleaning: 1 violation \
          (controls-except-lf@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-         pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT\n\
+         pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT; may have stood for a \
+         character; consider --replace\n\
          pdf.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
          nothing written: the policy refuses the cleaned text\n"
     );
@@ -541,5 +543,41 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
         ),
         "{}",
         text(&output)
+    );
+}
+
+/// A removed control inside a line may have stood for a character, and the change line says so;
+/// one before a line feed does not.
+#[test]
+fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
+    let output = pipe(
+        &["clean", "--policy", "prose@1", "--remove", "U+0007"],
+        b"Cell A\x07Cell B\x07\n",
+    );
+    let report = text(&output);
+    assert!(
+        report.contains(
+            "<stdin>:1:7: change[remove=U+0007]: removed U+0007 BELL; may have stood for a \
+             character; consider --replace\n"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains("<stdin>:1:14: change[remove=U+0007]: removed U+0007 BELL\n"),
+        "{report}"
+    );
+}
+
+/// A byte-order mark at the start of a source file says to strip it as the encoding signature.
+#[test]
+fn a_leading_byte_order_mark_says_to_strip_it_as_a_signature() {
+    let output = pipe(
+        &["--policy", "source@1", "--detail"],
+        "\u{FEFF}# readme\n".as_bytes(),
+    );
+    let report = text(&output);
+    assert!(
+        report.contains("what to do: Have the policy strip it as the encoding signature"),
+        "{report}"
     );
 }

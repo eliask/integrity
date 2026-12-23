@@ -41,13 +41,13 @@ pub(crate) static RULES: [RuleText; 29] = [
     RuleText {
         id: "direction-marks@1",
         title: "Direction marks",
-        summary: "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text.",
-        description: "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters",
+        summary: "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer.",
+        description: "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand",
         content_label: None,
-        repair_effect: None,
-        next_step: "Remove the direction mark from inside the text; one at the very start or end is fine.",
-        noun: "a direction mark inside the text",
-        found: "contains a direction mark inside the text",
+        repair_effect: Some("removes them"),
+        next_step: "Remove the direction mark; text displays in its own direction without it.",
+        noun: "a direction mark",
+        found: "contains a direction mark",
     },
     RuleText {
         id: "invisibles@1",
@@ -332,7 +332,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille, object placeholders and direction marks inside the text. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
@@ -344,7 +344,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks, except one at the very start or end of the text; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 

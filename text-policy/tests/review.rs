@@ -129,6 +129,13 @@ fn class_5_is_described_only() {
     use Reason::*;
     for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
         assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
+        // At either edge of the text too, though direction-marks@1 now matches it there.
+        assert_reasons(
+            &format!("\u{5D3}\u{5D5}\u{5D3}{mark}"),
+            Outcome::Clear,
+            &[DirectionMark],
+        );
+        assert_reasons(&format!("{mark}abc"), Outcome::Clear, &[DirectionMark]);
     }
     assert_reasons("\u{1F44D}\u{1F3FD}", Outcome::Clear, &[Emoji]);
     assert_reasons("cafe\u{301}", Outcome::Clear, &[NotNfc]);

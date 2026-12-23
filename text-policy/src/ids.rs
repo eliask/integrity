@@ -262,8 +262,8 @@ impl RuleId {
             RuleIdInner::DirectionMarksV1 => &RuleDescriptor {
                 id: "direction-marks@1",
                 matcher_priority: 4,
-                repair_priority: None,
-                impact: None,
+                repair_priority: Some(3),
+                impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::InvisiblesV1 => &RuleDescriptor {
                 id: "invisibles@1",
@@ -322,7 +322,7 @@ impl RuleId {
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
                 matcher_priority: 14,
-                repair_priority: Some(8),
+                repair_priority: Some(9),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
@@ -346,19 +346,19 @@ impl RuleId {
             RuleIdInner::PasteDebrisV1 => &RuleDescriptor {
                 id: "paste-debris@1",
                 matcher_priority: 18,
-                repair_priority: Some(3),
+                repair_priority: Some(4),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
                 id: "space-variants@1",
                 matcher_priority: 19,
-                repair_priority: Some(4),
+                repair_priority: Some(5),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
                 id: "hyphen-variants@1",
                 matcher_priority: 20,
-                repair_priority: Some(5),
+                repair_priority: Some(6),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::NonstandardSeparatorsV1 => &RuleDescriptor {
@@ -370,13 +370,13 @@ impl RuleId {
             RuleIdInner::LineEndWhitespaceV1 => &RuleDescriptor {
                 id: "line-end-whitespace@1",
                 matcher_priority: 22,
-                repair_priority: Some(6),
+                repair_priority: Some(7),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
                 id: "outer-whitespace@1",
                 matcher_priority: 23,
-                repair_priority: Some(7),
+                repair_priority: Some(8),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::RepeatedSpacesV1 => &RuleDescriptor {

@@ -150,22 +150,24 @@ MODIFIER, applied after the base whatever the order, each subject once:
   --edition ID          the Unicode edition of a preset, short form or modifiers alone
 
 Check each file as a field with this policy would. source@1 checks the literal bytes and
-cannot tell an identifier from a string or a comment; it refuses direction controls, hidden
-characters, tag text and terminal controls and changes nothing. Each file gets a headline that
-names the policy by what it checks (a preset, \"prose@1, modified (...)\", \"Selected checks
-(...)\", \"Writing systems only (...)\", \"Length only (...)\" or \"No field restrictions\") and
-says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused\" with the
-exact count per rule, and the check that failed when it came before or after the rules, such
-as \"refused at ingress\" for malformed text. A repaired text gets one line per change, in
-position order: PATH:LINE:COL: change[RULE]: removed U+200B ZERO WIDTH SPACE. A refusal gets
-one line per violation kept, PATH:LINE:COL: warning[RULE]: U+XXXX NAME, and where a cleaning
-would remove or replace what it names, a runnable text-inspect clean line to preview it.
---require-unchanged refuses a text the policy would repair (outcome changed), for CI checks
-that must not rewrite.
-Writing the accepted text, for one input: -o PATH writes a new file (--overwrite replaces an
-existing one, never the input); --in-place replaces the input file atomically; --write puts
-the bytes alone on standard output. Nothing is written for a refusal. Never redirect onto the
-input (text-inspect ... f > f): the shell empties f before text-inspect reads it.
+cannot tell an identifier from a string or a comment. It refuses direction controls and
+direction marks (at the edges too), invisible characters no writing system needs, soft
+hyphens, tag text, U+2028 and U+2029, object placeholders, Braille blanks, unassigned code
+points and control characters other than tab, LF and CRLF; it changes nothing. Each file
+gets a headline that names the policy by what it checks (a preset, \"prose@1, modified
+(...)\", \"Selected checks (...)\", \"Writing systems only (...)\", \"Length only (...)\" or
+\"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
+output differs)\" or \"refused\" with the exact count per rule, and the check that failed
+when it came before or after the rules, such as \"refused at ingress\" for malformed text. A
+repaired text gets one line per change, in position order: PATH:LINE:COL: change[RULE]:
+removed U+200B ZERO WIDTH SPACE. A refusal gets one line per violation kept, PATH:LINE:COL:
+warning[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
+runnable text-inspect clean line to preview it. --require-unchanged refuses a text the
+policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
+accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
+one, never the input); --in-place replaces the input file atomically; --write puts the bytes
+alone on standard output. Nothing is written for a refusal. Never redirect onto the input
+(text-inspect ... f > f): the shell empties f before text-inspect reads it.
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:

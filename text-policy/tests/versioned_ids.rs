@@ -100,6 +100,7 @@ fn rule_repairs_match_core_1() {
     let expected_repairs = [
         (RuleId::CR_V1, RepairImpact::Spelling),
         (RuleId::SOFT_HYPHENS_V1, RepairImpact::Layout),
+        (RuleId::DIRECTION_MARKS_V1, RepairImpact::Layout),
         (RuleId::PASTE_DEBRIS_V1, RepairImpact::Layout),
         (RuleId::SPACE_VARIANTS_V1, RepairImpact::Layout),
         (RuleId::HYPHEN_VARIANTS_V1, RepairImpact::Layout),

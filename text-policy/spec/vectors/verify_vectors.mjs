@@ -269,7 +269,7 @@ const CATALOGUE_RULES = {
     "tag-payloads@1": false,
     "emoji@1": false,
     "bidi-controls@1": false,
-    "direction-marks@1": false,
+    "direction-marks@1": true,
     "invisibles@1": false,
     "controls@1": false,
     "controls-except-tab-lf@1": false,

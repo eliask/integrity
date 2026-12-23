@@ -694,9 +694,10 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
 }
 
 /// The repair passes in `core-1.md` "Repair priority" order.
-const REPAIR_ORDER: [RuleId; 8] = [
+const REPAIR_ORDER: [RuleId; 9] = [
     RuleId::CR_V1,
     RuleId::SOFT_HYPHENS_V1,
+    RuleId::DIRECTION_MARKS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
@@ -1601,7 +1602,9 @@ fn is_horiz_ws(ch: char) -> bool {
 /// The scalars a field's declared equivalence identifies with the empty spelling outright.
 /// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
 fn declared_empty(preset: PresetId, ch: char) -> bool {
-    matches!(ch, '\u{2060}' | '\u{FEFF}') || (preset == PresetId::LABEL_V1 && ch == '\u{00AD}')
+    matches!(ch, '\u{2060}' | '\u{FEFF}')
+        || (preset == PresetId::LABEL_V1
+            && matches!(ch, '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}'))
 }
 
 fn is_se_asian_zwsp(preset: PresetId, prev: Option<char>, rest: &str) -> Result<bool, String> {

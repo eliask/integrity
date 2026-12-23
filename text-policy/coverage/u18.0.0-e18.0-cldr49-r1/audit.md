@@ -134,7 +134,6 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |
 | `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | superset | The direction marks U+200E, U+200F and U+061C have their own rule. |
 | `prop/Bidi_Control@1` | 12 | rule | `direction-marks@1` | superset | The three direction marks; the other Bidi_Control scalars are bidi-controls@1's. |
-| `rule/direction-marks@1` | 3 | rule | `direction-marks@1` | conditional: [direction-mark-edges](#mechanisms) |  |
 | `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | conditional: [invisible-contexts](#mechanisms) |  |
@@ -181,7 +180,6 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | whole-field-blank | exercised | `rule/blank@1` | `blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank` |
 | invisible-contexts | exercised | `exempt/invisibles@1/virama-joiner`, `exempt/invisibles@1/joining-zwnj`, `exempt/invisibles@1/word-break-zwsp`, `exempt/invisibles@1/registered-variation`, `exempt/invisibles@1/emoji-sequence` | `joiners_in_their_contexts_are_counted_by_exemption`, `zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match`, `registered_variation_pair_passes_and_an_unregistered_selector_matches`, `invisibles_respect_complete_emoji_and_joining_context`, `joiner_contexts_match_unicode_data`, `a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris`, `paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors` |
 | tag-runs | matches only | `rule/tag-payloads@1`, `exempt/invisibles@1/emoji-sequence` | `complete_flag_contexts_and_every_other_tag_payload`, `arbitrary_text_without_tag_payload_passes_hidden_content`. Flag tag sequences are counted; every other payload is a match. |
-| direction-mark-edges | exercised | `rule/direction-marks@1` | `direction_marks_pass_at_an_edge_and_refuse_inside` |
 | braille-blanks | exercised | `rule/blank-substitutes@1` | `braille_blanks_pass_beside_braille_and_refuse_elsewhere` |
 | emoji-sequences | matches only | `rule/emoji@1`, `exempt/invisibles@1/emoji-sequence` | `invisibles_respect_complete_emoji_and_joining_context`. Registered sequences are matched, not yet enumerated as a registry. |
 | nfc-segments | exercised | `rule/non-nfc@1` | `whole_and_segmented_nfc_follow_all_five_corpus_columns`, `nfc_can_create_or_remove_an_invisibles_match` |

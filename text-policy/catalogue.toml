@@ -97,7 +97,7 @@ note = "Refuses non-LF ASCII control characters."
 id = "label@1"
 title = "Single-line label"
 summary = "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one."
-description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille, object placeholders and direction marks inside the text. An empty result passes unless a minimum length is set."
+description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -135,7 +135,7 @@ note = "Refuses double interior spaces that collapse visually."
 id = "source@1"
 title = "Literal source text"
 summary = "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing."
-description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks, except one at the very start or end of the text; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
+description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -493,47 +493,49 @@ note = "Refuses U+202E override."
 [[rules]]
 id = "direction-marks@1"
 title = "Direction marks"
-summary = "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text."
-next_step = "Remove the direction mark from inside the text; one at the very start or end is fine."
-noun = "a direction mark inside the text"
-found = "contains a direction mark inside the text"
-description = "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters"
+summary = "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer."
+next_step = "Remove the direction mark; text displays in its own direction without it."
+noun = "a direction mark"
+found = "contains a direction mark"
+description = "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand"
 location = "Each matched scalar"
 witness = 'a\u{200F}b'
 witness_span = [1, 4]
+repair_effect = "removes them"
 docs_data = "Fixed scalar set"
 doc_target = "text-policy/docs/policies.md#direction-marks"
 
 [[rules.examples]]
-id = "direction-marks-name-final-pass"
-label = "Positive: right-to-left mark at the end of a Hebrew name"
+id = "direction-marks-name-final-repair-pass"
+label = "Positive (repair): right-to-left mark at the end of a Hebrew name removed"
 kind = "positive"
+action = "repair"
 text = "\u05D3\u05D5\u05D3\u200F"
 expect_verdict = "pass"
-expect_accepted = "\u05D3\u05D5\u05D3\u200F"
-note = "A mark at an edge sets the direction of the name beside it."
+expect_accepted = "\u05D3\u05D5\u05D3"
+note = "The name displays the same without the mark, and compares equal to the name typed without it."
 
 [[rules.examples]]
-id = "direction-marks-filename-refuse"
-label = "Negative: right-to-left mark inside an Arabic file name"
-kind = "negative"
+id = "direction-marks-filename-repair-pass"
+label = "Positive (repair): mark inside an Arabic file name removed"
+kind = "positive"
+action = "repair"
 text = "\u0635\u0648\u0631\u0629 photo.png\u200Fx.exe"
-expect_verdict = "refuse"
-expect_refusal = "rule"
-expect_rule = "direction-marks@1"
-expect_span = [18, 21]
-note = "In a right-to-left context this displays as x.exe photo.png."
+expect_verdict = "pass"
+expect_accepted = "\u0635\u0648\u0631\u0629 photo.pngx.exe"
+note = "With the mark gone, the name shows its true end, .exe, in its stored order."
 
 [[rules.examples]]
-id = "direction-marks-only-refuse"
-label = "Negative (boundary): a text of nothing but a mark"
+id = "direction-marks-leading-refuse"
+label = "Negative (when refusing): a mark at the start of a source file"
 kind = "negative"
-text = "\u200F"
+action = "reject"
+text = "\u200F// note\nx = 1"
 expect_verdict = "refuse"
 expect_refusal = "rule"
 expect_rule = "direction-marks@1"
 expect_span = [0, 3]
-note = "A mark that marks no text is an invisible value."
+note = "A leading mark can turn the first paragraph around in a viewer, so a reviewer reads another order."
 
 [[rules]]
 id = "invisibles@1"

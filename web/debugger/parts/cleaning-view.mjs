@@ -120,6 +120,9 @@ export function createCleaningView(container, callbacks = {}) {
           : null,
       ),
       change.by ? el("span", { className: "itd-cleaning-by", "data-role": "clean-change-by", textContent: change.by }) : null,
+      change.warning
+        ? el("span", { className: "itd-cleaning-warning", "data-role": "clean-change-warning", textContent: change.warning })
+        : null,
     );
 
   return {

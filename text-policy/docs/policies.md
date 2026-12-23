@@ -4,11 +4,11 @@ A field's policy is a preset's rule map plus a repertoire, length limits and any
 
 ## Field profiles
 
-`prose@1` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens, which a browser honours in a narrow column. `label@1` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
+`prose@1` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens, which a browser honours in a narrow column. `label@1` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and direction marks and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
 
 `source@1` checks literal source text: the bytes of a file or a code review as they are stored. It cannot tell an identifier from a string or a comment, so it refuses everything a reviewer cannot see or that changes what is shown, wherever it stands:
 
-- direction controls, which make code read differently from how it compiles, and direction marks, except one that is the very first or last character of the text;
+- direction controls, which make code read differently from how it compiles, and direction marks anywhere, since a mark at the start of a file can turn its first paragraph around in a viewer;
 - invisible characters that no writing system or emoji sequence needs, soft hyphens and hidden tag text;
 - U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, which end a line in JavaScript and some editors but not in others, and the Ogham and ideographic spaces outside their own scripts;
 - object placeholders (U+FFFC), Braille blanks outside Braille, unassigned code points and noncharacters;
@@ -39,7 +39,7 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
 | No-break and typographic spaces | Passes | Replaced by a space | Passes | `space-variants@1=reject` |
 | Fullwidth letters and digits, halfwidth katakana | Passes | Passes | Passes | `width-forms@1=reject`, for identifier-like fields |
 | Superscripts and styled letters, such as m² and ℝ | Passes | Refused | Passes | `styled-alphanumerics@1=reject` |
-| A direction mark inside the text | Passes | Refused | Refused | `direction-marks@1=reject` |
+| A direction mark (U+200E, U+200F, U+061C) | Passes | Removed | Refused | `direction-marks@1=reject` |
 
 Fullwidth forms are everyday Japanese and Chinese writing: 103 of 997 Japanese corpus sentences contain them, and 40 of 54 Japanese display names written for the field trials contained one other than the ideographic space. [Width forms](#width-forms)
 
@@ -79,7 +79,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 | `non-nfc@1` | Repairs, prose and labels only | Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow. Repair rewrites each in Unicode's standard form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule. |
-| `direction-marks@1` | Refuses, labels and source text only | Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text. |
+| `direction-marks@1` | Repairs, labels only; refuses, source text only | Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer. Repair removes them. |
 | `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule. |
 | `controls-except-lf@1` | Refuses, prose and labels only | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
 | `controls-except-tab-lf@1` | Refuses, source text only | Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass. |
@@ -219,7 +219,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences | Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `emoji@1` | Emoji sequences and emoji presentation scalars outside registered text-presentation pairs | A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling. For example, `"a\u{1F469}\u{200D}\u{1F4BB}"` at `[1,12)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `bidi-controls@1` | Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C | Each matched scalar. For example, `"a\u{202E}b"` at `[1,4)`. |  | Unicode 18.0.0 |
-| `direction-marks@1` | U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters | Each matched scalar. For example, `"a\u{200F}b"` at `[1,4)`. |  | Fixed scalar set |
+| `direction-marks@1` | U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand | Each matched scalar. For example, `"a\u{200F}b"` at `[1,4)`. | Removes them | Fixed scalar set |
 | `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts | Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one. For example, `"a\u{200B}b"` at `[1,4)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF | Each matched scalar. For example, `"a\rb"` at `[1,2)`. |  | Unicode 18.0.0 |
@@ -323,9 +323,9 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 ## Direction marks
 
-U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK are invisible characters with the direction of a letter. A name-final mark keeps a right-to-left name from pulling punctuation or digits after it into its own direction, and the field trials' hand-made names used them that way. Inside a value a mark can also reorder what is shown: in a right-to-left context, `<Arabic word> photo.png\u{200F}x.exe` displays as `x.exe photo.png`, so its visible end is not its real one.
+U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK are invisible characters with the direction of a letter. A name-final mark keeps a right-to-left name from pulling punctuation or digits after it into its own direction, and 3 of the field trials' hand-made names ended with one. Inside a value a mark can reorder what is shown: in a right-to-left context, `<Arabic word> photo.png\u{200F}x.exe` displays as `x.exe photo.png`, so its visible end is not its real one. At the start of a text a mark can set the direction of the whole paragraph in a viewer, so a source file's first line reads in another order.
 
-`direction-marks@1` matches each mark except one that is the first or the last scalar of a text holding other characters. `label@1` rejects it, so a display name can end with a mark but not hide one inside, and so does `source@1`, where a reviewer cannot see one. `prose@1` leaves it out: right-to-left prose uses marks anywhere. For a Hebrew or Arabic string literal in source text, permit the rule: `source@1:any:direction-marks@1=permit`. A field that must have none rejects `direction-marks@1` and `bidi-controls@1` both; a text of nothing but marks is refused under the rule, since it marks no text. [Unicode bidirectional algorithm, implicit directional marks](https://www.unicode.org/reports/tr9/tr9-52.html#Implicit_Directional_Marks)
+`direction-marks@1` matches every mark, wherever it stands, and its repair removes it. `label@1` repairs it: a Hebrew or Persian name with a final mark is accepted without the mark, which displays the same in a field that sets the name's direction itself, and the file name above is accepted as `<Arabic word> photo.pngx.exe`, in the order it is stored. `source@1` rejects it, since a reviewer cannot see one. `prose@1` leaves it out: right-to-left prose uses marks anywhere. For a Hebrew or Arabic string literal in source text, permit the rule: `source@1:any:direction-marks@1=permit`. A field that must refuse every mark, at the edges too, rejects `direction-marks@1` and `bidi-controls@1` both. [Unicode bidirectional algorithm, implicit directional marks](https://www.unicode.org/reports/tr9/tr9-52.html#Implicit_Directional_Marks)
 
 ## Invisibles and format characters
 
@@ -345,7 +345,7 @@ Reject `emoji@1` if the field also refuses emoji.
 | Characters | Rule that refuses them | `source@1` |
 | --- | --- | --- |
 | U+00AD SOFT HYPHEN | `soft-hyphens@1` | Refuses |
-| Direction marks U+200E, U+200F and U+061C | `direction-marks@1`, except one at the very start or end | Refuses |
+| Direction marks U+200E, U+200F and U+061C | `direction-marks@1` | Refuses |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR; U+1680 and U+3000 outside their scripts | `nonstandard-separators@1` | Refuses |
 | U+2800 BRAILLE PATTERN BLANK outside Braille | `blank-substitutes@1` | Refuses |
 | U+FFFC OBJECT REPLACEMENT CHARACTER | `object-replacements@1` | Refuses |
