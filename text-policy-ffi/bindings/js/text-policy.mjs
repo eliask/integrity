@@ -6,10 +6,11 @@
  * `ABI_VERSION`. Loading a module of another ABI version throws STATUS_UNSUPPORTED before any
  * other call.
  *
- * `inspect` counts what a text contains under one edition. It is experimental: before each
- * inspection the binding checks that the module implements inspection ABI
- * `INSPECTION_ABI_VERSION` and writes results in the format `INSPECTION_FORMAT`, and throws
- * STATUS_UNSUPPORTED otherwise, without calling the module's inspection.
+ * `inspect` counts what a text contains under one edition, and `review` classifies what in it
+ * deserves attention with `review@1`. Both are experimental: before each call the binding checks
+ * that the module implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the
+ * format `INSPECTION_FORMAT`, and throws STATUS_UNSUPPORTED otherwise, without calling the
+ * module's inspection.
  *
  * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
  * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
@@ -22,7 +23,7 @@
 /** The admission ABI version this binding is written for: `TP_ABI_VERSION`. */
 export const ABI_VERSION = 5;
 /** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
-export const INSPECTION_ABI_VERSION = 1;
+export const INSPECTION_ABI_VERSION = 2;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -44,6 +45,11 @@ export const OUTCOME_REFUSE = 2;
 export const INSPECTION_INVALID = 0;
 export const INSPECTION_COMPLETE = 1;
 export const INSPECTION_INVALID_ENCODING = 2;
+
+export const REVIEW_INVALID = 0;
+export const REVIEW_CLEAR = 1;
+export const REVIEW_ATTENTION = 2;
+export const REVIEW_INVALID_ENCODING = 3;
 
 export const ENCODING_UTF8 = 1;
 export const ENCODING_UTF16_NATIVE = 2;
@@ -241,7 +247,10 @@ const INSPECT_MEMBERS = [
   "skipPlainWhitespace",
   "scalars",
 ];
+const REVIEW_MEMBERS = ["encoding", "medium", "shown"];
 const BOUND_MEMBERS = ["min", "max"];
+/** `TP_MEDIUM_*`: where a reviewed text came from. */
+const MEDIUMS = { file: 1, string: 2 };
 
 /** Throw STATUS_INVALID_ARGUMENT unless `value` is a plain object. */
 function plainObject(value, what) {
@@ -920,6 +929,51 @@ class WasmRuntime {
       this.exports.tp_inspection_free(handle);
     }
   }
+
+  review(edition, input, options, request) {
+    this.checkInspection();
+    requireOptions(options, "review");
+    checkMembers(plainObject(request, "review's fourth argument"), REVIEW_MEMBERS, "review's fourth argument");
+    const { encoding, medium = "string", shown = 64 } = request;
+    if (!Object.hasOwn(MEDIUMS, medium)) {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `medium must be "file" or "string", got ${describe(medium)}`);
+    }
+    const shownCount = toU32(shown, "shown");
+    input = asInput(input, "the input");
+    const { units, enc } = inputForm(input, encoding, options);
+    const handle = this.withOptions(options, (optionsPtr) =>
+      this.withId(edition, "edition", (edPtr, edLen) =>
+        this.withInput(input, units, (inPtr, len) =>
+          this.makeHandle((slot) => {
+            const status = units
+              ? this.exports.tp_review_utf16(edPtr, edLen, inPtr, len, MEDIUMS[medium], shownCount, optionsPtr, slot)
+              : this.exports.tp_review_bytes(edPtr, edLen, enc, inPtr, len, MEDIUMS[medium], shownCount, optionsPtr, slot);
+            if (status >>> 0 === STATUS_UNSUPPORTED && !this.editions().some((entry) => entry.id === edition)) {
+              throw this.editionError(STATUS_UNSUPPORTED, edition);
+            }
+            return status;
+          }, "tp_review"),
+        ),
+      ),
+    );
+    try {
+      const document = this.readJson(
+        (buf, cap, outLen) => this.exports.tp_review_json(handle, buf, cap, outLen),
+        "tp_review_json",
+      );
+      const outcome = this.exports.tp_review_outcome(handle) >>> 0;
+      const expected = { clear: REVIEW_CLEAR, attention: REVIEW_ATTENTION, invalid: REVIEW_INVALID_ENCODING };
+      if (expected[document.outcome] !== outcome || document.format !== INSPECTION_FORMAT) {
+        throw new TextPolicyError(
+          STATUS_INTERNAL_ERROR,
+          `tp_review_outcome returned ${outcome} for a ${JSON.stringify(document.outcome)} review in ${JSON.stringify(document.format)}`,
+        );
+      }
+      return document;
+    } finally {
+      this.exports.tp_review_free(handle);
+    }
+  }
 }
 
 class WasmPolicy {
@@ -1099,6 +1153,10 @@ export async function loadTextPolicy(wasmSource) {
     INSPECTION_INVALID,
     INSPECTION_COMPLETE,
     INSPECTION_INVALID_ENCODING,
+    REVIEW_INVALID,
+    REVIEW_CLEAR,
+    REVIEW_ATTENTION,
+    REVIEW_INVALID_ENCODING,
     ENCODING_UTF8,
     ENCODING_UTF16_NATIVE,
     ENCODING_UTF16_LE,
@@ -1163,6 +1221,23 @@ export async function loadTextPolicy(wasmSource) {
      */
     inspect(edition, input, options, request = {}) {
       return rt.inspect(edition, input, options, request);
+    },
+    /**
+     * Classify what in `input` deserves a reader's attention with `review@1`, under the installed
+     * `edition`, with no policy: `review(edition, input, options, { encoding, medium, shown })`.
+     * Experimental: the result has the format `INSPECTION_FORMAT`. `medium` is "string" (the
+     * default), where a leading U+FEFF is hidden spacing, or "file", where it is the file's
+     * signature. `shown` (64 unless given) bounds the locations kept; every count stays exact.
+     * Returns the review document the command and the debugger read: `{ classification, edition,
+     * format, medium, outcome, classes, counts, ingress, locations: { items, total, truncated },
+     * reasons, rules, warnings }`, with `outcome` "clear" or "attention", or `{ classification,
+     * edition, error, format, limit, location, medium, outcome: "invalid" }` for a malformed
+     * input. Locations count as in `admit`: UTF-16 code units for a string. A review that cannot
+     * finish throws as `admit` does (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
+     * STATUS_STORAGE_CAPACITY), so it never reads as clear; STATUS_UNSUPPORTED as `inspect`.
+     */
+    review(edition, input, options, request = {}) {
+      return rt.review(edition, input, options, request);
     },
     wasm: {
       memory: rt.memory,

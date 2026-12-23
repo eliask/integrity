@@ -3,7 +3,7 @@
 // checks that it declares every export and every member of the API object and of a policy.
 
 export declare const ABI_VERSION: 5;
-export declare const INSPECTION_ABI_VERSION: 1;
+export declare const INSPECTION_ABI_VERSION: 2;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -24,6 +24,11 @@ export declare const OUTCOME_REFUSE: 2;
 export declare const INSPECTION_INVALID: 0;
 export declare const INSPECTION_COMPLETE: 1;
 export declare const INSPECTION_INVALID_ENCODING: 2;
+
+export declare const REVIEW_INVALID: 0;
+export declare const REVIEW_CLEAR: 1;
+export declare const REVIEW_ATTENTION: 2;
+export declare const REVIEW_INVALID_ENCODING: 3;
 
 export declare const ENCODING_UTF8: 1;
 export declare const ENCODING_UTF16_NATIVE: 2;
@@ -292,6 +297,68 @@ export interface InvalidEncoding {
   location: ExactLocation;
 }
 
+/** A list kept up to a count, with its exact total. */
+export interface KeptList<T> {
+  items: T[];
+  total: number;
+  truncated: boolean;
+}
+
+/** A script by its ISO 15924 code and UCD name. */
+export interface ScriptName {
+  code: string;
+  name: string;
+}
+
+/** Experimental: one location of a review, in the input's units. */
+export interface ReviewLocation {
+  class: 1 | 2 | 3 | 4 | 5 | 6;
+  /** 1-based, in scalars from the start of the line. */
+  column: number;
+  /** 1-based, counting line feeds. */
+  line: number;
+  /** A reading of unexplained variation selectors as bytes: a possibility, not a claim. */
+  possible_bytes: { bytes: string; length: number; text: string | null } | null;
+  reason: string;
+  rules: string[];
+  scalars: KeptList<{ name: string | null; scalar: number }>;
+  secondary: string[];
+  span: [number, number];
+  tags: { length: number; text: string; truncated: boolean } | null;
+  word: {
+    majority: ScriptName | null;
+    odd: KeptList<{ name: string | null; scalar: number; scripts: ScriptName[]; span: [number, number] }>;
+  } | null;
+}
+
+/** Experimental: a completed `review@1` review. */
+export interface Review {
+  classes: { class: number; id: string; locations: number; warning: boolean }[];
+  classification: "review@1";
+  counts: Counts;
+  edition: { digest: string; id: string };
+  format: string;
+  ingress: Ingress;
+  locations: KeptList<ReviewLocation>;
+  medium: "file" | "string";
+  outcome: "clear" | "attention";
+  reasons: { class: number; label: string; locations: number; reason: string }[];
+  rules: { matches: number; rule: string }[];
+  warnings: number;
+}
+
+/** Experimental: a review of an input malformed in its encoding, so nothing was classified. */
+export interface InvalidReview {
+  classification: "review@1";
+  edition: { digest: string; id: string };
+  error: InvalidEncodingReason["error"];
+  format: string;
+  limit: null;
+  location: ExactLocation;
+  medium: "file" | "string";
+  outcome: "invalid";
+}
+
 /** `"utf-8"`, `"utf-16le"`, `"utf-16be"` or `"utf-16"` (native code units), or an ENCODING_ constant. */
 export type EncodingName = Ingress["encoding"] | 1 | 2 | 3 | 4;
 
@@ -376,6 +443,10 @@ export interface TextPolicy {
   INSPECTION_INVALID: typeof INSPECTION_INVALID;
   INSPECTION_COMPLETE: typeof INSPECTION_COMPLETE;
   INSPECTION_INVALID_ENCODING: typeof INSPECTION_INVALID_ENCODING;
+  REVIEW_INVALID: typeof REVIEW_INVALID;
+  REVIEW_CLEAR: typeof REVIEW_CLEAR;
+  REVIEW_ATTENTION: typeof REVIEW_ATTENTION;
+  REVIEW_INVALID_ENCODING: typeof REVIEW_INVALID_ENCODING;
   ENCODING_UTF8: typeof ENCODING_UTF8;
   ENCODING_UTF16_NATIVE: typeof ENCODING_UTF16_NATIVE;
   ENCODING_UTF16_LE: typeof ENCODING_UTF16_LE;
@@ -418,6 +489,12 @@ export interface TextPolicy {
       scalars?: number;
     },
   ): Inspection | InvalidEncoding;
+  review(
+    edition: string,
+    input: string | Bytes,
+    options: Options,
+    request?: { encoding?: EncodingName; medium?: "file" | "string"; shown?: number },
+  ): Review | InvalidReview;
   /** The module's memory, raw exports and allocator, for measurement and tests only. */
   wasm: {
     memory: WebAssembly.Memory;

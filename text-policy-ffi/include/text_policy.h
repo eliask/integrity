@@ -24,10 +24,11 @@ extern "C" {
  *   policy, admit a text under it, and read the accepted text, the refusal or
  *   the repair ledger. Within one ABI version, functions, structs, constants
  *   and the meaning of every record member stay as written here.
- * - Inspection, experimental (`TP_INSPECTION_ABI_VERSION`, 1, and the format
+ * - Inspection, experimental (`TP_INSPECTION_ABI_VERSION`, 2, and the format
  *   tag `tp_inspection_format()` returns): count what a text contains under one
- *   edition, with no policy. Its request layout and its results can change in
- *   any release; a new layout gets a new `TP_INSPECTION_ABI_VERSION` and a new
+ *   edition, with no policy, or review it with the `review@1` warning
+ *   classification. Its calls and results can change in any release; new calls
+ *   or a new request layout get a new `TP_INSPECTION_ABI_VERSION` and a new
  *   result shape a new format tag.
  *
  * Check before use: `tp_abi_version()` must return the `TP_ABI_VERSION` this
@@ -43,6 +44,7 @@ extern "C" {
  *   TpPolicyBuilder *             caller  freed                        tp_policy_builder_free()
  *   TpAdmission *                 caller  freed                        tp_admission_free()
  *   TpInspection *                caller  freed                        tp_inspection_free()
+ *   TpReview *                    caller  freed                        tp_review_free()
  *   tp_policy_string() bytes      policy  tp_policy_free(policy)       (borrowed)
  *   tp_admission_accepted_utf8()  result  tp_admission_free(result)    (borrowed)
  *   tp_inspection_format() bytes  library the library is unloaded      (borrowed)
@@ -633,7 +635,7 @@ tp_status_t tp_admission_json(
  * the format tag the caller reads. Set `version` in every request.
  */
 
-#define TP_INSPECTION_ABI_VERSION UINT32_C(1)
+#define TP_INSPECTION_ABI_VERSION UINT32_C(2)
 
 /* The outcome of an inspection: counted, or nothing counted because the input is malformed. */
 typedef uint32_t tp_inspection_outcome_t;
@@ -743,6 +745,88 @@ tp_inspection_outcome_t tp_inspection_outcome(const TpInspection *inspection);
  */
 tp_status_t tp_inspection_json(
     const TpInspection *inspection,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Review: which parts of a text deserve a reader's attention, with the
+ * `review@1` classification. Classes 1 to 4 warn and 5 and 6 only describe;
+ * the FFI guide lists the reasons.
+ */
+
+/* Where a reviewed text came from, which decides what a leading U+FEFF is. */
+typedef uint32_t tp_medium_t;
+/* A file: a leading U+FEFF is its encoding signature, described as layout. */
+#define TP_MEDIUM_FILE UINT32_C(1)
+/* A copied or typed string: a leading U+FEFF is hidden spacing, a warning. */
+#define TP_MEDIUM_STRING UINT32_C(2)
+
+/* The outcome of a review: clear, attention, or nothing classified because the input is malformed. */
+typedef uint32_t tp_review_outcome_t;
+#define TP_REVIEW_INVALID UINT32_C(0)
+#define TP_REVIEW_CLEAR UINT32_C(1)
+#define TP_REVIEW_ATTENTION UINT32_C(2)
+#define TP_REVIEW_INVALID_ENCODING UINT32_C(3)
+
+typedef struct TpReview TpReview;
+
+/*
+ * Review raw encoded bytes under the installed edition whose ID is the
+ * `edition_len` bytes at `edition_ptr`, as a text from `medium`, keeping at
+ * most `shown` locations; every count stays exact. Encodings and `input_ptr`
+ * follow `tp_admit_bytes()`, and `options` caps the call with the statuses of
+ * an admission: an input over its cap gives `TP_STATUS_INPUT_TOO_LARGE`, a
+ * review that needs more output or storage `TP_STATUS_OUTPUT_CAPACITY` or
+ * `TP_STATUS_STORAGE_CAPACITY`, and none of them a handle, so an unfinished
+ * review never reads as clear. Returns `TP_STATUS_UNSUPPORTED` for an edition
+ * this build does not install or a build without the review's data, and
+ * `TP_STATUS_INVALID_ARGUMENT` for an unknown medium. On success,
+ * `*out_review` receives an owned handle.
+ */
+tp_status_t tp_review_bytes(
+    const uint8_t *edition_ptr,
+    size_t edition_len,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    tp_medium_t medium,
+    uint32_t shown,
+    const tp_options_t *options,
+    TpReview **out_review
+);
+
+/* `tp_review_bytes()` for native-endian UTF-16 code units; locations count code units. */
+tp_status_t tp_review_utf16(
+    const uint8_t *edition_ptr,
+    size_t edition_len,
+    const uint16_t *units_ptr,
+    size_t units_len,
+    tp_medium_t medium,
+    uint32_t shown,
+    const tp_options_t *options,
+    TpReview **out_review
+);
+
+/* Free a review handle (`NULL` is a safe no-op). */
+void tp_review_free(TpReview *review);
+
+/* Return the outcome, or `TP_REVIEW_INVALID` if `review == NULL`. */
+tp_review_outcome_t tp_review_outcome(const TpReview *review);
+
+/*
+ * Write the review as JSON into `out_buf`: the document `text-inspect` and the
+ * debugger read. It always has `classification` (`review@1`), `edition`,
+ * `format` (the inspection format tag), `medium` and `outcome` (`clear`,
+ * `attention` or `invalid`); a completed review adds `classes`, `counts`,
+ * `ingress`, `locations`, `reasons`, `rules` and `warnings`, and a malformed
+ * input `error`, `limit` and `location`. Returns `TP_STATUS_BUFFER_TOO_SMALL`
+ * (with the required length in `*out_len`) and no bytes if
+ * `out_cap < *out_len`.
+ */
+tp_status_t tp_review_json(
+    const TpReview *review,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len

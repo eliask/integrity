@@ -34,7 +34,7 @@ from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION = 5
 """The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
-INSPECTION_ABI_VERSION = 1
+INSPECTION_ABI_VERSION = 2
 """The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
