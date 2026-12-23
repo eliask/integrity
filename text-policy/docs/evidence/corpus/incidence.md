@@ -72,6 +72,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 1 | · | · | · | · | · |
 | `exempt/invisibles@1/registered-variation` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/emoji-sequence` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/joining-form-zwj` | · | · | · | · | · | · | · | · |
 <!-- END TABLE: incidence -->
 
 Matches per million scalars, for features with at least one match.

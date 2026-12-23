@@ -25,6 +25,7 @@ mod whitespace;
 mod words;
 
 pub use invisibles::InvisibleExemption;
+pub(crate) use words::joins_word;
 
 /// What a matcher reports.
 pub(crate) enum Event<'a> {

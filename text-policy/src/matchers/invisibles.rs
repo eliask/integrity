@@ -1,20 +1,27 @@
 //! `invisibles@1`: format and default-ignorable scalars, except where their context gives them a
 //! job. Each exemption is defined here, beside the matcher that names it.
 
+use bounded_unicode::{JoiningType, MajorCategory};
+
 use super::context::{
     NonJoinerContext, NonJoinerScan, is_direction_mark, is_registered_variation,
-    is_unconditional_paste_debris, is_word_break,
+    is_unconditional_paste_debris, is_word_break, resolve_script_set,
 };
 use super::{Emit, Event, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind};
+
+/// U+09CD BENGALI SIGN VIRAMA.
+const BENGALI_VIRAMA: char = '\u{09CD}';
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum InvisibleExemption {
-    /// U+200C or U+200D immediately after a virama (`Canonical_Combining_Class=9`).
+    /// U+200C or U+200D immediately after a virama (`Canonical_Combining_Class=9`), or U+200D
+    /// between a Bengali letter and the Bengali virama, as in ra-phala `র‍্য`.
     ViramaJoiner,
-    /// U+200C between two letters of one cursive-joining script, past combining marks.
+    /// U+200C between two letters of one cursive-joining script, or between an Arabic-script
+    /// digit and a letter, as before a Persian suffix, past combining marks.
     JoiningZwnj,
     /// U+200B between Southeast Asian letters, where it marks a word break.
     WordBreakZwsp,
@@ -22,16 +29,20 @@ pub enum InvisibleExemption {
     RegisteredVariation,
     /// A scalar inside a listed emoji spelling, registered emoji pair or valid flag sequence.
     EmojiSequence,
+    /// U+200D after a letter that joins on both sides, at the end of a word, where it shows the
+    /// letter's joined form, as in a Persian abbreviation.
+    JoiningFormZwj,
 }
 
 impl InvisibleExemption {
     /// Every exemption, in identifier order of the inspection vocabulary.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ViramaJoiner,
         Self::JoiningZwnj,
         Self::WordBreakZwsp,
         Self::RegisteredVariation,
         Self::EmojiSequence,
+        Self::JoiningFormZwj,
     ];
 
     /// Short identifier, as in `exempt/invisibles@1/word-break-zwsp`.
@@ -42,6 +53,7 @@ impl InvisibleExemption {
             Self::WordBreakZwsp => "word-break-zwsp",
             Self::RegisteredVariation => "registered-variation",
             Self::EmojiSequence => "emoji-sequence",
+            Self::JoiningFormZwj => "joining-form-zwj",
         }
     }
 }
@@ -58,8 +70,11 @@ pub(super) fn invisibles(
     if !edition.unicode().has_emoji_data() {
         return Err(Exhaustion::Internal);
     }
+    let bengali = resolve_script_set(edition, &["Beng"]);
     let mut previous = None;
     let mut prev_zwsp = None;
+    // The latest scalar that is not a combining mark.
+    let mut prev_base: Option<char> = None;
     let mut non_joiners = NonJoinerScan::new();
     edition
         .unicode()
@@ -79,9 +94,34 @@ pub(super) fn invisibles(
                 non_joiners.advance(edition, scalar);
                 let prev_scalar = previous;
                 let prev_zwsp_scalar = prev_zwsp;
+                let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
                 let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
                     && prev_scalar.is_some_and(|c| edition.unicode().combining_class(c) == 9);
+                // Bengali writes ra-phala as RA, ZWJ, VIRAMA, YA, so that RA keeps its form
+                // instead of becoming a reph; the joiner may stand before the virama after any
+                // consonant (The Unicode Standard, section 12.2, "Interaction of Repha and
+                // Ya-phalaa").
+                let before_bengali_virama = scalar == '\u{200D}'
+                    && rest.starts_with(BENGALI_VIRAMA)
+                    && prev_scalar.is_some_and(|c| {
+                        edition
+                            .unicode()
+                            .letter_scripts(c)
+                            .is_some_and(|scripts| scripts.intersects(bengali))
+                    });
+                // A joiner after a letter that joins on both sides, ending a word, shows that
+                // letter's joined form (section 23.2, "Cursive Connection").
+                let joining_form = scalar == '\u{200D}'
+                    && prev_base
+                        .is_some_and(|c| edition.unicode().joining_type(c) == JoiningType::Dual)
+                    && rest.chars().next().is_none_or(|next| {
+                        edition.classes(next).contains(Class::WhiteSpace)
+                            || edition.unicode().major_category(next) == MajorCategory::Punctuation
+                    });
                 previous = Some(scalar);
+                if !edition.unicode().is_mark(scalar) {
+                    prev_base = Some(scalar);
+                }
                 if !is_unconditional_paste_debris(scalar) {
                     prev_zwsp = Some(scalar);
                 }
@@ -98,15 +138,13 @@ pub(super) fn invisibles(
                 }
                 // Paste debris matches here too, as U+200B outside a word break does, so a policy
                 // that refuses invisibles without repairing paste debris still refuses it.
-                let exemption = if after_virama && non_joiner != Some(NonJoinerContext::Debris) {
-                    Some(InvisibleExemption::ViramaJoiner)
-                } else if scalar == '\u{200B}'
-                    && is_word_break(
-                        edition,
-                        prev_zwsp_scalar,
-                        text.get(end..).ok_or(Exhaustion::Internal)?,
-                    )
+                let exemption = if (after_virama && non_joiner != Some(NonJoinerContext::Debris))
+                    || before_bengali_virama
                 {
+                    Some(InvisibleExemption::ViramaJoiner)
+                } else if joining_form {
+                    Some(InvisibleExemption::JoiningFormZwj)
+                } else if scalar == '\u{200B}' && is_word_break(edition, prev_zwsp_scalar, rest) {
                     Some(InvisibleExemption::WordBreakZwsp)
                 } else if non_joiner == Some(NonJoinerContext::Orthographic) {
                     Some(InvisibleExemption::JoiningZwnj)

@@ -90,9 +90,9 @@ fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scala
 
 /// Each run of combining marks and grapheme extenders from the first one with no base to attach
 /// to, up to the next scalar that is neither. Format characters that extend a grapheme cluster,
-/// U+200C ZERO WIDTH NON-JOINER and the tag characters, are not marks: `invisibles@1`,
-/// `paste-debris@1` and `tag-payloads@1` judge them, so this rule passes over them as if they
-/// were absent.
+/// U+200C ZERO WIDTH NON-JOINER, U+200D ZERO WIDTH JOINER and the tag characters, are not
+/// marks: `invisibles@1`, `paste-debris@1` and `tag-payloads@1` judge them, so this rule passes
+/// over them as if they were absent.
 pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
@@ -103,7 +103,9 @@ pub(super) fn detached_marks(
     let mut bad_start: Option<usize> = None;
     for (at, scalar) in text.char_indices() {
         let extender = edition.unicode().is_grapheme_extender(scalar);
-        if extender && edition.classes(scalar).contains(Class::Format) {
+        // U+200D extends a cluster too, and `invisibles@1` judges it, as in Bengali RA, ZWJ,
+        // VIRAMA, where the virama belongs to the letter before the joiner.
+        if scalar == '\u{200D}' || (extender && edition.classes(scalar).contains(Class::Format)) {
             continue;
         }
         if extender || edition.unicode().is_mark(scalar) {

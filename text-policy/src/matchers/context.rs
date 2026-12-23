@@ -113,7 +113,7 @@ impl NonJoinerScan {
             }
             let shared = self
                 .letter_side
-                .and_then(|before| edition.unicode().letter_scripts(before))
+                .and_then(|before| joining_side_scripts(edition, before))
                 .zip(edition.unicode().letter_scripts(scalar))
                 .is_some_and(|(before, after)| {
                     before
@@ -129,6 +129,16 @@ impl NonJoinerScan {
         // The debris test stopped at a scalar that is not a mark, so the loop returned there.
         Err(Exhaustion::Internal)
     }
+}
+
+/// The scripts a non-joiner's preceding side counts for: a letter's scripts, and Arabic for an
+/// Arabic-Indic or Extended Arabic-Indic digit, after which Persian writes a suffix apart from
+/// the number, as it writes a suffix apart from a word.
+fn joining_side_scripts(edition: Edition, before: char) -> Option<ScriptSet> {
+    if matches!(before, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}') {
+        return Some(resolve_script_set(edition, &["Arab"]));
+    }
+    edition.unicode().letter_scripts(before)
 }
 
 pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {

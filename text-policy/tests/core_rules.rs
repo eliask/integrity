@@ -1765,6 +1765,8 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "کار\u{200C}ها",
         "تائینو\u{200C}ها",
         "ا\u{200C}ب",
+        // A Persian suffix after a number.
+        "۱۲\u{200C}ب",
         "ب\u{200C}\u{0640}ب",
         // Syriac is cursive too.
         "\u{0710}\u{200C}\u{0712}",
@@ -1782,7 +1784,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("ب\u{200C}a", 2..5, scalar_kind('\u{200C}')),
         ("\u{0710}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
         ("ب\u{200C}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
-        ("۱۲\u{200C}ب", 4..7, scalar_kind('\u{200C}')),
         // Beside a space, punctuation or an end of the text, U+200C is paste debris, which
         // this rule refuses too.
         ("ب\u{200C}\u{0650}", 2..5, scalar_kind('\u{200C}')),
@@ -3411,5 +3412,73 @@ fn detached_marks_pass_over_format_extenders() {
         ("!\u{E0068}\u{0301}", "detached-marks@1 E[5,7)"),
     ] {
         assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
+    }
+}
+
+#[test]
+fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
+    let invisibles = unrestricted_policy([
+        (RuleId::INVISIBLES_V1, Action::Reject),
+        (RuleId::DETACHED_MARKS_V1, Action::Reject),
+    ]);
+    for text in [
+        // Bengali ra-phala, and ZWJ before the virama after another consonant.
+        "\u{09B0}\u{200D}\u{09CD}\u{09AF}",
+        "\u{09AC}\u{200D}\u{09CD}\u{09AF}",
+        // A Persian suffix after Extended Arabic-Indic and Arabic-Indic digits.
+        "\u{06F1}\u{06F2}\u{200C}\u{0645}\u{0627}\u{0647}",
+        "\u{0661}\u{200C}\u{0645}",
+        // ZWJ after a dual-joining letter at the end of a word or the text.
+        "\u{06A9}\u{200D}",
+        "\u{06A9}\u{200D} \u{0628}",
+        "\u{0628}\u{064E}\u{200D}.",
+    ] {
+        assert!(passes(&invisibles, text), "{text:?}");
+    }
+    for (text, refused) in [
+        // ZWJ before a Bengali consonant, before another script's virama, or after a Latin
+        // letter.
+        ("\u{09B0}\u{200D}\u{09AF}", "invisibles@1 E[3,6)"),
+        ("a\u{200D}\u{09CD}", "invisibles@1 E[1,4)"),
+        // ZWNJ after an ASCII digit, or after an Arabic digit before a Latin letter.
+        ("12\u{200C}ab", "invisibles@1 E[2,5)"),
+        ("\u{0661}\u{200C}a", "invisibles@1 E[2,5)"),
+        // ZWJ between letters, after a right-joining letter, or after a Latin letter.
+        ("\u{06A9}\u{200D}\u{062A}", "invisibles@1 E[2,5)"),
+        ("\u{062F}\u{200D}", "invisibles@1 E[2,5)"),
+        ("pay\u{200D}", "invisibles@1 E[3,6)"),
+    ] {
+        assert_eq!(witnesses(&refuse(&invisibles, text)), [refused], "{text:?}");
+    }
+}
+
+#[test]
+fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols() {
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
+    for (text, refused) in [
+        ("a1\u{0430}", "mixed-script-words@1 E[0,4)"),
+        ("abc2\u{0430} x", "mixed-script-words@1 E[0,6)"),
+        ("v_\u{0430}", "mixed-script-words@1 E[0,4)"),
+        // The word ends at its last letter, not after the digits that follow it.
+        ("\u{0430}b12 x", "mixed-script-words@1 E[0,3)"),
+        // Omicron looks like o.
+        ("g\u{03BF}ogle", "mixed-script-words@1 E[0,7)"),
+        // A listed Greek letter counts as Latin, not as Cyrillic.
+        ("\u{0394}\u{0434}", "mixed-script-words@1 E[0,4)"),
+    ] {
+        assert_eq!(witnesses(&refuse(&mixed, text)), [refused], "{text:?}");
+    }
+    for text in [
+        "5\u{03BC}s",
+        "\u{0394}t = 5",
+        "3\u{03A9}m",
+        "2\u{03C0}r",
+        "\u{03BB}max",
+        "COVID19",
+        "\u{0414}\u{043E}\u{043C}2",
+        "x_1",
+        "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
+    ] {
+        assert!(passes(&mixed, text), "{text:?}");
     }
 }

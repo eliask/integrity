@@ -101,6 +101,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
 | `exempt/invisibles@1/registered-variation` | 0 | 0 |  |
 | `exempt/invisibles@1/emoji-sequence` | 0 | 0 |  |
+| `exempt/invisibles@1/joining-form-zwj` | 0 | 0 |  |
 <!-- END TABLE: coverage-singletons -->
 
 ## Dispositions
@@ -142,7 +143,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cf@1` | 170 | rule | `soft-hyphens@1` | superset | Only U+00AD. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+200B, U+200C, U+2060 and U+FEFF. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text. |
-| `exempt/invisibles@1/*` | 5 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
+| `exempt/invisibles@1/*` | 6 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | exact |  |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | conditional: [tag-runs](#mechanisms) |  |
 | `scalar/language-tag@1` | 1 | rule | `invisibles@1` | subset |  |

@@ -542,7 +542,7 @@ summary = "Invisible formatting characters that can hide data or split words for
 next_step = "Remove the invisible character. Retyping the word removes it."
 noun = "an invisible character"
 found = "contains an invisible character"
-description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts"
 location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
 witness = 'a\u{200B}b'
 witness_span = [1, 4]
@@ -557,6 +557,24 @@ text = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
 expect_verdict = "pass"
 expect_accepted = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
 note = "ZWNJ between two letters of a cursive script passes."
+
+[[rules.examples]]
+id = "invisibles-bengali-ra-phala-pass"
+label = "Positive: Bengali ra-phala with a joiner before the virama"
+kind = "positive"
+text = "\u09B0\u200D\u09CD\u09AF\u09BE\u09AC"
+expect_verdict = "pass"
+expect_accepted = "\u09B0\u200D\u09CD\u09AF\u09BE\u09AC"
+note = "The joiner after RA keeps it from becoming a reph, as the Unicode Standard spells ra-phala."
+
+[[rules.examples]]
+id = "invisibles-persian-number-suffix-pass"
+label = "Positive: Persian suffix after a number"
+kind = "positive"
+text = "\u06F1\u06F2\u200C\u0645\u0627\u0647"
+expect_verdict = "pass"
+expect_accepted = "\u06F1\u06F2\u200C\u0645\u0627\u0647"
+note = "Persian keeps a suffix apart from a number with a non-joiner, as it does after a word."
 
 [[rules.examples]]
 id = "invisibles-persian-plural-pass"
@@ -1289,7 +1307,7 @@ summary = "Accents and other combining marks with no letter to attach to, which 
 next_step = "Remove the stray mark, or put it right after the letter it belongs to."
 noun = "a mark with no letter to attach to"
 found = "contains a mark with no letter to attach to"
-description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence"
+description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over"
 location = "From the first mark or extender with no base to the end of its run of marks and extenders"
 witness = '\u{0301}\u{0302}a'
 witness_span = [0, 4]
@@ -1465,7 +1483,7 @@ summary = "Words that mix writing systems to pass as another word, such as paypa
 next_step = "Retype the word in one writing system."
 noun = "a word that mixes writing systems"
 found = "contains a word that mixes writing systems"
-description = "Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script"
+description = "Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too"
 location = "The whole word"
 witness = 'p\u{0430}ypal pay'
 witness_span = [0, 7]
@@ -1489,6 +1507,26 @@ text = "\u0E15\u0E49\u0E2D\u0E07wfh\u0E23\u0E31\u0E1A"
 expect_verdict = "pass"
 expect_accepted = "\u0E15\u0E49\u0E2D\u0E07wfh\u0E23\u0E31\u0E1A"
 note = "Thai is written without spaces between words, so a change to or from Latin ends a word."
+
+[[rules.examples]]
+id = "mixed-script-greek-units-pass"
+label = "Positive: Greek letters that look like no Latin letter, in units and formulas"
+kind = "positive"
+text = "5\u03BCs \u0394t 3\u03A9m \u03BBmax"
+expect_verdict = "pass"
+expect_accepted = "5\u03BCs \u0394t 3\u03A9m \u03BBmax"
+note = "Mu, delta, omega and lambda resemble no Latin letter, so a Latin word may hold them."
+
+[[rules.examples]]
+id = "mixed-script-digit-refuse"
+label = "Negative: Cyrillic letter after a digit inside a word"
+kind = "negative"
+text = "a1\u0430"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "mixed-script-words@1"
+expect_span = [0, 4]
+note = "Digits and underscores do not end a word, so a1 with a Cyrillic a is one word."
 
 [[rules.examples]]
 id = "mixed-script-myanmar-insertion-refuse"

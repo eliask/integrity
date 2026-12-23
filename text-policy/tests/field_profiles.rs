@@ -664,8 +664,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         "A漢한",
         "aʼ",
         "ʼа",
-        "a1а",
         "a-α",
+        // A Greek letter that looks like no Latin letter counts as Latin too.
+        "aλ",
+        "5μs",
         "aʻ",
         // A script written without spaces between words changes words where it meets another.
         "ต้องwfhรับ",
@@ -682,7 +684,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         ("aʼа", 0..5),
         // The Highly Restrictive combinations still judge mixes among their own scripts.
         ("한カ", 0..6),
-        ("aλ", 0..3),
+        ("aα", 0..3),
+        // Numbers and underscores stay inside a word.
+        ("a1а", 0..4),
+        ("v_а", 0..4),
         // A Latin i for the final YEH of a Persian word.
         ("اضافi", 0..9),
         // A lookalike word inside unspaced text or after tatweel is still one word.

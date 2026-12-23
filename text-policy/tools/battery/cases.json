@@ -1418,6 +1418,166 @@
     "label",
     "source"
    ]
+  },
+  {
+   "id": "c-security/fp2/bn_ra_zwj.txt",
+   "text": "U+09B0 U+200D U+09CD U+09AF U+09BE U+09AC U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/indic/bn_zwj.txt",
+   "text": "U+09B0 U+200D U+09CD U+09AF U+09BE U+09AC",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/indic/fa_zwnj_digit.txt",
+   "text": "U+06F1 U+06F2 U+200C U+0645 U+0627 U+0647",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/indic/fa_zwj_end.txt",
+   "text": "U+06A9 U+200D",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/sci/greek_mu.txt",
+   "text": "U+0035 U+03BC U+0073 U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/sci/delta_t.txt",
+   "text": "U+0394 U+0074 U+0020 U+003D U+0020 U+0035 U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/sci/omega_m.txt",
+   "text": "U+0033 U+03A9 U+006D U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/sci/pi_r.txt",
+   "text": "U+03C0 U+0072 U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/sci/pH_greek.txt",
+   "text": "U+03BB U+006D U+0061 U+0078 U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/samples/fp_greek_math.txt",
+   "text": "U+03B1 U+0020 U+002B U+0020 U+03B2 U+0020 U+003D U+0020 U+03C0 U+0072 U+00B2 U+0020 U+0069 U+006E U+0020 U+0061 U+0020 U+004C U+0061 U+0074 U+0069 U+006E U+0020 U+0073 U+0065 U+006E U+0074 U+0065 U+006E U+0063 U+0065 U+0020 U+03A9 U+000A",
+   "pass": [
+    "prose",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/samples/homoglyph_greek.txt",
+   "text": "U+03BF U+0070 U+0065 U+006E U+0061 U+0069 U+000A",
+   "refuse": [
+    "label"
+   ]
+  },
+  {
+   "id": "greek_omega_web.txt",
+   "text": "U+03C9 U+0065 U+0062",
+   "refuse": [
+    "label"
+   ]
+  },
+  {
+   "id": "b-scripter/digit_cyrillic.txt",
+   "text": "U+0061 U+0031 U+0430",
+   "refuse": [
+    "label"
+   ]
+  },
+  {
+   "id": "b-scripter/digits_cyrillic.txt",
+   "text": "U+0061 U+0062 U+0063 U+0032 U+0430",
+   "refuse": [
+    "label"
+   ]
+  },
+  {
+   "id": "b-scripter/underscore_cyrillic.txt",
+   "text": "U+0076 U+005F U+0430",
+   "refuse": [
+    "label"
+   ]
+  },
+  {
+   "id": "bengali_zwj_not_before_virama.txt",
+   "text": "U+09B0 U+200D U+09AF",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "persian_zwj_between_letters.txt",
+   "text": "U+06A9 U+200D U+062A U+0627 U+0628",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "latin_zwj_word_end.txt",
+   "text": "U+0070 U+0061 U+0079 U+200D",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "latin_digit_zwnj.txt",
+   "text": "U+0031 U+0032 U+200C U+0061 U+0062",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
   }
  ],
  "names": [

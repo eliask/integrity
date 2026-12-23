@@ -515,15 +515,25 @@ fn joiner_contexts_match_unicode_data() {
             let alone = passed(c) || opens(c);
             let solid_open = opens(c) && !passed(c);
             // Each probe starts after a space or at the start of the text, and ends with a space.
+            // A ZWJ after a dual-joining letter, before a space, shows its joined form.
+            let joined_form = !mark(c) && joining[c as usize] == "D";
+            // Persian keeps a suffix apart from an Arabic-script number with a ZWNJ.
+            let number_suffix = matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}');
             for (prefix, middle, suffix, debris, orthographic) in [
-                (None, '\u{200D}', None, false, false),
-                (None, '\u{200C}', Some(beh), alone, cursive_pair(c, beh)),
+                (None, '\u{200D}', None, false, joined_form),
+                (
+                    None,
+                    '\u{200C}',
+                    Some(beh),
+                    alone,
+                    number_suffix || cursive_pair(c, beh),
+                ),
                 (
                     Some(beh),
                     '\u{200C}',
                     Some(beh),
                     solid_open,
-                    mark(c) || cursive_pair(c, beh),
+                    number_suffix || mark(c) || cursive_pair(c, beh),
                 ),
                 (None, '\u{200C}', Some(c), alone, cursive_pair(c, c)),
             ] {
