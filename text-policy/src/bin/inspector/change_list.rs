@@ -134,7 +134,8 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
             | RuleId::CONTROLS_EXCEPT_LF_V1
             | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
             | RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => match scalar {
-                Some('\t') => separators.push(('\t', "SPACE")),
+                // TAB and BEL separate columns and table cells: deleting them joins the words.
+                Some(c @ ('\t' | '\u{0007}')) => separators.push((c, "SPACE")),
                 // Word writes a manual line break as VT; NEL is a line break too.
                 Some(c @ ('\u{000B}' | '\u{0085}')) => separators.push((c, "LF")),
                 Some('\r' | '\n') | None => {}

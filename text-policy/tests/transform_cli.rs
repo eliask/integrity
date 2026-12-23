@@ -302,6 +302,8 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         ("echo hi\u{0003} && rm -rf foo\n", "--remove U+0003 -"),
         ("Invoice_\u{202E}fdp.exe", "--remove direction-controls -"),
         ("a\u{2028}b", "--replace U+2028=LF -"),
+        // A cell mark separates words, so the hint replaces it rather than joining them.
+        ("Cell A\u{0007}Cell B\n", "--replace U+0007=SPACE -"),
     ] {
         let output = pipe(&["--policy", "prose@1", "-"], input.as_bytes());
         assert!(
