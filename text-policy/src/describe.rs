@@ -340,7 +340,12 @@ impl Description<'_, '_> {
     }
 }
 
-#[cfg(all(test, feature = "edition-u18"))]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "scalar-names"
+))]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
