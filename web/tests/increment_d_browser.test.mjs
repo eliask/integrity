@@ -372,12 +372,23 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.equal(grid1280.belowColumns, true, "Full rule list must sit below both columns");
     assert.ok(grid1280.columns >= 2, `Expected at least 2 card columns at 1280px, got ${grid1280.columns}`);
     assert.equal(grid1280.cardCount, grid1280.summaryCount);
-    await pressKey("Tab", "Tab", 9);
-    const tabTarget = await cdp.evaluate(`(() => {
-      const region = document.querySelector('[data-part="policy-other-rules"]');
-      return document.activeElement === region.querySelector('select.itd-rule-action-select');
-    })()`);
-    assert.equal(tabTarget, true, "Tab from Other rules must reach the first rule in the list");
+    // Between the toggle and the list in page order sit the two copy buttons of the policy string.
+    const tabStops = [];
+    for (let i = 0; i < 4 && tabStops.at(-1) !== "rule"; i += 1) {
+      await pressKey("Tab", "Tab", 9);
+      tabStops.push(
+        await cdp.evaluate(`(() => {
+          const a = document.activeElement;
+          if (a === document.querySelector('[data-part="policy-other-rules"] select.itd-rule-action-select')) return "rule";
+          return a?.dataset?.role ?? a?.tagName;
+        })()`),
+      );
+    }
+    assert.deepEqual(
+      tabStops,
+      ["copy-policy-string", "copy-page-link", "rule"],
+      "Tab from Other rules must reach the first rule in the list",
+    );
     await checkInvariants("Other rules open 1280x800");
 
     await setViewport(390, 844);

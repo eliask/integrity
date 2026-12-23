@@ -14,7 +14,7 @@
  * narrow screen, where it would otherwise push the inspected text down.
  */
 
-import { formatDocReference } from "../present.mjs";
+import { formatDocReference, LIMIT_UNIT_CHOICES } from "../present.mjs";
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -56,6 +56,26 @@ function policyStringNodes(policyString) {
     .map((piece) => el("span", { className: "itd-policy-string-piece", textContent: piece }));
 }
 
+// A button that copies and then says so for a moment. The callback returns whether it copied.
+function copyButton(label, role, copy) {
+  const button = el("button", {
+    type: "button",
+    className: "itd-btn-secondary",
+    "data-role": role,
+    textContent: label,
+  });
+  let timer = null;
+  button.addEventListener("click", async () => {
+    const ok = await copy();
+    button.textContent = ok ? "Copied" : "Could not copy";
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      button.textContent = label;
+    }, 2000);
+  });
+  return button;
+}
+
 export function createPolicyPanelView(target, callbacks = {}) {
   const singleContainer =
     target && typeof target.appendChild === "function" ? target : null;
@@ -72,6 +92,9 @@ export function createPolicyPanelView(target, callbacks = {}) {
     el("p", { className: "itd-eyebrow", textContent: "Field policy" }),
   );
   const headBody = el("div", { "data-role": "policy-head-body" });
+  // The length control and the reset bar sit outside the part that is rebuilt on every update, so
+  // a number being typed keeps its focus.
+  const headFoot = el("div", { "data-role": "policy-head-foot" });
   headRoot.appendChild(headBody);
 
   const rulesRoot = el(
@@ -116,6 +139,98 @@ export function createPolicyPanelView(target, callbacks = {}) {
   otherRulesDetails.addEventListener("toggle", syncOtherRules);
   rulesRoot.append(rulesBody, otherRulesDetails);
 
+  const lengthUnit = el(
+    "select",
+    { className: "itd-length-unit", "data-role": "length-unit", "aria-label": "Length unit" },
+    ...LIMIT_UNIT_CHOICES.map((u) => el("option", { value: u.id, textContent: u.label })),
+  );
+  const lengthInput = (role, label) =>
+    el("input", {
+      type: "text",
+      inputMode: "numeric",
+      autocomplete: "off",
+      className: "itd-length-input",
+      "data-role": role,
+      "aria-label": label,
+      placeholder: "none",
+    });
+  const lengthMin = lengthInput("length-min", "Minimum length");
+  const lengthMax = lengthInput("length-max", "Maximum length");
+  const lengthHint = el("p", { className: "itd-length-hint", "data-role": "length-hint" });
+  const lengthError = el("p", {
+    className: "itd-repertoire-error",
+    "data-role": "length-error",
+    role: "alert",
+    hidden: true,
+  });
+  const lengthOther = el("p", { className: "itd-length-hint", "data-role": "length-other", hidden: true });
+  const lengthRoot = el(
+    "div",
+    { className: "itd-length-box", "data-role": "length-control", hidden: true },
+    el(
+      "div",
+      { className: "itd-length-row" },
+      el("span", { className: "itd-sub-eyebrow", textContent: "Length" }),
+      el("label", { className: "itd-length-field" }, el("span", { textContent: "min" }), lengthMin),
+      el("label", { className: "itd-length-field" }, el("span", { textContent: "max" }), lengthMax),
+      el("label", { className: "itd-length-field itd-length-unit-field" }, lengthUnit),
+    ),
+    lengthHint,
+    lengthOther,
+    lengthError,
+  );
+  // The unit last chosen, kept while neither bound is set.
+  let chosenUnit = LIMIT_UNIT_CHOICES[0].id;
+  const parseBound = (input) => {
+    const raw = input.value.trim();
+    if (raw === "") return { value: null };
+    if (!/^\d{1,15}$/.test(raw)) return { error: "Lengths are whole numbers, such as 1." };
+    return { value: Number(raw) };
+  };
+  const applyLength = () => {
+    const min = parseBound(lengthMin);
+    const max = parseBound(lengthMax);
+    const error =
+      min.error ?? max.error ??
+      (min.value !== null && max.value !== null && min.value > max.value
+        ? "The minimum is above the maximum."
+        : null);
+    lengthError.hidden = error === null;
+    lengthError.textContent = error ?? "";
+    if (error) return;
+    chosenUnit = lengthUnit.value;
+    const bounds = {};
+    if (min.value !== null) bounds.min = min.value;
+    if (max.value !== null) bounds.max = max.value;
+    callbacks.onLimitsChange?.(Object.keys(bounds).length > 0 ? { [chosenUnit]: bounds } : {});
+  };
+  for (const node of [lengthMin, lengthMax]) node.addEventListener("input", applyLength);
+  lengthUnit.addEventListener("change", applyLength);
+  const syncLength = (limits) => {
+    if (!limits) {
+      lengthRoot.hidden = true;
+      return;
+    }
+    lengthRoot.hidden = false;
+    if (limits.unit) chosenUnit = limits.unit;
+    lengthUnit.value = chosenUnit;
+    // Keep what is being typed; show the policy's numbers otherwise.
+    const show = (input, value) => {
+      const current = parseBound(input);
+      if (document.activeElement === input && (current.error || current.value === value)) return;
+      input.value = value === null ? "" : String(value);
+    };
+    show(lengthMin, limits.min);
+    show(lengthMax, limits.max);
+    // The unit's explanation appears once a limit counts in it.
+    lengthHint.hidden = !limits.unit;
+    lengthHint.textContent = LIMIT_UNIT_CHOICES.find((u) => u.id === chosenUnit)?.hint ?? "";
+    lengthOther.hidden = !limits.otherUnits;
+    lengthOther.textContent = limits.otherUnits
+      ? "The policy also limits other units; changing the length here replaces those limits."
+      : "";
+  };
+
   const policyStringCode = el("code", { className: "itd-policy-string-code", "data-role": "policy-string" });
   const appliedLabel = el("p", { className: "itd-applied-label", "data-role": "policy-label" });
   const appliedNote = el("p", { className: "itd-applied-note", "data-role": "policy-label-note" });
@@ -135,7 +250,17 @@ export function createPolicyPanelView(target, callbacks = {}) {
       "aria-label": "Applied policy",
       hidden: true,
     },
-    el("p", { className: "itd-eyebrow", textContent: "Applied policy" }),
+    el(
+      "div",
+      { className: "itd-applied-head" },
+      el("p", { className: "itd-eyebrow", textContent: "Applied policy" }),
+      el(
+        "div",
+        { className: "itd-copy-row" },
+        copyButton("Copy string", "copy-policy-string", () => callbacks.onCopyPolicyString?.()),
+        copyButton("Copy link", "copy-page-link", () => callbacks.onCopyPageLink?.()),
+      ),
+    ),
     appliedLabel,
     appliedNote,
     el(
@@ -155,7 +280,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
       " to check files with this exact policy. The page link keeps it too. Both name the Unicode edition, the character data the policy checks with, so they give the same result wherever that edition is installed.",
     ),
   );
-  headRoot.append(policyStringRoot);
+  headRoot.append(lengthRoot, headFoot, policyStringRoot);
 
   const openDisclosures = new Set();
 
@@ -294,6 +419,8 @@ export function createPolicyPanelView(target, callbacks = {}) {
       const panel = vm?.policyPanel;
       if (!panel) {
         headBody.replaceChildren();
+        headFoot.replaceChildren();
+        lengthRoot.hidden = true;
         policyStringRoot.hidden = true;
         rulesBody.replaceChildren();
         otherRulesDetails.hidden = true;
@@ -418,24 +545,24 @@ export function createPolicyPanelView(target, callbacks = {}) {
           },
           el("button", {
             type: "button",
-            className: `itd-seg-btn${!isPackMode ? " is-selected" : ""}`,
+            className: `itd-seg-btn${!isPackMode && !panel.linkError ? " is-selected" : ""}`,
             "data-role": "repertoire-mode-btn",
             "data-mode": "unrestricted",
-            "aria-pressed": String(!isPackMode),
+            "aria-pressed": String(!isPackMode && !panel.linkError),
             textContent: "Any writing system",
             onClick: () => {
-              if (isPackMode) callbacks.onRepertoireModeChange?.("unrestricted");
+              if (isPackMode || panel.linkError) callbacks.onRepertoireModeChange?.("unrestricted");
             },
           }),
           el("button", {
             type: "button",
-            className: `itd-seg-btn${isPackMode ? " is-selected" : ""}`,
+            className: `itd-seg-btn${isPackMode && !panel.linkError ? " is-selected" : ""}`,
             "data-role": "repertoire-mode-btn",
             "data-mode": "pack-union",
-            "aria-pressed": String(isPackMode),
+            "aria-pressed": String(isPackMode && !panel.linkError),
             textContent: "Selected packs",
             onClick: () => {
-              if (!isPackMode) callbacks.onRepertoireModeChange?.("pack-union");
+              if (!isPackMode || panel.linkError) callbacks.onRepertoireModeChange?.("pack-union");
             },
           }),
         ),
@@ -505,8 +632,9 @@ export function createPolicyPanelView(target, callbacks = {}) {
       }
       headChildren.push(repSection);
 
+      const footChildren = [];
       if (panel.canReset && panel.diffSummary) {
-        headChildren.push(
+        footChildren.push(
           el(
             "div",
             { className: "itd-policy-diff-bar" },
@@ -525,6 +653,8 @@ export function createPolicyPanelView(target, callbacks = {}) {
       }
 
       headBody.replaceChildren(...headChildren);
+      headFoot.replaceChildren(...footChildren);
+      syncLength(panel.limits);
 
       const applied = panel.applied;
       policyStringRoot.hidden = !applied;
