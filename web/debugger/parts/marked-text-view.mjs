@@ -7,6 +7,8 @@
  * supports read-only inline bad-byte badges (`a[FF]b`) for malformed inputs.
  */
 
+import { lineBaseDirection } from "../present.mjs";
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, val] of Object.entries(props)) {
@@ -950,7 +952,10 @@ export function createMarkedTextView(container, callbacks = {}) {
         ? group.markerIds.indexOf(vm.selectedMarker.id)
         : -1;
       const isSelected = activeIdx >= 0;
-      const labelText = group.count > 1 ? `${group.label} ×${group.count}` : group.label;
+      const labelText =
+        group.count > 1
+          ? `${group.label} ×${group.count}${vm.markedListIsCut ? " shown" : ""}`
+          : group.label;
 
       items.push(
         el(
@@ -1089,7 +1094,11 @@ export function createMarkedTextView(container, callbacks = {}) {
     activeLineReveal.hidden = false;
     activeLineReveal.replaceChildren(
       el("span", { className: "itd-active-line-label", textContent: vm.activeLine.label }),
-      el("div", { className: "itd-active-line-tokens" }, ...tokenNodes),
+      el(
+        "div",
+        { className: "itd-active-line-tokens", dir: lineBaseDirection(vm.sourceText.slice(vm.activeLine.utf16Start, vm.activeLine.utf16End)) },
+        ...tokenNodes,
+      ),
     );
   }
 

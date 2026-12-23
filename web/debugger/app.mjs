@@ -25,6 +25,17 @@ export {
   getSharedEngineClient,
 };
 
+/** Puts text on the clipboard; whether it got there. */
+async function writeClipboard(text) {
+  try {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function mountDebuggerPage(rootEl, options = {}) {
   if (!rootEl) {
     throw new Error("mountDebuggerPage requires a host root element");
@@ -111,16 +122,13 @@ export function mountDebuggerPage(rootEl, options = {}) {
     },
     onCopyAccepted: async (text) => {
       if (!text) return;
-      try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text);
-        }
+      if (await writeClipboard(text)) {
         session.setCopied(true);
         if (copiedTimer) clearTimeout(copiedTimer);
         copiedTimer = setTimeout(() => {
           if (!disposed) session.setCopied(false);
         }, 2000);
-      } catch {
+      } else {
         session.setCopied(false);
       }
     },
@@ -146,6 +154,18 @@ export function mountDebuggerPage(rootEl, options = {}) {
       },
       onResetPolicy: () => {
         void session.resetPolicy();
+      },
+      onLimitsChange: (limits) => {
+        void session.setLimits(limits);
+      },
+      onCopyPolicyString: () => {
+        const pinned = session.getViewModel().policyPanel?.policyString;
+        return pinned ? writeClipboard(pinned) : false;
+      },
+      // The link names the policy only, never the text.
+      onCopyPageLink: () => {
+        const pinned = session.getViewModel().policyPanel?.policyString;
+        return pinned ? writeClipboard(`${location.href.split("#")[0]}#${pinned}`) : false;
       },
     },
   );

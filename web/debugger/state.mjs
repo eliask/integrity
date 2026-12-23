@@ -11,12 +11,15 @@ import {
   buildLogicalLineSegments,
   describeMultiScalarCluster,
   describeScalarForDisplay,
+  findOddLetters,
   formatCodePointHex,
   formatExampleSnippet,
   formatListPlain,
   formatMalformedLabel,
   formatPolicyDifference,
+  isTagCharacter,
   LIMIT_UNIT_NAMES,
+  limitsForControl,
   presentFieldProfile,
   presentPack,
   presentRefusalExplanation,
@@ -349,6 +352,13 @@ export function reduce(state, action) {
         evaluationVm: null,
         acceptedText: null,
         errorMessage: null,
+      });
+
+    case "POLICY_LIMITS_CHANGED":
+      return nextEvalState(state, action.evalSeq, {
+        policyDraftError: null,
+        policyLinkError: null,
+        limits: Object.freeze(structuredClone(action.limits ?? {})),
       });
 
     case "POLICY_RESET":
@@ -760,6 +770,15 @@ function deriveReportCompleteness(state) {
   };
 }
 
+function isTagRun(sourceMap, span) {
+  const slice = sourceMap.decodeNativeSlice(span.start, span.end);
+  if (slice.length === 0) return false;
+  for (const ch of slice) {
+    if (!isTagCharacter(ch.codePointAt(0))) return false;
+  }
+  return true;
+}
+
 function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
@@ -785,7 +804,10 @@ function buildMarkers({ state, repairs, sourceMap }) {
       continue;
     }
     const { kind, rule } = violation.reason;
-    const src = kind === "invalid_encoding" ? raw : snapSpanToCluster(raw.start, raw.end);
+    // Tag characters extend the grapheme cluster of the character before them, but they are the
+    // offenders, so their marker covers only them.
+    const ownMarker = kind === "invalid_encoding" || isTagRun(sourceMap, raw);
+    const src = ownMarker ? raw : snapSpanToCluster(raw.start, raw.end);
     const k = keyFor(src.start, src.end);
     let entry = spanMap.get(k);
     if (!entry) {
@@ -872,7 +894,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
             (it) => it.token?.code_point === 0xfe0e || it.token?.code_point === 0xfe0f,
           ).length;
 
-          let customLabel = "Combined glyph sequence";
+          let customLabel = "Zero-width non-joiner";
           let customToken = SPECIAL_SCALARS[cp]?.token ?? formatCodePointHex(cp);
           if (zwjCount > 0) {
             customLabel =
@@ -1066,9 +1088,29 @@ function buildMarkers({ state, repairs, sourceMap }) {
       (rid) => CATEGORY_RULES.has(rid) || rid.startsWith("controls"),
     );
 
+    const odd = isMixedScriptWord
+      ? findOddLetters(details.constituents, {
+          complete: details.totalConstituents === details.constituents.length,
+        })
+      : null;
     if (isMixedScriptWord && details.constituents.length > 1) {
       label = "Mixed-script word";
-      token = rawSlice;
+      token = odd?.marked ?? rawSlice;
+    }
+
+    // A run of tag characters: the marker is the run, with how many there are.
+    const isTagMarker =
+      details.constituents.length > 0 &&
+      details.constituents.every((c) => isTagCharacter(c.codePoint)) &&
+      !seed.isFoldedCluster;
+    const hiddenTagCount = isTagMarker ? details.totalConstituents : 0;
+    if (isTagMarker) {
+      label = hiddenTagCount === 1 ? "Hidden tag character" : `Hidden tag characters (${formatCount(hiddenTagCount)})`;
+      token = "TAG";
+      if (hiddenTagCount > 4) {
+        const last = details.constituents[details.constituents.length - 1];
+        codePointHex = `${details.constituents[0].codePointHex} \u2026 ${last.codePointHex}`;
+      }
     }
 
     let graphemeSummary = seed.extraSummary ?? null;
@@ -1142,8 +1184,17 @@ function buildMarkers({ state, repairs, sourceMap }) {
     }
 
     let finalNeighbors = details.neighbors;
+    if (odd && odd.indexes.length > 0) {
+      const oddStarts = new Set(odd.indexes.map((i) => details.constituents[i].nativeStart));
+      finalNeighbors = Object.freeze(
+        finalNeighbors.map((n) =>
+          n.role === "target" && oddStarts.has(n.nativeStart) ? Object.freeze({ ...n, isOdd: true }) : n,
+        ),
+      );
+    }
     let finalContextSentence = details.contextSentence;
     if (seed.isFoldedCluster) {
+      finalNeighbors = details.neighbors;
       const unitLabel = sourceMap.kind === "utf16-units" ? "UTF-16 units" : "bytes";
       finalContextSentence = `Folded sequence (${seed.foldedSummary}) spanning ${unitLabel} ${seed.nativeStart.toLocaleString("en-US")}–${seed.nativeEnd.toLocaleString("en-US")}.`;
       const beforeCell = details.neighbors.find((n) => n.role === "before") ?? null;
@@ -1209,6 +1260,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
       showScript,
       showCategory,
       mixedScripts: Object.freeze(mixedScripts),
+      oddLetters: odd?.letters ?? Object.freeze([]),
+      markedWord: odd?.marked ?? null,
+      hiddenTagCount,
       rawSlice,
       constituents: details.constituents,
       gloss: info.gloss,
@@ -1408,16 +1462,20 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       selectedPackNames,
       foldedCluster: refMarker?.foldedCluster ?? null,
       foldedMarkName: refMarker?.foldedMarkName ?? null,
+      hiddenTagCount: refMarker?.hiddenTagCount ?? 0,
+      oddLetters: refMarker?.oddLetters ?? null,
+      markedWord: refMarker?.markedWord ?? null,
       prevNeighbor,
       nextNeighbor,
       matchingRuleCount: matchTitles.length,
     });
 
+    const subject = (refMarker?.hiddenTagCount ?? 0) > 1 ? "these characters" : "this character";
     let overlapSentence = null;
     if (matchTitles.length === 2) {
-      overlapSentence = `Two rules refuse this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
+      overlapSentence = `Two rules refuse ${subject}: ${matchTitles[0]} and ${matchTitles[1]}.`;
     } else if (matchTitles.length > 2) {
-      overlapSentence = `${matchTitles.length} rules refuse this character: ${formatListPlain(matchTitles)}.`;
+      overlapSentence = `${matchTitles.length} rules refuse ${subject}: ${formatListPlain(matchTitles)}.`;
     }
 
     const otherViolations = Object.freeze(
@@ -1610,7 +1668,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         description: f.description,
         docTarget: f.docTarget,
         examples: buildRuleExamplesVm(f.examples),
-        selected: fid === activeFieldId,
+        // A link the engine refused applies no policy, so no profile is the one in force.
+        selected: fid === activeFieldId && !state.policyLinkError,
       });
     }),
   );
@@ -1812,6 +1871,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     applied,
     policyString: applied?.pinned ?? null,
     linkError: state.policyLinkError,
+    limits: limitsForControl(state.limits),
     affectedRules: Object.freeze(affectedRules),
     otherRules: Object.freeze(otherRules),
     emptyReason,
@@ -2004,6 +2064,7 @@ export function deriveFirstScreenViewModel(state) {
   const {
     vm: evalVm,
     refusal,
+    characters,
     obsTruncated,
     onlyTruncated,
     isInvalidEncoding,
@@ -2037,7 +2098,9 @@ export function deriveFirstScreenViewModel(state) {
   // own cap on markers leaves out ones it knows about and can count.
   let markedCountLabel = null;
   if (markers.length > 0) {
-    if (onlyTruncated) {
+    if (obsTruncated && !isInvalidEncoding && !isIncompleteEval) {
+      markedCountLabel = `${markers.length} of ${formatCount(characters.found)} special characters marked:`;
+    } else if (onlyTruncated) {
       markedCountLabel = `${markers.length} marked (may be incomplete):`;
     } else if (hasTruncatedScan) {
       markedCountLabel = `${markers.length} marked (stopped early):`;
@@ -2076,6 +2139,8 @@ export function deriveFirstScreenViewModel(state) {
     markers,
     totalMarkedCount: markers.length,
     markedCountLabel,
+    // The chips count only the markers the page drew, so they read "shown", not as a total.
+    markedListIsCut: onlyTruncated || hasTruncatedScan || markersFound > markers.length,
     emptyMarkedLabel,
     markedGroups,
     selectedMarker,

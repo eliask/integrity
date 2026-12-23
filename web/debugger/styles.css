@@ -937,6 +937,38 @@ body.itd-page {
   margin-top: 0.12rem;
 }
 
+.itd-character-detail .itd-neighbor-name {
+  font-size: 0.7rem;
+  line-height: 1.25;
+  color: var(--itd-fg);
+  margin-top: 0.1rem;
+  overflow-wrap: anywhere;
+}
+
+/* In a mixed-script word only the odd letter stands out; the other letters keep the neutral look. */
+.itd-character-detail .itd-neighbor-cell.is-target.is-same-script {
+  border-color: var(--itd-border);
+  background: var(--itd-surface-subtle);
+}
+
+.itd-character-detail .itd-neighbor-cell.is-odd {
+  border-width: 2px;
+  box-shadow: 0 0 0 1px var(--itd-refuse-border);
+}
+
+.itd-character-detail .itd-neighbor-odd {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--itd-refuse-fg);
+  margin-top: 0.12rem;
+}
+
+.itd-character-detail .itd-detail-gloss {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--itd-fg);
+}
+
 .itd-character-detail .itd-detail-meta-line {
   margin: 0;
   font-size: 0.86rem;
@@ -1558,4 +1590,90 @@ body.itd-page {
   text-align: left;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+/* Length control: bounds and the unit they count in, on one row where it fits. */
+.itd-policy-head .itd-length-box {
+  margin-top: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--itd-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.itd-policy-head .itd-length-box[hidden] {
+  display: none !important;
+}
+
+.itd-policy-head .itd-length-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+}
+
+.itd-policy-head .itd-length-field {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--itd-muted);
+}
+
+.itd-policy-head .itd-length-input {
+  width: 3.6rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.3rem;
+  border: 1px solid var(--itd-border);
+  border-radius: 0.4rem;
+  background: var(--itd-surface);
+  color: var(--itd-fg);
+  font: inherit;
+  font-size: 0.86rem;
+}
+
+.itd-policy-head .itd-length-unit-field {
+  flex: 1 1 5.5rem;
+  min-width: 0;
+}
+
+.itd-policy-head .itd-length-unit-field select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.75rem;
+}
+
+.itd-policy-head .itd-length-hint[hidden] {
+  display: none;
+}
+
+.itd-policy-head .itd-length-hint {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--itd-muted);
+}
+
+.itd-policy-string .itd-applied-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.5rem;
+}
+
+.itd-policy-string .itd-applied-head .itd-eyebrow {
+  margin: 0;
+}
+
+.itd-policy-string .itd-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.itd-policy-string .itd-copy-row button.itd-btn-secondary {
+  min-height: 1.6rem;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.8rem;
 }

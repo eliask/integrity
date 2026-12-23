@@ -78,7 +78,83 @@ export function formatCategoryLabel(code) {
   return CATEGORY_NAMES[code] ?? code;
 }
 
+// Controls with no printable form get a short token and a plain name like the other special
+// characters, so a chip never shows a raw control character.
+const C0_CONTROLS = Object.freeze([
+  [0x01, "SOH", "Start of heading"],
+  [0x02, "STX", "Start of text"],
+  [0x04, "EOT", "End of transmission"],
+  [0x05, "ENQ", "Enquiry"],
+  [0x06, "ACK", "Acknowledge"],
+  [0x07, "BEL", "Bell"],
+  [0x08, "BS", "Backspace"],
+  [0x0b, "VT", "Vertical tab"],
+  [0x0c, "FF", "Form feed"],
+  [0x0e, "SO", "Shift out"],
+  [0x0f, "SI", "Shift in"],
+  [0x10, "DLE", "Data link escape"],
+  [0x11, "DC1", "Device control 1"],
+  [0x12, "DC2", "Device control 2"],
+  [0x13, "DC3", "Device control 3"],
+  [0x14, "DC4", "Device control 4"],
+  [0x15, "NAK", "Negative acknowledge"],
+  [0x16, "SYN", "Synchronous idle"],
+  [0x17, "ETB", "End of transmission block"],
+  [0x18, "CAN", "Cancel"],
+  [0x19, "EM", "End of medium"],
+  [0x1a, "SUB", "Substitute"],
+  [0x1c, "FS", "File separator"],
+  [0x1d, "GS", "Group separator"],
+  [0x1e, "RS", "Record separator"],
+  [0x1f, "US", "Unit separator"],
+  [0x7f, "DEL", "Delete"],
+  [0x85, "NEL", "Next line"],
+]);
+
+const CONTROL_GLOSS = "A control character, not printable text. Terminals and some programs act on it.";
+
 export const SPECIAL_SCALARS = Object.freeze({
+  ...Object.fromEntries(
+    C0_CONTROLS.map(([cp, token, shortName]) => [
+      cp,
+      Object.freeze({ token, shortName: `${shortName} control`, gloss: CONTROL_GLOSS }),
+    ]),
+  ),
+  0x034f: Object.freeze({
+    token: "CGJ",
+    shortName: "Combining grapheme joiner",
+    gloss: "An invisible character that keeps neighboring marks in order and can stop text from matching.",
+  }),
+  0x061c: Object.freeze({
+    token: "ALM",
+    shortName: "Arabic letter mark",
+    gloss: "An invisible mark that makes neighboring symbols and numbers behave as right-to-left text.",
+  }),
+  0x200e: Object.freeze({
+    token: "LRM",
+    shortName: "Left-to-right mark",
+    gloss: "An invisible mark that makes neighboring symbols and numbers behave as left-to-right text.",
+  }),
+  0x200f: Object.freeze({
+    token: "RLM",
+    shortName: "Right-to-left mark",
+    gloss: "An invisible mark that makes neighboring symbols and numbers behave as right-to-left text.",
+  }),
+  0x2028: Object.freeze({
+    token: "LS",
+    shortName: "Line separator",
+    gloss: "A line break that many programs do not treat as a line feed.",
+  }),
+  0x2029: Object.freeze({
+    token: "PS",
+    shortName: "Paragraph separator",
+    gloss: "A paragraph break that many programs do not treat as a line feed.",
+  }),
+  0x202f: Object.freeze({
+    token: "NNBSP",
+    shortName: "Narrow no-break space",
+    gloss: "Looks like a thin space, but prevents line wrapping and compares differently from a space.",
+  }),
   0x0000: Object.freeze({
     token: "NUL",
     shortName: "Null control",
@@ -196,6 +272,61 @@ export const REPAIR_RULE_BY_SCALAR = Object.freeze({
 });
 
 const COMBINING_MARK_RE = /^\p{M}$/u;
+
+// The embedding, override and isolate controls, which reorder the text around them.
+const BIDI_FORMATTING_CONTROLS = new Set([
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+]);
+
+const formatCount = (n) => n.toLocaleString("en-US");
+
+// Characters whose own glyph can draw nothing: controls, formatting characters, spaces, ignorable
+// characters, private-use and unassigned code points, and U+2800, the blank Braille pattern.
+const NO_VISIBLE_GLYPH_RE =
+  /^[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Cn}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]$/u;
+
+/** Whether a chip must show a token for this scalar, because its own glyph may draw nothing. */
+export function hasNoVisibleGlyph(cp) {
+  return typeof cp === "number" && NO_VISIBLE_GLYPH_RE.test(String.fromCodePoint(cp));
+}
+
+const HIDDEN_GLOSSES = Object.freeze([
+  [/^\p{Cc}$/u, CONTROL_GLOSS],
+  [/^\p{Zs}$/u, "A space that can look like an ordinary one but compares differently."],
+  [/^[\p{Zl}\p{Zp}]$/u, "A line or paragraph break that many programs treat differently from a line feed."],
+  [/^\p{Co}$/u, "A private-use character: whoever sent it decides what it means, and most fonts draw nothing."],
+  [/^\p{Cn}$/u, "A code point to which Unicode has assigned no character."],
+  [/^\p{Cf}$/u, "An invisible formatting character."],
+]);
+
+/** A one-line explanation of a scalar the page shows as a token, or null for a visible one. */
+export function glossForHiddenScalar(cp) {
+  if (!hasNoVisibleGlyph(cp)) return null;
+  const ch = String.fromCodePoint(cp);
+  for (const [re, gloss] of HIDDEN_GLOSSES) {
+    if (re.test(ch)) return gloss;
+  }
+  return "A character that draws nothing, so text that contains it looks the same without it.";
+}
+
+/**
+ * What a chip shows for a scalar: its token when it has one, U+XXXX when its glyph can draw
+ * nothing, a dotted circle before a combining mark, and the character itself otherwise.
+ */
+export function chipTokenForScalar(cp) {
+  if (typeof cp !== "number") return "";
+  if (SPECIAL_SCALARS[cp]) return SPECIAL_SCALARS[cp].token;
+  if (cp === 0x0a) return "LF";
+  if (cp === 0x20) return "SPC";
+  if (hasNoVisibleGlyph(cp)) return formatCodePointHex(cp);
+  const ch = String.fromCodePoint(cp);
+  return COMBINING_MARK_RE.test(ch) ? `\u25CC${ch}` : ch;
+}
+
+/** The tag characters U+E0020..U+E007F, which carry hidden text and draw nothing. */
+export function isTagCharacter(cp) {
+  return typeof cp === "number" && cp >= 0xe0020 && cp <= 0xe007f;
+}
 
 export function formatCodePointHex(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -543,6 +674,16 @@ export function formatMalformedLabel(unitKind, encoding) {
     : "Invalid UTF-8 byte sequence";
 }
 
+/** A plain name for a hidden scalar the Unicode name data does not name, or null. */
+function hiddenScalarName(cp) {
+  if (!hasNoVisibleGlyph(cp)) return null;
+  const ch = String.fromCodePoint(cp);
+  if (/^\p{Cc}$/u.test(ch)) return "Control character";
+  if (/^\p{Co}$/u.test(ch)) return "Private-use character";
+  if (/^\p{Cn}$/u.test(ch)) return "Unassigned code point";
+  return null;
+}
+
 export function describeScalarForDisplay(item, sourceMap) {
   const start = item.span?.start ?? 0;
   const end = item.span?.end ?? start;
@@ -587,18 +728,9 @@ export function describeScalarForDisplay(item, sourceMap) {
   const isOrdinarySpace = cp === 0x20;
   const isCombiningMark =
     typeof cp === "number" && COMBINING_MARK_RE.test(String.fromCodePoint(cp));
-  const glyphOrToken = special
-    ? special.token
-    : isLineBreak
-      ? "LF"
-      : isOrdinarySpace
-        ? "SPC"
-        : isCombiningMark
-          ? `\u25CC${String.fromCodePoint(cp)}`
-          : typeof cp === "number"
-            ? String.fromCodePoint(cp)
-            : "";
-  const isInvisible = Boolean(special || isLineBreak || isOrdinarySpace);
+  const glyphOrToken = chipTokenForScalar(cp);
+  const isHidden = hasNoVisibleGlyph(cp);
+  const isInvisible = Boolean(special || isLineBreak || isOrdinarySpace || isHidden);
   const plainName =
     special?.shortName ??
     (isLineBreak
@@ -606,6 +738,7 @@ export function describeScalarForDisplay(item, sourceMap) {
       : isOrdinarySpace
         ? "Space"
         : titleCaseUnicodeName(formalName)) ??
+    hiddenScalarName(cp) ??
     formatCodePointHex(cp ?? 0);
 
   const showUtf16 =
@@ -635,7 +768,7 @@ export function describeScalarForDisplay(item, sourceMap) {
     isCombiningMark,
     glyphOrToken,
     plainName,
-    gloss: special?.gloss ?? null,
+    gloss: special?.gloss ?? glossForHiddenScalar(cp),
     unicodeName: formalName,
   });
 }
@@ -895,6 +1028,9 @@ export function presentRefusalExplanation({
   selectedPackNames = null,
   foldedCluster = null,
   foldedMarkName = null,
+  hiddenTagCount = 0,
+  oddLetters = null,
+  markedWord = null,
   prevNeighbor = null,
   nextNeighbor = null,
   matchingRuleCount = 0,
@@ -1035,9 +1171,18 @@ export function presentRefusalExplanation({
     const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     if (Array.isArray(mixedScripts) && mixedScripts.length >= 2) {
-      const sample = rawSlice ? ` ("${rawSlice}")` : "";
+      const shown = markedWord ?? rawSlice;
+      const sample = shown ? ` ("${shown}")` : "";
+      const odd =
+        Array.isArray(oddLetters) && oddLetters.length > 0 && oddLetters.length <= 3
+          ? ` The odd ${oddLetters.length === 1 ? "letter is" : "letters are"} ${formatListPlain(
+              oddLetters.map(
+                (o) => `${o.glyph} (${[o.scriptLabel, [o.codePointHex, o.name].filter(Boolean).join(" ")].filter(Boolean).join(", ")})`,
+              ),
+            )}.`
+          : "";
       return {
-        headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.`,
+        headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.${odd}`,
         orderNote: null,
       };
     }
@@ -1051,6 +1196,14 @@ export function presentRefusalExplanation({
     return { headline: "This text is refused.", orderNote: null };
   }
   const rule = presentRule(ruleId, catalogueRules);
+  if (hiddenTagCount > 0) {
+    const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
+    const subject = hiddenTagCount === 1 ? "A hidden tag character" : `${formatCount(hiddenTagCount)} hidden tag characters`;
+    return {
+      headline: `${subject}${loc}: invisible characters that software can read as text. ${rule.name} refuses ${hiddenTagCount === 1 ? "it" : "them"}.`,
+      orderNote: null,
+    };
+  }
   if (codePoint === 0x202e) {
     const cleanAfter = afterLineText?.trim() ?? "";
     const reversedPreview = cleanAfter ? [...cleanAfter].reverse().join("") : "";
@@ -1069,7 +1222,7 @@ export function presentRefusalExplanation({
       orderNote,
     };
   }
-  if (codePoint >= 0x202a && codePoint <= 0x2069 && SPECIAL_SCALARS[codePoint]) {
+  if (BIDI_FORMATTING_CONTROLS.has(codePoint)) {
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
       headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering and is refused by ${rule.name}.`,
@@ -1086,7 +1239,7 @@ export function presentRefusalExplanation({
   if (codePoint !== undefined && SPECIAL_SCALARS[codePoint]) {
     const sp = SPECIAL_SCALARS[codePoint];
     return {
-      headline: `${sp.shortName} is refused by ${rule.name}.`,
+      headline: `${sp.shortName} is refused by ${rule.name}. ${sp.gloss}`,
       orderNote: null,
     };
   }
@@ -1105,6 +1258,12 @@ export function presentRefusalExplanation({
   if (ruleId === "blank@1") {
     return {
       headline: `Blank-only text is not allowed in this field (refused by ${rule.name}).`,
+      orderNote: null,
+    };
+  }
+  if (markerLabel && hasNoVisibleGlyph(codePoint)) {
+    return {
+      headline: `${markerLabel} (${formatCodePointHex(codePoint)}) is refused by ${rule.name}. ${glossForHiddenScalar(codePoint)}`,
       orderNote: null,
     };
   }
@@ -1141,6 +1300,12 @@ function appendSegmentsForRange(segments, sourceMap, repairs, rangeStart, rangeE
           kind: "token",
           token: spec.token,
           title: `${spec.shortName} (${formatCodePointHex(cp)})`,
+        });
+      } else if (cp !== 0x20 && hasNoVisibleGlyph(cp)) {
+        segments.push({
+          kind: "token",
+          token: formatCodePointHex(cp),
+          title: `Hidden character (${formatCodePointHex(cp)})`,
         });
       } else if (COMBINING_MARK_RE.test(ch)) {
         segments.push({
@@ -1288,6 +1453,7 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
       m.constituents.length > 1 &&
       !m.isFoldedCluster &&
       m.token !== "CRLF" &&
+      !m.hiddenTagCount &&
       !m.matchingRuleIds?.includes("mixed-script-words@1");
     if (explodeCluster) {
       for (const c of m.constituents) {
@@ -1355,5 +1521,138 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
       isTruncated: bounded !== raw,
     });
   }
-  return Object.freeze(segments);
+  // Letters of one run stay in one piece, so joined Arabic-script letters keep their joins up to a
+  // chip; a cluster that is exploded to show its hidden part would otherwise cut them apart.
+  const merged = [];
+  for (const seg of segments) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev?.kind === "text" &&
+      seg.kind === "text" &&
+      !prev.isTruncated &&
+      !seg.isTruncated &&
+      prev.displayEnd === seg.displayStart
+    ) {
+      merged[merged.length - 1] = { ...prev, text: prev.text + seg.text, displayEnd: seg.displayEnd };
+    } else {
+      merged.push(seg);
+    }
+  }
+  return Object.freeze(merged);
+}
+
+const RTL_LETTER_RE =
+  /^[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]$/u;
+
+/**
+ * The direction a line reads in: that of its first letter, as the Unicode bidirectional algorithm
+ * takes it. The logical-order row lays out its pieces in this direction, so chunks of right-to-left
+ * text follow one another the way a reader's eye does.
+ */
+export function lineBaseDirection(text) {
+  for (const ch of String(text ?? "")) {
+    if (/^\p{L}$/u.test(ch)) return RTL_LETTER_RE.test(ch) ? "rtl" : "ltr";
+  }
+  return "ltr";
+}
+
+/**
+ * The letters of a mixed-script word that belong to another script than most of its letters, as
+ * indexes into `constituents`, and the word with each of them in square brackets. Characters with
+ * no script of their own, such as digits and accents, are never odd. A word whose constituents
+ * were cut short has none.
+ */
+export function findOddLetters(constituents, { complete = true } = {}) {
+  const none = Object.freeze({ indexes: Object.freeze([]), marked: null, letters: Object.freeze([]) });
+  if (!complete || !Array.isArray(constituents)) return none;
+  const scripted = (c) =>
+    typeof c.codePoint === "number" && c.scriptCode && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh";
+  const tally = new Map();
+  for (const c of constituents) {
+    if (scripted(c)) tally.set(c.scriptCode, (tally.get(c.scriptCode) ?? 0) + 1);
+  }
+  if (tally.size < 2) return none;
+  let majority = null;
+  for (const [script, count] of tally) {
+    if (majority === null || count > tally.get(majority)) majority = script;
+  }
+  const indexes = [];
+  let marked = "";
+  constituents.forEach((c, i) => {
+    const glyph = typeof c.codePoint === "number" ? String.fromCodePoint(c.codePoint) : "";
+    if (scripted(c) && c.scriptCode !== majority) {
+      indexes.push(i);
+      marked += `[${glyph}]`;
+    } else {
+      marked += glyph;
+    }
+  });
+  const letters = indexes.map((i) => {
+    const c = constituents[i];
+    return Object.freeze({
+      glyph: String.fromCodePoint(c.codePoint),
+      codePointHex: c.codePointHex,
+      name: c.unicodeName ?? null,
+      scriptLabel: c.scriptLabel ?? null,
+    });
+  });
+  return Object.freeze({ indexes: Object.freeze(indexes), marked, letters: Object.freeze(letters) });
+}
+
+/**
+ * Why the debugger will not check an input that is over its size cap: what is counted, how much
+ * this input has and the real limit. Text typed or pasted is counted in UTF-16 units; a file in
+ * bytes.
+ */
+export function describeSizeLimit({ unit, actual, max }) {
+  const count = (n) => n.toLocaleString("en-US");
+  if (unit === "bytes") {
+    const size = Number.isFinite(actual) ? `This file is ${count(actual)} bytes; the` : "The";
+    return `${size} debugger checks files of up to ${count(max)} bytes (1 MiB).`;
+  }
+  const size = Number.isFinite(actual) ? `This text is ${count(actual)} UTF-16 units long; the` : "The";
+  return `${size} debugger checks text of up to ${count(max)} UTF-16 units. Most characters are one unit; emoji and rare letters are two.`;
+}
+
+/** The units a length limit counts in, as the length control offers them, with what each counts. */
+export const LIMIT_UNIT_CHOICES = Object.freeze([
+  Object.freeze({
+    id: "graphemes",
+    label: "graphemes",
+    hint: "Graphemes (grapheme clusters) are what a reader sees as one character: an emoji, or a letter with its accents, counts once.",
+  }),
+  Object.freeze({
+    id: "scalars",
+    label: "code points",
+    hint: "Counts Unicode code points: a letter with a separate accent mark counts twice.",
+  }),
+  Object.freeze({
+    id: "utf16",
+    label: "UTF-16 units",
+    hint: "Counts the units JavaScript and Java strings use: an emoji counts twice.",
+  }),
+  Object.freeze({
+    id: "bytes",
+    label: "UTF-8 bytes",
+    hint: "Counts bytes as stored in UTF-8: an accented letter counts twice or more.",
+  }),
+]);
+
+/**
+ * The limit the length control shows for a policy's limits: the first unit that has a bound, its
+ * bounds, and whether other units have bounds the control would drop when edited.
+ */
+export function limitsForControl(limits) {
+  const withBound = LIMIT_UNIT_CHOICES.filter(({ id }) => {
+    const b = limits?.[id];
+    return typeof b?.min === "number" || typeof b?.max === "number";
+  });
+  if (withBound.length === 0) return Object.freeze({ unit: null, min: null, max: null, otherUnits: false });
+  const { id } = withBound[0];
+  return Object.freeze({
+    unit: id,
+    min: typeof limits[id].min === "number" ? limits[id].min : null,
+    max: typeof limits[id].max === "number" ? limits[id].max : null,
+    otherUnits: withBound.length > 1,
+  });
 }

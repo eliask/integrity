@@ -12,7 +12,7 @@ import {
 } from "./coordinates.mjs";
 
 export const MAX_SPECIMEN_BYTES = 1048576; // 1 MiB
-const MAX_SPECIMEN_UTF16_UNITS = 524288; // 512 Ki units = 1 MiB storage
+export const MAX_SPECIMEN_UTF16_UNITS = 524288; // 512 Ki units = 1 MiB storage
 export const MAX_BULK_RAW_TEXT_BYTES = 4 * 1024 * 1024; // 4 MiB
 
 const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
