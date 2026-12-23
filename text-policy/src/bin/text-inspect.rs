@@ -1409,13 +1409,6 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     };
     let mut paths: Vec<OsString> = paths.iter().map(|(path, _)| path.clone()).collect();
     let takes_policy = matches!(operation, "" | "explain" | "clean");
-    if operation == "clean" && transforms.is_empty() {
-        return Err(
-            "clean needs at least one transform: --remove, --replace, --collapse-spaces, \
-             --fold-width, --nfkc or --ascii-punctuation (text-inspect help clean)"
-                .into(),
-        );
-    }
     if operation != "clean" && !transforms.is_empty() {
         return Err(
             "--remove, --replace, --collapse-spaces, --fold-width, --nfkc and --ascii-punctuation \
@@ -1463,10 +1456,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
         .into());
     }
-    if options.require_unchanged && !(operation.is_empty() && has_policy) {
-        if operation == "clean" {
-            return Err("--require-unchanged checks a text as it is; clean changes it".into());
-        }
+    if options.require_unchanged && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(requires_policy("--require-unchanged").into());
     }
     if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
@@ -2098,10 +2088,14 @@ fn run_admission(
         }
         _ => None,
     };
+    // Whether the accepted text differs from the input: by a repair, or for a cleaning by any
+    // change, a removed byte-order mark included.
+    let differs = |accepted: &text_policy::Accepted<'_>| match cleaned {
+        Some(_) => signature > 0 || original.is_none_or(|original| original != accepted.as_str()),
+        None => !accepted.repairs().is_empty(),
+    };
     let status = match admission {
-        Admission::Pass(accepted) if args.require_unchanged && !accepted.repairs().is_empty() => {
-            Status::Changed
-        }
+        Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_) => Status::Refuse,
     };

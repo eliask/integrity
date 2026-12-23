@@ -164,8 +164,8 @@ text-inspect --help lists the rule, preset and pack IDs.
 ";
 
 const CLEAN: &str = "\
-Usage: text-inspect clean POLICY TRANSFORM... [-o PATH [--overwrite] | --in-place | --write]
-                          [--detail] [--format FORMAT] [FILE...]
+Usage: text-inspect clean POLICY [TRANSFORM...] [-o PATH [--overwrite] | --in-place | --write]
+                          [--require-unchanged] [--detail] [--format FORMAT] [FILE...]
 TRANSFORM, run in the order given, each once over the text the previous one left:
   --remove SELECTOR            delete what SELECTOR matches
   --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars) in place of each match
@@ -186,11 +186,14 @@ Transform each file as you choose, then check the whole result against POLICY (t
 help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
 --write nothing is written: the report is a preview, one line per change in position order,
 PATH:LINE:COL: change[WHO]: what changed, naming the transform or the policy's repair that made
-it. A text the policy still refuses gets its violations and nothing is written. Malformed
-input is refused before any transform.
+it. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
+refuses gets its violations and nothing is written. --require-unchanged makes a preview that
+would change the text fail (outcome changed, exit 1), for CI checks. Malformed input is
+refused before any transform.
 
 Examples:
   text-inspect clean --policy prose@1 --remove U+0003 draft.txt
+  text-inspect clean --policy prose@1 draft.txt
   text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
   text-inspect clean --policy label@1 --collapse-spaces --in-place names.txt
   text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings \\
@@ -261,7 +264,7 @@ Usage:
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
   text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
-  text-inspect clean POLICY TRANSFORM... [FILE...]
+  text-inspect clean POLICY [TRANSFORM...] [FILE...]
                                              transform the text, then check it: a preview,
                                              or written with -o, --in-place or --write
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
@@ -325,7 +328,7 @@ Outcomes (JSON \"outcome\" and exit status):
   pass           0  accepted text, valid input, identical bytes or nothing to flag
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
-  changed        1  --require-unchanged and the policy would repair the input
+  changed        1  --require-unchanged and the policy would repair or a cleaning change it
   invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte
   not-evaluated  3  an input is longer than --input-bytes

@@ -1525,7 +1525,8 @@ pub(super) fn admission(
         }
         match admission {
             Admission::Pass(accepted) => {
-                human_pass(out, args, edition, head, accepted, proposed.is_some())?;
+                let cleaned = proposed.map(|_| report_of.changes.map(Changes::len));
+                human_pass(out, args, edition, head, accepted, cleaned)?;
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
@@ -1611,7 +1612,13 @@ pub(super) fn admission(
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
             Written::Nothing if writes => out.write_str("  nothing written\n")?,
             Written::Nothing if recipe.is_some() && args.writing == Writing::None => {
-                if let Admission::Pass(_) = admission {
+                let unchanged = matches!(admission, Admission::Pass(_))
+                    && report_of.changes.is_some_and(Changes::is_empty);
+                if head.status == Status::Changed {
+                    out.write_str("  nothing written\n")?;
+                } else if unchanged {
+                    out.write_str("  unchanged: nothing to write\n")?;
+                } else if let Admission::Pass(_) = admission {
                     out.write_str(
                         "  preview only: nothing written; add -o PATH or --in-place to write the \
                          accepted text\n",
@@ -1646,14 +1653,19 @@ fn human_pass(
     edition: Edition,
     head: Head<'_>,
     accepted: &Accepted<'_>,
-    cleaned: bool,
+    cleaned: Option<Option<usize>>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
     }
     let repairs = accepted.repairs();
-    if cleaned {
-        out.write_str("accepted after cleaning")?;
+    if let Some(changes) = cleaned {
+        match (head.status, changes) {
+            (Status::Changed, Some(n)) => write!(out, ": the cleaning changes {n} place{}", s(n))?,
+            (Status::Changed, None) => out.write_str(": the cleaning changes the text")?,
+            (_, Some(0)) => out.write_str("requirements met; the cleaning changes nothing")?,
+            _ => out.write_str("accepted after cleaning")?,
+        }
     } else if head.status == Status::Changed {
         write!(
             out,

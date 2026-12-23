@@ -1624,7 +1624,6 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
-        (&["clean", file][..], "clean needs at least one transform"),
         (
             &["clean", "--remove", "U+0003", file][..],
             "clean requires a policy",
@@ -4454,6 +4453,10 @@ mod hostile {
                         base.extend([os(&[op]), os(&[b"--policy"]), os(&[b"prose@1"])]);
                     }
                     base.extend([os(&[option.as_bytes()]), os(&[value]), os(&[b"ok.txt"])]);
+                    // Each format's run writes the same file.
+                    if option == "--output" {
+                        base.push(os(&[b"--overwrite"]));
+                    }
                     group(&dir, base, b"", &FORMATS[..3]);
                 }
             }

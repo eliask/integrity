@@ -384,6 +384,79 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     );
 }
 
+/// `clean` with a policy and no transform previews the policy's own repairs, and
+/// `--require-unchanged` makes a preview that would change the text fail.
+#[test]
+fn clean_without_a_transform_previews_the_policys_repairs() {
+    let crlf = b"line1\r\nline2\r\n";
+    let output = pipe(&["clean", "--policy", "prose@1", "-"], crlf);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        text(&output),
+        "<stdin>: prose@1: accepted after cleaning | output 12 bytes, 12 scalars, 12 UTF-16 \
+         units, 12 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
+         <stdin>:1:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n\
+         <stdin>:2:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n  \
+         preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
+    );
+    let output = pipe(
+        &["clean", "--policy", "prose@1", "--require-unchanged", "-"],
+        crlf,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        first_line(text(&output))
+            .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places |"),
+        "{}",
+        text(&output)
+    );
+    let report = Json::parse(
+        &pipe(
+            &[
+                "clean",
+                "--policy",
+                "prose@1",
+                "--require-unchanged",
+                "--format",
+                "json",
+                "-",
+            ],
+            crlf,
+        )
+        .stdout,
+    );
+    assert_eq!(report.field("outcome").text(), "changed");
+    // A transform that changes the text counts, as a repair does.
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "U+0041",
+            "--require-unchanged",
+            "-",
+        ],
+        b"xAy\n",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    for args in [
+        &["clean", "--policy", "prose@1", "-"][..],
+        &["clean", "--policy", "prose@1", "--require-unchanged", "-"][..],
+    ] {
+        let output = pipe(args, b"ok\n");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(
+            text(&output).contains(
+                ": prose@1: requirements met; the cleaning changes nothing | output 3 bytes"
+            ),
+            "{}",
+            text(&output)
+        );
+        assert!(text(&output).ends_with("  unchanged: nothing to write\n"));
+    }
+}
+
 #[test]
 fn compare_classifies_each_difference_with_both_locations() {
     let before = scratch("before.txt");

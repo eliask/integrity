@@ -125,7 +125,7 @@ text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
 text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
 ```
 
-`clean` runs the transforms you name, in the order you give them, then checks the whole result against the policy, which alone decides whether it is accepted. Without `-o`, `--in-place` or `--write` it only previews: the headline says `accepted after cleaning` or `refused after cleaning`, each change gets a `PATH:LINE:COL: change[WHO]:` line in position order, naming the transform, such as `remove=U+0003`, or the policy's repair that made it, and nothing is written. A text the policy still refuses gets its violations, located in the original file, and nothing is written. Malformed input is refused at decoding, before any transform, as a policy check refuses it.
+`clean` runs the transforms you name, in the order you give them, then checks the whole result against the policy, which alone decides whether it is accepted. With no transform, it previews the policy's own repairs, which a plain policy check with `-o` writes the same way. Without `-o`, `--in-place` or `--write` it only previews: the headline says `accepted after cleaning` or `refused after cleaning`, each change gets a `PATH:LINE:COL: change[WHO]:` line in position order, naming the transform, such as `remove=U+0003`, or the policy's repair that made it, and nothing is written. A preview that changes nothing says `requirements met; the cleaning changes nothing`. A text the policy still refuses gets its violations, located in the original file, and nothing is written. `--require-unchanged` makes a preview that would change the text fail with outcome `changed` and exit 1, for a CI check that files are already clean. Malformed input is refused at decoding, before any transform, as a policy check refuses it.
 
 | Transform | Effect |
 | --- | --- |
@@ -166,7 +166,7 @@ Each input is checked on its own with its own caps. An input that cannot be read
 | `measure FILE...` | Validity and the four counts |
 | `explain POLICY FILE` | One check with the bytes and provenance behind each violation and repair |
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
-| `clean POLICY TRANSFORM... FILE...` | Transform the text, then check it against the policy: a preview of each change, or the accepted text written with `-o`, `--in-place` or `--write` |
+| `clean POLICY [TRANSFORM...] FILE...` | Transform the text, then check it against the policy: a preview of each change, or the accepted text written with `-o`, `--in-place` or `--write` |
 | `compare BEFORE AFTER` | Byte equality, malformed UTF-8 included, the first differing offset, which input ended there when one is a prefix of the other, and each place they differ as a removal, an addition or a replacement with its line and column in both; past 512 edits, one region from the first difference to the last; `--detail` shows both around the first difference |
 | `target terminal-output FILE...` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. |
 | `target terminal-paste FILE...` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
@@ -222,7 +222,7 @@ Each conclusion has its own outcome, which JSON gives as `outcome` and the human
 | `pass` | 0 | An accepted text, valid input for `measure` or `anatomy`, identical bytes, or nothing for a terminal target to flag |
 | `attention` | 1 | `inspect` found a warning, a terminal target found something that can act on a terminal or the program reading it, or `--final-newline` found something in a file that otherwise passed |
 | `refuse` | 1 | The policy refuses the text, including malformed input it refuses at decoding |
-| `changed` | 1 | With `--require-unchanged`, the policy accepts the text only with repairs |
+| `changed` | 1 | With `--require-unchanged`, the policy accepts the text only with repairs, or a cleaning would change it |
 | `invalid` | 1 | `inspect`, `measure`, `anatomy` or a terminal target read malformed input |
 | `different` | 1 | `compare` found a differing byte |
 | `not-evaluated` | 3 | An input is longer than `--input-bytes` |
