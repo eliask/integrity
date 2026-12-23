@@ -1,7 +1,7 @@
 pdf.input: terminal-paste: attention needed (interrupt at bytes 8..9; 3 findings) | edition u18.0.0-e18.0-cldr49-r1
 pdf.input:1:9: warning[interrupt]: Ctrl+C: interrupts the program reading the paste, and the lines after it can reach the shell.
     echo one\u{0003}
-            ^^^^^^^^
+            ^
       If the byte reaches a tty with its usual VINTR assignment and ISIG enabled, the tty sends SIGINT to the foreground process group. Unless NOFLSH is set, the tty can flush queued input, including an unread opening paste marker.
 pdf.input:1:10: warning[line-break]: A line break: pasted at a shell prompt, it runs the line before it.
     echo one\u{0003}

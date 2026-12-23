@@ -277,8 +277,8 @@ impl Explained<'_> {
                 out.write_char('\n')?;
             }
             Admission::Refuse(refused) => {
-                if self.encoding == InputEncoding::Utf8 && refused.at() == CheckPoint::Ingress {
-                    utf16_hint(out, self.input)?;
+                if refused.at() == CheckPoint::Ingress {
+                    utf16_hint(out, self.input, self.encoding)?;
                 }
                 out.write_str("  refused  at ")?;
                 human_refusal_counts(out, refused)?;

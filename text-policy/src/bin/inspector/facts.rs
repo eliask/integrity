@@ -2,7 +2,7 @@
 //! mergeable summary, and the scalar inventory of the edition.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -14,6 +14,7 @@ use text_policy::inspection::{
 use text_policy::{BuildError, Class, Edition, Input, OperationError, Options};
 
 use crate::inventory::{Population, scalar_inventory};
+use crate::write::check_destination;
 use crate::{Stdout, parse_count, quote, split_option_values};
 
 use crate::json::{JcsValue, ParseLimits};
@@ -158,7 +159,8 @@ Count what texts contain under one edition. The format is experimental.
 
 Usage:
   text-inspect facts [--spans N] [FILE|-]
-  text-inspect facts --samples FILE [--by FIELD] [--spans N] [--witnesses K] [--results OUT]
+  text-inspect facts --samples FILE [--by FIELD] [--spans N] [--witnesses K]
+                     [--results OUT [--overwrite]]
   text-inspect facts --merge SUMMARY...
   text-inspect facts --manifest
   text-inspect facts --inventory
@@ -167,7 +169,8 @@ Each form also takes --edition ID; the default is the newest edition this build 
 
 FILE prints one JSON result. --samples reads JSON Lines records, each an object with a
 string \"id\" and a string \"text\", and prints a summary per value of the string field
-FIELD (one stratum, \"all\", without --by). --results also writes one result per sample.
+FIELD (one stratum, \"all\", without --by). --results also writes one result per sample, to a new file (--overwrite replaces an existing
+one, never the samples file or a symbolic link).
 --merge combines summaries of disjoint samples made with the same edition, vocabulary and
 options.
 Counts are complete for every completed text; --spans (default 4) bounds the spans kept per
@@ -183,6 +186,18 @@ cap.
 ";
 
 type CliResult<T> = Result<T, (u8, String)>;
+
+/// Refuse `--results PATH` before the samples are read: a symbolic link, the samples file under
+/// any name, or an existing file without `--overwrite`.
+fn check_results(path: &OsStr, samples: &OsStr, overwrite: bool) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(format!(
+            "--results does not follow the symbolic link {}; give the path of a new file",
+            quote(path)
+        ));
+    }
+    check_destination("--results", path, overwrite, samples, "is the samples file")
+}
 
 fn usage(message: impl Into<String>) -> (u8, String) {
     (2, message.into())
@@ -203,6 +218,7 @@ enum Mode {
         path: OsString,
         by: Option<String>,
         results: Option<OsString>,
+        overwrite: bool,
     },
     Merge(Vec<OsString>),
     Manifest,
@@ -241,6 +257,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
     let mut samples = None;
     let mut by = None;
     let mut results = None;
+    let mut overwrite = false;
     let mut merge: Option<Vec<OsString>> = None;
     let mut manifest = false;
     let mut inventory = false;
@@ -269,6 +286,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
             Some("--samples") => samples = Some(value("--samples")?),
             Some("--by") => by = Some(utf8(value("--by")?, "--by")?),
             Some("--results") => results = Some(value("--results")?),
+            Some("--overwrite") => overwrite = true,
             Some("--spans") => spans = to_usize(number(value("--spans")?, "--spans")?),
             Some("--witnesses") => {
                 witnesses = to_usize(number(value("--witnesses")?, "--witnesses")?);
@@ -325,6 +343,12 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
     if (by.is_some() || results.is_some()) && samples.is_none() {
         return Err(usage("--by and --results need --samples"));
     }
+    if overwrite && results.is_none() {
+        return Err(usage("--overwrite applies only to --results"));
+    }
+    if let (Some(results), Some(samples)) = (&results, &samples) {
+        check_results(results, samples, overwrite).map_err(usage)?;
+    }
     let takes_text = selected == 0;
     if (takes_text && words > 1) || (!takes_text && merge.is_none() && words > 0) {
         return Err(usage("too many arguments"));
@@ -336,7 +360,12 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
     } else if let Some(id) = ranges {
         Mode::Ranges(id)
     } else if let Some(path) = samples {
-        Mode::Samples { path, by, results }
+        Mode::Samples {
+            path,
+            by,
+            results,
+            overwrite,
+        }
     } else if let Some(paths) = merge {
         if paths.is_empty() {
             return Err(usage("--merge needs at least one summary"));
@@ -402,12 +431,24 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
                 Err(_) => 3,
             }
         }
-        Mode::Samples { path, by, results } => {
+        Mode::Samples {
+            path,
+            by,
+            results,
+            overwrite,
+        } => {
             let mut summary = Summary::new(&plan, by.clone(), options.witnesses);
             let mut results = match results {
-                Some(path) => Some(BufWriter::new(File::create(path).map_err(|error| {
-                    (2, format!("cannot create {} ({error})", quote(path)))
-                })?)),
+                Some(path) => {
+                    let file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .create_new(!overwrite)
+                        .open(path)
+                        .map_err(|error| (2, format!("cannot create {} ({error})", quote(path))))?;
+                    Some(BufWriter::new(file))
+                }
                 None => None,
             };
             let incomplete = run_samples(

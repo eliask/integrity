@@ -23,17 +23,19 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
   ```text
   paste/try/demo.txt: review recommended: 1 warning location
   paste/try/demo.txt:2:1: warning[control]: U+0003 END OF TEXT (1 location)
-    Layout: Outer whitespace (1)
+    Layout: Outer whitespace (1, first U+000A LINE FEED (LF) at 3:5)
   ```
 
-  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. To get a copy without it, preview the change and then write it to a new file:
+  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. The `Layout` line describes without warning: here the blank line at the end of the file. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. Reports count in scalars, grapheme clusters and editions of Unicode data, which the guide defines in a line each. [Terms](text-policy/docs/inspector.md#terms) To get a copy without it, preview the change and then write it to a new file:
 
   ```sh
   target/release/text-inspect clean --policy prose@1 --remove U+0003 paste/try/demo.txt
   target/release/text-inspect clean --policy prose@1 --remove U+0003 -o clean.txt paste/try/demo.txt
   ```
 
-  Before you paste copied text at a shell prompt, check it: `nothing to flag` means the paste runs nothing by itself.
+  `clean --policy prose@1 FILE` with no other option previews what the policy alone repairs, such as CRLF line endings and zero-width spaces.
+
+  **Is it safe to paste?** Not at a shell prompt if it has more than one line: at a prompt without bracketed paste, each line break runs the line before it, whatever else the text holds. Paste multi-line text into an editor, or into a quoted heredoc (`cat <<'EOF' > file`), instead. For one line, check what the paste would do; `nothing to flag` means it runs nothing by itself:
 
   ```sh
   xclip -o -selection clipboard | target/release/text-inspect target terminal-paste -
