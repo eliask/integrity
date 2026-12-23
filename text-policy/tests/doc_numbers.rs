@@ -82,11 +82,17 @@ fn documented_versions_and_counts_match_their_sources() {
     let mut wrong = Vec::new();
     for page in pages() {
         let text = std::fs::read_to_string(&page).unwrap();
-        let name = page.strip_prefix(ROOT).unwrap_or(&page).display().to_string();
+        let name = page
+            .strip_prefix(ROOT)
+            .unwrap_or(&page)
+            .display()
+            .to_string();
         let mut check = |marker: &str, expected: &str| {
             for (line, number) in numbers_after(&text, marker) {
                 if number != expected {
-                    wrong.push(format!("{name}:{line}: \"{marker}{number}\", not {expected}"));
+                    wrong.push(format!(
+                        "{name}:{line}: \"{marker}{number}\", not {expected}"
+                    ));
                 }
             }
         };
@@ -99,7 +105,9 @@ fn documented_versions_and_counts_match_their_sources() {
         for (line, _) in numbers_after(&text, " rules, ") {
             let line_text = text.lines().nth(line - 1).unwrap();
             if line_text.contains(" packs, ") && !line_text.contains(&counts) {
-                wrong.push(format!("{name}:{line}: catalogue counts are not \"{counts}\""));
+                wrong.push(format!(
+                    "{name}:{line}: catalogue counts are not \"{counts}\""
+                ));
             }
         }
     }

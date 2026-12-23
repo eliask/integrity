@@ -893,7 +893,7 @@ description = "Text segments that differ from their Unicode Normalization Form C
 location = "Each normalization segment whose NFC differs, its unchanged edges included"
 witness = 'ae\u{0301}'
 witness_span = [1, 4]
-repair_effect = "rewrites each in its standard form (NFC), composed or, for some letters, decomposed"
+repair_effect = "rewrites each in Unicode's standard form (NFC)"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#normalization-and-lines"
 

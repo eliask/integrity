@@ -154,7 +154,7 @@ pub(crate) static RULES: [RuleText; 29] = [
         summary: "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
         content_label: Some("Characters in a nonstandard spelling"),
-        repair_effect: Some("rewrites each in its standard form (NFC), composed or, for some letters, decomposed"),
+        repair_effect: Some("rewrites each in Unicode's standard form (NFC)"),
         next_step: "Retype the character with your usual keyboard, which gives the standard spelling.",
         noun: "a character in a nonstandard spelling",
         found: "spells a character in a nonstandard way",
