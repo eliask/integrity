@@ -116,7 +116,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 1, 5, "inspection-experimental-3"),
+            (1, 2, 5, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
@@ -1304,6 +1304,29 @@ class TestCleaning(unittest.TestCase):
         assert isinstance(cleaned, tp.Cleaned) and cleaned.changes is not None
         self.assertEqual([(c["original"], c["output"]) for c in cleaned.changes], [([4, 5], [1, 1])])
 
+    def test_scalar_labels_tell_apart_a_change_whose_texts_look_alike(self) -> None:
+        # The field application's normalization change showed removed 'e\u0301' and replacement
+        # '\u00e9' as the same letter.
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            cleaned = policy.clean(f"tx-experimental-1:{EDITION_ID}:", "Jose\u0301", policy.options_for_text(16))
+        assert isinstance(cleaned, tp.Cleaned) and cleaned.changes is not None
+        (change,) = cleaned.changes
+        self.assertEqual(
+            (tp.scalar_labels(EDITION_ID, change["removed"]), tp.scalar_labels(EDITION_ID, change["replacement"])),
+            (["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"], ["U+00E9 LATIN SMALL LETTER E WITH ACUTE"]),
+        )
+        self.assertEqual(
+            tp.scalar_labels(EDITION_ID, "\x00\ue000\u0378\ud800\U0001F600"),
+            ["U+0000 NULL", "U+E000 PRIVATE USE", "U+0378 UNASSIGNED", "U+D800", "U+1F600 GRINNING FACE"],
+        )
+        self.assertEqual(tp.scalar_labels(EDITION_ID, ""), [])
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.scalar_labels("u99.0.0-e99.0-cldr99-r1", "a")
+        self.assertEqual((ctx.exception.status, ctx.exception.requested_edition), (tp.STATUS_UNSUPPORTED, "u99.0.0-e99.0-cldr99-r1"))
+        for edition, text in ((EDITION_ID, b"a"), (None, "a")):
+            with self.subTest(edition=edition, text=text), self.assertRaises(TypeError):
+                tp.scalar_labels(edition, text)  # type: ignore[arg-type]
+
     def test_a_refused_cleaning_gives_the_proposed_text_and_the_refusal_in_it(self) -> None:
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
             cleaned = policy.clean(REMOVE_ETX, "\U0001F600\u0003b\u0007", tp.Options.for_max_input(64))
@@ -1415,13 +1438,13 @@ class TestCompatibility(unittest.TestCase):
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
         # Another major version, older or newer, the ABI numbers before major and minor, or an earlier
         # minor version.
-        for version, shown in ((0x2_0000, "2.0"), (0x2_0005, "2.5"), (5, "0.5"), (0, "0.0"), (0x1_0000, "1.0")):
+        for version, shown in ((0x2_0000, "2.0"), (0x2_0005, "2.5"), (5, "0.5"), (0, "0.0"), (0x1_0000, "1.0"), (0x1_0001, "1.1")):
             with self.subTest(version=version), self.assertRaises(tp.TextPolicyError) as ctx:
                 tp._configure_library(_OtherAbiLibrary(version))  # type: ignore[arg-type]
             self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
             self.assertEqual(
                 str(ctx.exception),
-                f"the library implements text-policy ABI {shown}; this binding needs ABI 1.1 or a later 1.x",
+                f"the library implements text-policy ABI {shown}; this binding needs ABI 1.2 or a later 1.x",
             )
         # Loading goes through the same check, and caches nothing it refused.
         stand_in = Path(__file__)

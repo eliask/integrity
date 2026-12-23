@@ -48,7 +48,7 @@ use records::Style;
 pub const TP_ABI_VERSION_MAJOR: u32 = 1;
 /// The stable admission ABI's minor version: a later minor only adds symbols, constants, struct
 /// members at the end and record members.
-pub const TP_ABI_VERSION_MINOR: u32 = 1;
+pub const TP_ABI_VERSION_MINOR: u32 = 2;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
@@ -908,6 +908,48 @@ pub unsafe extern "C" fn tp_explain(
             )
         };
         if first == TP_STATUS_OK { second } else { first }
+    })
+}
+
+/// Write the name of `scalar` under the installed edition the `edition_len` bytes at `edition_ptr`
+/// name: its Unicode name, a label such as `PRIVATE USE` for a scalar without one, or `U+XXXX` in
+/// a build without names. Writes `out_buf` as far as it fits and the whole length to `*out_len`.
+///
+/// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_scalar_name(
+    edition_ptr: *const u8,
+    edition_len: usize,
+    scalar: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: `out_len` is non-null and writable.
+        unsafe { *out_len = 0 };
+        // SAFETY: Upheld by the caller.
+        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
+            Ok(edition) => edition,
+            Err(status) => return status,
+        };
+        let Some(scalar) = char::from_u32(scalar) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        let name = FindingName {
+            scalar: Some(scalar),
+            label: None,
+            edition,
+        };
+        // SAFETY: Upheld by the caller.
+        unsafe { write_diagnostic(&name, out_buf, out_cap, out_len) };
+        TP_STATUS_OK
     })
 }
 

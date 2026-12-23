@@ -3,7 +3,7 @@
 // checks that it declares every export and every member of the API object and of a policy.
 
 export declare const ABI_VERSION_MAJOR: 1;
-export declare const ABI_VERSION_MINOR: 1;
+export declare const ABI_VERSION_MINOR: 2;
 export declare const EXPERIMENTAL_ABI_VERSION: 5;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
@@ -665,6 +665,8 @@ export interface TextPolicy {
   catalogue(): Catalogue;
   /** A rule's or reason's explanation and next step, or null for an ID the module does not know. */
   explain(id: string): { explanation: string; nextStep: string } | null;
+  /** Each code point of `text` as `U+XXXX NAME`, named under the installed `edition`. */
+  scalarLabels(edition: string, text: string): string[];
   inspect(
     edition: string,
     input: string | Bytes,

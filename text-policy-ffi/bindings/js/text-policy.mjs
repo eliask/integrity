@@ -29,7 +29,7 @@
 /** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
-export const ABI_VERSION_MINOR = 1;
+export const ABI_VERSION_MINOR = 2;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
 export const EXPERIMENTAL_ABI_VERSION = 5;
 /** The inspection result format this binding reads, which every inspection result carries. */
@@ -383,6 +383,9 @@ function keptList(record) {
 
 /** The longest string, in UTF-16 code units, options from `policy.optionsForText` take. */
 const TEXT_LIMITS = new WeakMap();
+
+/** The most bytes `tp_scalar_name` writes. */
+const NAME_CAP = 128;
 
 /**
  * Caps for one call, matching `tp_options_t`: the input (2 bytes per UTF-16 code unit), the
@@ -840,6 +843,36 @@ class WasmRuntime {
         const text = (at) =>
           utf8Decoder.decode(new Uint8Array(this.memory.buffer, dv.getUint32(at, true), dv.getUint32(at + 4, true)));
         return { explanation: text(slots), nextStep: text(slots + 8) };
+      }),
+    );
+  }
+
+  /** Each code point of `text` as `U+XXXX NAME`, named under the installed `edition`. */
+  scalarLabels(edition, text) {
+    if (typeof text !== "string") {
+      throw new TypeError(`the text must be a string, got ${describe(text)}`);
+    }
+    return this.withId(edition, "edition", (edPtr, edLen) =>
+      this.withAlloc(NAME_CAP + 4, (buf) => {
+        const labels = [];
+        for (const ch of text) {
+          const scalar = ch.codePointAt(0);
+          const code = `U+${scalar.toString(16).toUpperCase().padStart(4, "0")}`;
+          if (scalar >= 0xd800 && scalar <= 0xdfff) {
+            labels.push(code);
+            continue;
+          }
+          const status = this.exports.tp_scalar_name(edPtr, edLen, scalar, buf, NAME_CAP, buf + NAME_CAP) >>> 0;
+          if (status === STATUS_UNSUPPORTED) {
+            throw this.editionError(status, edition);
+          }
+          checkStatus(status, "tp_scalar_name");
+          const name = utf8Decoder.decode(
+            new Uint8Array(this.memory.buffer, buf, this.view().getUint32(buf + NAME_CAP, true)),
+          );
+          labels.push(name === code ? code : `${code} ${name}`);
+        }
+        return labels;
       }),
     );
   }
@@ -1607,6 +1640,17 @@ export async function loadTextPolicy(wasmSource) {
      */
     explain(id) {
       return rt.explain(id);
+    },
+    /**
+     * Each code point of `text` as `U+XXXX NAME`, with its name under the installed `edition`,
+     * such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for "e\u0301": a
+     * way to show a change whose removed and replacement texts look alike. A scalar without a
+     * name gets a label such as `PRIVATE USE`, and a lone surrogate, or any scalar in a module
+     * without names, only its `U+XXXX`. Throws STATUS_UNSUPPORTED for an edition the module does
+     * not install.
+     */
+    scalarLabels(edition, text) {
+      return rt.scalarLabels(edition, text);
     },
     /**
      * Count what `input` contains under the installed `edition`, with no policy:

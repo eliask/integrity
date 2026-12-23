@@ -38,7 +38,7 @@ from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
-ABI_VERSION_MINOR = 1
+ABI_VERSION_MINOR = 2
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
 EXPERIMENTAL_ABI_VERSION = 5
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
@@ -1035,6 +1035,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare(
         "tp_explain", u32, u8_ptr, size, ctypes.POINTER(u8_ptr), size_ptr, ctypes.POINTER(u8_ptr), size_ptr
     )
+    declare("tp_scalar_name", u32, u8_ptr, size, u32, u8_ptr, size, size_ptr)
 
     declare(
         "tp_policy_parse",
@@ -2016,6 +2017,34 @@ def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> t
     )
 
 
+def scalar_labels(edition: str, text: str, lib_path: str | os.PathLike[str] | None = None) -> list[str]:
+    """Each code point of `text` as `U+XXXX NAME`, with its name under the installed `edition`,
+    such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for `"e\u0301"`:
+    a way to show a change whose removed and replacement texts look alike. A scalar without a name
+    gets a label such as `PRIVATE USE`, and a surrogate, or any scalar in a build without names,
+    only its `U+XXXX`."""
+    if not isinstance(edition, str):
+        raise TypeError(f"edition must be a str, got {type(edition).__name__}")
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str, got {type(text).__name__}")
+    lib = _get_library(lib_path)
+    edition_arg = _bytes_arg(edition.encode("utf-8", "surrogatepass"))
+    buf, out_len = (ctypes.c_uint8 * 128)(), ctypes.c_size_t()
+    labels = []
+    for ch in text:
+        code = f"U+{ord(ch):04X}"
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            labels.append(code)
+            continue
+        status = lib.tp_scalar_name(*edition_arg, ord(ch), buf, len(buf), ctypes.byref(out_len))
+        if status == STATUS_UNSUPPORTED:
+            raise _edition_error(lib, status, edition)
+        _check_status(status, "tp_scalar_name")
+        name = ctypes.string_at(buf, out_len.value).decode("ascii")
+        labels.append(code if name == code else f"{code} {name}")
+    return labels
+
+
 def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
     """The code-point range `[start, end)` of `value`, as the ranges of a `str` count, in UTF-16
     code units: the range a browser's `textarea.setSelectionRange(start, end)` takes, since a
@@ -2239,6 +2268,7 @@ __all__ = [
     "editions",
     "explain",
     "inspect",
+    "scalar_labels",
     "transform",
     "utf16_range",
 ]

@@ -86,7 +86,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 1, 5, "inspection-experimental-3"],
+    [1, 2, 5, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -1212,10 +1212,10 @@ const unsupported = (message) => (err) =>
 test("a module of another ABI is refused when it loads", async () => {
   // Another major version, older or newer, the ABI numbers before major and minor, or an earlier
   // minor version.
-  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"], [0x1_0000, "1.0"]]) {
+  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"], [0x1_0000, "1.0"], [0x1_0001, "1.1"]]) {
     await assert.rejects(
       loadTextPolicy(stubLibrary(abi, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT)),
-      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.1 or a later 1.x`),
+      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.2 or a later 1.x`),
     );
   }
   // A later minor version of the same major loads.
@@ -1232,7 +1232,7 @@ test("inspection of another version or format is refused before the module inspe
       'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
-    const stub = await loadTextPolicy(stubLibrary(0x1_0001, inspectionAbi, tag));
+    const stub = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, inspectionAbi, tag));
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
       assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
@@ -1242,7 +1242,7 @@ test("inspection of another version or format is refused before the module inspe
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
-  const compatible = await loadTextPolicy(stubLibrary(0x1_0001, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
+  const compatible = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
   assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   assert.throws(() => compatible.review(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   // The real module reports what the binding reads, and every result carries the format.
@@ -1368,6 +1368,30 @@ test("every result names its outcome, as a log line shows it", () => {
     [tp.REVIEW_CLEAR, tp.REVIEW_ATTENTION, tp.REVIEW_INVALID_ENCODING],
     ["clear", "attention", "invalid"],
   );
+});
+
+test("scalarLabels tells apart a change whose texts look alike", () => {
+  withPolicy(LABEL_ANY, (policy) => {
+    const cleaned = policy.clean(`tx-experimental-1:${EDITION_ID}:`, "Jose\u0301", policy.optionsForText(16));
+    const [change] = cleaned.changes;
+    assert.deepEqual(
+      [tp.scalarLabels(EDITION_ID, change.removed), tp.scalarLabels(EDITION_ID, change.replacement)],
+      [["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"], ["U+00E9 LATIN SMALL LETTER E WITH ACUTE"]],
+    );
+  });
+  assert.deepEqual(tp.scalarLabels(EDITION_ID, "\0\uE000\u0378\uD800\u{1F600}"), [
+    "U+0000 NULL",
+    "U+E000 PRIVATE USE",
+    "U+0378 UNASSIGNED",
+    "U+D800",
+    "U+1F600 GRINNING FACE",
+  ]);
+  assert.throws(
+    () => tp.scalarLabels("u99.0.0-e99.0-cldr99-r1", "a"),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+  );
+  assert.throws(() => tp.scalarLabels(EDITION_ID, 5), TypeError);
+  assert.throws(() => tp.scalarLabels(null, "a"), TypeError);
 });
 
 test("review gives the review@1 document, located in the input's units", () => {
