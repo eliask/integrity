@@ -117,6 +117,16 @@ impl<'a> Locator<'a> {
         }
     }
 
+    /// How many lines the input has: its line feeds, and one more for text after the last.
+    pub(super) fn lines(&self) -> usize {
+        let (mut feeds, mut open) = (0, false);
+        for item in self.scalars(0) {
+            open = item.scalar != Some('\n');
+            feeds += usize::from(!open);
+        }
+        feeds + usize::from(open)
+    }
+
     /// The position of byte `offset`.
     pub(super) fn at(&mut self, offset: usize) -> Position {
         if offset < self.at {
@@ -332,6 +342,9 @@ mod tests {
         assert_eq!(at.at(12), Position { line: 2, column: 5 });
         // Backwards restarts.
         assert_eq!(at.at(1), Position { line: 1, column: 2 });
+        assert_eq!(at.lines(), 2);
+        assert_eq!(Locator::new(InputEncoding::Utf8, b"a\n").lines(), 1);
+        assert_eq!(Locator::new(InputEncoding::Utf8, b"").lines(), 0);
     }
 
     #[test]
@@ -348,6 +361,7 @@ mod tests {
         let text = "\u{1F600}x\ny";
         let input: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let mut at = Locator::new(InputEncoding::Utf16Le, &input);
+        assert_eq!(at.lines(), 2);
         assert_eq!(at.at(4), Position { line: 1, column: 2 });
         assert_eq!(at.at(8), Position { line: 2, column: 1 });
     }

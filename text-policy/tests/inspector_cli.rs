@@ -2064,6 +2064,22 @@ fn utf16_input_gets_a_hint_and_explain_names_its_units() {
     }
     let output = pipe(&["-"], b"\xFE\xFF\0h");
     assert!(text(&output).contains("looks like UTF-16BE"));
+    // With --encoding, inspect, measure and policy checks decode it.
+    let output = pipe(&["--encoding", "utf16le", "-"], utf16);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output).contains("  UTF-16LE, "), "{}", text(&output));
+    assert!(
+        text(&output).contains(" characters, 1 line\n"),
+        "{}",
+        text(&output)
+    );
+    let output = pipe(
+        &["--encoding", "utf16le", "--policy", "prose@1", "-"],
+        utf16,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let output = pipe(&["--encoding", "utf16le", "measure", "-"], utf16);
+    assert_eq!(output.status.code(), Some(0));
     let output = pipe(&["-"], b"a\xFF\xFE");
     assert!(!text(&output).contains("looks like"));
 

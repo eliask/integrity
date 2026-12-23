@@ -1137,6 +1137,45 @@ fn json_refusal(
     out.write_char('}')
 }
 
+/// An accepted record, as [`records::accepted_kept`] writes it, with each repair's line and
+/// column beside its source.
+fn json_accepted(
+    out: &mut impl Write,
+    style: Style,
+    accepted: &Accepted<'_>,
+    kept: usize,
+    locator: &mut Locator<'_>,
+) -> fmt::Result {
+    let pair =
+        |out: &mut dyn Write, range: Range<usize>| write!(out, "[{},{}]", range.start, range.end);
+    out.write_str("{\"counts\":")?;
+    records::counts(out, accepted.counts())?;
+    out.write_str(",\"ingress\":")?;
+    records::ingress(out, accepted.ingress())?;
+    out.write_str(",\"repairs\":[")?;
+    for (i, repair) in accepted.repairs().iter().take(kept).enumerate() {
+        comma(out, i)?;
+        out.write_str("{\"before\":")?;
+        pair(out, repair.before())?;
+        let start = match repair.source() {
+            Attribution::Exact(span) | Attribution::Covering(span) => span.start,
+            Attribution::Disjoint(spans) => spans.covering().start,
+        };
+        let Position { line, column } = locator.at(start);
+        write!(out, ",\"column\":{column},\"line\":{line},\"replacement\":")?;
+        records::string(out, repair.replacement(), style.ascii)?;
+        write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule().as_str())?;
+        records::attribution(out, &repair.source())?;
+        out.write_str(",\"surviving\":")?;
+        match repair.surviving() {
+            Some(range) => pair(out, range)?,
+            None => out.write_str("null")?,
+        }
+        out.write_char('}')?;
+    }
+    out.write_str("]}")
+}
+
 /// The JSON fields of an admission: the policy, then the number of repairs and the accepted
 /// record, or the ingress and the refusal. With `output`, the accepted text and the refused
 /// value follow as optional detail.
@@ -1159,7 +1198,8 @@ pub(super) fn json_admission(
             let repairs = accepted.repairs().len();
             write!(out, ",\"repair_count\":{repairs},\"accepted\":")?;
             let kept = cut.keep(repairs, args.findings_cap, 0);
-            records::accepted_kept(out, style, accepted, kept)?;
+            let mut locator = Locator::new(args.encoding, input);
+            json_accepted(out, style, accepted, kept, &mut locator)?;
             if output && cut.detail() {
                 out.write_str(",\"output\":")?;
                 records::string(out, accepted.as_str(), true)?;
@@ -1629,7 +1669,7 @@ pub(super) fn review(
             } else {
                 out.write_char('\n')?;
                 let counts = review.counts();
-                let lines = text_lines(input);
+                let lines = Locator::new(args.encoding, input).lines();
                 writeln!(
                     out,
                     "  {}, {} character{}, {lines} line{}",
@@ -1687,12 +1727,6 @@ pub(super) fn review(
         }
         Ok(())
     })
-}
-
-/// Lines of a text: line feeds, and one more for text after the last.
-fn text_lines(input: &[u8]) -> usize {
-    let feeds = input.iter().filter(|&&b| b == b'\n').count();
-    feeds + usize::from(input.last().is_some_and(|&b| b != b'\n'))
 }
 
 /// One line per warning reason: its first location when the review kept it, what is there and
