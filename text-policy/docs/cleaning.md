@@ -49,9 +49,9 @@ The call's `Options` bound every step: the input cap, the output cap for each te
 | `remove=SELECTOR` | Deletes each match | Deleting a character between two letters joins them |
 | `replace=SELECTOR>SCALARS` | Writes the replacement in place of each match | Adjacent matches each get one |
 | `collapse-spaces` | Replaces each run of two or more U+0020 SPACE with one | Only ASCII spaces; NO-BREAK SPACE is not a space here |
-| `fold-width` | Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC | Turns IDEOGRAPHIC SPACE (U+3000) into a space; halfwidth katakana and their voiced marks combine |
+| `fold-width` | Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC, except that IDEOGRAPHIC SPACE (U+3000) stays, as `width-forms@1` lets it | Halfwidth katakana and their voiced marks combine; add `replace=U+3000>U+0020` to turn the ideographic space into a space |
 | `nfkc` | Applies every compatibility mapping, then NFC | Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters |
-| `ascii-punctuation` | Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--` and the ellipsis with `...` | Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs |
+| `ascii-punctuation` | Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--`, as in plain-text email and TeX, and the ellipsis with `...` | Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs |
 
 The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+2012, U+2013, U+2014, U+2018, U+2019, U+201A, U+201C, U+201D, U+201E and U+2026. [`ASCII_PUNCTUATION` in transform/mod.rs](../src/transform/mod.rs)
 
@@ -62,7 +62,7 @@ The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+
 | `controls-except-line-endings` | Every control character except LF and CR |
 | `controls-except-tab-line-endings` | Every control character except TAB, LF and CR |
 | `direction-controls` | Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069) |
-| `direction-marks` | U+200E, U+200F and U+061C, wherever they are |
+| `direction-marks` | U+200E, U+200F and U+061C, wherever they are, including the marks at the start or end of the text that `direction-marks@1` permits |
 | `invalid-tags` | Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole |
 | `unexpected-invisibles` | What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept |
 
@@ -105,4 +105,4 @@ Only the canonical spelling parses: scalars in upper case and, in a selector, in
 
 ## Compatibility tables
 
-`nfkc` and `fold-width` use tables generated from the edition's pinned `UnicodeData.txt`. They exist for edition `u18.0.0-e18.0-cldr49-r1`; another edition gives an `Unavailable` error for those two operations. A test regenerates the tables and compares them byte for byte, and checks `nfkc` against the `unicode-normalization` crate for every scalar; after the input changes, run it with `TEXT_POLICY_WRITE_TRANSFORM_TABLES=1`. [transform_tables.rs](../tests/transform_tables.rs) · [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+`nfkc` and `fold-width` use tables that the policy table generator makes from the edition's pinned `UnicodeData.txt`, and the gate reproduces them byte for byte. They exist for edition `u18.0.0-e18.0-cldr49-r1`; another edition gives an `Unavailable` error for those two operations. A test checks `nfkc` against the `unicode-normalization` crate for every scalar. [Regenerate the tables](../tools/README.md#regenerate-the-tables) · [transform_tables.rs](../tests/transform_tables.rs) · [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)

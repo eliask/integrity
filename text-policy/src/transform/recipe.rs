@@ -92,7 +92,8 @@ pub enum Operation {
     Replace(Selector, String),
     /// Replace each run of two or more U+0020 SPACE with one.
     CollapseSpaces,
-    /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings, then NFC.
+    /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings, then NFC. U+3000
+    /// IDEOGRAPHIC SPACE stays, as `width-forms@1` lets it.
     FoldWidth,
     /// Apply NFKC: every compatibility mapping, then NFC. It folds ligatures, but also turns
     /// superscripts into plain digits, NO-BREAK SPACE into a space, `™` into `TM` and more.

@@ -22,7 +22,7 @@ pub(super) fn compatibility(scalar: char) -> Option<&'static str> {
     tables::COMPATIBILITY.get(i).map(|&(_, mapped)| mapped)
 }
 
-/// The `<wide>` or `<narrow>` mapping of `scalar`.
+/// The `<wide>` or `<narrow>` mapping of `scalar`; U+3000 IDEOGRAPHIC SPACE has none here.
 pub(super) fn width(scalar: char) -> Option<char> {
     if scalar < '\u{2000}' {
         return None;

@@ -103,7 +103,8 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
         .args(["run", "--offline", "--no-project", "python", "-I"])
         .arg(root.join("tools/generate_policy.py"))
         .arg(input)
-        .arg(working.join("generated_properties.rs")))?;
+        .arg(working.join("generated_properties.rs"))
+        .arg(working.join("transform_tables.rs")))?;
     let audit = String::from_utf8_lossy(&properties.stdout);
     assert_eq!(
         audit
@@ -186,6 +187,10 @@ fn pinned_unicode_18_inputs_reproduce_policy_tables() -> io::Result<()> {
     same_bytes(
         &root.join("src/generated_properties.rs"),
         &temp.path().join("generated_properties.rs"),
+    )?;
+    same_bytes(
+        &root.join("src/transform/compat/tables.rs"),
+        &temp.path().join("transform_tables.rs"),
     )?;
     temp.remove()
 }
