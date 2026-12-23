@@ -590,14 +590,9 @@ def generate_transform(data, out):
     transform_tables(out, list(unicode_ranges(data)))
 
 
-# Usage: generate_policy.py UCD_DIR POLICY_TABLES [TRANSFORM_TABLES]. The edition matrix's fixture
-# edition omits the transform tables, which serve edition 1 only.
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
-        raise SystemExit("usage: generate_policy.py UCD_DIR POLICY_TABLES [TRANSFORM_TABLES]")
-    data, properties, *transform = map(Path, sys.argv[1:])
+    data, properties, transform = map(Path, sys.argv[1:])
     with properties.open("w", encoding="utf-8", newline="\n") as out:
         generate(data, out)
-    for path in transform:
-        with path.open("w", encoding="utf-8", newline="\n") as out:
-            generate_transform(data, out)
+    with transform.open("w", encoding="utf-8", newline="\n") as out:
+        generate_transform(data, out)
