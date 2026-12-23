@@ -133,12 +133,15 @@ def generate_unicode(ucd: Path, out: Path) -> None:
     )
 
 
-def generate_policy(ucd: Path, out: Path) -> None:
+def generate_policy(ucd: Path, out: Path, scratch: Path) -> None:
     out.mkdir(parents=True)
     python(
         ROOT / "text-policy/tools/generate_policy.py",
         ucd,
         out / "generated_properties.rs",
+        # The fixture edition never runs nfkc or fold-width, so its transform tables stay in
+        # scratch, outside OUT_DIR.
+        scratch / "transform_tables.rs",
         stdout=subprocess.DEVNULL,
     )
 
@@ -187,13 +190,13 @@ def main() -> None:
         stage = Path(temp) / "stage"
         write_inputs(stage / "ucd")
         generate_unicode(stage / "ucd", stage / "bounded-unicode")
-        generate_policy(stage / "ucd", stage / "text-policy")
+        generate_policy(stage / "ucd", stage / "text-policy", Path(temp))
         check_shared_normalization(stage / "ucd", Path(temp))
 
         mismatch_inputs = Path(temp) / "mismatch-ucd"
         write_inputs(mismatch_inputs, algorithms_change=True)
         shutil.copytree(stage / "bounded-unicode", stage / "mismatch/bounded-unicode")
-        generate_policy(mismatch_inputs, stage / "mismatch/text-policy")
+        generate_policy(mismatch_inputs, stage / "mismatch/text-policy", Path(temp))
         sync(stage, out)
     print(f"fixture edition {FIXTURE_ID} in {out}")
 

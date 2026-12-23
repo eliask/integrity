@@ -1,0 +1,397 @@
+//! The cleanup tester's cases (field trial E): each source (PDF, Word, web, email, spreadsheet)
+//! into each destination (Markdown, commit message, label) with a short recipe, checked against
+//! the accepted text and every net change. The sources are the tester's samples, copied here
+//! with invisible characters escaped.
+#![cfg(all(feature = "edition-u18", feature = "emoji-data"))]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use text_policy::changes::cleaned_changes;
+use text_policy::transform::{Operation, Recipe, Selector, clean};
+use text_policy::{Action, Edition, Options, Policy, PolicyBuilder, PresetId, RuleId};
+
+const EDITION: Edition = Edition::U18_0_2026;
+
+const PDF: &str = "The e\u{FB03}cient \u{FB01}lter of the con-\ntrol system was tuned [1\u{0003} and \
+                   the e\u{FB00}ect of the\u{00AD}rmal\ndrift was \u{FB02}at. See \
+                   Fig.\u{00A0}2.\n\u{000C}Page 2 begins here  with  doubled spaces.  \n";
+const WORD: &str = "\u{FEFF}\u{201C}Hello,\u{201D} she said \u{2014} it\u{2019}s 10\u{2013}20 \
+                    pages.\r\nSecond line\u{200B} here third line   \r\nLine\u{2028}break \
+                    here\r\nFourth bonjour\u{00A0}!\r\n";
+const WEB: &str = "Title \u{2013} Site\u{200B}\n\n  Read more \u{2026}  \n\u{00AD}cafe\u{0301} \
+                   caf\u{00E9}\nTab\there\n";
+const EMAIL: &str = "> Hi Bob,\r\n>\r\n> Thanks \u{2014} see you.\r\n-- \r\nAlice \u{200B}\r\n";
+const SHEET: &str = "\u{00A0}Acme\u{00A0}Corp \t";
+const VT: &str = "Line one\u{000B}line two\u{0007}\n";
+
+/// The tester's Markdown policy: prose@1, allowing TAB and keeping line-end spaces, which
+/// CommonMark reads as a hard break, and repairing soft hyphens, space and hyphen variants.
+fn markdown() -> Policy {
+    commit()
+        .into_builder()
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
+        .build()
+        .unwrap()
+}
+
+/// The tester's commit-message policy: the Markdown policy, trimming line-end spaces.
+fn commit() -> Policy {
+    PolicyBuilder::new(EDITION)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
+        .build()
+        .unwrap()
+}
+
+fn label() -> Policy {
+    PolicyBuilder::new(EDITION)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap()
+}
+
+fn prose() -> Policy {
+    PolicyBuilder::new(EDITION)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap()
+}
+
+fn scalars(list: &[char]) -> Selector {
+    Selector::scalars(list.iter().copied()).unwrap()
+}
+
+/// The first line, as the tester used for the label field.
+fn first_line(text: &str) -> &str {
+    text.split_inclusive('\n').next().unwrap()
+}
+
+fn escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            ' '..='~' => c.to_string(),
+            _ => format!("<U+{:04X}>", u32::from(c)),
+        })
+        .collect()
+}
+
+/// Clean `source` and give the accepted text and each net change as
+/// `original-range removed => replacement [contributors]`, all escaped.
+fn run(source: &str, operations: Vec<Operation>, policy: &Policy) -> (String, Vec<String>) {
+    let recipe = Recipe::new(EDITION, operations).unwrap();
+    let options = Options::for_max_input(4096);
+    let cleaned = clean(&recipe, policy, source, &options).unwrap();
+    let Some(accepted) = cleaned.accepted() else {
+        panic!(
+            "refused {}: {:?}",
+            escape(cleaned.transformed().as_str()),
+            cleaned.refused()
+        );
+    };
+    let view = cleaned_changes(&cleaned, &options).unwrap().unwrap();
+    let changes = view
+        .iter()
+        .map(|change| {
+            let range = change.original_range();
+            let mut who: Vec<String> = change
+                .operations()
+                .map(|i| recipe.operations()[i].to_string())
+                .collect();
+            who.extend(change.rules().map(|rule| rule.as_str().to_owned()));
+            format!(
+                "{}..{} {} => {} [{}]",
+                range.start,
+                range.end,
+                escape(change.removed()),
+                escape(change.replacement()),
+                who.join(" ")
+            )
+        })
+        .collect();
+    (escape(accepted.as_str()), changes)
+}
+
+macro_rules! case {
+    ($name:ident, $source:expr, [$($op:expr),* $(,)?], $policy:expr, $text:expr, [$($change:expr),* $(,)?] $(,)?) => {
+        #[test]
+        fn $name() {
+            let (text, changes) = run($source, vec![$($op),*], &$policy);
+            println!("{text}");
+            for change in &changes {
+                println!("  {change}");
+            }
+            assert_eq!(text, $text);
+            let expected: &[&str] = &[$($change),*];
+            assert_eq!(changes, expected);
+        }
+    };
+}
+
+use Operation::{AsciiPunctuation, CollapseSpaces, Nfkc, Remove, Replace};
+
+case!(
+    pdf_to_markdown,
+    PDF,
+    [
+        Remove(Selector::ControlsExceptTabAndLineEndings),
+        Nfkc,
+        CollapseSpaces
+    ],
+    markdown(),
+    "The efficient filter of the con-<U+000A>trol system was tuned [1 and the effect of thermal<U+000A>drift was flat. See Fig. 2.<U+000A>Page 2 begins here with doubled spaces. <U+000A>",
+    [
+        "5..8 <U+FB03> => ffi [nfkc]",
+        "14..17 <U+FB01> => fi [nfkc]",
+        "58..59 <U+0003> =>  [remove=controls-except-tab-line-endings]",
+        "69..72 <U+FB00> => ff [nfkc]",
+        "82..84 <U+00AD> =>  [soft-hyphens@1]",
+        "99..102 <U+FB02> => fl [nfkc]",
+        "114..116 <U+00A0> =>   [nfkc]",
+        "119..120 <U+000C> =>  [remove=controls-except-tab-line-endings]",
+        "138..140    =>   [collapse-spaces]",
+        "144..146    =>   [collapse-spaces]",
+        "161..163    =>   [collapse-spaces]",
+    ],
+);
+case!(
+    pdf_to_commit,
+    PDF,
+    [
+        Remove(Selector::ControlsExceptTabAndLineEndings),
+        Nfkc,
+        CollapseSpaces
+    ],
+    commit(),
+    "The efficient filter of the con-<U+000A>trol system was tuned [1 and the effect of thermal<U+000A>drift was flat. See Fig. 2.<U+000A>Page 2 begins here with doubled spaces.<U+000A>",
+    [
+        "5..8 <U+FB03> => ffi [nfkc]",
+        "14..17 <U+FB01> => fi [nfkc]",
+        "58..59 <U+0003> =>  [remove=controls-except-tab-line-endings]",
+        "69..72 <U+FB00> => ff [nfkc]",
+        "82..84 <U+00AD> =>  [soft-hyphens@1]",
+        "99..102 <U+FB02> => fl [nfkc]",
+        "114..116 <U+00A0> =>   [nfkc]",
+        "119..120 <U+000C> =>  [remove=controls-except-tab-line-endings]",
+        "138..140    =>   [collapse-spaces]",
+        "144..146    =>   [collapse-spaces]",
+        "161..163    =>  [collapse-spaces line-end-whitespace@1]",
+    ],
+);
+case!(
+    pdf_to_label,
+    first_line(PDF),
+    [Nfkc],
+    label(),
+    "The efficient filter of the con-",
+    [
+        "5..8 <U+FB03> => ffi [nfkc]",
+        "14..17 <U+FB01> => fi [nfkc]",
+        "33..34 <U+000A> =>  [outer-whitespace@1]",
+    ],
+);
+case!(
+    word_to_markdown,
+    WORD,
+    [Replace(scalars(&['\u{2028}']), "\n".into())],
+    markdown(),
+    "<U+201C>Hello,<U+201D> she said <U+2014> it<U+2019>s 10<U+2013>20 pages.<U+000A>Second line here third line   <U+000A>Line<U+000A>break here<U+000A>Fourth bonjour !<U+000A>",
+    [
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
+        "50..52 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "63..66 <U+200B> =>  [paste-debris@1]",
+        "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
+        "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "120..122 <U+00A0> =>   [space-variants@1]",
+        "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
+    ],
+);
+case!(
+    word_to_commit,
+    WORD,
+    [
+        Replace(scalars(&['\u{2028}']), "\n".into()),
+        AsciiPunctuation
+    ],
+    commit(),
+    "\"Hello,\" she said -- it's 10-20 pages.<U+000A>Second line here third line<U+000A>Line<U+000A>break here<U+000A>Fourth bonjour !<U+000A>",
+    [
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
+        "3..6 <U+201C> => \" [ascii-punctuation]",
+        "12..15 <U+201D> => \" [ascii-punctuation]",
+        "25..28 <U+2014> => -- [ascii-punctuation]",
+        "31..34 <U+2019> => ' [ascii-punctuation]",
+        "38..41 <U+2013> => - [ascii-punctuation]",
+        "50..52 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "63..66 <U+200B> =>  [paste-debris@1]",
+        "82..85     =>  [line-end-whitespace@1]",
+        "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
+        "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "120..122 <U+00A0> =>   [space-variants@1]",
+        "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
+    ],
+);
+case!(
+    word_to_label,
+    first_line(WORD),
+    [AsciiPunctuation],
+    label(),
+    "\"Hello,\" she said -- it's 10-20 pages.",
+    [
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
+        "3..6 <U+201C> => \" [ascii-punctuation]",
+        "12..15 <U+201D> => \" [ascii-punctuation]",
+        "25..28 <U+2014> => -- [ascii-punctuation]",
+        "31..34 <U+2019> => ' [ascii-punctuation]",
+        "38..41 <U+2013> => - [ascii-punctuation]",
+        "50..52 <U+000D><U+000A> =>  [cr@1 outer-whitespace@1]",
+    ],
+);
+case!(
+    web_to_markdown,
+    WEB,
+    [],
+    markdown(),
+    "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026>  <U+000A>caf<U+00E9> caf<U+00E9><U+000A>Tab<U+0009>here<U+000A>",
+    [
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "37..39 <U+00AD> =>  [soft-hyphens@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
+    ],
+);
+case!(
+    web_to_commit,
+    WEB,
+    [AsciiPunctuation],
+    commit(),
+    "Title - Site<U+000A><U+000A>  Read more ...<U+000A>caf<U+00E9> caf<U+00E9><U+000A>Tab<U+0009>here<U+000A>",
+    [
+        "6..9 <U+2013> => - [ascii-punctuation]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "31..34 <U+2026> => ... [ascii-punctuation]",
+        "34..36    =>  [line-end-whitespace@1]",
+        "37..39 <U+00AD> =>  [soft-hyphens@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
+    ],
+);
+case!(
+    web_to_label,
+    first_line(WEB),
+    [AsciiPunctuation],
+    label(),
+    "Title - Site",
+    [
+        "6..9 <U+2013> => - [ascii-punctuation]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "17..18 <U+000A> =>  [outer-whitespace@1]",
+    ],
+);
+case!(
+    email_to_markdown,
+    EMAIL,
+    [],
+    markdown(),
+    "> Hi Bob,<U+000A>><U+000A>> Thanks <U+2014> see you.<U+000A>-- <U+000A>Alice <U+000A>",
+    [
+        "9..11 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "12..14 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "35..37 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "40..42 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "48..51 <U+200B> =>  [paste-debris@1]",
+        "51..53 <U+000D><U+000A> => <U+000A> [cr@1]",
+    ],
+);
+case!(
+    email_to_commit,
+    EMAIL,
+    [AsciiPunctuation],
+    commit(),
+    "> Hi Bob,<U+000A>><U+000A>> Thanks -- see you.<U+000A>--<U+000A>Alice<U+000A>",
+    [
+        "9..11 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "12..14 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "23..26 <U+2014> => -- [ascii-punctuation]",
+        "35..37 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "39..40   =>  [line-end-whitespace@1]",
+        "40..42 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "47..48   =>  [line-end-whitespace@1]",
+        "48..51 <U+200B> =>  [paste-debris@1]",
+        "51..53 <U+000D><U+000A> => <U+000A> [cr@1]",
+    ],
+);
+case!(
+    email_to_label,
+    first_line(EMAIL),
+    [],
+    label(),
+    "> Hi Bob,",
+    ["9..11 <U+000D><U+000A> =>  [cr@1 outer-whitespace@1]",],
+);
+case!(
+    sheet_to_markdown,
+    SHEET,
+    [Remove(scalars(&['\t']))],
+    markdown(),
+    " Acme Corp ",
+    [
+        "0..2 <U+00A0> =>   [space-variants@1]",
+        "6..8 <U+00A0> =>   [space-variants@1]",
+        "13..14 <U+0009> =>  [remove=U+0009]",
+    ],
+);
+case!(
+    sheet_to_commit,
+    SHEET,
+    [Remove(scalars(&['\t']))],
+    commit(),
+    " Acme Corp",
+    [
+        "0..2 <U+00A0> =>   [space-variants@1]",
+        "6..8 <U+00A0> =>   [space-variants@1]",
+        "12..13   =>  [line-end-whitespace@1]",
+        "13..14 <U+0009> =>  [remove=U+0009]",
+    ],
+);
+case!(
+    sheet_to_label,
+    SHEET,
+    [],
+    label(),
+    "Acme Corp",
+    [
+        "0..2 <U+00A0> =>  [space-variants@1 outer-whitespace@1]",
+        "6..8 <U+00A0> =>   [space-variants@1]",
+        "12..14  <U+0009> =>  [outer-whitespace@1]",
+    ],
+);
+case!(
+    word_vertical_tab_and_bell_under_prose,
+    VT,
+    [
+        Replace(scalars(&['\u{000B}']), "\n".into()),
+        Remove(scalars(&['\u{0007}']))
+    ],
+    prose(),
+    "Line one<U+000A>line two<U+000A>",
+    [
+        "8..9 <U+000B> => <U+000A> [replace=U+000B>U+000A]",
+        "17..18 <U+0007> =>  [remove=U+0007]",
+    ],
+);
+case!(
+    web_tab_under_prose,
+    WEB,
+    [Replace(scalars(&['\t']), " ".into())],
+    prose(),
+    "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026><U+000A><U+00AD>caf<U+00E9> caf<U+00E9><U+000A>Tab here<U+000A>",
+    [
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "34..36    =>  [line-end-whitespace@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
+        "55..56 <U+0009> =>   [replace=U+0009>U+0020]",
+    ],
+);
