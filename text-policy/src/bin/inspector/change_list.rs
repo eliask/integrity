@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use text_policy::changes::{Change, Changes};
-use text_policy::transform::{Operation, Recipe, Selector};
+use text_policy::transform::{Operation, Selector};
 use text_policy::{Edition, MatchKind, Reason, Refused, RuleId};
 
 use super::{InputEncoding, names};
@@ -50,11 +50,12 @@ pub(super) fn describe(edition: Edition, removed: &str, added: &str) -> String {
     }
 }
 
-/// Who made a change: each recipe operation, as the recipe writes it, then each repair rule.
-pub(super) fn makers(change: &Change<'_>, recipe: Option<&Recipe>) -> String {
+/// Who made a change: each transform, as the user typed it (`labels`, in recipe order), then
+/// each repair rule.
+pub(super) fn makers(change: &Change<'_>, labels: &[String]) -> String {
     let mut ids: Vec<String> = change
         .operations()
-        .filter_map(|index| recipe?.operations().get(index).map(ToString::to_string))
+        .filter_map(|index| labels.get(index).cloned())
         .collect();
     ids.extend(change.rules().map(|rule| rule.as_str().to_owned()));
     ids.join(", ")

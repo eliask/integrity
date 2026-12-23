@@ -1458,7 +1458,7 @@ impl AdmissionReport<'_> {
         };
         let edition = self.policy.edition();
         if changes.len() > TALLY_AFTER {
-            tally_changes(out, edition, changes, self.recipe)?;
+            tally_changes(out, edition, changes, &args.transform_labels)?;
         }
         let kept = cut.keep(changes.len(), args.findings_cap, 0);
         for change in changes.iter().take(kept) {
@@ -1474,7 +1474,7 @@ impl AdmissionReport<'_> {
                 &self.source.display,
                 "change",
                 Some(&range),
-                &change_list::makers(&change, self.recipe),
+                &change_list::makers(&change, &args.transform_labels),
                 &words,
             )?;
         }
@@ -1499,6 +1499,20 @@ impl AdmissionReport<'_> {
     }
 }
 
+/// The summary `--write` gives on standard error, since standard output carries the accepted
+/// bytes: `head`, its headline, then in a text report the change lines `-o` would print.
+pub(super) fn write_summary(args: &Args, head: &str, report_of: &AdmissionReport<'_>) -> String {
+    let mut out = Output::new(args.report_bytes);
+    let _ = writeln!(out, "{head}");
+    let repaired =
+        matches!(report_of.admission, Admission::Pass(accepted) if !accepted.repairs().is_empty());
+    if text(args) && (repaired || report_of.proposed.is_some()) {
+        let mut locator = Locator::new(args.encoding, report_of.input);
+        let _ = report_of.change_lines(&mut out, args, Cut::FULL, &mut locator);
+    }
+    out.text
+}
+
 /// The most changes a list shows without a tally of their kinds first.
 const TALLY_AFTER: usize = 20;
 /// The most kinds a tally names.
@@ -1510,11 +1524,11 @@ fn tally_changes(
     out: &mut impl Write,
     edition: Edition,
     changes: &Changes<'_>,
-    recipe: Option<&Recipe>,
+    labels: &[String],
 ) -> fmt::Result {
     let mut kinds: Vec<(String, String, usize)> = Vec::new();
     for change in changes.iter() {
-        let makers = change_list::makers(&change, recipe);
+        let makers = change_list::makers(&change, labels);
         let words = change_list::describe(edition, change.removed(), change.replacement());
         match kinds
             .iter_mut()

@@ -295,6 +295,9 @@ struct Args {
     stdin_name: Option<OsString>,
     /// The options that selected the policy, as given, for a command a report suggests.
     policy_args: Vec<OsString>,
+    /// Each `clean` transform as the user typed it, such as `--replace U+0003=U+005D`, in recipe
+    /// order: what a change line names its maker by.
+    transform_labels: Vec<String>,
     /// The command `--format github` annotates findings with: `warning` or `error`.
     github_level: &'static str,
     /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
@@ -1142,6 +1145,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         require_unchanged: false,
         stdin_name: None,
         policy_args: Vec::new(),
+        transform_labels: Vec::new(),
         github_level: "warning",
         skip_binary: false,
     };
@@ -1229,6 +1233,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 change_list::operation(option, text)
                     .map_err(|why| invalid_value(option, &value, why))?,
             );
+            options.transform_labels.push(if needs_value {
+                format!("{option} {text}")
+            } else {
+                option.to_owned()
+            });
             continue;
         }
         let once = |given: bool| {
@@ -1925,6 +1934,31 @@ pub(crate) struct Stdout {
     #[cfg(not(unix))]
     file: io::Stdout,
     reader_left: bool,
+    /// Standard output was closed when the program started, so nothing written reaches anyone.
+    closed: bool,
+}
+
+/// Whether standard output was closed at start. The Rust runtime opens `/dev/null` read-write
+/// on a standard descriptor that is closed when a program starts, so that no file it opens
+/// takes that number; a shell's `> /dev/null` opens it write-only.
+#[cfg(target_os = "linux")]
+fn closed_at_start() -> bool {
+    let null =
+        std::fs::read_link("/proc/self/fd/1").is_ok_and(|path| path == Path::new("/dev/null"));
+    let read_write = std::fs::read_to_string("/proc/self/fdinfo/1")
+        .ok()
+        .and_then(|info| {
+            info.lines()
+                .find_map(|line| line.strip_prefix("flags:"))
+                .and_then(|flags| u32::from_str_radix(flags.trim(), 8).ok())
+        })
+        .is_some_and(|flags| flags & 0o3 == 0o2);
+    null && read_write
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn closed_at_start() -> bool {
+    false
 }
 
 impl Stdout {
@@ -1939,7 +1973,16 @@ impl Stdout {
         Ok(Self {
             file,
             reader_left: false,
+            closed: closed_at_start(),
         })
+    }
+
+    /// The device and inode of the regular file standard output writes to, if it is one.
+    #[cfg(unix)]
+    fn file_identity(&self) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.file.metadata().ok()?;
+        meta.is_file().then(|| (meta.dev(), meta.ino()))
     }
 
     /// Whether the reader stopped reading before the output ended.
@@ -1970,6 +2013,9 @@ impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.reader_left {
             return Ok(bytes.len());
+        }
+        if self.closed && !bytes.is_empty() {
+            return Err(io::Error::other("standard output is closed"));
         }
         let result = self.file.write(bytes);
         self.note(result, bytes.len())
@@ -2275,11 +2321,28 @@ fn run_admission(
                     } else {
                         let _ = render::pass_words(&mut line, label, accepted.repairs().len());
                     }
-                    warn(format_args!(
+                    let line = format!(
                         "{line} | wrote {} byte{} to standard output",
                         bytes.len(),
                         render::s(bytes.len())
-                    ));
+                    );
+                    // Standard output carries the accepted bytes, so the change lines that -o
+                    // prints go to standard error with the headline.
+                    let report = render::AdmissionReport {
+                        source,
+                        input: &input,
+                        policy,
+                        admission,
+                        checks: checks.as_ref(),
+                        written: render::Written::Nothing,
+                        recipe,
+                        proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                        original,
+                        signature,
+                        changes: net.as_ref(),
+                    };
+                    let summary = render::write_summary(args, &line, &report);
+                    let _ = io::stderr().lock().write_all(summary.as_bytes());
                 }
                 return Ok(Checked {
                     status,
@@ -2673,11 +2736,60 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     Ok(tally.exit())
 }
 
+/// The input that standard output writes to, if any: a shell redirection such as
+/// `text-inspect --write f > f` empties the file before the program starts, so there is nothing
+/// left to check and the output would land on the input.
+#[cfg(unix)]
+fn output_onto_input(args: &Args, stdout: &Stdout) -> Option<String> {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+    let output = stdout.file_identity()?;
+    let same = |meta: std::fs::Metadata| (meta.dev(), meta.ino()) == output;
+    let mut paths: Vec<&OsStr> = Vec::new();
+    match &args.operation {
+        Operation::Batch(_) => {
+            paths.extend(args.inputs.paths.iter().map(OsString::as_os_str));
+            paths.extend(args.inputs.list.as_ref().map(|(list, _)| list.as_os_str()));
+        }
+        Operation::Anatomy { path, .. } | Operation::Explain { path, .. } => paths.push(path),
+        Operation::Compare(before, after) => paths.extend([before.as_os_str(), after.as_os_str()]),
+        _ => return None,
+    }
+    let reads_stdin = paths.is_empty() || paths.iter().any(|path| *path == "-");
+    if reads_stdin
+        && let Ok(stdin) = io::stdin().as_fd().try_clone_to_owned()
+        && File::from(stdin).metadata().is_ok_and(same)
+    {
+        return Some("the file standard input reads".to_owned());
+    }
+    paths
+        .into_iter()
+        .filter(|path| *path != "-")
+        .find(|path| std::fs::metadata(path).is_ok_and(same))
+        .map(|path| format!("the input {}", quote(path)))
+}
+
+#[cfg(not(unix))]
+fn output_onto_input(_: &Args, _: &Stdout) -> Option<String> {
+    None
+}
+
 fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
         Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
+    if let Some(input) = output_onto_input(args, stdout) {
+        let write = if args.writing == Writing::Stdout {
+            "write the accepted text with --in-place, or with -o PATH to another file"
+        } else {
+            "send the report to another file"
+        };
+        return Err(CliError::usage(format!(
+            "standard output writes to {input}: a shell redirection empties the file before \
+             text-inspect reads it, so it may already be empty; restore it, then {write}"
+        )));
+    }
     let mut out = render::Output::new(args.report_bytes);
     let status = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {

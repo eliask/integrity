@@ -167,8 +167,9 @@ runnable text-inspect clean line to preview it. --require-unchanged refuses a te
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
 accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
 one, never the input); --in-place replaces the input file atomically; --write puts the bytes
-alone on standard output. Nothing is written for a refusal. Never redirect onto the input
-(text-inspect ... f > f): the shell empties f before text-inspect reads it.
+alone on standard output, and the headline and change lines on standard error. Nothing is
+written for a refusal. Never redirect onto the input (text-inspect ... f > f): the shell
+empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:
@@ -201,8 +202,8 @@ variation sequences stay).
 Transform each file as you choose, then check the whole result against POLICY (text-inspect
 help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
 --write nothing is written: the report is a preview, one line per change in position order,
-PATH:LINE:COL: change[WHO]: what changed, naming the transform or the policy's repair that made
-it. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
+PATH:LINE:COL: change[WHO]: what changed, naming the transform as typed, such as
+change[--remove U+0003], or the policy's repair that made it, such as change[cr@1]. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
 refuses gets its violations and nothing is written. --require-unchanged makes a preview that
 would change the text fail (outcome changed, exit 1), for CI checks. Malformed input is
 refused before any transform.

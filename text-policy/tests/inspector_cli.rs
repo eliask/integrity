@@ -489,12 +489,18 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, "Café".as_bytes());
+    // Standard output carries the accepted bytes, so the change lines -o prints go to standard
+    // error, unless --quiet.
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
-    assert!(
-        stderr
-            == "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | wrote 5 bytes to standard output\n",
-        "{stderr}"
+    assert_eq!(
+        stderr,
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
+         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 \
+         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
+    let quiet = pipe(&["--repair", "non-nfc@1", "--write", "--quiet"], input);
+    assert_eq!(quiet.stdout, "Café".as_bytes());
+    assert!(quiet.stderr.is_empty());
 }
 
 #[test]
@@ -3208,7 +3214,8 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 2 bytes to standard output\n"
+         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 \
+         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let printed = command()
         .args([
@@ -5036,4 +5043,98 @@ fn every_violation_line_names_its_characters_or_its_measure() {
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A change line names a transform by the flag the user typed, and a policy repair by its rule.
+#[test]
+fn a_change_line_repeats_the_transform_as_typed() {
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace=U+0003=U+005D",
+            "--remove",
+            "controls-except-tab-line-endings",
+            "--ascii-punctuation",
+            "-",
+        ],
+        "[1\u{3}, \u{2013} \u{7} x\r\n".as_bytes(),
+    );
+    let report = text(&output);
+    for line in [
+        "<stdin>:1:3: change[--replace U+0003=U+005D]: replaced U+0003 END OF TEXT with U+005D \
+         RIGHT SQUARE BRACKET\n",
+        "<stdin>:1:6: change[--ascii-punctuation]: replaced U+2013 EN DASH with U+002D \
+         HYPHEN-MINUS\n",
+        "<stdin>:1:8: change[--remove controls-except-tab-line-endings]: removed U+0007 BELL\n",
+        "<stdin>:1:11: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n",
+    ] {
+        assert!(report.contains(line), "{line}in\n{report}");
+    }
+}
+
+/// Run `script` in `sh` with `$0` the inspector, in `dir`.
+#[cfg(unix)]
+fn shell(dir: &std::path::Path, script: &str) -> Output {
+    std::process::Command::new("sh")
+        .current_dir(dir)
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_text-inspect"))
+        .output()
+        .unwrap()
+}
+
+/// Standard output redirected onto an input is refused before anything is read, since the shell
+/// has already emptied the file, for every operation; a closed standard output is an error
+/// whenever there is something to write, and nothing says it was written.
+#[cfg(unix)]
+#[test]
+fn output_onto_an_input_or_a_closed_output_is_an_error() {
+    let dir = scratch("stdout", &[]);
+    for script in [
+        r#""$0" --policy prose@1 --write t.txt > t.txt"#,
+        r#""$0" clean --policy prose@1 --write t.txt > t.txt"#,
+        r#""$0" t.txt other.txt > t.txt"#,
+        r#""$0" --policy prose@1 --write - < t.txt > t.txt"#,
+        r#""$0" explain --policy prose@1 t.txt > t.txt"#,
+        r#""$0" compare other.txt t.txt > t.txt"#,
+    ] {
+        std::fs::write(dir.join("t.txt"), "hello\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "x\n").unwrap();
+        let output = shell(&dir, script);
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("standard output writes to "),
+            "{script}: {stderr}"
+        );
+        assert!(!stderr.contains("wrote"), "{script}: {stderr}");
+    }
+    std::fs::write(dir.join("u.txt"), "abc\n").unwrap();
+    for script in [
+        r#"exec "$0" --policy prose@1 --write u.txt >&-"#,
+        r#"exec "$0" --policy prose@1 u.txt >&-"#,
+        r#"exec "$0" --format json u.txt >&-"#,
+    ] {
+        let output = shell(&dir, script);
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("standard output is closed"),
+            "{script}: {stderr}"
+        );
+        assert!(!stderr.contains("wrote"), "{script}: {stderr}");
+    }
+    // Nothing to write: the exit status alone answers.
+    let quiet = shell(&dir, r#"exec "$0" -q --policy prose@1 u.txt >&-"#);
+    assert_eq!(quiet.status.code(), Some(0));
+    // An output a shell opened on /dev/null is written to, as asked.
+    let null = shell(
+        &dir,
+        r#"exec "$0" --policy prose@1 --write u.txt > /dev/null"#,
+    );
+    assert_eq!(null.status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(dir);
 }
