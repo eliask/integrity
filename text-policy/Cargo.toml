@@ -62,6 +62,12 @@ name = "edition_matrix_agent"
 path = "tests/edition-matrix/agent.rs"
 required-features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
+# The offline rule, pack and preset battery's evaluator. tools/battery/run.py
+[[example]]
+name = "battery_runner"
+path = "tools/battery/runner.rs"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
 [[example]]
 name = "resource_profile"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
