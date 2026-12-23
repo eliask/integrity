@@ -1,5 +1,9 @@
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+
 mod support {
     pub mod inspector;
 }
@@ -1394,7 +1398,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["--field", "prose@2", file][..],
-            "expected label@1 or prose@1",
+            "expected label@1, prose@1 or source@1",
         ),
         (&["--allow", "latin", file][..], "latin@1"),
         (
@@ -1452,7 +1456,9 @@ fn usage_errors_name_the_real_problem() {
         "{stderr}"
     );
     assert!(stderr.contains("changed after it was pinned"), "{stderr}");
-    let unavailable = pinned.replacen("u18.0.0-e18.0-cldr49-r1", "u99.0.0-e99.0-cldr99-r1", 1);
+    // An intact pin, its checksum matching, that names an edition this build lacks.
+    let later = body.replacen("u18.0.0-e18.0-cldr49-r1", "u99.0.0-e99.0-cldr99-r1", 1);
+    let unavailable = format!("{later}:{}", &sha256::sha256_hex(later.as_bytes())[..16]);
     let stderr = usage_error(&["--policy-string", &unavailable, file]);
     assert!(
         stderr.contains("edition \"u99.0.0-e99.0-cldr99-r1\" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)"),
@@ -2067,7 +2073,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
 
     for (input, expected_rule) in [
         ("p\u{0430}ypal", "mixed-script-words@1"),
-        ("\u{2800}", "blank@1"),
+        ("a\u{2800}b", "blank-substitutes@1"),
         ("a\tb", "controls-except-lf@1"),
         ("!\u{0301}", "detached-marks@1"),
         ("a\u{3000}b", "nonstandard-separators@1"),
@@ -2840,7 +2846,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         ),
         (
             &["--policy-string", "tp1:latin@1:1529e725d7362276"][..],
-            "expected an edition ID",
+            "expected tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK",
         ),
         (
             &["--policy-string", "prose@1:any", "--field", "prose@1"][..],

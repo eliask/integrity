@@ -17,7 +17,7 @@ const MARKER: &str = "tp1";
 const CHECK_LEN: usize = 16;
 const MAX_SETTINGS: usize = RULE_COUNT + Unit::ALL.len() + 1;
 const PINNED: &str = "tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK";
-const SHORT: &str = "[PRESET:]REPERTOIRE[:SETTINGS]";
+const SHORT: &str = "[PRESET:][REPERTOIRE][:SETTINGS]";
 
 /// Why a policy string was refused.
 ///
@@ -30,9 +30,10 @@ const SHORT: &str = "[PRESET:]REPERTOIRE[:SETTINGS]";
 /// kind says the string is invalid. Branch on `is_unavailable()` rather than on the variants,
 /// because the enum can gain kinds.
 ///
-/// A mistyped ID or edition reads as [`UnknownId`](Self::UnknownId) or
-/// [`UnsupportedEdition`](Self::UnsupportedEdition): a build cannot tell an ID it never heard of
-/// from one that a later release defines, and the checksum is checked only after both.
+/// The checksum is checked before any ID or edition is resolved, so an edited or mistyped pin
+/// reads as [`ChecksumMismatch`](Self::ChecksumMismatch), invalid, while an intact pin naming an
+/// ID or edition this build lacks reads as [`UnknownId`](Self::UnknownId) or
+/// [`UnsupportedEdition`](Self::UnsupportedEdition), unavailable.
 /// [Unavailable or invalid](../spec/policy-string-1.md#unavailable-or-invalid)
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -466,15 +467,28 @@ type Sections<'a> = (Token<'a>, [Option<Token<'a>>; 6], usize);
 /// Check the alphabet and split the input into its `:`-separated sections.
 fn sections(input: &[u8]) -> Result<Sections<'_>, PolicyStringError> {
     if let Some(pos) = input.iter().position(|&b| !is_alphabet(b)) {
-        let len = input
+        let found = input
             .get(pos..)
             .and_then(|rest| rest.utf8_chunks().next())
-            .and_then(|chunk| chunk.valid().chars().next())
-            .map_or(1, char::len_utf8);
+            .and_then(|chunk| chunk.valid().chars().next());
+        let len = found.map_or(1, char::len_utf8);
+        // Whitespace and a byte-order mark that copying or a file added around the string.
+        let at_end = input
+            .get(pos..)
+            .is_some_and(|rest| rest.iter().all(|b| matches!(b, b'\n' | b'\r' | b' ')));
+        let expected = match (found, at_end) {
+            (Some('\n'), true) => "no line feed at the end; pass the string without it",
+            (Some('\r'), true) => "no carriage return at the end; pass the string without it",
+            (Some(' '), true) => "no space at the end; pass the string without it",
+            (Some('\n'), false) => "no line feed; a policy string is one line",
+            (Some('\r'), false) => "no carriage return; a policy string is one line",
+            (Some(' '), false) if pos == 0 => "no space at the start; pass the string without it",
+            (Some(' '), false) => "no space; a policy string has none",
+            (Some('\u{FEFF}'), _) => "no byte-order mark; pass the string without it",
+            _ => "only lowercase ASCII letters, digits and - . @ + , = :",
+        };
         return Err(PolicyStringError::new(
-            PolicyStringErrorKind::InvalidSyntax {
-                expected: "only lowercase ASCII letters, digits and - . @ + , = :",
-            },
+            PolicyStringErrorKind::InvalidSyntax { expected },
             pos..pos + len,
         ));
     }
@@ -519,7 +533,7 @@ fn parse_preset(token: Token<'_>) -> Result<PresetId, PolicyStringError> {
     PresetId::from_id(token.text).ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId))
 }
 
-fn parse_repertoire(token: Token<'_>) -> Result<Repertoire, PolicyStringError> {
+fn parse_repertoire(token: Token<'_>, form: Form) -> Result<Repertoire, PolicyStringError> {
     const EXPECTED: &str = "a repertoire: any, or pack IDs joined by +";
     if token.text == "any" {
         return Ok(Repertoire::unrestricted());
@@ -534,13 +548,22 @@ fn parse_repertoire(token: Token<'_>) -> Result<Repertoire, PolicyStringError> {
         if !is_definition_id(pack.text) {
             return Err(pack.syntax(EXPECTED));
         }
-        if let Some(previous) = previous {
-            if pack.text == previous {
-                return Err(pack.error(PolicyStringErrorKind::Duplicate));
-            }
-            if pack.text < previous {
-                return Err(pack.error(PolicyStringErrorKind::Noncanonical));
-            }
+        // A short form takes its packs in any order; a pin spells them sorted.
+        let repeated = match form {
+            Form::Pinned => previous == Some(pack.text),
+            Form::Short => token
+                .split('+')
+                .take_while(|earlier| earlier.start < pack.start)
+                .any(|earlier| earlier.text == pack.text),
+        };
+        if repeated {
+            return Err(pack.error(PolicyStringErrorKind::Duplicate));
+        }
+        if form == Form::Pinned
+            && let Some(previous) = previous
+            && pack.text < previous
+        {
+            return Err(pack.error(PolicyStringErrorKind::Noncanonical));
         }
         previous = Some(pack.text);
         let id = PackId::from_id(pack.text)
@@ -627,13 +650,22 @@ fn parse_settings(
         let (key, value) = setting
             .split_once("=")
             .ok_or_else(|| setting.syntax("a KEY=VALUE setting"))?;
-        if let Some(previous) = previous {
-            if key.text == previous {
-                return Err(setting.error(PolicyStringErrorKind::Duplicate));
-            }
-            if key.text < previous {
-                return Err(setting.error(PolicyStringErrorKind::Noncanonical));
-            }
+        // A short form takes its settings in any order, each key once; a pin spells them sorted.
+        let repeated = match form {
+            Form::Pinned => previous == Some(key.text),
+            Form::Short => token
+                .split(',')
+                .take_while(|earlier| earlier.start < setting.start)
+                .any(|earlier| earlier.text.split('=').next() == Some(key.text)),
+        };
+        if repeated {
+            return Err(setting.error(PolicyStringErrorKind::Duplicate));
+        }
+        if form == Form::Pinned
+            && let Some(previous) = previous
+            && key.text < previous
+        {
+            return Err(setting.error(PolicyStringErrorKind::Noncanonical));
         }
         previous = Some(key.text);
         if key.text == "bom" {
@@ -720,18 +752,16 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
             first.syntax("tp1: and a pinned policy, tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK")
         );
     }
-    let edition = parse_edition(found[1].ok_or_else(|| whole.syntax(PINNED))?)?;
-    let (repertoire, settings, check) = match (count, found) {
-        (4, [_, _, Some(r), Some(c), _, _]) => (r, None, c),
-        (5, [_, _, Some(r), Some(s), Some(c), _]) => (r, Some(s), c),
+    let (edition, repertoire, settings, check) = match (count, found) {
+        (4, [_, Some(e), Some(r), Some(c), _, _]) => (e, r, None, c),
+        (5, [_, Some(e), Some(r), Some(s), Some(c), _]) => (e, r, Some(s), c),
         _ => return Err(whole.syntax(PINNED)),
     };
     if !is_check(check.text) {
         return Err(check.syntax("a checksum of 16 lowercase hex digits"));
     }
-    let repertoire = parse_repertoire(repertoire)?;
-    let parsed = parse_settings(settings, [Action::Permit; RULE_COUNT], Form::Pinned)?;
-
+    // The checksum covers the body's bytes, so it is checked before any ID is resolved: an
+    // edited pin is invalid, and only an intact one can name what this build lacks.
     let body = Token {
         text: whole
             .text
@@ -739,6 +769,16 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
             .unwrap_or_default(),
         start: 0,
     };
+    let mut written = Expect::new(check.text.as_bytes());
+    write_check(body.text, &mut written)
+        .map_err(|_| check.error(PolicyStringErrorKind::ChecksumMismatch))?;
+    if written.finish().is_some() {
+        return Err(check.error(PolicyStringErrorKind::ChecksumMismatch));
+    }
+    let edition = parse_edition(edition)?;
+    let repertoire = parse_repertoire(repertoire, Form::Pinned)?;
+    let parsed = parse_settings(settings, [Action::Permit; RULE_COUNT], Form::Pinned)?;
+
     let mut expected = Expect::new(body.text.as_bytes());
     write_body(
         edition,
@@ -755,12 +795,6 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
             section_at(body, at),
         ));
     }
-    let mut written = Expect::new(check.text.as_bytes());
-    write_check(body.text, &mut written)
-        .map_err(|_| check.error(PolicyStringErrorKind::ChecksumMismatch))?;
-    if written.finish().is_some() {
-        return Err(check.error(PolicyStringErrorKind::ChecksumMismatch));
-    }
     Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
         .map_err(|error| whole.error(build_error(error)))
 }
@@ -775,12 +809,18 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
     {
         return Err(last.error(PolicyStringErrorKind::UnexpectedChecksum));
     }
-    // A section containing `=` is settings, never a repertoire.
+    // A section containing `=` is settings, never a repertoire, and a preset with no
+    // repertoire after it selects the unrestricted one.
+    let is_preset = |token: Token<'_>| PresetId::from_id(token.text).is_some();
     let (preset, repertoire, settings) = match (count, found) {
-        (1, [Some(r), ..]) => (None, r, None),
-        (2, [Some(r), Some(s), ..]) if s.text.contains('=') => (None, r, Some(s)),
-        (2, [Some(p), Some(r), ..]) => (Some(p), r, None),
-        (3, [Some(p), Some(r), Some(s), ..]) => (Some(p), r, Some(s)),
+        (1, [Some(p), ..]) if is_preset(p) => (Some(p), None, None),
+        (1, [Some(r), ..]) => (None, Some(r), None),
+        (2, [Some(p), Some(s), ..]) if s.text.contains('=') && is_preset(p) => {
+            (Some(p), None, Some(s))
+        }
+        (2, [Some(r), Some(s), ..]) if s.text.contains('=') => (None, Some(r), Some(s)),
+        (2, [Some(p), Some(r), ..]) => (Some(p), Some(r), None),
+        (3, [Some(p), Some(r), Some(s), ..]) => (Some(p), Some(r), Some(s)),
         _ => return Err(whole.syntax(SHORT)),
     };
     let start = match preset {
@@ -791,7 +831,10 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         }
         None => [Action::Permit; RULE_COUNT],
     };
-    let repertoire = parse_repertoire(repertoire)?;
+    let repertoire = match repertoire {
+        Some(token) => parse_repertoire(token, Form::Short)?,
+        None => Repertoire::unrestricted(),
+    };
     let parsed = parse_settings(settings, start, Form::Short)?;
     Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
         .map_err(|error| whole.error(build_error(error)))
@@ -805,8 +848,10 @@ impl Policy {
     }
 
     /// Read a policy that a person typed: a pinned string, read as [`Policy::parse`] reads it, or
-    /// a short form `[PRESET:]REPERTOIRE[:SETTINGS]`, expanded under `edition`. Input that starts
-    /// with a version marker such as `tp1:` is read only as a pinned string.
+    /// a short form `[PRESET:][REPERTOIRE][:SETTINGS]`, expanded under `edition`: packs and
+    /// settings in any order, each once, and a preset without a repertoire selecting the
+    /// unrestricted one. Input that starts with a version marker such as `tp1:` is read only as a
+    /// pinned string.
     pub fn parse_or_expand(
         input: impl AsRef<[u8]>,
         edition: Edition,
@@ -1056,5 +1101,93 @@ mod tests {
             .unwrap();
         assert_eq!(back, prose);
         assert_eq!(back.preset(), Some(PresetId::PROSE_V1));
+    }
+
+    #[test]
+    fn whitespace_or_a_byte_order_mark_copied_with_a_pin_is_named() {
+        let pin = Policy::parse_or_expand("prose@1", ED)
+            .unwrap()
+            .as_str()
+            .to_owned();
+        let end = pin.len();
+        for (input, start, words) in [
+            (format!("{pin}\n"), end, "line feed at the end"),
+            (format!("{pin}\r\n"), end, "carriage return at the end"),
+            (format!("{pin} "), end, "space at the end"),
+            (format!(" {pin}"), 0, "space at the start"),
+            (format!("\u{FEFF}{pin}"), 0, "byte-order mark"),
+            (
+                pin.replacen(':', ":\n", 1),
+                4,
+                "line feed; a policy string is one line",
+            ),
+        ] {
+            let error = Policy::parse(&input).unwrap_err();
+            let PolicyStringErrorKind::InvalidSyntax { expected } = error.kind() else {
+                panic!("{input:?}: {error}");
+            };
+            assert!(expected.contains(words), "{input:?}: {error}");
+            assert_eq!(error.span().start, start, "{input:?}");
+        }
+        // The short reader names them too.
+        let error = Policy::parse_or_expand("prose@1\n", ED).unwrap_err();
+        assert!(
+            error.to_string().contains("line feed at the end"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_checksum_is_checked_before_editions_and_ids() {
+        let pin = Policy::parse_or_expand("any:emoji@1=reject", ED).unwrap();
+        // An intact pin naming what the build lacks is unavailable.
+        let later = pin.as_str().replace("emoji@1", "emoji@9");
+        let (body, _) = later.rsplit_once(':').unwrap();
+        let sealed = format!(
+            "{body}:{}",
+            &crate::sha256::sha256_hex(body.as_bytes())[..16]
+        );
+        let error = Policy::parse(&sealed).unwrap_err();
+        assert_eq!(error.kind(), PolicyStringErrorKind::UnknownId);
+        assert!(error.kind().is_unavailable());
+        // The same edit inside a pin is invalid.
+        let error = Policy::parse(&later).unwrap_err();
+        assert_eq!(error.kind(), PolicyStringErrorKind::ChecksumMismatch);
+        assert!(!error.kind().is_unavailable());
+    }
+
+    #[test]
+    fn short_forms_take_entries_in_any_order_and_a_preset_alone() {
+        let expand = |short: &str| Policy::parse_or_expand(short, ED).unwrap();
+        assert_eq!(expand("prose@1"), expand("prose@1:any"));
+        assert_eq!(expand("source@1"), expand("source@1:any"));
+        assert_eq!(
+            expand("label@1:bom=strip,graphemes=..80"),
+            expand("label@1:any:graphemes=..80,bom=strip")
+        );
+        assert_eq!(
+            expand("cjk-limited@1+latin@1:emoji@1=reject,bytes=0.."),
+            expand("latin@1+cjk-limited@1:bytes=0..,emoji@1=reject")
+        );
+        for (short, kind) in [
+            (
+                "latin@1+cjk-limited@1+latin@1",
+                PolicyStringErrorKind::Duplicate,
+            ),
+            (
+                "any:emoji@1=reject,cr@1=repair,emoji@1=permit",
+                PolicyStringErrorKind::Duplicate,
+            ),
+            (
+                "any:bom=strip,graphemes=1..,bom=strip",
+                PolicyStringErrorKind::Duplicate,
+            ),
+        ] {
+            assert_eq!(
+                Policy::parse_or_expand(short, ED).unwrap_err().kind(),
+                kind,
+                "{short}"
+            );
+        }
     }
 }

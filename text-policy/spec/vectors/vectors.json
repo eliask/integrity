@@ -214,6 +214,10 @@
         "error": "InvalidSyntax",
         "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb "
       },
+      "unknown-edition-edited": {
+        "error": "ChecksumMismatch",
+        "string": "tp1:u19.0.0-e19.0-cldr50-r1:any:3babb8a0dbc84057"
+      },
       "unknown-pack": {
         "error": "UnknownId",
         "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@2:33764d79cd0dd4bb"
@@ -221,6 +225,10 @@
       "unknown-rule": {
         "error": "UnknownId",
         "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97"
+      },
+      "unknown-rule-edited": {
+        "error": "ChecksumMismatch",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:ee033dd648b36e5d"
       },
       "unsupported-version": {
         "error": "UnsupportedVersion",
@@ -240,6 +248,10 @@
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
         "short": "any"
       },
+      "any:emoji@1=reject,bidi-controls@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,emoji@1=reject:05a3a1659f0c0242",
+        "short": "any:emoji@1=reject,bidi-controls@1=reject"
+      },
       "any:invisibles@1=reject": {
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject:1919051dcf6a066e",
         "short": "any:invisibles@1=reject"
@@ -256,13 +268,25 @@
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:f4a4bdf8f268434f",
         "short": "label@1:any:bom=strip,outer-whitespace@1=permit"
       },
+      "label@1:any:outer-whitespace@1=permit,bom=strip": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:f4a4bdf8f268434f",
+        "short": "label@1:any:outer-whitespace@1=permit,bom=strip"
+      },
       "label@1:greek-limited@1+latin@1:graphemes=..80": {
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:8652929ed13fbf09",
         "short": "label@1:greek-limited@1+latin@1:graphemes=..80"
       },
+      "label@1:latin@1+greek-limited@1": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:eb0442ab17a86eba",
+        "short": "label@1:latin@1+greek-limited@1"
+      },
       "latin@1": {
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:aee5eb225a329274",
         "short": "latin@1"
+      },
+      "prose@1": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+        "short": "prose@1"
       },
       "prose@1:any": {
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
@@ -284,6 +308,14 @@
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:8d0deb2d37d2fc9f",
         "short": "prose@1:latin@1:emoji@1=reject"
       },
+      "prose@1:mixed-script-words@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:2c209d7baeca3693",
+        "short": "prose@1:mixed-script-words@1=reject"
+      },
+      "source@1": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-tab-lf-cr@1=reject,invisibles@1=reject,tag-payloads@1=reject:7dd329d2a6ee2f7d",
+        "short": "source@1"
+      },
       "source@1:any": {
         "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-tab-lf-cr@1=reject,invisibles@1=reject,tag-payloads@1=reject:7dd329d2a6ee2f7d",
         "short": "source@1:any"
@@ -294,6 +326,10 @@
         "error": "RedundantSetting",
         "short": "prose@1:any:bom=text"
       },
+      "contradictory-setting": {
+        "error": "Duplicate",
+        "short": "any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit"
+      },
       "custom": {
         "error": "InvalidSyntax",
         "short": "custom:any"
@@ -301,6 +337,10 @@
       "custom-base": {
         "error": "InvalidSyntax",
         "short": "custom+prose@1:latin@1:emoji@1=reject"
+      },
+      "duplicate-pack": {
+        "error": "Duplicate",
+        "short": "latin@1+cjk-limited@1+latin@1"
       },
       "duplicate-setting": {
         "error": "Duplicate",
@@ -310,10 +350,6 @@
         "error": "InvalidSyntax",
         "short": "prose@1:any:paste-debris@1=off"
       },
-      "pack-order": {
-        "error": "Noncanonical",
-        "short": "label@1:latin@1+greek-limited@1"
-      },
       "permit-for-absent-rule": {
         "error": "RedundantSetting",
         "short": "prose@1:any:emoji@1=permit"
@@ -322,17 +358,9 @@
         "error": "RedundantSetting",
         "short": "any:emoji@1=permit"
       },
-      "preset-without-repertoire": {
-        "error": "InvalidSyntax",
-        "short": "prose@1"
-      },
       "same-action-as-preset": {
         "error": "RedundantSetting",
         "short": "prose@1:any:cr@1=repair"
-      },
-      "setting-order": {
-        "error": "Noncanonical",
-        "short": "any:emoji@1=reject,bidi-controls@1=reject"
       },
       "settings-with-checksum": {
         "error": "UnexpectedChecksum",

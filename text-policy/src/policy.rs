@@ -576,6 +576,25 @@ impl Policy {
             .find(|preset| preset.table() == self.rules)
     }
 
+    /// The policy with the same definitions (repertoire, rule actions, limits and BOM handling)
+    /// under `edition`, with its own pinned string. Another edition's Unicode data can change
+    /// decisions, so admit stored values under the new policy before storing its pin. An
+    /// [`Edition`] is always an installed one: look up an edition ID with [`Edition::from_id`],
+    /// which gives `None` for one this build does not install.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::AllocationFailed`] when the new pinned string cannot be allocated.
+    pub fn with_edition(&self, edition: Edition) -> Result<Self, BuildError> {
+        Self::from_parts(
+            edition,
+            self.repertoire.clone(),
+            self.rules,
+            self.limits,
+            self.bom,
+        )
+    }
+
     /// A builder that starts from this policy.
     pub fn into_builder(self) -> PolicyBuilder {
         PolicyBuilder {

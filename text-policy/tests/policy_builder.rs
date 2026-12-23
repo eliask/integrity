@@ -1069,3 +1069,35 @@ fn strip_encoded_signature_keeps_original_coordinates() {
     assert_eq!(signature(nfc.ingress()), Some(0..3));
     assert_eq!(repairs(&nfc), [(RuleId::NON_NFC_V1, 3..6)]);
 }
+
+#[test]
+fn with_edition_keeps_every_definition_and_writes_its_own_pin() {
+    let policy = PolicyBuilder::new(ED)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(latin_repertoire())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: Some(80),
+            },
+        )
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .unwrap();
+    for &edition in Edition::installed() {
+        let moved = policy.with_edition(edition).unwrap();
+        assert_eq!(moved.edition(), edition);
+        assert_eq!(moved.preset(), policy.preset());
+        assert_eq!(moved.repertoire(), policy.repertoire());
+        assert_eq!(
+            moved.rules().collect::<Vec<_>>(),
+            policy.rules().collect::<Vec<_>>()
+        );
+        assert_eq!(moved.limit(Unit::Graphemes), policy.limit(Unit::Graphemes));
+        assert_eq!(moved.bom(), policy.bom());
+        assert!(moved.as_str().contains(edition.id()));
+        assert_eq!(Policy::parse(moved.as_str()).unwrap(), moved);
+    }
+    assert_eq!(policy.with_edition(ED).unwrap(), policy);
+}

@@ -81,29 +81,29 @@ The checksum catches accidental edits, truncation and copying errors; without it
 Run these checks in order and stop at the first failure. Each failure has a kind and a half-open byte range `[start,end)` in the input. The range of a part is its bytes; for an empty part it is the one separator byte before it, and for an empty first section it is the empty range `[0,0)`.
 
 1. **Version.** Take the bytes before the first `:`, if the input has one. If they are `tp` followed by a `positive` other than `1`, report `UnsupportedVersion` over them, whatever follows, since another version can use other bytes.
-2. **Alphabet.** At the first byte outside the alphabet, report `InvalidSyntax` over that byte, or over the whole character when the bytes there begin a valid UTF-8 character.
-3. **Marker.** Split the input at every `:` into sections. If the first section is not `tp1`, report `InvalidSyntax` over it. If there is no second section, report `InvalidSyntax` over the whole input.
-4. **Edition.** If the second section does not match `edition`, report `InvalidSyntax` over it. If no installed edition has this ID, report `FeatureDisabled` over it when the build knows the edition but leaves out its feature, and `UnsupportedEdition` otherwise.
-5. **Shape.** With anything other than four or five sections, report `InvalidSyntax` over the whole input. The last section is the checksum, the third the repertoire, and with five sections the fourth holds the settings. If the checksum section is not 16 lowercase hex digits, report `InvalidSyntax` over it.
-6. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, report `InvalidSyntax` over it. Otherwise split it at every `+` and check each pack in turn, finishing one before starting the next:
+2. **Alphabet.** At the first byte outside the alphabet, report `InvalidSyntax` over that byte, or over the whole character when the bytes there begin a valid UTF-8 character. A reader names a line feed, carriage return or space that copying added, and a byte-order mark, so that a string read from a file with its line ending says what to remove.
+3. **Marker.** Split the input at every `:` into sections. If the first section is not `tp1`, report `InvalidSyntax` over it.
+4. **Shape.** With anything other than four or five sections, report `InvalidSyntax` over the whole input. The second section is the edition, the last the checksum, the third the repertoire, and with five sections the fourth holds the settings. If the checksum section is not 16 lowercase hex digits, report `InvalidSyntax` over it.
+5. **Checksum.** If the checksum of the body differs from the checksum section, report `ChecksumMismatch` over the checksum section. The checksum covers the body's bytes, so this needs no edition or ID: an edited or mistyped pin is invalid, and only an intact pin can be unavailable.
+6. **Edition.** If the second section does not match `edition`, report `InvalidSyntax` over it. If no installed edition has this ID, report `FeatureDisabled` over it when the build knows the edition but leaves out its feature, and `UnsupportedEdition` otherwise.
+7. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, report `InvalidSyntax` over it. Otherwise split it at every `+` and check each pack in turn, finishing one before starting the next:
    1. not a `definition`: `InvalidSyntax` over the pack;
    2. equal to the pack before it: `Duplicate` over the pack;
    3. before the pack before it in byte order: `Noncanonical` over the pack;
    4. not in the catalogue: `UnknownId` over the pack;
    5. in the catalogue but left out of the build: `FeatureDisabled` over the pack.
-7. **Settings.** Split the settings section at every `,` and check each setting in turn, finishing one before starting the next. With no `=`, report `InvalidSyntax` over the setting. Otherwise the key is everything before the first `=` and the value everything after it. Compare the key with the previous setting's key: equal gives `Duplicate` over the setting, and earlier in byte order gives `Noncanonical` over the setting. Then by key:
+8. **Settings.** Split the settings section at every `,` and check each setting in turn, finishing one before starting the next. With no `=`, report `InvalidSyntax` over the setting. Otherwise the key is everything before the first `=` and the value everything after it. Compare the key with the previous setting's key: equal gives `Duplicate` over the setting, and earlier in byte order gives `Noncanonical` over the setting. Then by key:
    - `bom`: `strip` sets stripping; `text` gives `RedundantSetting` over the setting; anything else gives `InvalidSyntax` over the value.
    - A unit: split the value at its first `..`; without one, report `InvalidSyntax` over the value. Read the minimum, then the maximum, when present: not a `uint` gives `InvalidSyntax` over that number, and above 9,007,199,254,740,991 gives `IntegerOutOfRange` over it. If both are absent, report `InvalidSyntax` over the value; if the minimum exceeds the maximum, `ConflictingLimits` over the value.
    - A `definition`: a value other than `reject` or `repair` gives `InvalidSyntax` over the value; a rule not in the catalogue gives `UnknownId` over the key; `repair` for a rule without a repair gives `NoRepair` over the setting; a rule left out of the build gives `FeatureDisabled` over the key.
    - Anything else gives `InvalidSyntax` over the key.
-8. **Spelling.** Write the body from what was read, as in [Write the pinned string](#write-the-pinned-string). If it differs from the input before the last `:`, report `Noncanonical` over the section containing the first differing byte. Every string that passes steps 1–7 already spells its parts canonically, so this step catches only reader defects.
-9. **Checksum.** If the checksum of the body differs from the checksum section, report `ChecksumMismatch` over the checksum section.
+9. **Spelling.** Write the body from what was read, as in [Write the pinned string](#write-the-pinned-string). If it differs from the input before the last `:`, report `Noncanonical` over the section containing the first differing byte. Every string that passes steps 1–8 already spells its parts canonically, so this step catches only reader defects.
 
 A correct checksum cannot make a preset, `permit` or a noncanonical spelling valid, because the checksum covers bytes, not meaning. A reader that runs out of memory reports `AllocationFailed`, which says nothing about the string.
 
 ### Negative examples
 
-Unless the last column says otherwise, each string carries the correct checksum of its malformed body, so the body error must win. The range column gives the range and the bytes it selects.
+Unless the last column says otherwise, each string carries the correct checksum of its malformed body, so the body error shows. The range column gives the range and the bytes it selects.
 
 | String | Error | Range | Why |
 | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:0123456789ABCDEF` | `InvalidSyntax` | `[42,43)` `A` | An uppercase checksum: the alphabet check comes before the checksum's shape. |
 | `tp1:u18.0.00-e18.0-cldr49-r1:any:425bfb5e0ffda5d7` | `InvalidSyntax` | `[4,28)` `u18.0.00-e18.0-cldr49-r1` | An edition ID with a leading zero. |
 | `tp1:u19.0.0-e19.0-cldr50-r1:any:c6815be1306675fc` | `UnsupportedEdition` | `[4,27)` `u19.0.0-e19.0-cldr50-r1` | A well-formed edition that the build does not install. |
-| `tp1:u19.0.0-e19.0-cldr50-r1` | `UnsupportedEdition` | `[4,27)` `u19.0.0-e19.0-cldr50-r1` | No checksum: the edition is checked before the number of sections. |
+| `tp1:u19.0.0-e19.0-cldr50-r1` | `InvalidSyntax` | `[0,27)`, the whole input | No checksum: the number of sections is checked before the edition. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair:bom=strip:b41572ed8ea6fd3a` | `InvalidSyntax` | `[0,70)`, the whole input | Six sections. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:prose@1:462c3de51d95fd17` | `InvalidSyntax` | `[28,35)` `prose@1` | A preset where the repertoire belongs. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:latin@1+greek-limited@1:a7eeebd6fddca696` | `Noncanonical` | `[36,51)` `greek-limited@1` | Packs out of order. |
@@ -121,7 +121,8 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u18.0.0-e18.0-cldr49-r1:zzz@1+latin@1:e0a1fec047aa99be` | `UnknownId` | `[28,33)` `zzz@1` | The first pack fails before the second is compared. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=permit:edcc668b4f508584` | `InvalidSyntax` | `[40,46)` `permit` | `permit` belongs only to short forms. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:zzz@1=permit:0917493b1c28f043` | `InvalidSyntax` | `[38,44)` `permit` | The value is checked before the rule ID. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97` | `UnknownId` | `[32,39)` `emoji@2` | A well-formed rule ID that the catalogue does not define. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97` | `UnknownId` | `[32,39)` `emoji@2` | A well-formed rule ID that the catalogue does not define, in an intact pin: unavailable. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:ee033dd648b36e5d` | `ChecksumMismatch` | `[47,63)` `ee033dd648b36e5d` | The same ID typed into a pin of `emoji@1`: the checksum, checked first, shows the edit, so the pin is invalid. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:fa87898444d82084` | `NoRepair` | `[32,46)` `emoji@1=repair` | A rule without a repair. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair,foo=bar:b8043cc50407d6e1` | `Noncanonical` | `[49,56)` `foo=bar` | Order is checked before the key, so an unknown key out of order is out of order. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,zoo=bar:e85c48450b49e9f3` | `InvalidSyntax` | `[44,47)` `zoo` | An unknown key in order. |
@@ -133,7 +134,7 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..:cd132aae153b827a` | `InvalidSyntax` | `[38,40)` `..` | Neither bound. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,,non-nfc@1=repair:ed9fc81ef5e3bbd0` | `InvalidSyntax` | `[43,44)` `,` | An empty setting gives the separator before it. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:latin@1::78bef164970fbd91` | `InvalidSyntax` | `[35,36)` `:` | An empty settings section. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000` | `NoRepair` | `[32,46)` `emoji@1=repair` | With a wrong checksum as well, the body error wins. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000` | `ChecksumMismatch` | `[47,63)` `0000000000000000` | With a wrong checksum as well, the checksum fails first. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058` | `ChecksumMismatch` | `[32,48)` `3babb8a0dbc84058` | Only the checksum is wrong. |
 
 ## Unavailable or invalid
@@ -187,16 +188,17 @@ Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 611.
 
 ## Short forms
 
-A short form leaves out `tp1:`, the edition and the checksum, and can start from a preset.
+A short form leaves out `tp1:`, the edition and the checksum, and can start from a preset. People type it, so it takes packs and settings in any order and a preset without a repertoire; its expansion is the one canonical pinned string.
 
 ```abnf
-short          = [preset ":"] repertoire [":" short-settings]
+short          = preset [":" short-settings]
+               / [preset ":"] repertoire [":" short-settings]
 preset         = definition
 short-settings = short-setting *("," short-setting)
 short-setting  = rule "=" (action / %s"permit") / unit "=" bounds / %s"bom=strip"
 ```
 
-For example, `prose@1:any:mixed-script-words@1=reject` is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems, and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map starts from the preset's expansion, or with every rule permitting without one. Each rule setting sets that rule's action, and `permit` removes it.
+For example, `prose@1:any:mixed-script-words@1=reject`, or `prose@1:mixed-script-words@1=reject`, is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems; `prose@1` alone is `prose@1:any`; `label@1:latin@1+greek-limited@1` is the same policy as `label@1:greek-limited@1+latin@1`; and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map starts from the preset's expansion, or with every rule permitting without one. Each rule setting sets that rule's action, and `permit` removes it.
 
 A short form names no edition. The entry point that accepts it expands it under an edition it chooses and writes the pinned string: `text-inspect --policy-string` and debugger links use the newest edition the build installs, and the Rust `Policy::parse_or_expand(input, edition)` takes the edition from its caller. The same short form can therefore mean a different policy after an upgrade that installs a newer edition; a stored `tp1:` string never does.
 
@@ -205,12 +207,12 @@ Read a short form in this order:
 1. If the input starts with a version marker (`tp`, a `positive`, then `:`), read it only as a pinned string.
 2. Check the alphabet as for a pinned string.
 3. With two or more sections whose last is 16 lowercase hex digits, report `UnexpectedChecksum` over the last section.
-4. One section is a repertoire. Two sections are a repertoire and settings when the second contains `=`, and a preset and a repertoire otherwise. Three sections are a preset, a repertoire and settings. Anything else gives `InvalidSyntax` over the whole input.
+4. One section is a preset when it is a preset ID the catalogue defines, with the unrestricted repertoire, and a repertoire otherwise. Two sections are settings after a preset ID the catalogue defines, with the unrestricted repertoire, or after a repertoire, when the second contains `=`, and a preset and a repertoire otherwise. Three sections are a preset, a repertoire and settings. Anything else gives `InvalidSyntax` over the whole input.
 5. A preset that is not a `definition` gives `InvalidSyntax` over it, and an unknown one `UnknownId`. A preset whose rules need a feature the build leaves out gives `FeatureDisabled` over the preset.
-6. Read the repertoire as for a pinned string.
-7. Read the settings as for a pinned string, with these differences. The value can also be `permit`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
+6. Read the repertoire as for a pinned string, except that packs can come in any order: a pack equal to any earlier one gives `Duplicate` over it, and none gives `Noncanonical`.
+7. Read the settings as for a pinned string, with these differences. Settings can come in any order: a setting whose key equals any earlier setting's key gives `Duplicate` over it, so contradictory settings for one rule are refused, and none gives `Noncanonical`. The value can also be `permit`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
 
-There is no checksum and no spelling check: the expansion is written canonically. The short reader requires the same order and spelling as the pinned string.
+There is no checksum and no spelling check: the expansion is written canonically, packs and settings sorted.
 
 | Short form | Error | Range | Why |
 | --- | --- | --- | --- |
@@ -220,7 +222,7 @@ There is no checksum and no spelling check: the expansion is written canonically
 | `any:emoji@1=reject:0123456789abcdef` | `UnexpectedChecksum` | `[19,35)` `0123456789abcdef` | A checksum belongs only to a pinned string. |
 | `prose@1:any:cr@1=reject:bom=strip` | `InvalidSyntax` | `[0,33)`, the whole input | Four sections. |
 | `prose@9:any` | `UnknownId` | `[0,7)` `prose@9` | An unknown preset. |
-| `label@1:latin@1+greek-limited@1` | `Noncanonical` | `[16,31)` `greek-limited@1` | Packs out of order. |
+| `any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit` | `Duplicate` | `[42,56)` `emoji@1=permit` | Two settings for one rule. |
 | `u18.0.0-e18.0-cldr49-r1:prose@1:any` | `InvalidSyntax` | `[0,23)` `u18.0.0-e18.0-cldr49-r1` | A short form names no edition. |
 
 ### Where each form is accepted

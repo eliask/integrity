@@ -357,12 +357,13 @@ function readPinned(text) {
     if (!/^[a-z0-9.@+,=:-]*$/.test(text)) refuse("InvalidSyntax");
     const sections = text.split(":");
     if (sections[0] !== "tp1") refuse("InvalidSyntax");
-    if (sections.length < 2) refuse("InvalidSyntax");
-    if (!EDITION_ID.test(sections[1])) refuse("InvalidSyntax");
-    if (sections[1] !== INSTALLED_EDITION) refuse("UnsupportedEdition");
     if (sections.length !== 4 && sections.length !== 5) refuse("InvalidSyntax");
     const check = sections[sections.length - 1];
     if (!CHECK.test(check)) refuse("InvalidSyntax");
+    const body = sections.slice(0, -1).join(":");
+    if (checksum(body) !== check) refuse("ChecksumMismatch");
+    if (!EDITION_ID.test(sections[1])) refuse("InvalidSyntax");
+    if (sections[1] !== INSTALLED_EDITION) refuse("UnsupportedEdition");
 
     const policy = { edition: sections[1], repertoire: "any", rules: {}, limits: {}, bom: "text" };
     const repertoire = sections[2];
@@ -415,9 +416,7 @@ function readPinned(text) {
             }
         }
     }
-    const body = sections.slice(0, -1).join(":");
     if (writePinned(policy).slice(0, -17) !== body) refuse("Noncanonical");
-    if (checksum(body) !== check) refuse("ChecksumMismatch");
     return policy;
 }
 
