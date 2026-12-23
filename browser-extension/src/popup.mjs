@@ -1,6 +1,7 @@
 // Popup: the latest checked copy in this tab, and a box to check any pasted text.
 // Everything is built with textContent; copied text never reaches innerHTML, and every
 // excerpt is drawn in its own left-to-right isolated run with unsafe characters as code points.
+import { asTextareaValue, spliceKeepingLineEndings, textToCheck } from "./paste.mjs";
 import { codePointLabel, itemName, readerName } from "./present.mjs";
 
 const PASTE_DELAY_MS = 150;
@@ -25,9 +26,18 @@ function el(tag, attributes = {}, ...children) {
 /** Draw safe segments: plain text, highlighted characters and code-point boxes, in an isolated run. */
 function segmentsNode(segments, inline = false) {
   const box = el("span", { class: inline ? "excerpt inline" : "excerpt", dir: "ltr" });
+  let previousWasBox = false;
   for (const segment of segments) {
+    // Code-point boxes are separated by a space, so their labels never run together.
+    const isBox = segment.cp !== undefined || segment.more !== undefined;
+    if (isBox && previousWasBox) {
+      box.append(document.createTextNode(" "));
+    }
+    previousWasBox = isBox;
     if (segment.gap) {
       box.append(el("span", { class: "gap" }, "…"));
+    } else if (segment.more !== undefined) {
+      box.append(el("span", { class: segment.mark ? "cp more mark" : "cp more" }, `+${segment.more.toLocaleString("en")} more`));
     } else if (segment.cp !== undefined) {
       box.append(el("span", { class: segment.mark ? "cp mark" : "cp" }, codePointLabel(segment.cp)));
     } else if (segment.mark) {
@@ -75,6 +85,19 @@ function itemNode(item) {
   }
   for (const segments of item.excerpts) {
     node.append(segmentsNode(segments));
+  }
+  if (item.displaysAs) {
+    node.append(
+      el(
+        "div",
+        { class: "displays-as" },
+        "Stored as \u201C",
+        segmentsNode(item.displaysAs.stored, true),
+        "\u201D, but most viewers display it as \u201C",
+        segmentsNode(item.displaysAs.displayed, true),
+        "\u201D.",
+      ),
+    );
   }
   if (item.explanation) {
     node.append(el("div", { class: "explanation" }, item.explanation));
@@ -210,6 +233,8 @@ function setUpPasteBox() {
   const output = document.getElementById("paste-result");
   let timer = null;
   let generation = 0;
+  // The last pasted text as it arrived, with its line endings; the box itself holds line feeds.
+  let pasted = null;
   input.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
@@ -218,11 +243,23 @@ function setUpPasteBox() {
         output.replaceChildren();
         return;
       }
-      const view = await browser.runtime.sendMessage({ type: "check", text: input.value });
+      const view = await browser.runtime.sendMessage({ type: "check", text: textToCheck(input.value, pasted) });
       if (mine === generation) {
         output.replaceChildren(headlineNode(view.headline, view.loud), detailsNode(view));
       }
     }, PASTE_DELAY_MS);
+  });
+  // A paste is read from the clipboard event, which keeps the carriage returns the textarea drops.
+  input.addEventListener("paste", (event) => {
+    const text = event.clipboardData?.getData("text/plain");
+    if (typeof text !== "string") {
+      return;
+    }
+    event.preventDefault();
+    const { selectionStart: start, selectionEnd: end } = input;
+    pasted = spliceKeepingLineEndings(textToCheck(input.value, pasted), start, end, text);
+    input.setRangeText(asTextareaValue(text), start, end, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 

@@ -27,6 +27,7 @@ node and npm.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import gzip
 import hashlib
@@ -494,10 +495,23 @@ def check_prerequisites() -> None:
     if missing:
         sys.exit(f"Missing from PATH: {', '.join(missing)}.")
     if not (CARGO_HOME / "registry").is_dir():
-        sys.exit("Prepare the gate's offline Cargo cache first: text-policy/tools/README.md#prepare-the-offline-gate")
+        sys.exit(
+            "The packages build offline from the gate's Cargo cache, target/gate/cargo, which is missing.\n"
+            "Fill it once, on a machine with network access, from the repository root:\n"
+            '    CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked\n'
+            "The JavaScript package also needs the WebAssembly target in the pinned toolchain:\n"
+            "    rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy "
+            "--target wasm32-unknown-unknown --no-self-update\n"
+            "Then run this script again:\n"
+            "    uv run --offline --no-project python -I scripts/package-release.py\n"
+            "Every preparation step: text-policy/tools/README.md#prepare-the-offline-gate"
+        )
 
 
 def main() -> None:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     check_prerequisites()
     commit = built_commit()
     edition = guide_edition()

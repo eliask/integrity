@@ -7,6 +7,8 @@
 
 import {
   createSpecimen,
+  MAX_SPECIMEN_BYTES,
+  MAX_SPECIMEN_UTF16_UNITS,
   parseRawHex,
   readBoundedFile,
   SpecimenError,
@@ -19,6 +21,7 @@ import {
   spliceBackingUnits,
   stringToUtf16Units,
 } from "../source-map.mjs";
+import { describeSizeLimit } from "../present.mjs";
 import {
   catalogueStateFromProtocol,
   createInitialState,
@@ -111,6 +114,16 @@ const utf8DecoderLenient = new TextDecoder("utf-8");
 // edition this debugger does not install also says which editions it has, so the reader knows the
 // link needs another debugger rather than another policy.
 function describeLinkRefusal(input, refusal, installedEditions) {
+  // A link with no colon is not a policy string of any form, so the engine's account of what it
+  // expected at some position would only confuse.
+  if (!String(input).includes(":")) {
+    return {
+      message:
+        "This link holds no valid policy: the text after # is not a policy string, such as one copied from the Applied policy box.",
+      part: null,
+      editions: null,
+    };
+  }
   const raw = String(refusal.message ?? "").trim() || "the engine refused it";
   const message = `${raw.charAt(0).toUpperCase()}${raw.slice(1)}${/[.:]$/.test(raw) ? "" : "."}`;
   const loc = refusal.location;
@@ -600,7 +613,7 @@ export function createDebuggerSession(options = {}) {
           type: "INPUT_ERROR",
           message:
             err instanceof SpecimenError && err.code === "size-limit-exceeded"
-              ? "This text exceeds the 1 MiB input limit."
+              ? describeSizeLimit({ unit: "units", actual: String(text).length, max: MAX_SPECIMEN_UTF16_UNITS })
               : "Could not read that text input.",
         });
         return latestVm;
@@ -609,6 +622,7 @@ export function createDebuggerSession(options = {}) {
 
     async applyInterceptedPaste({ rawPasted, displayStart, displayEnd }) {
       const pasted = String(rawPasted ?? "");
+      let resultUnits = null;
       try {
         let prevUnits;
         let prevMap = state.sourceMap;
@@ -625,6 +639,7 @@ export function createDebuggerSession(options = {}) {
           displayEnd,
           pasted,
         );
+        resultUnits = nextUnits.length;
         const specimen = createSpecimen({
           id: `${sessionId}-input`,
           revision: nextRevision(),
@@ -644,7 +659,7 @@ export function createDebuggerSession(options = {}) {
           type: "INPUT_ERROR",
           message:
             err instanceof SpecimenError && err.code === "size-limit-exceeded"
-              ? "Pasted text exceeds the 1 MiB input limit."
+              ? describeSizeLimit({ unit: "units", actual: resultUnits, max: MAX_SPECIMEN_UTF16_UNITS })
               : "Could not accept the pasted text.",
         });
         return latestVm;
@@ -682,7 +697,7 @@ export function createDebuggerSession(options = {}) {
           type: "INPUT_ERROR",
           message:
             err instanceof SpecimenError && err.code === "size-limit-exceeded"
-              ? "File exceeds the 1 MiB inspection cap."
+              ? describeSizeLimit({ unit: "bytes", actual: file?.size, max: MAX_SPECIMEN_BYTES })
               : "Could not read that file.",
         });
         return latestVm;
@@ -771,6 +786,18 @@ export function createDebuggerSession(options = {}) {
         evalSeq,
         repertoire: { mode: "pack-union", packs: nextPacks },
       });
+      scheduleRun();
+      return waitForSettled(evalSeq);
+    },
+
+    /** Sets the length limits, `{ unit: { min?, max? } }`; an empty object removes them. */
+    async setLimits(limits) {
+      policyEdits += 1;
+      const evalSeq = state.evalSeq + 1;
+      dispatch({ type: "POLICY_LIMITS_CHANGED", evalSeq, limits });
+      if (state.policyDraftError) {
+        return latestVm;
+      }
       scheduleRun();
       return waitForSettled(evalSeq);
     },

@@ -770,7 +770,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       inp.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('1 MiB inspection cap')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('1,048,576 bytes')",
       "Oversize file rejection",
     );
     const oversizeBody = await cdp.evaluate("document.body.textContent");
