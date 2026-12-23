@@ -17,7 +17,7 @@ use text_policy_ffi::{
     tp_policy_builder_build, tp_policy_builder_free, tp_policy_builder_limit,
     tp_policy_builder_new, tp_policy_builder_preset, tp_policy_builder_repertoire_any,
     tp_policy_builder_repertoire_pack, tp_policy_error_t, tp_policy_free, tp_policy_parse,
-    tp_policy_string,
+    tp_policy_settings_json, tp_policy_string,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -138,24 +138,20 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
             assert!(builder.is_null());
             return (status, policy);
         }
-        assert_eq!(
+        // A setter checks its setting by building a policy of it alone, so it can run out of
+        // memory too, and then reports it and changes nothing.
+        let statuses = [
             tp_policy_builder_preset(builder, b"prose@1".as_ptr(), 7),
-            TP_STATUS_OK
-        );
-        for pack in ["latin@1", "greek-limited@1"] {
-            assert_eq!(
-                tp_policy_builder_repertoire_pack(builder, pack.as_ptr(), pack.len()),
-                TP_STATUS_OK
-            );
-        }
-        assert_eq!(
+            tp_policy_builder_repertoire_pack(builder, b"latin@1".as_ptr(), 7),
+            tp_policy_builder_repertoire_pack(builder, b"greek-limited@1".as_ptr(), 15),
             tp_policy_builder_action(builder, b"emoji@1".as_ptr(), 7, TP_ACTION_REJECT),
-            TP_STATUS_OK
-        );
-        assert_eq!(
             tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80),
-            TP_STATUS_OK
-        );
+        ];
+        if let Some(&status) = statuses.iter().find(|&&status| status != TP_STATUS_OK) {
+            assert_eq!(status, TP_STATUS_ALLOCATION_FAILED);
+            tp_policy_builder_free(builder);
+            return (status, policy);
+        }
         let status = tp_policy_builder_build(
             builder,
             &raw mut policy,
@@ -358,6 +354,7 @@ type Writer<'a> = Box<dyn Fn(*mut u8, usize, *mut usize) -> TpStatus + 'a>;
 /// Each JSON writer of the library, by name: the editions, a refusal with its diagnostic, a pass
 /// with its repairs, an inspection with its detail, and a malformed inspected input.
 fn writers(
+    policy: *const TpPolicy,
     refused: *const TpAdmission,
     passed: *const TpAdmission,
     inspected: *const TpInspection,
@@ -369,6 +366,10 @@ fn writers(
         (
             "editions",
             Box::new(|b, c, l| unsafe { tp_editions_json(b, c, l) }),
+        ),
+        (
+            "settings",
+            Box::new(move |b, c, l| unsafe { tp_policy_settings_json(policy, b, c, l) }),
         ),
         (
             "refusal",
@@ -417,7 +418,7 @@ fn json_writers_write_nothing_into_a_short_buffer_and_never_allocate() {
             TP_INSPECTION_INVALID_ENCODING
         );
     }
-    for (name, write) in writers(refused, passed, inspected, malformed) {
+    for (name, write) in writers(limited, refused, passed, inspected, malformed) {
         let mut needed = 0usize;
         assert_eq!(
             write(ptr::null_mut(), 0, &raw mut needed),

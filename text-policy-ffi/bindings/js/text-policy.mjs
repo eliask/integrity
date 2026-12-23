@@ -13,13 +13,14 @@
  *
  * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
  * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
- * in them, the indices `text.slice(start, end)` uses; a Uint8Array is located in bytes. A
+ * in them, the indices `text.slice(start, end)` uses; bytes are located in bytes. A refusal's
+ * `violations` are an array with `total` and `truncated`. A
  * repair's `surviving` is a range of UTF-16 code units of the accepted text; its `before` counts
  * UTF-8 bytes of the repair pass's input.
  */
 
 /** The admission ABI version this binding is written for: `TP_ABI_VERSION`. */
-export const ABI_VERSION = 4;
+export const ABI_VERSION = 5;
 /** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
 export const INSPECTION_ABI_VERSION = 1;
 /** The inspection result format this binding reads, which every inspection result carries. */
@@ -68,7 +69,7 @@ export const POLICY_ERROR_INTEGER_OUT_OF_RANGE = 12;
 export const POLICY_ERROR_FEATURE_DISABLED = 13;
 
 const OPTIONS_STRUCT_SIZE = 24;
-const POLICY_ERROR_STRUCT_SIZE = 24;
+const POLICY_ERROR_STRUCT_SIZE = 40;
 
 /**
  * The C layout of a struct on wasm32, where pointers and `size_t` take 4 bytes: each member at
@@ -116,6 +117,7 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lossyUtf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
+// Each status's constant name less `STATUS_`.
 const STATUS_NAMES = {
   [STATUS_OK]: "OK",
   [STATUS_INVALID_ARGUMENT]: "INVALID_ARGUMENT",
@@ -129,17 +131,46 @@ const STATUS_NAMES = {
   [STATUS_STORAGE_CAPACITY]: "STORAGE_CAPACITY",
 };
 
+// The input encodings by name: the names an admission record's `ingress.encoding` uses.
+const ENCODINGS = {
+  "utf-8": ENCODING_UTF8,
+  "utf-16le": ENCODING_UTF16_LE,
+  "utf-16be": ENCODING_UTF16_BE,
+  "utf-16": ENCODING_UTF16_NATIVE,
+};
+
 /**
- * A failed call. A policy string `Policy.parse` refuses also gives its `kind`, one of the
- * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect.
+ * A failed call: `status` is one of the STATUS_ constants, and `statusName` its name, such as
+ * "STATUS_INPUT_TOO_LARGE". A policy string `Policy.parse` refuses also gives its `kind`, one of the
+ * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect;
+ * `isUnavailable()` says whether the pin is unavailable in this module rather than invalid. An
+ * error about an edition, the one a refused pin names or one that `Policy.build`,
+ * `policy.withEdition` or `inspect` was given but the module does not install, gives it as
+ * `requestedEdition` and the installed edition IDs as `installedEditions`; both are null
+ * otherwise.
  */
 export class TextPolicyError extends Error {
-  constructor(status, message, kind = null, span = null) {
+  #unavailable;
+
+  constructor(status, message, kind = null, span = null, details = {}) {
     super(message);
     this.name = "TextPolicyError";
     this.status = status;
+    this.statusName = STATUS_NAMES[status] === undefined ? null : `STATUS_${STATUS_NAMES[status]}`;
     this.kind = kind;
     this.span = span;
+    this.requestedEdition = details.requestedEdition ?? null;
+    this.installedEditions = details.installedEditions ?? null;
+    this.#unavailable = details.unavailable ?? false;
+  }
+
+  /**
+   * True when `Policy.parse` refused the pin because it names a later format version, or an
+   * edition or definition this module does not have: keep the pin, and change the module or
+   * migrate the pin. False for an invalid pin and for every other error.
+   */
+  isUnavailable() {
+    return this.#unavailable;
   }
 }
 
@@ -232,46 +263,56 @@ function checkMembers(value, allowed, what) {
   return value;
 }
 
-function checkBuilder(status, context, what) {
-  if (status === STATUS_UNSUPPORTED) {
-    throw new TextPolicyError(status, `this library does not know ${what}`);
-  }
-  checkStatus(status, context, what);
-}
 
 function normalizeEncoding(encoding) {
   if (encoding === undefined || encoding === null) {
     return ENCODING_UTF8;
   }
-  if (typeof encoding === "number") {
-    if (
-      encoding === ENCODING_UTF8 ||
-      encoding === ENCODING_UTF16_NATIVE ||
-      encoding === ENCODING_UTF16_LE ||
-      encoding === ENCODING_UTF16_BE
-    ) {
-      return encoding;
-    }
-    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `unknown encoding: ${encoding}`);
+  if (typeof encoding === "number" && Object.values(ENCODINGS).includes(encoding)) {
+    return encoding;
   }
-  if (typeof encoding === "string") {
-    switch (encoding.toLowerCase()) {
-      case "utf-8":
-      case "utf8":
-        return ENCODING_UTF8;
-      case "utf-16-native":
-        return ENCODING_UTF16_NATIVE;
-      case "utf-16-le":
-      case "utf-16le":
-        return ENCODING_UTF16_LE;
-      case "utf-16-be":
-      case "utf-16be":
-        return ENCODING_UTF16_BE;
-      default:
-        throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `unknown encoding: ${encoding}`);
-    }
+  if (typeof encoding === "string" && Object.hasOwn(ENCODINGS, encoding)) {
+    return ENCODINGS[encoding];
   }
-  throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `invalid encoding argument: ${typeof encoding}`);
+  const names = Object.keys(ENCODINGS)
+    .map((name) => JSON.stringify(name))
+    .join(", ");
+  throw new TextPolicyError(
+    STATUS_INVALID_ARGUMENT,
+    `encoding must be one of ${names} or an ENCODING_ constant, got ${describe(encoding)}`,
+  );
+}
+
+/** A value as an error message names it: a string quoted, an object by its kind. */
+function describe(value) {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (value === null || typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return "an array";
+  if (Object.prototype.toString.call(value) === "[object Object]") return "a plain object";
+  return `a ${value.constructor?.name ?? "value"}`;
+}
+
+/** `input` as a string or a Uint8Array: an ArrayBuffer is viewed, not copied. */
+function asInput(input, what) {
+  if (typeof input === "string" || input instanceof Uint8Array) return input;
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  throw new TextPolicyError(
+    STATUS_INVALID_ARGUMENT,
+    `${what} must be a string, a Uint8Array or an ArrayBuffer, got ${describe(input)}`,
+  );
+}
+
+/**
+ * `{ items, total, truncated }` as an array of its items with `total` and `truncated`, whose
+ * JSON is the record's form again.
+ */
+function keptList(record) {
+  const { items, total, truncated } = record;
+  return Object.defineProperties(items, {
+    total: { value: total, enumerable: true },
+    truncated: { value: truncated, enumerable: true },
+    toJSON: { value: () => ({ items: [...items], total, truncated }) },
+  });
 }
 
 /**
@@ -293,15 +334,15 @@ function requireOptions(options, context) {
   if (!(options instanceof Options)) {
     throw new TextPolicyError(
       STATUS_INVALID_ARGUMENT,
-      `${context} requires explicit Options (never size them from an untrusted input)`,
+      `${context} takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got ${describe(options)}`,
     );
   }
   checkMembers(options, OPTIONS_MEMBERS, "an Options object");
 }
 
 /**
- * How `input` reaches the library: as native UTF-16 code units (a JS string, or a Uint8Array
- * declared `utf-16-native`) or as bytes in `encoding`. An input longer than the input cap of
+ * How `input` reaches the library: as native UTF-16 code units (a JS string, or bytes declared
+ * "utf-16") or as bytes in `encoding`. An input longer than the input cap of
  * `options`, or than 4294967295 bytes whatever the cap, throws STATUS_INPUT_TOO_LARGE before
  * anything copies it into WASM memory.
  */
@@ -312,7 +353,7 @@ function inputForm(input, encoding, options) {
     if (encoding !== undefined && normalizeEncoding(encoding) !== ENCODING_UTF16_NATIVE) {
       throw new TextPolicyError(
         STATUS_INVALID_ARGUMENT,
-        "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
+        'a string passes as its UTF-16 code units, encoding "utf-16"; pass bytes for another encoding',
       );
     }
     enc = ENCODING_UTF16_NATIVE;
@@ -320,14 +361,9 @@ function inputForm(input, encoding, options) {
   } else if (input instanceof Uint8Array) {
     enc = normalizeEncoding(encoding);
     if (enc === ENCODING_UTF16_NATIVE && input.byteLength % 2 !== 0) {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "utf-16-native Uint8Array input must have an even byte length",
-      );
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, '"utf-16" bytes must have an even length');
     }
     byteLength = input.byteLength;
-  } else {
-    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
   }
   const given = toU64BigInt(options.inputBytes, "inputBytes");
   const cap = given < CAP_CEILING ? given : CAP_CEILING;
@@ -564,6 +600,36 @@ class WasmRuntime {
     );
   }
 
+  /** The error for an edition this module does not install, with the editions it does. */
+  editionError(status, edition) {
+    const installed = this.editions().map((entry) => entry.id);
+    return new TextPolicyError(
+      status,
+      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ")}`,
+      null,
+      null,
+      { requestedEdition: edition, installedEditions: installed },
+    );
+  }
+
+  /**
+   * Throw for a builder setter that refused `what`: an ID the module does not know, or a setting
+   * that makes no policy even alone, with the module's reason.
+   */
+  checkSetter(builder, status, context, what) {
+    if (status === STATUS_UNSUPPORTED) {
+      throw new TextPolicyError(status, `this library does not know ${what}`);
+    }
+    if (status === STATUS_POLICY_ERROR) {
+      const message = this.readSizedBytes(
+        (buf, cap, outLen) => this.exports.tp_policy_builder_message(builder, buf, cap, outLen),
+        "tp_policy_builder_message",
+      );
+      throw new TextPolicyError(status, lossyUtf8Decoder.decode(message));
+    }
+    checkStatus(status, context, what);
+  }
+
   optionsForMaxInput(maxInputBytes) {
     const uMax = toU64BigInt(maxInputBytes, "maxInputBytes");
     return this.withAlloc(OPTIONS_STRUCT_SIZE, (ptr) => {
@@ -594,14 +660,8 @@ class WasmRuntime {
 
   /** Parse a pinned string, given as a string or as the bytes of a policy file. */
   parsePolicy(pinned) {
-    let bytes;
-    if (typeof pinned === "string") {
-      bytes = utf8Encoder.encode(pinned);
-    } else if (pinned instanceof Uint8Array) {
-      bytes = pinned;
-    } else {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string or Uint8Array");
-    }
+    const given = asInput(pinned, "the policy string");
+    const bytes = typeof given === "string" ? utf8Encoder.encode(given) : given;
     return this.withAlloc(POLICY_ERROR_STRUCT_SIZE, (errorPtr) => {
       const { ptr, len } = this.copyBytesToWasm(bytes);
       try {
@@ -610,6 +670,7 @@ class WasmRuntime {
             this.exports.tp_policy_parse(ptr, len, outPolicy, errorPtr, errBuf, errCap, errLen),
           "tp_policy_parse",
           errorPtr,
+          bytes,
         );
       } finally {
         this.dealloc(ptr, len);
@@ -623,37 +684,37 @@ class WasmRuntime {
     plainObject(actions, "actions");
     plainObject(limits, "limits");
     const builder = this.withAlloc(4, (slot) => {
-      const status = this.withId(edition, "edition", (ptr, len) =>
-        this.exports.tp_policy_builder_new(ptr, len, slot),
-      );
-      checkBuilder(status >>> 0, "tp_policy_builder_new", `edition ${JSON.stringify(edition)}`);
+      const status =
+        this.withId(edition, "edition", (ptr, len) => this.exports.tp_policy_builder_new(ptr, len, slot)) >>> 0;
+      if (status === STATUS_UNSUPPORTED) {
+        throw this.editionError(status, edition);
+      }
+      checkStatus(status, "tp_policy_builder_new");
       return this.view().getUint32(slot, true);
     });
+    const check = (status, context, what) => this.checkSetter(builder, status >>> 0, context, what);
     try {
       if (preset !== undefined) {
         const status = this.withId(preset, "preset", (ptr, len) =>
           this.exports.tp_policy_builder_preset(builder, ptr, len),
         );
-        checkBuilder(status >>> 0, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
+        check(status, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
       }
       for (const [rule, action] of Object.entries(actions)) {
         const code = choice(ACTIONS, action, "action");
         const status = this.withId(rule, "rule", (ptr, len) =>
           this.exports.tp_policy_builder_action(builder, ptr, len, code),
         );
-        checkBuilder(status >>> 0, "tp_policy_builder_action", `rule ${JSON.stringify(rule)}`);
+        check(status, "tp_policy_builder_action", `rule ${JSON.stringify(rule)}`);
       }
       if (repertoire === "any") {
-        checkStatus(
-          this.exports.tp_policy_builder_repertoire_any(builder) >>> 0,
-          "tp_policy_builder_repertoire_any",
-        );
+        check(this.exports.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "");
       } else if (Array.isArray(repertoire)) {
         for (const pack of repertoire) {
           const status = this.withId(pack, "pack", (ptr, len) =>
             this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
           );
-          checkBuilder(status >>> 0, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
+          check(status, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
         }
       } else if (repertoire !== undefined) {
         throw new TextPolicyError(
@@ -674,12 +735,9 @@ class WasmRuntime {
           max === null ? 0 : 1,
           max === null ? 0n : toU64BigInt(max, `${unit} max`),
         );
-        checkStatus(status >>> 0, "tp_policy_builder_limit");
+        check(status, "tp_policy_builder_limit", `${unit} bounds`);
       }
-      checkStatus(
-        this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")) >>> 0,
-        "tp_policy_builder_bom",
-      );
+      check(this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")), "tp_policy_builder_bom", "");
       return this.#makePolicy(
         (outPolicy, errBuf, errCap, errLen) =>
           this.exports.tp_policy_builder_build(builder, outPolicy, errBuf, errCap, errLen),
@@ -691,10 +749,10 @@ class WasmRuntime {
   }
 
   /**
-   * Run a call that makes a policy, throwing its diagnostic on a policy error, with the kind and
-   * span the call wrote at `errorPtr`.
+   * Run a call that makes a policy, throwing its diagnostic on a policy error. For the refused
+   * pin `pinned`, the error has the kind, the span and the edition the call wrote at `errorPtr`.
    */
-  #makePolicy(callFn, context, errorPtr = 0) {
+  #makePolicy(callFn, context, errorPtr = 0, pinned = null) {
     return this.withAlloc(8, (slotsPtr) => {
       const outPolicyPtr = slotsPtr;
       const errLenPtr = slotsPtr + 4;
@@ -704,14 +762,20 @@ class WasmRuntime {
         const dv = this.view();
         const policyHandle = dv.getUint32(outPolicyPtr, true);
         const errLen = dv.getUint32(errLenPtr, true);
-        if (status === STATUS_POLICY_ERROR) {
+        if ((status === STATUS_POLICY_ERROR || status === STATUS_UNSUPPORTED) && errLen > 0) {
           const shown = Math.min(errLen, errCap);
           const msg = lossyUtf8Decoder.decode(new Uint8Array(this.memory.buffer, errBufPtr, shown));
-          if (errorPtr === 0) {
-            throw new TextPolicyError(STATUS_POLICY_ERROR, msg);
+          if (errorPtr === 0 || status !== STATUS_POLICY_ERROR) {
+            throw new TextPolicyError(status, msg);
           }
-          const span = [dv.getBigUint64(errorPtr + 8, true), dv.getBigUint64(errorPtr + 16, true)];
-          throw new TextPolicyError(STATUS_POLICY_ERROR, msg, dv.getUint32(errorPtr, true), span.map(Number));
+          const at = (offset) => Number(dv.getBigUint64(errorPtr + offset, true));
+          const kind = dv.getUint32(errorPtr, true);
+          const named = lossyUtf8Decoder.decode(pinned.subarray(at(24), at(32)));
+          throw new TextPolicyError(STATUS_POLICY_ERROR, msg, kind, [at(8), at(16)], {
+            unavailable: this.exports.tp_policy_error_is_unavailable(kind) === 1,
+            requestedEdition: named === "" ? null : named,
+            installedEditions: named === "" ? null : this.editions().map((entry) => entry.id),
+          });
         }
         checkStatus(status, context);
         if (policyHandle === 0) {
@@ -722,10 +786,28 @@ class WasmRuntime {
     });
   }
 
+  withEdition(policyPtr, edition) {
+    try {
+      return this.withId(edition, "edition", (ptr, len) =>
+        this.#makePolicy(
+          (outPolicy, errBuf, errCap, errLen) =>
+            this.exports.tp_policy_with_edition(policyPtr, ptr, len, outPolicy, errBuf, errCap, errLen),
+          "tp_policy_with_edition",
+        ),
+      );
+    } catch (error) {
+      if (error instanceof TextPolicyError && error.status === STATUS_UNSUPPORTED) {
+        throw this.editionError(STATUS_UNSUPPORTED, edition);
+      }
+      throw error;
+    }
+  }
+
   admit(policyPtr, input, options, args) {
     requireOptions(options, "admit");
     checkMembers(plainObject(args, "admit's third argument"), ADMIT_MEMBERS, "admit's third argument");
     const { encoding, diagnostic = false } = args;
+    input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const keep = diagnostic ? 1 : 0;
     const handle = this.withOptions(options, (optionsPtr) =>
@@ -754,7 +836,7 @@ class WasmRuntime {
         return { outcome, text: utf8Decoder.decode(accepted), ...record };
       }
       if (outcome === OUTCOME_REFUSE) {
-        return { outcome, diagnostic: null, ...record };
+        return { outcome, diagnostic: null, ...record, violations: keptList(record.violations) };
       }
       throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
     } finally {
@@ -785,6 +867,7 @@ class WasmRuntime {
     if (rules !== null && !(Array.isArray(rules) && rules.every((rule) => typeof rule === "string"))) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "rules must be an array of rule ID strings or null");
     }
+    input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const { offsets, size } = INSPECTION_REQUEST;
     const handle = this.withAlloc(size, (requestPtr) =>
@@ -808,9 +891,12 @@ class WasmRuntime {
                   ? this.exports.tp_inspect_utf16(edPtr, edLen, inPtr, len, requestPtr, optionsPtr, slot)
                   : this.exports.tp_inspect_bytes(edPtr, edLen, enc, inPtr, len, requestPtr, optionsPtr, slot);
                 if (status >>> 0 === STATUS_UNSUPPORTED) {
+                  if (!this.editions().some((entry) => entry.id === edition)) {
+                    throw this.editionError(STATUS_UNSUPPORTED, edition);
+                  }
                   throw new TextPolicyError(
                     STATUS_UNSUPPORTED,
-                    `this library does not install edition ${JSON.stringify(edition)} or know a rule in ${JSON.stringify(rules ?? [])}`,
+                    `this library does not know a rule in ${JSON.stringify(rules ?? [])}`,
                   );
                 }
                 return status;
@@ -870,15 +956,44 @@ class WasmPolicy {
     return utf8Decoder.decode(bytes);
   }
 
+  /** Whether `other` is a policy with the same pinned string: the same policy. */
+  equals(other) {
+    return other instanceof WasmPolicy && other.policyString() === this.policyString();
+  }
+
+  /**
+   * What the policy is made of, as the object `Policy.build` takes: `{ edition, repertoire,
+   * actions, limits, bom }`, with the rules that reject or repair and the units with a bound.
+   * `Policy.build(policy.settings())` makes the same policy again.
+   */
+  settings() {
+    const ptr = this.#requirePtr();
+    return this.#rt.readJson(
+      (buf, cap, outLen) => this.#rt.exports.tp_policy_settings_json(ptr, buf, cap, outLen),
+      "tp_policy_settings_json",
+    );
+  }
+
+  /**
+   * A new policy with these settings under the installed `edition`, with its own pin. Another
+   * edition's Unicode data can change decisions, so admit your stored values under the new policy
+   * before storing its pin. Nothing chooses an edition for you: an edition the module does not
+   * install throws STATUS_UNSUPPORTED with `requestedEdition` and `installedEditions`.
+   */
+  withEdition(edition) {
+    return this.#rt.withEdition(this.#requirePtr(), edition);
+  }
+
   /**
    * Admit `input` within the caps in `options`: `admit(input, options, { encoding, diagnostic })`.
    * A JS string passes as its UTF-16 code units, so a lone surrogate is refused at ingress, and
-   * its ranges into it (violation locations, repair `source`) count them; a Uint8Array is UTF-8
-   * unless `encoding` says otherwise, located in bytes, or in code units for "utf-16-native".
+   * its ranges into it (violation locations, repair `source`) count them; bytes, a Uint8Array or
+   * an ArrayBuffer, are UTF-8 unless `encoding` says otherwise, located in bytes, or in code
+   * units for "utf-16".
    * Repair `surviving` is a range of UTF-16 code units of the accepted `text` whatever the
    * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: OUTCOME_PASS, text, counts, ingress,
-   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations: { items,
-   * total, truncated }, diagnostic }`, where `diagnostic` is the refused text at the failing
+   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`,
+   * with `violations` an array that has `total` and `truncated`, where `diagnostic` is the refused text at the failing
    * stage when `diagnostic: true` asked for it, else null; it is never accepted text. Only these
    * two carry a decision: on any thrown error, withhold the text. An input longer than its cap
    * throws STATUS_INPUT_TOO_LARGE before it is copied; a call that needs more output or storage

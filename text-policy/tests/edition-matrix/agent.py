@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "text-policy-ffi/bindings/python"))
 import text_policy as tp  # noqa: E402
 
-OPTIONS = tp.tp_options_t.for_max_input(65536)
+OPTIONS = tp.Options.for_max_input(65536)
 KINDS = {kind: kind.name.lower() for kind in tp.PolicyErrorKind}
 
 
