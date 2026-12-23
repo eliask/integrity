@@ -1294,7 +1294,7 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
         id: "excessive-marks@1",
         title: "Excessive combining marks",
         summary: "Stacks of seven or more marks on one letter, which can spill over neighboring lines.",
-        description: "Seventh and subsequent consecutive combining marks (Mn, Mc, Me) in NFD within a single mark run",
+        description: "Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
         repair_effect: None,
         examples: &[

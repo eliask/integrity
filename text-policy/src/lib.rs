@@ -385,6 +385,9 @@ impl MatchKind {
 
 /// A printable ASCII view of source bytes. Backslashes are doubled, valid
 /// non-ASCII and non-printing scalars use \u{...}, and malformed bytes use \xNN.
+///
+/// This is the notation of the co-shipped inspector's reports, outside the
+/// compatibility promise: it changes with them.
 pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
     struct Escaped<'a>(&'a [u8]);
     impl fmt::Display for Escaped<'_> {

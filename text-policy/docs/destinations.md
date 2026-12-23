@@ -12,7 +12,7 @@ Choose the configuration for what the destination does with the text, store its 
 | Optional single-line label, where empty is a valid answer | `label@1:any` | The same repairs with no minimum. |
 | Required name in an HTML input with `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5` | `maxlength` counts UTF-16 code units and cuts longer text without a word. |
 
-Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the five configurations are:
+Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the five configurations are:
 
 ```text
 prose@1:any

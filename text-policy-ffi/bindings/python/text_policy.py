@@ -72,7 +72,12 @@ class Encoding(IntEnum):
 
 
 class PolicyErrorKind(IntEnum):
-    """What is wrong with a policy string `Policy.parse` refuses."""
+    """What is wrong with a policy string `Policy.parse` refuses.
+
+    `UNSUPPORTED_VERSION`, `UNSUPPORTED_EDITION`, `UNKNOWN_ID` and `FEATURE_DISABLED` say the string
+    names a later format version or something this library does not have: the policy is unavailable here, so keep the pin
+    and change the library or migrate the pin. Every other kind says the string is not a policy.
+    """
 
     INVALID_SYNTAX = 1
     UNSUPPORTED_VERSION = 2
@@ -224,7 +229,8 @@ class tp_options_t(ctypes.Structure):
     """C ABI `tp_options_t` (24 bytes): caps in bytes for one call's input, output and storage.
 
     The input cap counts the bytes passed, 2 per UTF-16 code unit. Zero caps refuse every
-    non-empty input.
+    non-empty input. Setting any other attribute, or a cap outside 0 to 2**64 - 1, raises
+    `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, in the constructor too.
     """
 
     _fields_ = [
@@ -232,6 +238,16 @@ class tp_options_t(ctypes.Structure):
         ("output_bytes", ctypes.c_uint64),
         ("storage_bytes", ctypes.c_uint64),
     ]
+
+    def __setattr__(self, name: str, value: object) -> None:
+        # ctypes would keep an unknown name as a plain attribute the library never reads, and
+        # wrap a negative or oversized cap.
+        members = [field for field, _ in self._fields_]
+        if name not in members:
+            raise TextPolicyError(
+                STATUS_INVALID_ARGUMENT, f"tp_options_t has no member {name!r}; its members are {', '.join(members)}"
+            )
+        super().__setattr__(name, _check_u64(value, name))  # type: ignore[arg-type]
 
     @classmethod
     def for_max_input(
@@ -581,19 +597,24 @@ class Policy:
     @classmethod
     def parse(
         cls,
-        pinned: str,
+        pinned: str | bytes | bytearray | memoryview,
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
-        """Parse a pinned `tp1:` string, as `policy_string` gives it.
+        """Parse a pinned `tp1:` string, as `policy_string` gives it, from a `str` or from the
+        bytes of a policy file, which need not be UTF-8.
 
         Every other spelling is refused, including a short form such as `prose@1:any`, with a
         `TextPolicyError` whose `kind` says what is wrong and `span` which bytes show it. Make a
         new policy with `Policy.build`.
         """
-        if not isinstance(pinned, str):
-            raise TypeError(f"policy string must be str, got {type(pinned).__name__}")
+        if isinstance(pinned, str):
+            data = pinned.encode("utf-8", "surrogatepass")
+        elif isinstance(pinned, (bytes, bytearray, memoryview)):
+            data = memoryview(pinned).cast("B").tobytes()
+        else:
+            raise TypeError(f"policy string must be str or bytes, got {type(pinned).__name__}")
         lib = _get_library(lib_path)
-        buf, length = _bytes_arg(pinned.encode("utf-8", "surrogatepass"))
+        buf, length = _bytes_arg(data)
         error = _tp_policy_error_t()
         return cls(
             lib,
@@ -626,6 +647,12 @@ class Policy:
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
         `"strip"`, which removes an exact initial signature of the declared encoding.
         """
+        for name, value in (("actions", actions), ("limits", limits)):
+            if value is not None and not isinstance(value, Mapping):
+                raise TypeError(f"{name} must be a mapping, got {type(value).__name__}")
+        for unit, bounds in (limits or {}).items():
+            if not isinstance(bounds, Mapping):
+                raise TypeError(f"{unit} bounds must be a mapping, got {type(bounds).__name__}")
         lib = _get_library(lib_path)
         builder = _TpPolicyBuilderPtr()
         _check_builder(

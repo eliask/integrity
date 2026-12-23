@@ -222,9 +222,9 @@ The refused value is located at UTF-8 bytes 5 to 8 in C and at index 4 in Python
 
 ## Make a policy
 
-A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set the rules you change to `reject`, `repair` or `permit`. Allow `any` character, or one or more packs: `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes`. `bom=strip` removes an exact initial signature of a byte encoding. [Field profiles and rules](../text-policy/docs/policies.md)
+A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set each rule you change to `reject`, `repair` or `permit` with `actions` in Python and JavaScript, or `tp_policy_builder_action` in C. A CommonMark body, for example, permits `line-end-whitespace@1`: `actions={"line-end-whitespace@1": "permit"}` in Python, `actions: { "line-end-whitespace@1": "permit" }` in JavaScript. Allow `any` character, or one or more packs: `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes` with `limits`. `bom=strip` removes an exact initial signature of a byte encoding. Each binding's reference below gives every parameter. [Field profiles and rules](../text-policy/docs/policies.md) · [Python reference](#python-reference) · [JavaScript reference](#javascript-reference)
 
-Parsing reads only the pinned string, with its edition and checksum, and refuses every other spelling, including a short form such as `label@1:any`. A refusal gives the kind of defect and its byte range: `tp_policy_error_t` in C, `TextPolicyError.kind` and `.span` in the bindings. A pin naming an edition this build does not install is refused with `UNSUPPORTED_EDITION`; `tp_editions_json()` (`tp.editions()` in both bindings) lists the installed editions. Two policies are equal when their pinned strings are equal. [Policy string specification](../text-policy/spec/policy-string-1.md)
+Parsing reads only the pinned string, with its edition and checksum, and refuses every other spelling, including a short form such as `label@1:any`. A refusal returns `POLICY_ERROR` with the kind of defect and its byte range: `tp_policy_error_t` in C, `TextPolicyError.kind` and `.span` in the bindings. The kind says whether the pin is unavailable in this build or invalid ([below](#tell-unavailable-from-invalid)); `tp_editions_json()` (`tp.editions()` in both bindings) lists the installed editions. Two policies are equal when their pinned strings are equal. [Policy string specification](../text-policy/spec/policy-string-1.md)
 
 ## Publish only on a decision
 
@@ -237,11 +237,21 @@ Every C call that can fail returns a `uint32_t` status. The bindings retry `BUFF
 | `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | The call needed a larger output or storage cap | Nothing |
 | `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped | Nothing |
 | `INVALID_ARGUMENT` | A null or misaligned pointer, an unknown constant, or a value out of range | Nothing; fix the call |
-| `UNSUPPORTED` | An edition, rule, pack or preset this build does not know; native UTF-16 passed to `*_bytes`; the accepted text of a refusal; or an incompatible library or inspection | Nothing |
-| `POLICY_ERROR` | A refused policy string or builder settings | No policy was made |
+| `UNSUPPORTED` | From a builder or an inspection, an edition this build does not install or a rule, pack or preset ID it does not know; native UTF-16 passed to `*_bytes`; the accepted text of a refusal; or an incompatible library or inspection | Nothing |
+| `POLICY_ERROR` | A refused policy string, with its kind; or builder settings that make no policy, including a definition the build's features leave out | No policy was made |
 | `BUFFER_TOO_SMALL` | A JSON writer's buffer is too small; `*out_len` holds the size needed | Retry with that size |
 
 A malformed input is a decision, not an error: admission refuses it at `ingress` with an `invalid_encoding` violation, and inspection returns `TP_INSPECTION_INVALID_ENCODING`. A cap that is too small never changes a decision: all caps under which a call completes give the same result. [Failures and deadlines](../text-policy/docs/guarantees.md#failures-and-deadlines)
+
+### Tell unavailable from invalid
+
+A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and its kind says which of two things happened. Four kinds mean the pin names a later format version, or an edition or definition this build does not have: it is unavailable here, so keep the pin and change the build or migrate the pin. Every other kind means the string is invalid. [Unavailable or invalid](../text-policy/spec/policy-string-1.md#unavailable-or-invalid)
+
+| Binding | The pin is unavailable when |
+| --- | --- |
+| C | `out_error->kind` is `TP_POLICY_ERROR_UNSUPPORTED_VERSION`, `TP_POLICY_ERROR_UNSUPPORTED_EDITION`, `TP_POLICY_ERROR_UNKNOWN_ID` or `TP_POLICY_ERROR_FEATURE_DISABLED` |
+| Python | `error.kind` is `tp.PolicyErrorKind.UNSUPPORTED_VERSION`, `UNSUPPORTED_EDITION`, `UNKNOWN_ID` or `FEATURE_DISABLED` |
+| JavaScript | `error.kind` is `tp.POLICY_ERROR_UNSUPPORTED_VERSION`, `tp.POLICY_ERROR_UNSUPPORTED_EDITION`, `tp.POLICY_ERROR_UNKNOWN_ID` or `tp.POLICY_ERROR_FEATURE_DISABLED` |
 
 ## What stays fixed
 
@@ -397,28 +407,81 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 
 - A result owns its text, so the input and the policy can be freed or reused once the call returns. `NULL` is a safe no-op for every free function. Borrowed bytes have no NUL terminator.
 - Inputs are pointer and length and may contain NUL bytes. A pointer may be `NULL` only when its length is zero, and UTF-16 units must be 2-byte aligned.
-- A JSON writer measures its JSON and writes all of it or nothing: call it with no buffer to get the length, then with a buffer of that length. Writers allocate nothing.
+- A JSON writer measures its JSON and writes all of it or nothing. Call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len`. Then call it with a buffer of that length, and it returns `OK`. Writers allocate nothing.
 - Discriminants are `uint32_t` constants, never C enums, and zero is never valid: an outcome of 0 is `TP_OUTCOME_INVALID`, and a zero action, unit or BOM mode is `INVALID_ARGUMENT`.
 - A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission or an inspection belongs to one thread at a time.
 - WebAssembly hosts allocate with `tp_wasm_alloc(size)`, which returns 8-byte aligned memory, a non-null sentinel for size 0, or `NULL`, and free with `tp_wasm_dealloc(ptr, size)`. Any call can grow memory, so take views of `memory.buffer` again after each call.
 
-## Binding details
+## Python reference
 
-### Python
+`import text_policy as tp`. A failed call raises `tp.TextPolicyError`, whose `status` is a `tp.Status`; a policy string that does not parse also sets `kind`, a `tp.PolicyErrorKind`, and `span`, the `(start, end)` byte range that shows the defect. An argument of the wrong Python type, or a keyword the call does not have, raises `TypeError`. The first call loads the library: the one `TEXT_POLICY_LIB` names, else the one installed beside the module, else a build in this repository's Cargo target directory; finding none raises `INVALID_ARGUMENT`, and a library of another ABI raises `UNSUPPORTED` before any other call. Any call that reaches the library can also raise `ALLOCATION_FAILED` or `INTERNAL_ERROR`: it stopped.
 
-- **Loading.** The binding loads the library named by `TEXT_POLICY_LIB`, else the one installed beside the module, else a build in this repository's Cargo target directory; `lib_path=` on any entry point chooses one. A library of another ABI raises `TextPolicyError` with `Status.UNSUPPORTED` before any other call.
-- **Values.** `admit` and `inspect` take a `str`, or `bytes`, `bytearray` or `memoryview` with `encoding="utf-8"` (the default), `"utf-16-le"`, `"utf-16-be"` or `"utf-16-native"`. Arguments of the wrong type raise `TypeError`.
-- **Malformed `str`.** Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point. A pair is not joined, because the accepted text would then differ from the `str` with no repair record.
-- **Integers.** `Options.for_max_input` takes 0 to 2^64 − 1, kept amounts 0 to 2^32 − 1 and length limits 0 to 2^64 − 1, outside which the binding raises `INVALID_ARGUMENT`; a limit above 2^53 − 1 makes the policy `POLICY_ERROR`.
-- **Results.** `Accepted`, `Refused`, `Inspection` and `InvalidEncoding` are frozen dataclasses with an `outcome` class attribute. A policy is freed by `with`, `close()` or garbage collection.
+| Call | Returns | Raises |
+| --- | --- | --- |
+| `tp.editions(lib_path=None)` | The installed editions, oldest first: a list of `{"id": ..., "digest": ...}` | — |
+| `tp.Options(input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call. The three attributes can be set later. | `INVALID_ARGUMENT` for any other attribute, or a value outside 0 to 2<sup>64</sup> − 1 |
+| `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
+| `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
+| `tp.Policy.build(*, edition, repertoire, preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: no repertoire, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
+| `policy.policy_string` | The pinned `tp1:` string, a `str` | `INVALID_ARGUMENT` once the policy is closed |
+| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic)`, frozen dataclasses holding [the admission record](#the-admission-record) | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16-native"`, `"utf-16-native"` bytes of odd length, or a closed policy. |
+| `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
+| `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
 
-### JavaScript
+| Parameter | Type and default | Meaning |
+| --- | --- | --- |
+| `edition` | `str` | An edition ID that `tp.editions()` lists, such as `"u18.0.0-e18.0-cldr49-r1"` |
+| `repertoire` | `"any"`, or a list of pack IDs | Every character, or the union of the packs, such as `["latin@1"]` |
+| `preset` | `str` or `None` | The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting |
+| `actions` | `dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None` | Each rule to change after the preset; `"permit"` removes the rule |
+| `limits` | `dict` of unit to bounds, or `None` | Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open. |
+| `bom` | `"text"` or `"strip"`; `"text"` | `"strip"` removes an exact initial signature of a byte encoding |
+| `pinned` | `str`, or `bytes`, `bytearray` or `memoryview` | The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first. |
+| `input_data` | `str`, or `bytes`, `bytearray` or `memoryview` | The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point)) |
+| `options` | `tp.Options` | The call's caps |
+| `encoding` | `None`, `"utf-8"`, `"utf-16-le"`, `"utf-16-be"`, `"utf-16-native"` or an `ENCODING_` constant | How bytes are encoded; `None` means UTF-8 for bytes and native UTF-16 for a `str` |
+| `diagnostic` | `bool`; `False` | Keep the refused text at the failing stage as `Refused.diagnostic`: evidence, never accepted text |
+| `max_input_bytes` | `int`, bytes | The longest input the field takes, never the length of the input at hand |
+| `input_bytes`, `output_bytes`, `storage_bytes` | `int`, bytes | The input, output and storage caps of the [cap table](../text-policy/docs/guarantees.md#enforced-limits) |
+| `lib_path` | `str`, a path, or `None` | A library to load instead of the one found as above |
+| `rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars` | As in the signature | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
 
-- **Loading.** `loadTextPolicy(source)` takes the module's bytes, a `Response`, a `WebAssembly.Module`, or a path or URL, and with no argument loads `text_policy_ffi.wasm` beside the binding. It runs in Node.js and in browsers. A module of another ABI is rejected with `STATUS_UNSUPPORTED`.
-- **Values.** `admit` and `inspect` take a string, or a `Uint8Array` with `encoding: "utf-8"` (the default), `"utf-16-le"`, `"utf-16-be"` or `"utf-16-native"`.
-- **Malformed strings.** A lone surrogate is passed as it is and refused at `ingress`, located at its code unit.
-- **Integers.** Caps and length limits take a non-negative safe integer or a BigInt up to 2^64 − 1, and kept amounts 0 to 2^32 − 1. `Options.forMaxInput` returns numbers. No integer in a record exceeds 2^53 − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
-- **Results.** Plain objects: `outcome` is `OUTCOME_PASS` or `OUTCOME_REFUSE` for an admission, `INSPECTION_COMPLETE` or `INSPECTION_INVALID_ENCODING` for an inspection. A policy has no finalizer: call `dispose()`.
+Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome` or `tp.InspectionOutcome`.
+
+## JavaScript reference
+
+`import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, and `span`, the `[start, end]` byte range that shows the defect. An argument of the wrong type, and an object with a member its call does not take, throw `STATUS_INVALID_ARGUMENT`, so a misspelled option never goes unnoticed. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
+
+| Call | Returns | Throws |
+| --- | --- | --- |
+| `loadTextPolicy(source)` | The API object `tp`. With no `source`, loads `text_policy_ffi.wasm` beside the module. Runs in Node.js and in browsers. | `STATUS_UNSUPPORTED` for a module of another ABI; `STATUS_INVALID_ARGUMENT` for one without text-policy's exports or a failed fetch. Errors reading or compiling the module pass through. |
+| `tp.editions()` | The installed editions, oldest first: an array of `{ id, digest }` | — |
+| `new tp.Options({ inputBytes, outputBytes, storageBytes })` | Caps for a call; each member defaults to 0 and can be set later | `STATUS_INVALID_ARGUMENT` for another member, now or at the call that uses it, or a value that is not a non-negative safe integer or a BigInt up to 2<sup>64</sup> − 1 |
+| `tp.Options.forMaxInput(maxInputBytes)` | The default caps for inputs up to `maxInputBytes` bytes, as numbers | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
+| `tp.Policy.parse(pinned)` | A policy | `STATUS_POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
+| `tp.Policy.build({ edition, repertoire, preset, actions, limits, bom })` | A policy | `STATUS_UNSUPPORTED` for an edition the module does not install, or a preset, rule or pack ID it does not know. `STATUS_INVALID_ARGUMENT` for another member, an unknown action, unit, bound member or `bom` value, a bound outside 0 to 2<sup>64</sup> − 1, or a repertoire that is neither `"any"` nor an array. `STATUS_POLICY_ERROR` for settings that make no policy, as in Python. |
+| `policy.policyString()` | The pinned `tp1:` string | `STATUS_INVALID_ARGUMENT` once disposed |
+| `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: OUTCOME_PASS, text, counts, ingress, repairs }` or `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`, as in [the admission record](#the-admission-record); `diagnostic` is `null` unless asked for and kept | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `STATUS_INVALID_ARGUMENT` for `options` that are not `Options`, an unknown encoding, a string with an encoding other than `"utf-16-native"`, `"utf-16-native"` bytes of odd length, or a disposed policy. |
+| `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
+| `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: INSPECTION_COMPLETE, ... }` or `{ outcome: INSPECTION_INVALID_ENCODING, error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
+| `tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)` | The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise | — |
+
+| Parameter | Type and default | Meaning |
+| --- | --- | --- |
+| `source` | Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional | Where to load the module from |
+| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is `"text"` unless given | As in Python |
+| `actions` | Object of rule ID to `"reject"`, `"repair"` or `"permit"` | As in Python |
+| `limits` | Object of unit to `{ min, max }` | As in Python; a bound left out or `null` is open |
+| `pinned` | String, or the stored bytes as a `Uint8Array` | As in Python |
+| `input` | String, or `Uint8Array` | The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point)) |
+| `options` | `Options` | The call's caps |
+| `encoding` | `"utf-8"`, `"utf-16-le"`, `"utf-16-be"`, `"utf-16-native"` or an `ENCODING_` constant; optional | How bytes are encoded; left out, UTF-8 for bytes and native UTF-16 for a string |
+| `diagnostic` | Boolean; `false` | As in Python |
+| `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes` | A non-negative safe integer or a BigInt, bytes | As in Python's `max_input_bytes` and caps |
+| `rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars` | `rules` is `null` unless given, `packs` `true`, the others 0 or `false` | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
+| `size`, `ptr` | Numbers, bytes and a memory address | As `tp_wasm_alloc` and `tp_wasm_dealloc` take them |
+
+A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
 
 ## Build from source
 
@@ -427,7 +490,7 @@ cargo build -p text-policy-ffi --release --locked --offline
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
 ```
 
-The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. To build the release packages from them, run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root: it writes `c/`, the wheel, the JavaScript package and the Rust API documentation to `target/release-packages/`, each directory with a `SHA256SUMS` of its files, and passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py) Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. Each binding is one file: [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs).
+The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. To build the release packages from them, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py) Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. Each binding is one file: [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs).
 
 To try the bindings in a browser, serve the repository root (for example `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html`.
 

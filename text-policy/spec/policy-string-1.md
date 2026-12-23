@@ -136,15 +136,19 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000` | `NoRepair` | `[32,46)` `emoji@1=repair` | With a wrong checksum as well, the body error wins. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058` | `ChecksumMismatch` | `[32,48)` `3babb8a0dbc84058` | Only the checksum is wrong. |
 
-## Unknown and unavailable definitions
+## Unavailable or invalid
 
-Three errors say that a well-formed string names something this build cannot evaluate. None of them makes the reader substitute anything.
+A refused pinned string is one of two things, and its error kind alone says which. Four kinds mean that the string names something this build cannot evaluate, a later version of the format or an edition or definition the build lacks: the policy is unavailable here, not wrong. Every other kind means that the string is invalid: it is not a policy at all. No reader substitutes anything for either.
 
-| Error | Cause | What to do |
-| --- | --- | --- |
-| `UnsupportedEdition` | No installed edition has this ID, and the build does not know it. | Use a build that installs the edition, or migrate the stored pin. [Migration](edition-manifest-1.md#migration) |
-| `UnknownId` | The build's catalogue defines no rule, pack or preset with this ID: it was never defined, belongs to a later release or was retired. | Use a release whose catalogue defines it. |
-| `FeatureDisabled` | The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin`, `pack-greek`, `pack-cyrillic` and `pack-cjk`. | Enable the named feature. |
+| Error | Answer | Cause | What to do |
+| --- | --- | --- | --- |
+| `UnsupportedVersion` | Unavailable | The string starts with another version's marker, such as `tp2:`. This build reads only `tp1:`, so it cannot judge the rest. | Keep the pin. Use a release that reads that version. |
+| `UnsupportedEdition` | Unavailable | No installed edition has this ID, and the build does not know it. | Keep the pin. Use a build that installs the edition, or migrate the pin. [Migration](edition-manifest-1.md#migration) |
+| `UnknownId` | Unavailable | The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired. | Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin. |
+| `FeatureDisabled` | Unavailable | The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin`, `pack-greek`, `pack-cyrillic` and `pack-cjk`. | Keep the pin. Use a build with the named feature. |
+| Every other kind | Invalid | The bytes are not a pinned policy string: they break the grammar, the canonical spelling or the checksum. | Restore the stored string from a good copy, or build the policy again and store its new pin. |
+
+`AllocationFailed` is neither: the reader ran out of memory, which says nothing about the string. The C, Python and JavaScript bindings give the kind as a numbered code beside the policy error status, so they tell the two answers apart the same way. [Tell unavailable from invalid](../../text-policy-ffi/README.md#tell-unavailable-from-invalid)
 
 An installed edition does not establish that a definition is available: the edition digest does not cover the catalogue, so a reader checks each pack and rule ID on its own. [Definition retirement](edition-manifest-1.md#definition-retirement)
 
@@ -236,4 +240,23 @@ A `tp1` string means the same policy in every build that installs its edition an
 
 ## Vectors
 
-The `policy_strings` member of the vectors holds the conformance vectors. Each `valid` entry gives a pinned string and its components: edition, repertoire, rule actions, limits and BOM mode. Each `invalid` entry gives a string and its error kind, including invalid bodies sealed with a correct checksum. Each `short` entry gives a short form and the pinned string it expands to under `u18.0.0-e18.0-cldr49-r1`, and each `short_invalid` entry gives a short form and its error kind. The vectors give no byte ranges; the examples above do. [vectors.json](vectors/vectors.json) · [Run the vector tools](README.md#run-the-vector-tools)
+The `policy_strings` member of [vectors.json](vectors/vectors.json) holds the conformance vectors: four objects, each mapping a vector's name to its entry.
+
+| Member | Each entry |
+| --- | --- |
+| `valid` | `string`, a pinned string, and its components, below |
+| `invalid` | `string`, and `error`, the error kind a reader gives; an invalid body carries the correct checksum, so the body error must win |
+| `short` | `short`, a short form, and `pinned`, the pinned string it expands to under `u18.0.0-e18.0-cldr49-r1` |
+| `short_invalid` | `short`, and `error`, the error kind a short form reader gives |
+
+A valid entry's components are five members:
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `edition` | String | The edition ID. |
+| `repertoire` | `"any"`, or an array of pack ID strings | An unrestricted repertoire, or the packs, which the vectors list in ascending byte order. |
+| `rules` | Object from rule ID to `"reject"` or `"repair"` | Each rule that does not permit. A rule left out permits. |
+| `limits` | Object from unit (`"bytes"`, `"scalars"`, `"utf16"`, `"graphemes"`) to `{"min": N, "max": N}`, each `N` an integer or `null` | Each unit with a bound; `null` leaves that side unbounded. |
+| `bom` | `"text"` or `"strip"` | Whether an initial signature is text or stripped. |
+
+Components can also spell a default out, and each describes the same policy as leaving it out: a rule set to `"permit"`, a unit whose two bounds are both `null`, and `"bom": "text"`. The pinned string spells none of them. The vectors give no byte ranges; the examples above do. [Conformance vectors](README.md#conformance-vectors)

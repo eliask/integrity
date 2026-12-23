@@ -2,7 +2,7 @@
 
 Run `text-inspect --detail copied.txt` to list the unusual characters in a file with their byte ranges, in printable ASCII. Add a policy, such as `--field prose@1 --unrestricted` for a multiline field or `--field label@1 --unrestricted` for a display name, to check the file as that field would, and add `--json` when a program reads the result.
 
-From the repository root with Rust 1.95 and a system linker, run the following command with the path to your copy in place of `copied.txt`.
+The release packages do not include the inspector: build it from the source repository. From the root of a checkout, with Rust 1.95 and a system linker, run the following command with the path to your copy in place of `copied.txt`.
 
 ```sh
 cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt

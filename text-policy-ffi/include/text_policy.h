@@ -52,12 +52,15 @@ extern "C" {
  *
  *   TP_STATUS_OK                 done; out-parameters are set
  *   TP_STATUS_INVALID_ARGUMENT   a NULL or misaligned pointer, an unknown constant
- *   TP_STATUS_POLICY_ERROR       a refused policy string or builder settings
- *   TP_STATUS_UNSUPPORTED        an edition, rule, pack or preset ID this build
- *                                does not know, a native-UTF-16 encoding
- *                                passed to *_bytes(), the accepted text of a
- *                                refusal, or an inspection request version
- *                                this library does not implement
+ *   TP_STATUS_POLICY_ERROR       a refused policy string, with its kind in
+ *                                `tp_policy_error_t`, or builder settings that
+ *                                make no policy
+ *   TP_STATUS_UNSUPPORTED        from a builder or an inspection, an edition
+ *                                this build does not install or a rule, pack or
+ *                                preset ID it does not know; a native-UTF-16
+ *                                encoding passed to *_bytes(); the accepted
+ *                                text of a refusal; or an inspection request
+ *                                version this library does not implement
  *   TP_STATUS_INPUT_TOO_LARGE    the input is longer than the input cap; it was
  *                                not read
  *   TP_STATUS_OUTPUT_CAPACITY    a text the call produces is longer than the
@@ -98,7 +101,9 @@ extern "C" {
  * the reader, and the outcome and accepted text stay valid. Show it as given.
  *
  * JSON writers measure their output before writing it, write all of it or
- * nothing, and allocate nothing.
+ * nothing, and allocate nothing. To measure, call one with `NULL` and a
+ * capacity of 0: it returns `TP_STATUS_BUFFER_TOO_SMALL` with the length in
+ * `*out_len`.
  *
  * Thread safety: a `TpPolicy` is immutable and may be shared across threads;
  * free it only after every concurrent use has returned. A builder, an
@@ -152,7 +157,15 @@ typedef uint32_t tp_bom_t;
 #define TP_BOM_TEXT UINT32_C(1)
 #define TP_BOM_STRIP UINT32_C(2)
 
-/* What is wrong with a policy string that `tp_policy_parse()` refuses. */
+/*
+ * What is wrong with a policy string that `tp_policy_parse()` refuses. Four
+ * kinds say the string names a later format version or something this build
+ * does not have, so the policy is unavailable here:
+ * `TP_POLICY_ERROR_UNSUPPORTED_VERSION`, `TP_POLICY_ERROR_UNSUPPORTED_EDITION`,
+ * `TP_POLICY_ERROR_UNKNOWN_ID` and `TP_POLICY_ERROR_FEATURE_DISABLED`. Keep the
+ * pin and change the build, or migrate the pin. Every other kind says the
+ * string is not a policy.
+ */
 typedef uint32_t tp_policy_error_kind_t;
 /* The bytes do not match the grammar. */
 #define TP_POLICY_ERROR_INVALID_SYNTAX UINT32_C(1)
@@ -160,7 +173,7 @@ typedef uint32_t tp_policy_error_kind_t;
 #define TP_POLICY_ERROR_UNSUPPORTED_VERSION UINT32_C(2)
 /* A well-formed edition ID that this build does not install. */
 #define TP_POLICY_ERROR_UNSUPPORTED_EDITION UINT32_C(3)
-/* A well-formed preset, pack or rule ID that the catalogue does not define. */
+/* A well-formed preset, pack or rule ID that this build's catalogue does not define. */
 #define TP_POLICY_ERROR_UNKNOWN_ID UINT32_C(4)
 /* A pack or setting appears twice. */
 #define TP_POLICY_ERROR_DUPLICATE UINT32_C(5)

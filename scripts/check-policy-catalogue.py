@@ -41,7 +41,14 @@ RULE_KEYS = {
     "docs_data",
     "doc_target",
     "examples",
+    "location",
+    "witness",
+    "witness_span",
 }
+# Keys every rule entry and the repertoire need: the catalogue table's Location column and its
+# example, which text-policy/tests/catalogue_locations.rs checks against the engine.
+LOCATION_KEYS = ("location", "witness", "witness_span")
+WITNESS_ESCAPE = re.compile(r'\\u\{([0-9A-F]{4,6})\}|\\([nrt"\\])')
 # The repertoire is a field parameter rather than a rule in the field lists, so the catalogue
 # states its action in the field table.
 REPERTOIRE_DOC_KEYS = RULE_KEYS | {"docs_field_action"}
@@ -265,6 +272,44 @@ def validate_examples(examples, ctx: str, *, expected_rule_or_rep: str | None = 
                         raise ValueError(f"{ctx}.{ex_id}: pack negative example should test repertoire@1")
 
 
+def unescape_witness(shown: str, ctx: str) -> str:
+    """The text a witness spells with Rust string escapes: printable ASCII, `\\u{XXXX}` with
+    uppercase hex, `\\n`, `\\r`, `\\t`, `\\"` and `\\\\`."""
+    if not all(" " <= ch <= "~" for ch in shown):
+        raise ValueError(f"{ctx}: spell the witness in printable ASCII with escapes: {shown!r}")
+    out, at = [], 0
+    for m in WITNESS_ESCAPE.finditer(shown):
+        if "\\" in shown[at : m.start()] or '"' in shown[at : m.start()]:
+            raise ValueError(f"{ctx}: unknown escape or bare quote in {shown!r}")
+        out.append(shown[at : m.start()])
+        out.append(chr(int(m.group(1), 16)) if m.group(1) else {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(2), m.group(2)))
+        at = m.end()
+    if "\\" in shown[at:] or '"' in shown[at:]:
+        raise ValueError(f"{ctx}: unknown escape or bare quote in {shown!r}")
+    out.append(shown[at:])
+    return "".join(out)
+
+
+def check_location(r: dict, ctx: str) -> None:
+    """The Location column's text and its example: a range inside the witness, on scalar edges."""
+    for key in LOCATION_KEYS:
+        if key not in r:
+            raise ValueError(f"{ctx}: missing {key}")
+    location = r["location"]
+    if not isinstance(location, str) or not location.strip() or location.endswith(".") or "|" in location:
+        raise ValueError(f"{ctx}.location: a nonempty phrase without a final period or pipe")
+    text = unescape_witness(r["witness"], f"{ctx}.witness").encode("utf-8")
+    span = r["witness_span"]
+    if not (isinstance(span, list) and len(span) == 2 and all(isinstance(x, int) for x in span)):
+        raise ValueError(f"{ctx}.witness_span must be [start, end]")
+    start, end = span
+    if not 0 <= start < end <= len(text):
+        raise ValueError(f"{ctx}.witness_span {span} is not a nonempty range of {len(text)} bytes")
+    for edge in span:
+        if edge < len(text) and text[edge] & 0xC0 == 0x80:
+            raise ValueError(f"{ctx}.witness_span {span} splits a scalar")
+
+
 def rust_str(val: str) -> str:
     out = ['"']
     for ch in val:
@@ -330,13 +375,15 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
         field_rows.append(f"| `{rid}` | {action} | {stops} |")
 
     fp_rows = [
-        "| Rule | Matches | Repair | Data |",
-        "| --- | --- | --- | --- |",
+        "| Rule | Matches | Location | Repair | Data |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for r in [*data["rules"], repertoire_doc]:
         effect = r.get("repair_effect", "")
+        start, end = r["witness_span"]
+        location = f"{r['location']}. For example, `\"{r['witness']}\"` at `[{start},{end})`."
         fp_rows.append(
-            f"| `{r['id']}` | {r['description']} | {effect[:1].upper() + effect[1:]} | {r['docs_data']} |"
+            f"| `{r['id']}` | {r['description']} | {location} | {effect[:1].upper() + effect[1:]} | {r['docs_data']} |"
         )
 
     return "\n".join(field_rows), "\n".join(fp_rows)
@@ -556,6 +603,7 @@ def validate_and_render(root: Path = ROOT):
     ]:
         if unknown := set(r) - keys:
             raise ValueError(f"rules.{rid}: unknown keys {sorted(unknown)}")
+        check_location(r, f"rules.{rid}")
     for rid, r in rules_by_id.items():
         meta = rust_rules[rid]
         check_plain_ui_text(r.get("title", ""), f"rules.{rid}.title")
