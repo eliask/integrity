@@ -4,7 +4,7 @@ Each recipe below is a command to copy, with what it checks and what a failure l
 
 ## Refuse hidden characters in a commit
 
-Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped.
+Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them.
 
 ```bash
 #!/usr/bin/env bash
