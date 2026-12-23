@@ -227,15 +227,14 @@ test("a right-to-left override says how the file name displays", async () => {
   assert.ok(popup.includes("Stored as “fdp.exe”, but most viewers display it as “exe.pdf”."), popup.join("\n"));
 });
 
-test("counts are exact and the popup says how many warning places it draws", async () => {
+test("counts are exact, and each item counts its places, so no footer counts the places drawn", async () => {
   const text = `${"​".repeat(150)}x‮`;
   const { view } = check(text);
   assert.deepEqual(reasons(view), [["direction-override", 1], ["zero-width-space", 150]]);
   assert.equal(view.headline, "Direction override: U+202E RIGHT-TO-LEFT OVERRIDE");
-  assert.equal(view.shown, "64 of 151 warning locations shown");
   const { popup } = await copied(text);
-  assert.ok(popup.includes("64 of 151 warning locations shown"), popup.join("\n"));
   assert.ok(popup.includes("Hidden spacing (150)"), popup.join("\n"));
+  assert.ok(!popup.some((line) => / shown$/.test(line)), popup.join("\n"));
 });
 
 test("a control comes before hidden spacing, whatever comes first in the text", () => {

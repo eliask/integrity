@@ -142,9 +142,6 @@ function detailsNode(view) {
   if (loud.length > 0) {
     box.append(el("ul", {}, ...loud.map(itemNode)));
   }
-  if (view.shown) {
-    box.append(el("p", { class: "muted" }, view.shown));
-  }
   if (view.writing && view.loud) {
     box.append(el("p", { class: "muted" }, view.writing));
   }
