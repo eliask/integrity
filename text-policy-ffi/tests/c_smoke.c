@@ -90,7 +90,19 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
-    check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
+    check(TP_ABI_VERSION == ((1u << 16) | 2u), "abi version 1.2");
+    {
+        /* Since 1.2: a scalar's name, which tells U+00E9 from e and U+0301. */
+        const char *edition = "u18.0.0-e18.0-cldr49-r1";
+        uint8_t name[128];
+        size_t name_len = 0;
+        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xE9, name, sizeof name, &name_len) == TP_STATUS_OK,
+              "scalar name");
+        check(name_len == 31 && memcmp(name, "LATIN SMALL LETTER E WITH ACUTE", 31) == 0, "scalar name text");
+        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xD800, name, sizeof name, &name_len) ==
+                  TP_STATUS_INVALID_ARGUMENT,
+              "a surrogate has no name");
+    }
     /* A library of the same major and a later minor serves a caller; another major or an older
        minor does not. */
     check(tp_abi_compatible(UINT32_C(0x00010003), 1, 2), "a later minor is compatible");
