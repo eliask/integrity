@@ -1,2 +1,5 @@
 invalid.input: malformed UTF-8 (invalid UTF-8 at bytes 0..1) | edition u18.0.0-e18.0-cldr49-r1
-  Source "invalid.input"  \xFF\xFF
+invalid.input:1:1: warning[encoding]: invalid UTF-8 at byte 0
+    \xFF\xFF
+    ^^^^
+  the text is not UTF-8: find out how it was encoded and convert it, for example with iconv -f WINDOWS-1252 -t UTF-8

@@ -6,7 +6,7 @@ use std::io::{self, Write};
 
 use text_policy::{Options, PackId, PresetId, RuleId, WITNESSES};
 
-use super::{DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, OUTPUT_BYTES_PER_INPUT_BYTE, facts};
+use super::{DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts};
 
 /// A help page: the reference, or one operation's page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,41 +63,42 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
 }
 
 const INSPECT: &str = "\
-Usage: text-inspect [inspect] [--detail] [--json] [--findings N] [--edition ID] [FILE|-]
+Usage: text-inspect [inspect] [--detail] [--format FORMAT] [--final-newline[=MODE]] [FILE...]
 
-Say what in the file deserves attention, with no policy: review@1 classifies direction
+Say what in each file deserves attention, with no policy: review@1 classifies direction
 controls and other control characters, hidden content (tag characters, unexplained variation
 selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
 lookalikes, blank substitutes, direction marks between letters) and other unusual text as
-warnings, and describes typography and layout without warning. It prints one line per kind of
-warning with its count and its first location (line:column), then the described kinds, and
-\"K of N warning locations shown\" when it showed fewer than it counted. Counts are exact.
---detail lists every location kept, up to --findings, with what else was found there, and the
-source in printable ASCII. A leading U+FEFF is read as the file's signature.
-Exit 0 means no warning (clear), 1 a warning (attention) or malformed UTF-8 (invalid), and 3
-that the file was not read or the review could not finish. To decide whether a field accepts
-the text, check it against a policy instead (text-inspect help policy).
+warnings, and describes typography and layout without warning. Each kind of warning gets one
+line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location; then
+come the described kinds, and \"K of N warning locations shown\" when it showed fewer than it
+counted. Counts are exact. --detail lists every location kept, up to --findings, with what
+else was found there and an excerpt of its line. A leading U+FEFF is read as the file's
+signature.
+Exit 0 means no warning (clear), 1 a warning (attention) or malformed text (invalid), and 3
+that the file was not read whole or the review could not finish. To decide whether a field
+accepts the text, check it against a policy instead (text-inspect help policy).
 
 Examples:
   text-inspect --detail copied.txt
   xclip -o | text-inspect --detail -
-  text-inspect --json copied.txt
+  text-inspect --format json copied.txt
 ";
 
 const MEASURE: &str = "\
-Usage: text-inspect measure [--json] [--edition ID] [FILE|-]
+Usage: text-inspect measure [--format FORMAT] [--encoding ENC] [--edition ID] [FILE...]
 
-Check that the input is UTF-8 and count its bytes, scalars, UTF-16 units and grapheme
+Check that the input is valid text and count its bytes, scalars, UTF-16 units and grapheme
 clusters, the four units a length limit can use.
 
 Examples:
   text-inspect measure name.txt
-  printf 'e\\314\\201' | text-inspect measure --json -
+  printf 'e\\314\\201' | text-inspect measure --format json -
 ";
 
 const ANATOMY: &str = "\
 Usage: text-inspect anatomy [--range START..END] [--encoding utf8|utf16le|utf16be]
-                            [--detail] [--json] [--findings N] [--edition ID] [FILE|-]
+                            [--detail] [--format json] [--findings N] [--edition ID] [FILE|-]
 
 List every scalar with its byte range, UTF-16 range, hex and Unicode properties, then every
 grapheme cluster. Decoding stops at the first malformed byte or unpaired UTF-16 surrogate and
@@ -117,44 +118,48 @@ Examples:
 ";
 
 const POLICY: &str = "\
-Usage: text-inspect POLICY [--write] [--require-unchanged] [--detail] [--json] [--findings N]
-       [FILE|-]
-POLICY is one of:
-  --policy FILE                 the pinned tp1: string in FILE
-  --policy-string STRING        a pinned tp1: string, or a short form such as prose@1:any
-  --field ID [--allow PACK... | --unrestricted] [--reject ID]... [--repair ID]...
-             [--limit UNIT=BOUND]... [--edition ID]
-                                a preset changed rule by rule
-  [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=BOUND]... [--edition ID]
-                                the named rules alone
+Usage: text-inspect POLICY [MODIFIER...] [-o PATH [--overwrite] | --in-place | --write]
+                    [--require-unchanged] [--final-newline[=MODE]] [--detail] [FILE...]
+POLICY is one base, changed by any MODIFIER:
+  --policy PRESET       prose@1 (multiline text), label@1 (names and labels) or source@1
+                        (source code)
+  --policy FILE         the pinned tp1: string in FILE (./prose@1 for a file of that name)
+  --policy-string STR   a pinned tp1: string, or a short form such as label@1:latin-text@1
+  (no base)             only what the modifiers select
+MODIFIER, applied after the base whatever the order, each subject once:
+  --allow PACK...  the repertoire is these writing-system packs (repeat for a union)
+  --reject RULE, --repair RULE, --permit RULE    set one rule's action; --permit removes it
+  --limit UNIT=BOUND    UNIT=MAX, MIN..MAX, MIN.. or ..MAX in bytes, scalars, utf16 or
+                        graphemes; limits count the accepted output
+  --bom text|strip-encoded-signature             what a leading U+FEFF is
+  --edition ID          the Unicode edition of a preset, short form or modifiers alone
 
-Presets: prose@1 for multiline text, label@1 for single-line names and labels, and source@1
-for source code: source@1 checks the literal bytes and cannot tell an identifier from a string
-or a comment; it refuses direction controls, hidden characters, tag text and terminal controls
-and changes nothing.
-
-Check the input as a field with this policy would. The headline names the policy by what it
-checks (a preset, \"prose@1, modified (...)\", \"Selected checks (...)\", \"Writing systems
-only (...)\", \"Length only (...)\" or \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
-output differs)\" or \"refused\", naming the first violation. --require-unchanged refuses a text
-the policy would repair (outcome changed, exit 1), for CI checks that must not rewrite. --write
-puts the accepted bytes alone on standard output, and its status on standard error, instead of
-a report.
---limit takes UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX, with UNIT one of bytes,
-scalars, utf16 or graphemes; limits count the accepted output. --print-policy-string with a
-POLICY prints its pinned tp1: string instead of checking input.
+Check each file as a field with this policy would. source@1 checks the literal bytes and
+cannot tell an identifier from a string or a comment; it refuses direction controls, hidden
+characters, tag text and terminal controls and changes nothing. Each file gets a headline that
+names the policy by what it checks (a preset, \"prose@1, modified (...)\", \"Selected checks
+(...)\", \"Writing systems only (...)\", \"Length only (...)\" or \"No field restrictions\") and
+says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused at\" the
+check that failed with the exact count per rule, then one line per violation kept,
+PATH:LINE:COL: warning[RULE]: U+XXXX NAME. --require-unchanged refuses a text the policy would
+repair (outcome changed), for CI checks that must not rewrite.
+Writing the accepted text, for one input: -o PATH writes a new file (--overwrite replaces an
+existing one, never the input); --in-place replaces the input file atomically; --write puts
+the bytes alone on standard output. Nothing is written for a refusal. Never redirect onto the
+input (text-inspect ... f > f): the shell empties f before text-inspect reads it.
+--print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:
-  text-inspect --field prose@1 notes.txt
-  text-inspect --policy-string label@1:latin-text@1:graphemes=1..64 name.txt
-  text-inspect --field prose@1 --write draft.txt > clean.txt
-  text-inspect --print-policy-string --field label@1 --allow latin-text@1 > name.policy
+  text-inspect --policy prose@1 notes.txt
+  text-inspect --policy label@1 --allow latin-text@1 --limit graphemes=1..64 name.txt
+  text-inspect --policy prose@1 -o clean.txt draft.txt
+  text-inspect --print-policy-string --policy label@1 --allow latin-text@1 > name.policy
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 
 const EXPLAIN: &str = "\
 Usage: text-inspect explain POLICY [--range START..END] [--encoding utf8|utf16le|utf16be]
-                            [--detail] [--json] [--findings N] [FILE|-]
+                            [--detail] [--format json] [--findings N] [FILE|-]
 
 Check the input against POLICY (text-inspect help policy) and show the original bytes in hex
 behind each violation and repair, and each repair's range in the original input (orig), in the
@@ -163,27 +168,29 @@ half-open byte range of the file. With --encoding utf16le or utf16be, orig range
 of the file, and counts and the other ranges count UTF-8 bytes of the decoded text.
 
 Examples:
-  text-inspect explain --field prose@1 draft.txt
+  text-inspect explain --policy prose@1 draft.txt
   text-inspect explain --policy name.policy --range 0..16 name.txt
-  text-inspect explain --encoding utf16le --field label@1 export.txt
+  text-inspect explain --encoding utf16le --policy label@1 export.txt
 ";
 
 const COMPARE: &str = "\
-Usage: text-inspect compare [--detail] [--json] [--input-bytes N] BEFORE AFTER
+Usage: text-inspect compare [--detail] [--full-source] [--format json] [--input-bytes N]
+                            BEFORE AFTER
 
 Compare two inputs byte for byte, malformed UTF-8 included: identical bytes (exit 0), or the
 first differing byte (exit 1), saying which input ended there when one is a prefix of the
 other. --input-bytes caps each input on its own. At most one of BEFORE and AFTER can be -
-(standard input). --detail shows both inputs escaped.
+(standard input). --detail shows both inputs escaped around the first difference, and
+--full-source shows them whole.
 
 Examples:
   text-inspect compare original.txt pasted.txt
-  xclip -o | text-inspect compare - saved.txt
+  xclip -o | text-inspect compare --detail - saved.txt
 ";
 
 const TARGET: &str = "\
-Usage: text-inspect target terminal-output [--detail] [--json] [--edition ID] FILE|-
-       text-inspect target terminal-paste [--detail] [--json] [--edition ID] FILE|-
+Usage: text-inspect target terminal-output [--detail] [--format FORMAT] [--edition ID] FILE...
+       text-inspect target terminal-paste [--detail] [--format FORMAT] [--edition ID] FILE...
 
 terminal-output: what in the text can act on a terminal when a program prints it, as a log
 is: escape sequences (colour and cursor control, window titles, OSC 8 links, OSC 52 clipboard
@@ -193,10 +200,10 @@ terminal-paste: what in the text can act as input when pasted at a prompt: every
 a final one included, runs a command; Ctrl+C, Ctrl+\\ and Ctrl+Z stop the reader; Ctrl+D ends
 its input; erase keys, TAB completion, escape sequences and a bracketed-paste end marker
 change what runs.
-The headline names the most serious finding. Each finding says what can happen in plain words;
---detail lists them all with the terminal terms. Exit 1 when anything was found.
+The headline names the most serious finding, and the next line says what it can do in plain
+words; --detail lists every finding with the terminal terms. Exit 1 when anything was found.
 To refuse literal direction controls in source code, check it against a policy: the source@1
-preset (--field source@1), or --reject bidi-controls@1 for direction controls alone.
+preset (--policy source@1), or --reject bidi-controls@1 for direction controls alone.
 
 Examples:
   text-inspect target terminal-output app.log
@@ -207,48 +214,65 @@ const OVERVIEW: &str = "\
 text-inspect: inspect text, check it against a text policy, or compare two texts.
 
 Usage:
-  text-inspect [inspect] [FILE|-]            what in the text deserves attention (review@1)
-  text-inspect measure [FILE|-]              check UTF-8 and count the text
+  text-inspect [inspect] [FILE...]           what in the text deserves attention (review@1)
+  text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
-  text-inspect POLICY [--write] [FILE|-]     check the text against a policy
+  text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
   text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string
   text-inspect compare BEFORE AFTER          byte equality or the first differing byte
-  text-inspect target terminal-output FILE|- what the text can do printed to a terminal
-  text-inspect target terminal-paste FILE|-  what the text can do pasted at a prompt
+  text-inspect target terminal-output FILE... what the text can do printed to a terminal
+  text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON
   text-inspect help [OPERATION]              this page, or one operation's page with examples
-POLICY is --policy FILE, --policy-string STRING, or rules built from --field, --allow,
---unrestricted, --reject, --repair and --limit (text-inspect help policy).
+POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --reject,
+--repair, --permit, --limit and --bom, or those modifiers alone (text-inspect help policy).
 
-Input is FILE, or standard input for - or no FILE; put -- before a FILE that starts with -.
-Options take a value as --option VALUE or --option=VALUE. -h is --help, -V is --version.
---detail lists more and shows the input escaped; --json writes one JSON report (schema 8).
---range START..END limits anatomy, and marks and filters explain, to a half-open byte range of
-the file. --encoding utf8|utf16le|utf16be decodes the input for anatomy or explain.
+Inputs: each FILE in order, then each path --files-from PATH lists, one per line, or ended by
+NUL with --null; - is standard input, also when there is no FILE. A list entry is a literal
+path. --stdin-filename NAME names standard input in reports. Put -- before a FILE that starts
+with -. Each input is checked on its own, with its own caps; one that cannot be read is
+reported and the others are still checked.
+Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
+--quiet and -o --output.
+Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
+break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
+located by its byte offset too.
+--format text (the default), json (one document; for several inputs an envelope with
+\"results\"), jsonl (one document per input, per line) or github (workflow annotations);
+JSON reports have schema {SCHEMA} and every error is a JSON document too. --quiet prints
+nothing but errors: the exit status is the answer. --detail adds an excerpt of the line around
+each finding and lists more; --full-source adds the whole input escaped.
+--encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
+and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
+byte range of the file.
+--final-newline=one|optional|none checks how each file ends, beside inspect or a policy:
+exactly one LF or CRLF, at most one (the default for --final-newline alone), or none. A
+missing ending, extra endings (blank lines at the end) and an unusual one (CR, VT, FF, NEL,
+U+2028, U+2029) are distinct findings, warning[final-newline], and fail the check (exit 1).
 ";
 
 const POLICY_REFERENCE: &str = "\
---policy FILE reads a pinned tp1: string from FILE, on a line that ends in LF, CRLF or nothing;
-           the file may add blank lines and lines that start with #.
+A policy is built in a fixed order: the edition, one base, the modifiers, then validation.
+--policy PRESET starts from a preset's rules; --policy FILE reads a pinned tp1: string from
+           FILE, on a line that ends in LF, CRLF or nothing; the file may add blank lines and
+           lines that start with #. A value that names a preset is the preset; write ./prose@1
+           for a file of that name.
 --policy-string STRING takes a pinned tp1: string exactly, or a short form such as label@1:any
-           or prose@1:any:line-end-whitespace@1=reject, which uses this build's newest edition
-           and prints the tp1: string it expands to on stderr.
---edition ID selects the Unicode edition for a policy built from --field, --allow, --reject,
-           --repair or --limit, and for inspect, measure, anatomy and target. It defaults to the
-           newest edition this build installs. A pinned policy names its own edition.
---field ID starts from the rules of a preset; --reject and --repair then change single rules.
---allow PACK, repeated, selects a union of writing-system packs; without --allow the repertoire
-           is unrestricted, which --unrestricted states explicitly.
---limit UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX bounds the accepted output in bytes,
-           scalars, utf16 or graphemes. Repeat --limit for different units.
+           or prose@1:any:line-end-whitespace@1=reject, whose packs and settings may come in any
+           order and which uses --edition or this build's newest edition.
+--edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
+           inspect, measure, anatomy and target. It defaults to the newest edition this build
+           installs. A pinned policy names its own edition.
+--allow PACK, repeated, makes the repertoire that union of writing-system packs; without it
+           the repertoire is the base's, unrestricted for a preset.
+--reject, --repair and --permit set one rule's action; two different actions for one rule
+           are an error. --limit sets a unit's bounds once; --bom sets BOM handling.
+A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
+its pinned string.
 Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-variants@1,
 hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the
 candidate before NFC and every selected rule must pass on the output.
---write writes passing accepted output bytes to stdout and a status headline to stderr.
---require-unchanged refuses a text the policy accepts only with repairs.
-A refusal names its first violation, the check that failed and the exact count per rule, limit
-or repertoire; --detail lists the violations kept and the refused value at that check.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag
@@ -258,35 +282,40 @@ Outcomes (JSON \"outcome\" and exit status):
   invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte
   not-evaluated  3  an input is longer than --input-bytes
-  stopped        3  the operation or its report needs more output or storage than its cap
-Usage, I/O and internal errors exit 2. When the reader of standard output stops early, as
-head does, a report ends quietly with its outcome's exit status, and --write exits 2 quietly,
-since the accepted bytes were not all delivered.
+  stopped        3  the check needs more storage, output or report than its cap
+  error          2  usage, a malformed policy, an input that cannot be read, or an internal
+                    failure; 4 for an edition this build does not install
+A file check that finds something exits 1 even when the outcome passed. Several inputs exit
+with the first status present in the order 2, 4, 3, 1, 0, and each keeps its own outcome.
+When the reader of standard output stops early, as head does, a report ends quietly with its
+outcome's exit status, and --write exits 2 quietly, since the accepted bytes were not all
+delivered.
 ";
 
 /// The reference page: every operation and option, the caps this build computes, and the rule,
 /// preset and pack IDs with their catalogue titles.
 fn reference(out: &mut impl Write) -> io::Result<()> {
     let storage = Options::for_max_input(DEFAULT_INPUT_BYTES).storage_bytes();
-    let output = DEFAULT_INPUT_BYTES * OUTPUT_BYTES_PER_INPUT_BYTE;
+    let report = DEFAULT_INPUT_BYTES * REPORT_BYTES_PER_INPUT_BYTE;
+    let overview = OVERVIEW.replace("{SCHEMA}", &SCHEMA.to_string());
     write!(
         out,
-        "{OVERVIEW}
-Caps: --input-bytes {DEFAULT_INPUT_BYTES} (bytes of each input),
-      --output-bytes {output} (text an operation produces, and the whole report; the default
-               is {OUTPUT_BYTES_PER_INPUT_BYTE} per input byte, so it scales with --input-bytes),
-      --storage-bytes {storage} (the engine's working storage in inspect, measure, a policy
-               check and explain; the default scales with --input-bytes; anatomy, compare
-               and the terminal targets use none and do not take it),
-      --findings {DEFAULT_FINDINGS} (entries listed per report section; a refusal keeps at most its
-               first {WITNESSES} violations).
-An input longer than the input cap is not evaluated. An operation that needs more output or
-storage than its cap stops with no result; JSON reports give the \"error\" and the \"limit\".
-A check that copies nothing, such as a pass with no repairs, needs no working storage.
-A report longer than the output cap leaves out optional detail (texts, the decoded policy,
-edition versions), then list entries beyond a refusal's first violation, and says it was cut.
-When what remains does not fit, the report is the error \"output_capacity\" instead; a JSON
-report then holds that error alone, even past the cap, and a human headline goes to stderr.
+        "{overview}
+Caps, each per input:
+  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
+  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
+                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
+                use none and do not take it
+  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
+                byte by default
+  --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
+  --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
+                violations
+When a cap stops a check, the report names the file, the resource, its amount and the option
+that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
+(texts, the decoded policy, edition versions), then list entries beyond a refusal's first
+violation, and says it was cut; when even that does not fit, the report is the error
+report_capacity, which always fits a small allowance beyond the cap.
 
 {POLICY_REFERENCE}
 "
@@ -308,7 +337,7 @@ report then holds that error alone, even past the cap, and a human headline goes
         };
         catalogue.entry(out, mark, id, width)?;
     }
-    writeln!(out, "Presets, for --field")?;
+    writeln!(out, "Presets, for --policy")?;
     for preset in PresetId::ALL {
         catalogue.entry(out, " ", preset.as_str(), width)?;
     }

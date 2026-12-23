@@ -18,7 +18,7 @@ use crate::{Stdout, parse_count, quote, split_option_values};
 
 use crate::json::{JcsValue, ParseLimits};
 use crate::records;
-use crate::render::{error_id, json_error, stop_outcome, to_io};
+use crate::render::to_io;
 use crate::sha256::{Sha256, hex_digest, sha256};
 
 const SUMMARY_FORMAT: &str = "inspection-summary-experimental-1";
@@ -28,6 +28,50 @@ const DEFAULT_SPANS: usize = 4;
 const DEFAULT_WITNESSES: usize = 5;
 const HISTOGRAM_BOUNDS: [u64; 5] = [16, 64, 256, 1024, 4096];
 const DEFAULT_INPUT_BYTES: u64 = 131_072;
+
+/// The `outcome` of a text that gave no result: `not-evaluated` for one over its cap, otherwise
+/// `stopped`.
+const fn stop_outcome(error: OperationError) -> &'static str {
+    match error {
+        OperationError::InputTooLarge { .. } => "not-evaluated",
+        _ => "stopped",
+    }
+}
+
+/// The identifier of an operation error in this format.
+const fn error_id(error: OperationError) -> &'static str {
+    match error {
+        OperationError::InputTooLarge { .. } => "input_too_large",
+        OperationError::Capacity {
+            resource: text_policy::Resource::Output,
+            ..
+        } => "output_capacity",
+        OperationError::Capacity {
+            resource: text_policy::Resource::Storage,
+            ..
+        } => "storage_capacity",
+        OperationError::AllocationFailed => "allocation_failed",
+        OperationError::Internal => "internal",
+        _ => "unknown",
+    }
+}
+
+/// The `"error"` and `"limit"` fields of a result that gave no counts. A text over its cap needs
+/// no error: its outcome is `not-evaluated`.
+fn json_error(
+    out: &mut (impl std::fmt::Write + ?Sized),
+    error: OperationError,
+) -> std::fmt::Result {
+    if !matches!(error, OperationError::InputTooLarge { .. }) {
+        write!(out, ",\"error\":\"{}\"", error_id(error))?;
+    }
+    match error {
+        OperationError::InputTooLarge { limit } | OperationError::Capacity { limit, .. } => {
+            write!(out, ",\"limit\":{limit}")
+        }
+        _ => Ok(()),
+    }
+}
 
 /// The vocabulary of one edition and how many occurrences `facts` keeps per feature.
 pub(crate) struct Plan {

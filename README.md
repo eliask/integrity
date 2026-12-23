@@ -13,13 +13,26 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 ## Try it
 
 - **Check your terminal.** Copy the demo file and paste it into `cat`. If today's date appears without you pressing Enter, a pasted line ran as a command. [Paste check](paste/try/README.md)
-- **Inspect a file.** Show hidden and control characters without changing the file. From the repository root:
+- **Inspect a file.** Show hidden and control characters without changing the file. Build the inspector once from the repository root, with Rust 1.95 or newer, then run it:
 
   ```sh
-  cargo run --locked -p text-policy --bin text-inspect -- --detail paste/try/demo.txt
+  cargo build --release --locked -p text-policy --bin text-inspect
+  target/release/text-inspect paste/try/demo.txt
   ```
 
-  [Inspector guide](text-policy/docs/inspector.md)
+  ```text
+  paste/try/demo.txt: review recommended: 1 warning location
+  paste/try/demo.txt:2:1: warning[control]: U+0003 END OF TEXT (1 location)
+    Layout: Outer whitespace (1)
+  ```
+
+  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. Before you paste copied text at a shell prompt, check it: `nothing to flag` means the paste runs nothing by itself.
+
+  ```sh
+  xclip -o -selection clipboard | target/release/text-inspect target terminal-paste -
+  ```
+
+  [Inspector guide](text-policy/docs/inspector.md) · [Recipes](text-policy/docs/recipes.md)
 - **Check text in Rust.** Add `text-policy` to inspect original bytes or apply a versioned check. [Inspect text in Rust](text-policy/README.md#use-it-in-rust)
 
 ## What the measurements show

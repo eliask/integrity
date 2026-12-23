@@ -133,6 +133,18 @@ def run(cmd, env=None, stdin: bytes | None = None, check_status: bool = True) ->
     return result
 
 
+def said(result: subprocess.CompletedProcess) -> str:
+    """What text-inspect said about an error: its standard error, or under a JSON format the message
+    of the error document on standard output."""
+    try:
+        document = json.loads(result.stdout)
+    except ValueError:
+        document = None
+    if isinstance(document, dict) and document.get("outcome") == "error":
+        return document["error"]["message"]
+    return result.stderr.decode()
+
+
 def cargo_env(target: Path, cfg: str | None, fixture: Path = FIXTURE) -> dict[str, str]:
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), EDITION_FIXTURE_DIR=str(fixture))
     env.setdefault("CARGO_HOME", str(ROOT / "target/gate/cargo"))
@@ -471,12 +483,12 @@ def check_cli(cases, pins, installs) -> None:
     reports = []
     for pin in all_pins:
         for input_name in cases["inputs"]:
-            for args in (["--policy-string", pin, "--detail"], ["--policy-string", pin, "--detail", "--json"],
+            for args in (["--policy-string", pin, "--detail"], ["--policy-string", pin, "--detail", "--format=json"],
                          ["explain", "--policy-string", pin]):
                 reports.append((edition_of(pin), True, (*args, path(input_name))))
     for edition in editions.values():
         for input_name in cases["inputs"]:
-            for args in (["--edition", edition, "--detail"], ["--edition", edition, "--detail", "--json"],
+            for args in (["--edition", edition, "--detail"], ["--edition", edition, "--detail", "--format=json"],
                          ["anatomy", "--edition", edition], ["measure", "--edition", edition],
                          ["target", "terminal-output", "--edition", edition],
                          ["target", "terminal-paste", "--edition", edition]):
@@ -485,7 +497,7 @@ def check_cli(cases, pins, installs) -> None:
     for name, spec in cases["installations"].items():
         cli = str(installs[name]["cli"])
         expected = editions[spec["unpinned"]]
-        for selector in (["--policy-string", "prose@1:any"], ["--field", "label@1", "--unrestricted"]):
+        for selector in (["--policy-string", "prose@1:any"], ["--policy", "label@1"]):
             pin = run([cli, "--print-policy-string", *selector]).stdout.decode().strip()
             check(edition_of(pin) == expected, f"{name}: text-inspect {' '.join(selector)} expands under {expected}", pin)
         installed = [editions[key] for key in spec["installed"]]
@@ -493,19 +505,19 @@ def check_cli(cases, pins, installs) -> None:
         for edition, pinned, args in reports:
             result = run([cli, *args], check_status=False)
             seen[args] = (result.returncode, result.stdout, result.stderr)
-            stderr = result.stderr.decode()
+            stderr = said(result)
             if edition in installed:
                 check(result.returncode in (0, 1), f"{name}: text-inspect {' '.join(args)[:120]} runs", stderr[:200])
             elif pinned:
                 # A build that has never heard of the edition says it is not installed and lists what is;
                 # one that knows it but compiled it out names the disabled feature. Both quote the
-                # edition and its bytes.
+                # edition and its bytes, and exit 4, the status of an edition this build lacks.
                 names_it = f'"{edition}"' in stderr and f"(bytes 4..{4 + len(edition)})" in stderr
-                check(result.returncode == 2 and names_it,
+                check(result.returncode == 4 and names_it,
                       f"{name}: text-inspect refuses {' '.join(args)[:120]} over its edition", stderr[:200])
             else:
                 refusal = f'edition "{edition}" is not installed in this build (installed: {", ".join(installed)})'
-                check(result.returncode == 2 and refusal in stderr, f"{name}: text-inspect refuses {' '.join(args)[:120]}",
+                check(result.returncode == 4 and refusal in stderr, f"{name}: text-inspect refuses {' '.join(args)[:120]}",
                       stderr[:200])
     compared = 0
     for key, reference, others in (("real", "r1", ("combined", "half")), ("fixture", "fixture", ("combined",))):
@@ -527,9 +539,9 @@ def check_cli(cases, pins, installs) -> None:
     refused = 0
     for (spec_name, key), written in sorted(pins.items()):
         for pin in written:
-            args = ("--policy-string", pin, "--detail", "--json", path("ascii"))
+            args = ("--policy-string", pin, "--detail", "--format=json", path("ascii"))
             result = run([cli, *args], check_status=False)
-            stderr = result.stderr.decode()
+            stderr = said(result)
             sections = pin.split(":")
             ids = sections[2].split("+") + (sections[3].split(",") if len(sections) == 5 else [])
             missing = [d for d in left_out if d in ids or any(i.startswith(f"{d}=") for i in ids)]
