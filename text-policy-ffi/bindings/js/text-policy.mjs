@@ -747,7 +747,7 @@ class WasmRuntime {
     const installed = this.editions().map((entry) => entry.id);
     return new TextPolicyError(
       status,
-      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ")}`,
+      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ") || "no edition"}`,
       null,
       null,
       { requestedEdition: edition, installedEditions: installed },

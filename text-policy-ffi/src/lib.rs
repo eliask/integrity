@@ -1092,12 +1092,16 @@ impl fmt::Display for ParseDiagnostic<'_> {
     }
 }
 
-/// The installed editions' IDs, comma-separated.
+/// The installed editions' IDs, comma-separated, or "no edition" in a build without one.
 struct InstalledEditions;
 
 impl fmt::Display for InstalledEditions {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (idx, edition) in Edition::installed().iter().enumerate() {
+        let installed = Edition::installed();
+        if installed.is_empty() {
+            return out.write_str("no edition");
+        }
+        for (idx, edition) in installed.iter().enumerate() {
             if idx > 0 {
                 out.write_str(", ")?;
             }

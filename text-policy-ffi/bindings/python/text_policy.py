@@ -1185,7 +1185,7 @@ def _edition_error(lib: ctypes.CDLL, status: int, edition: str) -> TextPolicyErr
     installed = [entry["id"] for entry in _editions(lib)]
     return TextPolicyError(
         status,
-        f"this library does not install edition {edition!r}; it installs {', '.join(installed)}",
+        f"this library does not install edition {edition!r}; it installs {', '.join(installed) or 'no edition'}",
         requested_edition=edition,
         installed_editions=installed,
     )
