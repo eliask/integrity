@@ -203,7 +203,13 @@ struct Description<'f, 'a> {
 
 impl fmt::Display for Description<'_, '_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(catalogue::reason(self.reason).found)?;
+        // The finding's own explanation: a byte-order mark at the start is a signature, not an
+        // invisible character.
+        let found = self
+            .finding
+            .explanation()
+            .map_or(catalogue::reason(self.reason).found, |words| words.found);
+        out.write_str(found)?;
         if let Some(scalar) = self.finding.scalar() {
             out.write_str(" (")?;
             if self
@@ -393,6 +399,25 @@ mod tests {
         ] {
             assert_eq!(words(input), [Ok(want.clone())], "{input:?}");
         }
+    }
+
+    #[test]
+    fn a_byte_order_mark_at_the_start_is_a_signature_not_an_invisible_character() {
+        let all = words(Input::str("\u{FEFF}John"));
+        let first = all.first().unwrap().as_ref().unwrap();
+        assert!(
+            first.starts_with(found("signature:byte_order_mark")),
+            "{first}"
+        );
+        let inside = words(Input::str("Jo\u{FEFF}hn"));
+        assert!(
+            inside
+                .first()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .starts_with(found("invisibles@1"))
+        );
     }
 
     #[test]

@@ -812,8 +812,14 @@ impl fmt::Display for MatchText {
                 ))?;
                 if scalar == '\u{200C}' {
                     out.write_str(concat!(
-                        " or letters of one cursive script on both sides,",
+                        ", or letters of one cursive script on both sides or an Arabic-script",
+                        " digit before a letter of that script,",
                         " and no space, punctuation or end of text beside it",
+                    ))?;
+                } else {
+                    out.write_str(concat!(
+                        ", or a Bengali letter before it and the Bengali virama after it,",
+                        " or a letter that joins on both sides before it at the end of a word",
                     ))?;
                 }
                 out.write_char(')')?;
@@ -1339,6 +1345,10 @@ impl AdmissionReport<'_> {
         let kept = cut.keep(changes.len(), args.findings_cap, 0);
         for change in changes.iter().take(kept) {
             let range = self.input_range(args, change.original_range());
+            let mut words = change_list::describe(edition, change.removed(), change.replacement());
+            if change.may_stand_for_character() {
+                words.push_str("; may have stood for a character; consider --replace");
+            }
             finding(
                 out,
                 args,
@@ -1347,7 +1357,7 @@ impl AdmissionReport<'_> {
                 "change",
                 Some(&range),
                 &change_list::makers(&change, self.recipe),
-                &change_list::describe(edition, change.removed(), change.replacement()),
+                &words,
             )?;
         }
         further(
@@ -1470,7 +1480,11 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
         if let (Reason::InvalidEncoding(_), Some(range)) = (primary.reason(), &range) {
             let _ = write!(message, " at byte {}", range.start);
         }
-        let words = catalogue::reason(primary.reason());
+        // The finding's own explanation, which for a byte-order mark at the start says to strip
+        // it as the encoding signature.
+        let words = found
+            .explanation()
+            .unwrap_or_else(|| catalogue::reason(primary.reason()));
         if let Some((scalar, at)) = found.edited() {
             range = location_range(&at);
             message = format!(
