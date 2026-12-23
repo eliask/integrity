@@ -47,6 +47,36 @@ Order the violations by the start of their location, then its end (for a disjoin
 
 A refusal carries the exact number of violations for each subject (each rule, the repertoire, each limit unit and direction, and the encoding) and the first 64 violations in this order, marked as truncated when there are more. Detail never turns a refusal into a capacity error. A copy of the refused value at the failing stage is optional diagnostic evidence, never accepted text. It is left out when it is longer than the output cap.
 
+### Match kinds
+
+A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object that says what was found. Its members are `kind` and `name`, always, and `classes`, `scalar` and `tag` for some kinds. `kind` is one of the identifiers below, which an implementation spells exactly. The `scalar` member is the scalar's code point as a number, and is separate from kind `scalar`: five other kinds carry it too.
+
+| `kind` | Members besides `kind` and `name` | Produced by | `name`, as this release writes it |
+| --- | --- | --- | --- |
+| `scalar` | `classes`, `scalar` | `bidi-controls`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `private-use`, `unassigned`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, and `nonstandard-separators` for U+2028, U+2029 and U+1680 | The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names. |
+| `styled_compatibility` | `scalar`, `tag` | `styled-alphanumerics` | The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`. |
+| `hard_break` | `scalar` | `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029 | The scalar's name. |
+| `cr` | `scalar` | `cr`, `line-breaks`, for a CR not followed by LF | The scalar's name. |
+| `crlf` | none | `cr`, `line-breaks`, for a CR LF pair | `CRLF` |
+| `ideographic_space_context` | `scalar` | `nonstandard-separators` for U+3000; the repertoire under `cjk-limited@1` | The scalar's name. |
+| `outside_repertoire` | `scalar` | the repertoire | The scalar's name. |
+| `tag_payload` | none | `tag-payloads`; `invisibles` for a run of tag scalars inside one grapheme cluster | `tag payload` |
+| `emoji` | none | `emoji` | `emoji` |
+| `non_nfc` | none | `non-nfc` | `non-NFC segment` |
+| `line_end_whitespace` | none | `line-end-whitespace` | `line-end whitespace` |
+| `outer_whitespace` | none | `outer-whitespace` | `outer whitespace` |
+| `repeated_spaces` | none | `repeated-spaces` | `repeated spaces` |
+| `invalid_mark_sequence` | none | `detached-marks`; the repertoire, for a combining sequence no pack spells | `invalid combining mark sequence` |
+| `excessive_marks` | none | `excessive-marks` | `excessive combining marks` |
+| `blank_field` | none | `blank` | `blank field` |
+| `mixed_script_word` | none | `mixed-script-words` | `word with incompatible scripts` |
+
+The table leaves out the `@1` of each rule ID. A `RepairConflict` violation has no match object, only its rule and cause.
+
+`classes` is always present for kind `scalar`, and is an empty array when the scalar has none of the classes, as for U+2010 under `hyphen-variants`. It lists the scalar's classes in this order: `Cc`, `Cf`, `White_Space`, `Bidi_Control`, `Join_Control`, `Variation_Selector`, `Default_Ignorable_Code_Point`, `Tag_Payload`, `Language_Tag`, `Cancel_Tag`, `Co`, `Noncharacter_Code_Point`, `Cn`. No other kind has `classes`.
+
+The `name` strings are display text for people, not identifiers: decide on `kind`, `scalar`, `tag` and `classes`, never on `name`, which a later release may reword and which depends on the names a build carries. The vectors write this release's strings, and this release's runner compares them exactly; an evaluator that decides, locates and counts the same but words `name` differently still conforms.
+
 ### Active matchers
 
 At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, which the catalogue's Location column gives, and each occurrence is a violation.
@@ -171,7 +201,7 @@ A verifier rejects a ledger whose records
 
 Replay checks reconstruction, not authorization. Anyone can write a ledger that turns a given input into a given output, including one that names the wrong rule or the wrong source. To establish that every edit was authorized and recorded and that the structural checks and guards passed, evaluate the original input independently under the same policy and edition within sufficient caps, with the original encoded input and its ingress, and require a pass with the same accepted text and an identical complete ledger, every `source` and `surviving` included.
 
-An independent evaluation takes its Unicode data from the edition the policy names and from nowhere else. For `u18.0.0-e18.0-cldr49-r1` that is the 24 files its manifest lists, each with its SHA-256, which the manifest digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` identifies together; the edition vector holds the manifest. The files are in the source repository at the release's commit, beside their [input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS), and [Unicode inputs](../tools/README.md) says where each came from upstream; check each file against its hash. The Unicode tables a platform carries, such as Python's `unicodedata`, ICU's or a browser's, belong to another edition and can contradict a genuine ledger: a table older than Unicode 18 counts a character that Unicode 18 assigned as unassigned, so under a policy that rejects `unassigned@1` it refuses a text the edition accepts. Agreement under another edition's tables establishes nothing, and disagreement under them contradicts nothing. The practical reference is another text-policy build that installs the same edition, such as a C, Python or JavaScript release package: admit the original input there and compare its record with the ledger under test. [Edition vector](vectors/vectors.json) · [Edition manifest](edition-manifest-1.md#u1800-e180-cldr49-r1)
+An independent evaluation takes its Unicode data from the edition the policy names and from nowhere else. For `u18.0.0-e18.0-cldr49-r1` that is the 24 files its manifest lists, each with its SHA-256, which the manifest digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` identifies together; the edition vector holds the manifest. The files are in the source repository at the release's commit, beside their [input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS), and [Unicode inputs](../tools/README.md) says where each came from upstream; check each file against its hash. The Unicode tables a platform carries, such as Python's `unicodedata`, ICU's or a browser's, belong to another edition and can contradict a genuine ledger: a table older than Unicode 18 counts a character that Unicode 18 assigned as unassigned, so under a policy that rejects `unassigned@1` it refuses a text the edition accepts. Agreement under another edition's tables establishes nothing, and disagreement under them contradicts nothing. Without the edition's data or a reference record, a verifier can report only that a ledger reconstructs the output, not that the policy authorized it. The [semantic vectors](vectors/semantic-core-1.json) whose ids begin `edition-` hold results that older tables get wrong: U+088F, assigned in Unicode 17, passes `unassigned@1`; U+0B53 and U+A7DD, assigned in Unicode 18, pass it too, one of them beside a repair; U+0B53 alone is a detached mark and with a base is one grapheme cluster. An evaluator that takes its tables from a platform fails them. The practical reference is another text-policy build that installs the same edition, such as a C, Python or JavaScript release package: admit the original input there and compare its record with the ledger under test. [Edition vector](vectors/vectors.json) · [Edition manifest](edition-manifest-1.md#u1800-e180-cldr49-r1)
 
 For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input range `[0,3)` and the replacement `"\u{00E9}"` in every input form. Its `source` is `[0,3)` bytes for UTF-8, `[0,2)` code units for native UTF-16, and `[2,6)` bytes for UTF-16LE after a consumed byte-order mark. [Ingress and source coordinates](#ingress-and-source-coordinates)
 
