@@ -8,7 +8,12 @@ Packages, each directory with a SHA256SUMS of its files:
 - c/: the header, the shared and the static library, the licenses and example.c;
 - python/: a wheel holding the binding and the shared library;
 - js/: the JavaScript package as a directory and as the .tgz npm installs;
-- rust-docs/: the text-policy API documentation as HTML, without source pages.
+- rust-docs/: the text-policy API documentation as HTML, without source pages;
+- docs/: the guides, the specification with its vectors and the C header, at their repository
+  paths. The vector generator and checker beside the vectors are maintainer tools and stay out.
+
+Every link from a packaged page to a repository file outside its package names the commit the
+packages are built from, never a branch, so the tracked files must be committed first.
 
 Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
 example for that language (text-policy-ffi/README.md) against it and requires the output the
@@ -50,11 +55,16 @@ CARGO_HOME = ROOT / "target/gate/cargo"
 VERSION = tomllib.loads((FFI / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 # The libraries are built for this machine, so the wheel is tagged for it.
 WHEEL_TAG = f"py3-none-linux_{platform.machine()}"
-TOOLS = ["cargo", "strip", "gcc", "g++", "node", "npm", "uv"]
+TOOLS = ["cargo", "strip", "gcc", "g++", "node", "npm", "uv", "git"]
 # The guide's Python example names the one edition the default build installs.
 EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
 SOURCE_URL = "https://github.com/eliask/integrity"
-BLOB = f"{SOURCE_URL}/blob/master/"
+# The release documentation: these tracked files and directories, except anything in the vector
+# directory but the vectors themselves.
+DOCS = ["text-policy/README.md", "text-policy/docs", "text-policy/spec", "text-policy-ffi/README.md",
+        "text-policy-ffi/include/text_policy.h"]
+VECTORS = "text-policy/spec/vectors/"
+MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 SUMMARY = "Admit text under a pinned text policy, with the bundled text-policy library."
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -128,22 +138,36 @@ def install_command(tool: str) -> list[str]:
     sys.exit(f"README gives no {tool} install command")
 
 
-def released_readme() -> str:
-    """The README with repository-relative links made absolute, for a package outside it."""
-    text = README.read_text(encoding="utf-8")
-    parts = re.split(r"(^```.*?^```$)", text, flags=re.M | re.S)
+def built_commit() -> str:
+    """The commit the packages are built from. The tracked files must match it, so that every
+    link naming it shows what was packaged."""
+    if run(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
+        sys.exit("Commit the tracked changes first: the packaged links name the commit they come from.")
+    return run(["git", "rev-parse", "HEAD"]).strip()
 
-    def absolute(match: re.Match[str]) -> str:
+
+def pin_links(page: Path, commit: str, packaged: set[str]) -> str:
+    """`page` with each link to a repository file outside `packaged`, its package's repository
+    paths, made absolute at `commit`. Links within the package, to anchors and to other sites stay
+    as they are. Fenced code is left alone."""
+    parts = re.split(r"(^```.*?^```$)", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+
+    def pin(match: re.Match[str]) -> str:
         label, target = match.group(1), match.group(2)
-        if target.startswith(("http://", "https://", "#")):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
             return match.group(0)
         path, _, anchor = target.partition("#")
-        resolved = (FFI / path).resolve().relative_to(ROOT).as_posix()
-        return f"[{label}]({BLOB}{resolved}{'#' + anchor if anchor else ''})"
+        resolved = (page.parent / path).resolve().relative_to(ROOT).as_posix()
+        if resolved in packaged:
+            return match.group(0)
+        return f"[{label}]({SOURCE_URL}/blob/{commit}/{resolved}{'#' + anchor if anchor else ''})"
 
-    return "".join(
-        part if part.startswith("```") else re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", absolute, part) for part in parts
-    )
+    return "".join(part if part.startswith("```") else MARKDOWN_LINK.sub(pin, part) for part in parts)
+
+
+def released_readme(commit: str) -> str:
+    """The FFI README for a package that holds it alone: every repository link made absolute."""
+    return pin_links(README, commit, set())
 
 
 def expect_output(name: str, got: str, want: str) -> None:
@@ -204,13 +228,13 @@ def strip_custom_sections(data: bytes) -> bytes:
     return bytes(out)
 
 
-def package_c(shared: Path, static: Path) -> Path:
+def package_c(shared: Path, static: Path, commit: str) -> Path:
     c = RELEASE / "c"
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     write(c / "lib/libtext_policy_ffi.so", stripped(shared), 0o755)
     write(c / "lib/libtext_policy_ffi.a", stripped(static))
     write(c / "example.c", example("c")[0])
-    write(c / "README.md", released_readme())
+    write(c / "README.md", released_readme(commit))
     for name, path in LICENSES.items():
         write(c / name, path.read_bytes())
     sha256sums(c)
@@ -221,7 +245,7 @@ def record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
 
 
-def package_python(shared: Path) -> Path:
+def package_python(shared: Path, commit: str) -> Path:
     python = RELEASE / "python"
     dist = f"text_policy-{VERSION}.dist-info"
     metadata = "\n".join(
@@ -236,7 +260,7 @@ def package_python(shared: Path) -> Path:
             f"Project-URL: Source, {SOURCE_URL}",
             "Description-Content-Type: text/markdown",
             "",
-            released_readme(),
+            released_readme(commit),
         ]
     )
     wheel = f"Wheel-Version: 1.0\nGenerator: scripts/package-release.py\nRoot-Is-Purelib: false\nTag: {WHEEL_TAG}\n"
@@ -261,7 +285,7 @@ def package_python(shared: Path) -> Path:
     return path
 
 
-def package_js(wasm: Path) -> Path:
+def package_js(wasm: Path, commit: str) -> Path:
     js = RELEASE / "js"
     manifest = {
         "name": "text-policy",
@@ -278,7 +302,7 @@ def package_js(wasm: Path) -> Path:
         "package.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
         "text-policy.mjs": (FFI / "bindings/js/text-policy.mjs").read_bytes(),
         "text_policy_ffi.wasm": strip_custom_sections(wasm.read_bytes()),
-        "README.md": released_readme().encode("utf-8"),
+        "README.md": released_readme(commit).encode("utf-8"),
         **{name: path.read_bytes() for name, path in LICENSES.items()},
     }
     for name, data in files.items():
@@ -293,6 +317,35 @@ def package_js(wasm: Path) -> Path:
     write(path, gzip.compress(tarball.getvalue(), mtime=0))
     sha256sums(js)
     return path
+
+
+def package_spec_and_guides(commit: str) -> Path:
+    """The release documentation at its repository paths, its links checked: each one stays inside
+    the package, leaves the repository, or names `commit`."""
+    tracked = run(["git", "ls-files", "-z", "--", *DOCS]).split("\0")
+    packaged = {path for path in tracked if path and (not path.startswith(VECTORS) or path.endswith(".json"))}
+    if not any(path.startswith(VECTORS) for path in packaged):
+        sys.exit("no vectors to package")
+    docs = RELEASE / "docs"
+    for path in sorted(packaged):
+        source = ROOT / path
+        write(docs / path, pin_links(source, commit, packaged) if path.endswith(".md") else source.read_bytes())
+    repository_links = re.compile(re.escape(SOURCE_URL) + r"/(?:blob|tree)/([^/)]+)/")
+    for page in sorted(docs.rglob("*.md")):
+        text = page.read_text(encoding="utf-8")
+        for ref in repository_links.findall(text):
+            if ref != commit:
+                sys.exit(f"{page.relative_to(docs)} links the repository at {ref}, not {commit}")
+        for _, target in MARKDOWN_LINK.findall(text):
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            if not (page.parent / target.partition("#")[0]).resolve().is_relative_to(docs.resolve()):
+                sys.exit(f"{page.relative_to(docs)} links {target} outside the package")
+            if not (page.parent / target.partition("#")[0]).exists():
+                sys.exit(f"{page.relative_to(docs)} links {target}, which the package lacks")
+    sha256sums(docs)
+    print(f"ok: docs has {len(packaged)} files; links outside it name {commit}", flush=True)
+    return docs
 
 
 SOURCE_LINK = re.compile(r'<a class="src(?: rightside)?" href="[^"]*">Source</a>')
@@ -433,6 +486,7 @@ def check_prerequisites() -> None:
 
 def main() -> None:
     check_prerequisites()
+    commit = built_commit()
     edition = guide_edition()
     cargo("build", "-p", "text-policy-ffi", "--release")
     cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
@@ -441,10 +495,11 @@ def main() -> None:
     shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
     WORK.mkdir(parents=True)
     release = ROOT / "target/release"
-    c = package_c(release / "libtext_policy_ffi.so", release / "libtext_policy_ffi.a")
-    wheel = package_python(release / "libtext_policy_ffi.so")
-    tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm")
+    c = package_c(release / "libtext_policy_ffi.so", release / "libtext_policy_ffi.a", commit)
+    wheel = package_python(release / "libtext_policy_ffi.so", commit)
+    tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", commit)
     package_docs()
+    package_spec_and_guides(commit)
     prove_c(c)
     pin = prove_python(wheel, edition)
     prove_js(tgz, pin, edition)
