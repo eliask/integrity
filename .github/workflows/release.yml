@@ -84,9 +84,7 @@ jobs:
             echo 'Expected a Unicode notice in bounded-unicode/tools/ucd-*/.' >&2
             exit 1
           fi
-          notices=(LICENSE bounded-unicode/src/normalization/LICENSES.md "${unicode_notices[@]}"
-                   text-policy/src/profile/x/licenses/twitter-text.txt
-                   text-policy/src/profile/x/licenses/twemoji-parser.txt)
+          notices=(LICENSE bounded-unicode/src/normalization/LICENSES.md "${unicode_notices[@]}")
           archive="text-inspect-$TAG-$TARGET.tar.gz"
           tar -czf "$archive" -C "target/$TARGET/release" text-inspect -C "$GITHUB_WORKSPACE" \
             "${notices[@]}"
