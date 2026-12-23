@@ -394,9 +394,9 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    // ABI 1.0: the major version in the high 16 bits, the minor in the low.
-    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0000, 0x1_0000));
-    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 0));
+    // ABI 1.1: the major version in the high 16 bits, the minor in the low.
+    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0001, 0x1_0001));
+    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
         (4, 4)
@@ -1642,7 +1642,60 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
             (TP_LOCATION_WHOLE_FIELD, TP_REASON_LIMIT, 0, 0)
         );
         assert!(violation.rule.is_null());
+        // Since 1.1 the limit's numbers come without JSON: 2 graphemes, at least 3.
+        assert_eq!(
+            (violation.unit, violation.bound, violation.actual),
+            (TP_UNIT_GRAPHEMES, 3, 2)
+        );
+        // A caller built against 1.0 has a shorter struct, and the library writes nothing past
+        // its size.
+        #[repr(C, align(8))]
+        struct Caller10 {
+            violation: [u8; 64],
+            after: [u8; 24],
+        }
+        let mut caller = Caller10 {
+            violation: [0; 64],
+            after: [0xAB; 24],
+        };
+        caller.violation[..4].copy_from_slice(&64u32.to_ne_bytes());
+        assert_eq!(
+            tp_admission_violation(short, 0, (&raw mut caller).cast::<tp_violation_t>()),
+            TP_STATUS_OK
+        );
+        assert_eq!(caller.after, [0xAB; 24]);
+        assert_eq!(
+            caller.violation[8..12],
+            TP_REASON_LIMIT.to_ne_bytes(),
+            "the 1.0 members are written"
+        );
         tp_admission_free(short);
+    }
+    // Every other reason leaves the limit members 0.
+    let (_, wide) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF8,
+        "Al\u{200B}ice".as_bytes(),
+        &options,
+        false,
+    );
+    let mut violation = tp_violation_t {
+        unit: 9,
+        bound: 9,
+        actual: 9,
+        ..tp_violation_t::default()
+    };
+    // SAFETY: `wide` is live and `violation` is a valid stack slot.
+    unsafe {
+        assert_eq!(
+            tp_admission_violation(wide, 0, &raw mut violation),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            (violation.unit, violation.bound, violation.actual),
+            (0, 0, 0)
+        );
+        tp_admission_free(wide);
     }
     let (_, pass) = admit_bytes(policy, TP_ENCODING_UTF8, b"alice", &options, false);
     // SAFETY: `pass` is live; null arguments are rejected before any write through them.

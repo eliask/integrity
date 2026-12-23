@@ -21,7 +21,7 @@ extern "C" {
  * Two interfaces with separate versions:
  *
  * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
- *   (1.0): parse or build a pinned policy, admit a text under it, and read the
+ *   (1.1): parse or build a pinned policy, admit a text under it, and read the
  *   accepted text, the refusal or the repair ledger. A minor release only adds:
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
@@ -194,7 +194,7 @@ extern "C" {
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
-#define TP_ABI_VERSION_MINOR UINT32_C(0)
+#define TP_ABI_VERSION_MINOR UINT32_C(1)
 /* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
 #define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
 /* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
@@ -337,11 +337,20 @@ typedef uint32_t tp_reason_kind_t;
  * location kind and half-open range `[start, end)` in the input's units (0 and
  * 0 for `TP_LOCATION_WHOLE_FIELD`, the covering range for
  * `TP_LOCATION_DISJOINT`), its reason kind, the character it matched or
- * `TP_SCALAR_NONE`, the rule ID for `TP_REASON_RULE` and
+ * `TP_SCALAR_NONE`, which is no code point, so test for it before printing
+ * `U+%04X` (a malformed input has none), the rule ID for `TP_REASON_RULE` and
  * `TP_REASON_REPAIR_CONFLICT` (`NULL` and 0 otherwise), and `reason_id`, the
  * reason's catalogue ID that `tp_explain()` takes: the rule ID for a rule, and
  * otherwise `kind:member` as the record spells it, such as `limit:max`. Both
- * IDs are borrowed from the library. The record's JSON has the rest.
+ * IDs are borrowed from the library.
+ *
+ * Since 1.1, a `TP_REASON_LIMIT` violation also gives the limit's `unit` (a
+ * `TP_UNIT_` constant), the policy's `bound` and the `actual` length of the
+ * repaired text in that unit, so "at most 80, found 81" needs no JSON; the
+ * three are 0 for every other reason. Whether the bound is a maximum or a
+ * minimum is in `reason_id`: `limit:max` or `limit:min`. A 1.0 library leaves
+ * these members as the caller set them, so check `tp_abi_version()` first. The
+ * record's JSON has the rest.
  */
 typedef struct tp_violation_t {
     uint32_t size;
@@ -354,8 +363,12 @@ typedef struct tp_violation_t {
     size_t rule_len;
     const uint8_t *reason_id;
     size_t reason_id_len;
+    /* Since 1.1. */
+    tp_unit_t unit;
+    uint64_t bound;
+    uint64_t actual;
 } tp_violation_t;
-#define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0}
+#define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0, 0, 0, 0}
 
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;

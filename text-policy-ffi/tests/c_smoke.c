@@ -90,7 +90,7 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
-    check(TP_ABI_VERSION == ((1u << 16) | 0u), "abi version 1.0");
+    check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
     /* A library of the same major and a later minor serves a caller; another major or an older
        minor does not. */
     check(tp_abi_compatible(UINT32_C(0x00010003), 1, 2), "a later minor is compatible");
@@ -299,6 +299,24 @@ int main(void) {
     );
     free(refusal);
     tp_admission_free(refused);
+
+    /* A length limit gives its unit, bound and actual length without JSON (ABI 1.1). */
+    TpPolicyBuilder *limited_builder = NULL;
+    TpPolicy *limited = NULL;
+    check(tp_policy_builder_new(TP_STR(edition), &limited_builder) == TP_STATUS_OK, "limited builder");
+    check(tp_policy_builder_limit(limited_builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 3) == TP_STATUS_OK, "limit");
+    check(tp_policy_builder_build(limited_builder, &limited, NULL, 0, &err_len) == TP_STATUS_OK, "limited build");
+    tp_policy_builder_free(limited_builder);
+    TpAdmission *too_long = NULL;
+    check(tp_admit_bytes(limited, TP_ENCODING_UTF8, TP_STR("abcd"), &options, 0, &too_long) == TP_STATUS_OK,
+          "admit too long");
+    tp_violation_t limit = TP_VIOLATION_INIT;
+    check(tp_admission_violation(too_long, 0, &limit) == TP_STATUS_OK, "the limit violation");
+    check(limit.reason == TP_REASON_LIMIT && limit.unit == TP_UNIT_GRAPHEMES && limit.bound == 3 && limit.actual == 4
+              && limit.reason_id_len == strlen("limit:max") && memcmp(limit.reason_id, "limit:max", 9) == 0,
+          "a limit's unit, bound and actual length");
+    tp_admission_free(too_long);
+    tp_policy_free(limited);
 
     /* 6. Zero caps fail closed: a non-empty input is not read. A struct with no size is refused. */
     tp_options_t zero_options = TP_OPTIONS_INIT;

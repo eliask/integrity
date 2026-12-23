@@ -1,6 +1,6 @@
 # Use text-policy from C, Python and JavaScript
 
-Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later releases only add to; a refusal's findings grouped by location, inspection, review and cleaning are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
+Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.1, which later releases only add to; a refusal's findings grouped by location, inspection, review and cleaning are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
 The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline. Nothing is published to a registry yet: the install commands below take the files that [Build the packages](#build-the-packages) writes, and [Use a build without packages](#use-a-build-without-packages) needs only `cargo build`.
 
@@ -306,7 +306,7 @@ The length was not checked yet.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
 - **Words that stay yours.** The catalogue's English can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules, the packs, the rules with whether each can repair, the units, the checks and every explanation.
 
-In C, `tp_admission_finding()` and `tp_admission_finding_reason()` read the findings without JSON, `tp_admission_finding_name()` writes a finding's name, `tp_admission_checks_not_run()` gives the checks as `TP_CHECK_` bits, `tp_violation_t.reason_id` is each violation's catalogue ID, and `tp_explain()` borrows the sentences. JavaScript has `result.findings` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
+In C, `tp_admission_finding()` and `tp_admission_finding_reason()` read the findings without JSON, `tp_admission_finding_name()` writes a finding's name, `tp_admission_checks_not_run()` gives the checks as `TP_CHECK_` bits, `tp_violation_t.reason_id` is each violation's catalogue ID, its `unit`, `bound` and `actual` give a limit's numbers since ABI 1.1, and `tp_explain()` borrows the sentences. JavaScript has `result.findings` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
 
 ### Read a policy back and move it to another edition
 
@@ -345,7 +345,7 @@ The kind says more where the reader has evidence. `FEATURE_DISABLED` means the b
 
 ## What stays fixed
 
-Admission is a stable ABI with a major and a minor version, now 1.0; findings, inspection, review and cleaning are experimental and negotiated on their own.
+Admission is a stable ABI with a major and a minor version, now 1.1; findings, inspection, review and cleaning are experimental and negotiated on their own.
 
 - **Admission, stable.** Policies, builders, editions, caps, the catalogue calls, admission and its record. A minor release only adds: functions, constants, members at the end of a struct, and record members, which a reader ignores when it does not know them. Removing or changing anything is a new major version, with a new library name. Before any other call, check `tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)`: the library must have the same major version and a minor version at least the one you need, the header's unless you use only an earlier minor's calls. The bindings check it when they load the library and raise or throw `UNSUPPORTED`.
 - **Experimental.** The findings calls (`tp_admission_finding*` and `tp_admission_checks_not_run`), inspection (`tp_inspect_*`), review (`tp_review_*`) and cleaning (`tp_transform_*`, `tp_clean_*` and `tp_cleaning_*`, with the recipe's text form), with the layouts of `tp_finding_t` and the inspection request, have their own version, `TP_EXPERIMENTAL_ABI_VERSION` (4), which must match exactly, and inspection results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before an experimental call, compare `tp_experimental_abi_version()` with the version you use, and before inspecting `tp_inspection_format()` with the tag you read. The bindings check both: inspection, review and cleaning raise or throw `UNSUPPORTED` without calling the library, and a refusal's `findings` is `None` or `null`; admission keeps working.
@@ -601,7 +601,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp_admit_bytes(policy, encoding, input, len, options, diagnostic, admission)`, `tp_admit_utf16(...)` | Admit a value |
 | `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE` |
 | `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
-| `tp_admission_violation(admission, index, violation)` | A refusal's violation: its location kind and range, its reason kind and its rule; `TP_STATUS_INVALID_ARGUMENT` past the last one kept |
+| `tp_admission_violation(admission, index, violation)` | A refusal's violation: its location kind and range, its reason kind, its rule and, for a limit, its unit, bound and actual length (since 1.1); `TP_STATUS_INVALID_ARGUMENT` past the last one kept |
 | `tp_admission_json(admission, buf, cap, len)` | The whole record as JSON |
 | `tp_experimental_abi_version()` | The experimental version; compare it with `TP_EXPERIMENTAL_ABI_VERSION` before an experimental call |
 | `tp_admission_checks_not_run(admission)`, `tp_admission_finding(admission, index, finding)`, `tp_admission_finding_reason(admission, index, reason, violation)`, `tp_admission_finding_name(admission, index, buf, cap, len)`, `tp_admission_findings_json(admission, buf, cap, len)` | Experimental findings ([The findings record](#the-findings-record)) |
@@ -793,7 +793,7 @@ Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [
 
 - **Python:** put `text_policy.py` where your code imports it, and name the library: `TEXT_POLICY_LIB=/path/to/target/release/libtext_policy_ffi.so python app.py`. Without `TEXT_POLICY_LIB`, the binding looks beside itself and then, while it is still in this repository, in its `target/`.
 - **JavaScript:** import `text-policy.mjs` by its path and pass the module, as `await loadTextPolicy("/path/to/text_policy_ffi.wasm")` in Node.js; or copy the `.wasm` beside the `.mjs`.
-- **C:** compile and link against the build, as in `gcc -std=c11 -I text-policy-ffi/include app.c -L target/release -ltext_policy_ffi -Wl,-rpath,"$PWD/target/release"`. This library has no SONAME, so the program loads it by its own name, `libtext_policy_ffi.so`; only the packaged library has one ([Library names](#what-stays-fixed)).
+- **C:** compile and link against the build, as in `gcc -std=c11 -I text-policy-ffi/include app.c -L target/release -ltext_policy_ffi -Wl,-rpath,"$PWD/target/release"`. Link it with `-l`, not by its path, which a library without a SONAME leaves in the program as given: this library has none, so the program loads it by its own name, `libtext_policy_ffi.so`, and only the packaged library has one ([Library names](#what-stays-fixed)).
 
 ### Build the packages
 

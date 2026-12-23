@@ -47,7 +47,7 @@ use records::Style;
 pub const TP_ABI_VERSION_MAJOR: u32 = 1;
 /// The stable admission ABI's minor version: a later minor only adds symbols, constants, struct
 /// members at the end and record members.
-pub const TP_ABI_VERSION_MINOR: u32 = 0;
+pub const TP_ABI_VERSION_MINOR: u32 = 1;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
@@ -216,7 +216,8 @@ impl Default for tp_policy_error_t {
 }
 
 /// One violation of a refusal: where it is, why, the rule it names, the catalogue ID of its
-/// reason and the character it matched.
+/// reason and the character it matched. Since 1.1, a limit's `TP_UNIT_` constant, its bound and
+/// the repaired text's length in that unit, 0 for every other reason.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_violation_t {
@@ -230,6 +231,9 @@ pub struct tp_violation_t {
     pub rule_len: usize,
     pub reason_id: *const u8,
     pub reason_id_len: usize,
+    pub unit: TpUnit,
+    pub bound: u64,
+    pub actual: u64,
 }
 
 impl Default for tp_violation_t {
@@ -245,6 +249,9 @@ impl Default for tp_violation_t {
             rule_len: 0,
             reason_id: ptr::null(),
             reason_id_len: 0,
+            unit: 0,
+            bound: 0,
+            actual: 0,
         }
     }
 }
@@ -293,6 +300,8 @@ const OPTIONS_SIZE_1_0: usize = 32;
 const POLICY_ERROR_SIZE_1_0: usize = 40;
 const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>();
 const FINDING_SIZE_1_0: usize = 56;
+/// `tp_violation_t` since 1.1: a limit's unit, padded to 8 bytes, its bound and actual length.
+const VIOLATION_SIZE_1_1: usize = VIOLATION_SIZE_1_0 + 24;
 
 /// An inspection request. `version` comes first in every layout, so the library reads it before
 /// anything else and refuses a layout it does not know without reading the rest. It is
@@ -431,7 +440,7 @@ const _: () = {
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_options_t>() == OPTIONS_SIZE_1_0);
     assert!(size_of::<tp_policy_error_t>() == POLICY_ERROR_SIZE_1_0);
-    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_0);
+    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_1);
     assert!(size_of::<tp_finding_t>() == FINDING_SIZE_1_0);
     // The version, four counts and three flags padded to 24 bytes, then the rule list's pointer
     // and length.
@@ -1833,6 +1842,15 @@ fn violation_record(violation: &Violation) -> Option<tp_violation_t> {
     };
     let (rule, rule_len) = static_bytes(rule.map(|id| id.as_str()));
     let (reason_id, reason_id_len) = static_bytes(Some(catalogue::reason_id(reason)));
+    let (unit, bound, actual) = match *reason {
+        Reason::Limit {
+            unit,
+            bound,
+            actual,
+            ..
+        } => (unit_constant(unit), bound, actual),
+        _ => (0, 0, 0),
+    };
     Some(tp_violation_t {
         location,
         reason: kind,
@@ -1846,8 +1864,22 @@ fn violation_record(violation: &Violation) -> Option<tp_violation_t> {
         rule_len,
         reason_id,
         reason_id_len,
+        unit,
+        bound,
+        actual,
         ..tp_violation_t::default()
     })
+}
+
+/// The `TP_UNIT_` constant of a limit's unit, or 0 for a unit this ABI does not name.
+const fn unit_constant(unit: Unit) -> TpUnit {
+    match unit {
+        Unit::Bytes => TP_UNIT_BYTES,
+        Unit::Scalars => TP_UNIT_SCALARS,
+        Unit::Utf16Units => TP_UNIT_UTF16,
+        Unit::Graphemes => TP_UNIT_GRAPHEMES,
+        _ => 0,
+    }
 }
 
 /// Write `violation` to a caller's `tp_violation_t`, or the status that stops it.
