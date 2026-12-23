@@ -88,6 +88,11 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     ]);
     assert.equal(await read('[data-role="active-line-label"], .itd-active-line-label'), "Logical order (as stored)");
 
+    // A single character after the override reads the same either way, so there is no sentence.
+    await type("Invoice from \u202Ey");
+    await cdp.waitFor(`() => document.querySelector('[data-role="review-detail"]')?.textContent.startsWith('15 characters') && document.querySelector('[data-role="review-warning"]') !== null`, "the one-character override");
+    assert.equal(await read('[data-role="review-warning"][data-reason="direction-override"] [data-role="review-note"]'), null);
+
     // G-9b: chip text is at least 12 px, measured on every chip a dense text draws.
     await type(`a\tb${"\u200B".repeat(150)}x\u202Ey\u0003`);
     await cdp.waitFor(`() => document.querySelector('.itd-text-marker-pip.is-count') !== null && document.querySelector('.itd-reveal-token') !== null`, "the chips");

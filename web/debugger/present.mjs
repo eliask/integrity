@@ -352,14 +352,16 @@ const OVERRIDE_TEXT_SHOWN = 60;
 
 /**
  * For the text after a right-to-left override on its line: how it is stored, and how most viewers
- * show it, reversed. Null when nothing follows the override.
+ * show it, reversed. Null when the reversal shows nothing different, as for one character.
  */
 export function overrideDisplaySentence(afterText) {
   const chars = [...(afterText ?? "").trim()];
-  if (chars.length === 0) return null;
   const shown = chars.slice(0, OVERRIDE_TEXT_SHOWN);
+  const stored = shown.join("");
+  const displayed = [...shown].reverse().join("");
+  if (stored === displayed) return null;
   const cut = chars.length > shown.length ? "…" : "";
-  return `Stored as "${quoted(shown.join(""))}${cut}", but most viewers display it as "${cut}${quoted([...shown].reverse().join(""))}".`;
+  return `Stored as "${quoted(stored)}${cut}", but most viewers display it as "${cut}${quoted(displayed)}".`;
 }
 
 export function presentFieldProfile(fieldId, catalogueFields = null) {
