@@ -493,7 +493,9 @@ def check_cli(cases, pins, installs) -> None:
             if edition in installed:
                 check(result.returncode in (0, 1), f"{name}: text-inspect {' '.join(args)[:120]} runs", stderr[:200])
             elif pinned:
-                check(result.returncode == 2 and f'"{edition}" (bytes 4..{4 + len(edition)})' in stderr,
+                refusal = (f'edition "{edition}" is not installed in this build (installed: {", ".join(installed)})'
+                           f' (bytes 4..{4 + len(edition)})')
+                check(result.returncode == 2 and refusal in stderr,
                       f"{name}: text-inspect refuses {' '.join(args)[:120]} over its edition", stderr[:200])
             else:
                 refusal = f'edition "{edition}" is not installed in this build (installed: {", ".join(installed)})'
