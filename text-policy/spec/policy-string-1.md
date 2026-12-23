@@ -44,7 +44,7 @@ check       = 16(DIGIT / %x61-66)
 
 The alphabet is lowercase ASCII letters, digits and `-` `.` `@` `+` `,` `=` `:`. Each of these is literal in a POSIX shell word and in a URL fragment without percent-encoding. Read a fragment as the raw bytes after `#`; form decoding turns `+` into a space, which the reader refuses. Sections are separated by `:`, packs by `+` and settings by `,`, and none of these occurs inside an identifier, bound or checksum.
 
-A policy file holds the pinned string, optionally followed by one LF (`0A`), and nothing else. `text-inspect --print-policy-string` writes exactly that.
+A policy file holds the pinned string, optionally followed by one LF (`0A`), and nothing else; `text-inspect --print-policy-string` writes exactly that. The inspector's policy-file reader also accepts CRLF, blank lines and `#` comment lines around the string, as a convenience outside this format. [Policy strings in the inspector](../docs/inspector.md#policy-strings)
 
 ## Meaning
 
