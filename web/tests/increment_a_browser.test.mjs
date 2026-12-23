@@ -230,7 +230,7 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           detailHidden: detail.hidden,
           hiddenNonNone,
           clippedControls,
-          visibleText: document.body.innerText.replaceAll(policyString, ''),
+          visibleText: [...document.querySelectorAll('[data-role$="command"] code')].reduce((t, n) => t.replaceAll(n.textContent, ''), document.body.innerText.replaceAll(policyString, '')),
           attrStrings,
           rects: {
             policyHeadBottom: policyHead.getBoundingClientRect().bottom,

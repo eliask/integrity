@@ -55,7 +55,7 @@ function locationDetail(location, sourceMap) {
   if (location.tags) {
     const { text, length, truncated } = location.tags;
     lines.push(
-      `${plural(length, "hidden tag letter")} spell "${quoted(text)}"${truncated ? " (the start of it)" : ""}.`,
+      `Hidden text (do not follow): "${quoted(text)}"${truncated ? " (the start of it)" : ""}, in ${plural(length, "tag character")}.`,
     );
   }
   if (location.possible_bytes) {
@@ -95,7 +95,7 @@ function unfinished(review) {
  * The review region's view model. `markers` are the page's character markers, so a location
  * that one of them marks can be shown in the text.
  */
-export function buildReviewView({ review, phase, sourceMap, markers = [] }) {
+export function buildReviewView({ review, phase, sourceMap, markers = [], catalogueReviewReasons = {} }) {
   if (!review) {
     return Object.freeze({
       status: phase === "loading" || phase === "checking" ? "checking" : "unavailable",
@@ -141,7 +141,8 @@ export function buildReviewView({ review, phase, sourceMap, markers = [] }) {
   const last = lineInfos[lineInfos.length - 1];
   const emptyLast = lineInfos.length > 1 && last && last.nativeStart === last.nativeEnd;
   const lines = Math.max(lineInfos.length - (emptyLast ? 1 : 0), review.counts.bytes > 0 ? 1 : 0);
-  const size = `${plural(review.counts.graphemes, "character")}, ${plural(lines, "line")}`;
+  // The unit is named: a reader's character is a grapheme cluster, and text-inspect measure counts the same.
+  const size = `${plural(review.counts.graphemes, "character")} (grapheme clusters), ${plural(lines, "line")}`;
   const markerAt = (span) =>
     markers.find((m) => m.nativeStart === span[0] && m.nativeEnd === span[1]) ??
     markers.find((m) => m.nativeStart >= span[0] && m.nativeEnd <= span[1]) ??
@@ -172,6 +173,8 @@ export function buildReviewView({ review, phase, sourceMap, markers = [] }) {
               : scalarLabel(scalars[0]),
         word: detail.word,
         detailLines: detail.lines,
+        explanation: catalogueReviewReasons[reason.reason]?.explanation ?? null,
+        nextStep: catalogueReviewReasons[reason.reason]?.nextStep ?? null,
         secondary: Object.freeze([...(first?.secondary ?? [])]),
         markerId: marker?.id ?? null,
       });

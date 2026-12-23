@@ -176,7 +176,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
           innerWidth: window.innerWidth,
           hiddenNonNone,
           clipped,
-          corpus: [document.body.innerText.replaceAll(policyString, ''), ...attrStrings].join('\\n'),
+          corpus: [[...document.querySelectorAll('[data-role$="command"] code')].reduce((t, n) => t.replaceAll(n.textContent, ''), document.body.innerText.replaceAll(policyString, '')), ...attrStrings].join('\\n'),
         };
       })()`);
       assert.equal(info.scrollWidth <= info.innerWidth, true, `Horizontal overflow at ${label}`);

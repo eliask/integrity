@@ -430,6 +430,22 @@ export function formatActionLabel(action) {
   return found.label;
 }
 
+/**
+ * The `text-inspect` option that names the applied policy: `--policy label@1` for a preset
+ * as it is, else `--policy-string` with the pinned string, which names any policy exactly. A
+ * preset as it is has its own rules, any writing system, no length limit and the default
+ * byte-order mark handling. Null when there is no complete policy.
+ */
+export function cliPolicyArgument(policy, catalogueFields) {
+  if (!policy?.pinned) return null;
+  const unmodified =
+    Object.hasOwn(catalogueFields ?? {}, policy.label) &&
+    policy.repertoire?.mode !== "packs" &&
+    Object.values(policy.limits ?? {}).every((bounds) => bounds?.min == null && bounds?.max == null) &&
+    policy.bom === "text";
+  return unmodified ? `--policy ${policy.label}` : `--policy-string '${policy.pinned}'`;
+}
+
 export function formatListPlain(items) {
   if (items.length === 0) return "";
   if (items.length === 1) return items[0];

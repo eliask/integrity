@@ -247,10 +247,8 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     const chosen = await read();
     assert.equal(chosen.verdict, "Accepted unchanged");
     assert.equal(chosen.policyString, PROSE_ANY);
-    assert.match(
-      chosen.stringPart,
-      /Pass it to text-inspect --policy-string to check files with this exact policy\./,
-    );
+    // The command that checks files with this policy: a preset as it is is named, as the CLI does.
+    assert.match(chosen.stringPart, /Equivalent command: text-inspect --policy prose@1 FILE/);
     // The reader learns what the edition is and that the string and the link keep it.
     assert.match(chosen.stringPart, /Both name the Unicode edition, the character data the policy checks with/);
 
@@ -260,6 +258,8 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     await settle("packs");
     const packs = await read();
     assert.equal(packs.policyString, PROSE_LATIN);
+    // A policy that changes a preset is named exactly, by its pinned string.
+    assert.match(packs.stringPart, new RegExp(`Equivalent command: text-inspect --policy-string '${PROSE_LATIN}' FILE`));
     assert.equal(packs.label, "Multiline prose");
     assert.equal(packs.repertoire, "Latin text");
 
