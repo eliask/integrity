@@ -266,6 +266,11 @@ function presentChange(change, { names, steps, catalogueRules, markerAt }) {
     text: what,
     where: where(change.start),
     by: by.join(" · "),
+    // A control removed inside a line often stood for a character: END OF TEXT for a "]" in
+    // text copied from a PDF, a tab or BELL between cells.
+    warning: change.may_stand_for_character
+      ? "This may have stood for a character, such as a ] or a tab between cells: check the text here, and type what it stood for."
+      : null,
     utf16Start: change.utf16Start,
     utf16End: change.utf16End,
     markerId: markerAt(change.nativeStart, change.nativeEnd)?.id ?? null,

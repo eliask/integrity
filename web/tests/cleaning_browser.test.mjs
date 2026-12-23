@@ -63,6 +63,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
             text: li.querySelector('[data-role="clean-change-text"]').innerText,
             where: li.querySelector('.itd-cleaning-where').innerText,
             by: li.querySelector('[data-role="clean-change-by"]')?.innerText ?? null,
+            warning: li.querySelector('[data-role="clean-change-warning"]')?.innerText ?? null,
             start: Number(li.dataset.utf16Start),
             end: Number(li.dataset.utf16End),
             canShow: li.querySelector('[data-role="clean-show"]') !== null,
@@ -94,6 +95,8 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
         text: "Removed U+0003 END OF TEXT",
         where: "line 1, column 8",
         by: "By step 1: Remove control characters",
+        warning:
+          "This may have stood for a character, such as a ] or a tab between cells: check the text here, and type what it stood for.",
         start: 7,
         end: 8,
         canShow: true,
