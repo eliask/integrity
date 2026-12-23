@@ -776,10 +776,17 @@ test("policy strings parse, build and refuse like the vectors", async () => {
     (error) =>
       error.message === `checksum does not match the policy (bytes ${start}..${start + 16})` &&
       error.kind === POLICY_ERROR_CHECKSUM_MISMATCH &&
+      error.kindName === "POLICY_ERROR_CHECKSUM_MISMATCH" &&
+      tp[error.kindName] === error.kind &&
       error.span[0] === start &&
       error.span[1] === start + 16,
   );
   assert.throws(() => tp.Policy.parse(new Uint8Array(4)), TextPolicyError);
+  // An error that is not about a policy string has no kind.
+  assert.throws(
+    () => tp.Options.forMaxInput(-1),
+    (error) => error.kind === null && error.kindName === null,
+  );
 });
 
 test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer detachment", () => {

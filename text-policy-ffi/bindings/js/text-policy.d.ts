@@ -538,6 +538,8 @@ export declare class TextPolicyError extends Error {
   readonly statusName: string | null;
   /** For a refused policy string, what is wrong with it; null otherwise. */
   readonly kind: PolicyErrorKind | null;
+  /** The kind's constant name, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`; `tp[error.kindName] === error.kind`. */
+  readonly kindName: string | null;
   /** For a refused policy string, the `[start, end]` byte range that shows the defect. */
   readonly span: [number, number] | null;
   /** The edition a refused pin names, or one a call was given that the module does not install. */

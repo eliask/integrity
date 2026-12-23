@@ -149,6 +149,23 @@ const STATUS_NAMES = {
   [STATUS_STORAGE_CAPACITY]: "STORAGE_CAPACITY",
 };
 
+// Each policy error kind's constant name.
+const POLICY_ERROR_NAMES = {
+  [POLICY_ERROR_INVALID_SYNTAX]: "POLICY_ERROR_INVALID_SYNTAX",
+  [POLICY_ERROR_UNSUPPORTED_VERSION]: "POLICY_ERROR_UNSUPPORTED_VERSION",
+  [POLICY_ERROR_UNSUPPORTED_EDITION]: "POLICY_ERROR_UNSUPPORTED_EDITION",
+  [POLICY_ERROR_UNKNOWN_ID]: "POLICY_ERROR_UNKNOWN_ID",
+  [POLICY_ERROR_DUPLICATE]: "POLICY_ERROR_DUPLICATE",
+  [POLICY_ERROR_REDUNDANT_SETTING]: "POLICY_ERROR_REDUNDANT_SETTING",
+  [POLICY_ERROR_NONCANONICAL]: "POLICY_ERROR_NONCANONICAL",
+  [POLICY_ERROR_CHECKSUM_MISMATCH]: "POLICY_ERROR_CHECKSUM_MISMATCH",
+  [POLICY_ERROR_UNEXPECTED_CHECKSUM]: "POLICY_ERROR_UNEXPECTED_CHECKSUM",
+  [POLICY_ERROR_NO_REPAIR]: "POLICY_ERROR_NO_REPAIR",
+  [POLICY_ERROR_CONFLICTING_LIMITS]: "POLICY_ERROR_CONFLICTING_LIMITS",
+  [POLICY_ERROR_INTEGER_OUT_OF_RANGE]: "POLICY_ERROR_INTEGER_OUT_OF_RANGE",
+  [POLICY_ERROR_FEATURE_DISABLED]: "POLICY_ERROR_FEATURE_DISABLED",
+};
+
 // The input encodings by name: the names an admission record's `ingress.encoding` uses.
 const ENCODINGS = {
   "utf-8": ENCODING_UTF8,
@@ -160,12 +177,12 @@ const ENCODINGS = {
 /**
  * A failed call: `status` is one of the STATUS_ constants, and `statusName` its name, such as
  * "STATUS_INPUT_TOO_LARGE". A policy string `Policy.parse` refuses also gives its `kind`, one of the
- * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect;
- * `isUnavailable()` says whether the pin is unavailable in this module rather than invalid. An
- * error about an edition, the one a refused pin names or one that `Policy.build`,
- * `policy.withEdition` or `inspect` was given but the module does not install, gives it as
- * `requestedEdition` and the installed edition IDs as `installedEditions`; both are null
- * otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
+ * POLICY_ERROR_* constants, `kindName`, that constant's name, and `span`, the `[start, end]` byte
+ * range that shows the defect; `isUnavailable()` says whether the pin is unavailable in this module
+ * rather than invalid. An error about an edition, the one a refused pin names or one that
+ * `Policy.build`, `policy.withEdition` or `inspect` was given but the module does not install,
+ * gives it as `requestedEdition` and the installed edition IDs as `installedEditions`; both are
+ * null otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
  * STATUS_STORAGE_CAPACITY) gives `resource` ("input", "output" or "storage"), `limit`, the
  * configured maximum, `actual`, the size the call needed, exact when `actualExact` and
  * otherwise a lower bound, and `unit`, "bytes" or, for options from `policy.optionsForText`,
@@ -181,6 +198,7 @@ export class TextPolicyError extends Error {
     this.status = status;
     this.statusName = STATUS_NAMES[status] === undefined ? null : `STATUS_${STATUS_NAMES[status]}`;
     this.kind = kind;
+    this.kindName = kind === null ? null : POLICY_ERROR_NAMES[kind] ?? null;
     this.span = span;
     this.requestedEdition = details.requestedEdition ?? null;
     this.installedEditions = details.installedEditions ?? null;
