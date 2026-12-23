@@ -1653,7 +1653,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 return Err("--write, -o and --in-place write the result for one input".into());
             }
             Writing::File { path, overwrite } => {
-                write::check_destination(path, *overwrite, input)?;
+                write::check_destination(
+                    "-o",
+                    path,
+                    *overwrite,
+                    input,
+                    "is the input file; to replace the input, use --in-place",
+                )?;
             }
             Writing::InPlace if input == "-" => {
                 return Err(

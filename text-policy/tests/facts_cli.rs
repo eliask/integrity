@@ -157,6 +157,8 @@ fn partitioned_summaries_merge_to_the_single_run() {
 fn results_give_one_line_per_sample_and_name_the_input() {
     let samples = write_samples("results.jsonl", RECORDS);
     let results = dir().join("results.out.jsonl");
+    // --results writes a new file, so a rerun starts without the last run's.
+    let _ = std::fs::remove_file(&results);
     let (code, summary, stderr) = run(&[
         "facts",
         "--samples",

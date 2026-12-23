@@ -3951,6 +3951,25 @@ fn writing_to_a_file_never_loses_text() {
     ]);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(read("taken.txt"), b"one\ntwo\n");
+    // A replaced file keeps its permissions, as --in-place keeps them.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let taken = dir.join("taken.txt");
+        std::fs::set_permissions(&taken, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let output = run(&[
+            "--policy",
+            "prose@1",
+            "-o",
+            "taken.txt",
+            "--overwrite",
+            "draft.txt",
+        ]);
+        assert_eq!(output.status.code(), Some(0));
+        let mode = std::fs::metadata(&taken).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+        std::fs::set_permissions(&taken, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     std::fs::hard_link(dir.join("draft.txt"), dir.join("alias.txt")).unwrap();
     let output = run(&[
         "--policy",
@@ -4027,6 +4046,67 @@ fn writing_to_a_file_never_loses_text() {
                 .contains("does not follow the symbolic link")
         );
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `facts --results` writes a new file: it never writes over the samples file, under any name,
+/// never follows a symbolic link, and replaces an existing file only with --overwrite.
+#[cfg(unix)]
+#[test]
+fn facts_results_never_write_over_the_samples_or_an_existing_file() {
+    let samples: &[u8] = b"{\"id\":\"a\",\"text\":\"hi\"}\n";
+    let dir = scratch(
+        "facts-results",
+        &[("s.jsonl", samples), ("old.txt", b"keep\n")],
+    );
+    std::os::unix::fs::symlink("s.jsonl", dir.join("link.jsonl")).unwrap();
+    std::fs::hard_link(dir.join("s.jsonl"), dir.join("hard.jsonl")).unwrap();
+    let facts = |results: &str, overwrite: bool| {
+        let mut args = vec!["facts", "--samples", "s.jsonl", "--results", results];
+        if overwrite {
+            args.push("--overwrite");
+        }
+        command().current_dir(&dir).args(args).output().unwrap()
+    };
+    for (results, overwrite, message) in [
+        (
+            "s.jsonl",
+            false,
+            "--results \"s.jsonl\" is the samples file",
+        ),
+        ("./s.jsonl", true, "is the samples file"),
+        ("hard.jsonl", true, "is the samples file"),
+        (
+            "link.jsonl",
+            true,
+            "does not follow the symbolic link \"link.jsonl\"",
+        ),
+        (
+            "old.txt",
+            false,
+            "--results \"old.txt\" exists; give --overwrite to replace it",
+        ),
+    ] {
+        let output = facts(results, overwrite);
+        assert_eq!(output.status.code(), Some(2), "{results}");
+        assert!(output.stdout.is_empty(), "{results}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(message), "{results}: {stderr}");
+    }
+    assert_eq!(std::fs::read(dir.join("s.jsonl")).unwrap(), samples);
+    assert_eq!(std::fs::read(dir.join("old.txt")).unwrap(), b"keep\n");
+    assert_eq!(facts("old.txt", true).status.code(), Some(0));
+    assert_eq!(facts("new.jsonl", false).status.code(), Some(0));
+    for name in ["old.txt", "new.jsonl"] {
+        let lines = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(lines.lines().count(), 1, "{name}: {lines}");
+    }
+    let output = command()
+        .current_dir(&dir)
+        .args(["facts", "--overwrite", "s.jsonl"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(dir);
 }
 
