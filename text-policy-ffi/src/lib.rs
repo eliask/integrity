@@ -27,6 +27,7 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::changes::{self as change_view, Changes, ChangesError};
+use text_policy::describe::DescribeError;
 use text_policy::inspection::review::{self as review_tier, Medium, ReviewOutcome, ReviewRequest};
 use text_policy::inspection::{
     self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
@@ -47,7 +48,7 @@ use records::Style;
 pub const TP_ABI_VERSION_MAJOR: u32 = 1;
 /// The stable admission ABI's minor version: a later minor only adds symbols, constants, struct
 /// members at the end and record members.
-pub const TP_ABI_VERSION_MINOR: u32 = 0;
+pub const TP_ABI_VERSION_MINOR: u32 = 1;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
@@ -55,7 +56,7 @@ pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MI
 /// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*`, `tp_review_*`,
 /// `tp_transform_*` and `tp_clean_*` entry points and the findings of an admission. Inspection
 /// results' meaning is the inspection format tag's.
-pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 4;
+pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 5;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -216,7 +217,8 @@ impl Default for tp_policy_error_t {
 }
 
 /// One violation of a refusal: where it is, why, the rule it names, the catalogue ID of its
-/// reason and the character it matched.
+/// reason and the character it matched. Since 1.1, a limit's `TP_UNIT_` constant, its bound and
+/// the repaired text's length in that unit, 0 for every other reason.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_violation_t {
@@ -230,6 +232,9 @@ pub struct tp_violation_t {
     pub rule_len: usize,
     pub reason_id: *const u8,
     pub reason_id_len: usize,
+    pub unit: TpUnit,
+    pub bound: u64,
+    pub actual: u64,
 }
 
 impl Default for tp_violation_t {
@@ -245,6 +250,9 @@ impl Default for tp_violation_t {
             rule_len: 0,
             reason_id: ptr::null(),
             reason_id_len: 0,
+            unit: 0,
+            bound: 0,
+            actual: 0,
         }
     }
 }
@@ -293,6 +301,8 @@ const OPTIONS_SIZE_1_0: usize = 32;
 const POLICY_ERROR_SIZE_1_0: usize = 40;
 const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>();
 const FINDING_SIZE_1_0: usize = 56;
+/// `tp_violation_t` since 1.1: a limit's unit, padded to 8 bytes, its bound and actual length.
+const VIOLATION_SIZE_1_1: usize = VIOLATION_SIZE_1_0 + 24;
 
 /// An inspection request. `version` comes first in every layout, so the library reads it before
 /// anything else and refuses a layout it does not know without reading the rest. It is
@@ -431,7 +441,7 @@ const _: () = {
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_options_t>() == OPTIONS_SIZE_1_0);
     assert!(size_of::<tp_policy_error_t>() == POLICY_ERROR_SIZE_1_0);
-    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_0);
+    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_1);
     assert!(size_of::<tp_finding_t>() == FINDING_SIZE_1_0);
     // The version, four counts and three flags padded to 24 bytes, then the rule list's pointer
     // and length.
@@ -1083,12 +1093,16 @@ impl fmt::Display for ParseDiagnostic<'_> {
     }
 }
 
-/// The installed editions' IDs, comma-separated.
+/// The installed editions' IDs, comma-separated, or "no edition" in a build without one.
 struct InstalledEditions;
 
 impl fmt::Display for InstalledEditions {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (idx, edition) in Edition::installed().iter().enumerate() {
+        let installed = Edition::installed();
+        if installed.is_empty() {
+            return out.write_str("no edition");
+        }
+        for (idx, edition) in installed.iter().enumerate() {
             if idx > 0 {
                 out.write_str(", ")?;
             }
@@ -1833,6 +1847,15 @@ fn violation_record(violation: &Violation) -> Option<tp_violation_t> {
     };
     let (rule, rule_len) = static_bytes(rule.map(|id| id.as_str()));
     let (reason_id, reason_id_len) = static_bytes(Some(catalogue::reason_id(reason)));
+    let (unit, bound, actual) = match *reason {
+        Reason::Limit {
+            unit,
+            bound,
+            actual,
+            ..
+        } => (unit_constant(unit), bound, actual),
+        _ => (0, 0, 0),
+    };
     Some(tp_violation_t {
         location,
         reason: kind,
@@ -1846,8 +1869,22 @@ fn violation_record(violation: &Violation) -> Option<tp_violation_t> {
         rule_len,
         reason_id,
         reason_id_len,
+        unit,
+        bound,
+        actual,
         ..tp_violation_t::default()
     })
+}
+
+/// The `TP_UNIT_` constant of a limit's unit, or 0 for a unit this ABI does not name.
+const fn unit_constant(unit: Unit) -> TpUnit {
+    match unit {
+        Unit::Bytes => TP_UNIT_BYTES,
+        Unit::Scalars => TP_UNIT_SCALARS,
+        Unit::Utf16Units => TP_UNIT_UTF16,
+        Unit::Graphemes => TP_UNIT_GRAPHEMES,
+        _ => 0,
+    }
 }
 
 /// Write `violation` to a caller's `tp_violation_t`, or the status that stops it.
@@ -2093,6 +2130,104 @@ impl fmt::Display for FindingName {
             None => Ok(()),
         }
     }
+}
+
+/// Experimental: write finding `index` of a refusal in words for the person who typed the text,
+/// from the catalogue's phrases ([`text_policy::Finding::describe`]). `input` must be the input the admission read, in
+/// the same encoding: the description quotes the text before the finding from it.
+///
+/// # Safety
+/// - `admission` must be `NULL` or point to a live `TpAdmission`.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_admission_finding_describe(
+    admission: *const TpAdmission,
+    index: usize,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let input = unsafe { slice_from_raw_bytes(input_ptr, input_len) }
+            .ok_or(TP_STATUS_INVALID_ARGUMENT)
+            .and_then(|bytes| byte_input(encoding, bytes));
+        // SAFETY: Upheld by the caller.
+        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+    })
+}
+
+/// Experimental: [`tp_admission_finding_describe`] for an admission of native-endian UTF-16 code
+/// units.
+///
+/// # Safety
+/// - `admission` must be `NULL` or point to a live `TpAdmission`.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned and valid for `units_len`
+///   `u16`s.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_admission_finding_describe_utf16(
+    admission: *const TpAdmission,
+    index: usize,
+    units_ptr: *const u16,
+    units_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let input = unsafe { slice_from_raw_u16(units_ptr, units_len) }
+            .map(Input::Utf16Units)
+            .ok_or(TP_STATUS_INVALID_ARGUMENT);
+        // SAFETY: Upheld by the caller.
+        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+    })
+}
+
+/// Describe finding `index` of `admission`, quoting `input`.
+///
+/// # Safety
+/// `admission` must be `NULL` or live; `out_len` and `out_buf` as for [`write_json`].
+unsafe fn describe_finding(
+    admission: *const TpAdmission,
+    index: usize,
+    input: Result<Input<'_>, TpStatus>,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
+        return TP_STATUS_INVALID_ARGUMENT;
+    }
+    // SAFETY: `out_len` is non-null and the caller guarantees it is writable.
+    unsafe { *out_len = 0 };
+    // SAFETY: Upheld by the caller.
+    let (handle, refused) = match unsafe { refusal(admission) } {
+        Ok(found) => found,
+        Err(status) => return status,
+    };
+    let input = match input {
+        Ok(input) => input,
+        Err(status) => return status,
+    };
+    let findings = refused.findings(handle.edition);
+    let Some(finding) = findings.get(index) else {
+        return TP_STATUS_INVALID_ARGUMENT;
+    };
+    let words = match finding.describe(handle.edition, input) {
+        Ok(words) => words,
+        Err(DescribeError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+        Err(_) => return TP_STATUS_INVALID_ARGUMENT,
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe { write_json(out_buf, out_cap, out_len, |sink| sink.write_str(&words)) }
 }
 
 /// Experimental: write the refusal's findings as canonical JSON.

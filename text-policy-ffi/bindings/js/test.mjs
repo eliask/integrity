@@ -86,7 +86,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 0, 4, "inspection-experimental-3"],
+    [1, 1, 5, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -101,7 +101,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 4);
+  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 5);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -776,10 +776,17 @@ test("policy strings parse, build and refuse like the vectors", async () => {
     (error) =>
       error.message === `checksum does not match the policy (bytes ${start}..${start + 16})` &&
       error.kind === POLICY_ERROR_CHECKSUM_MISMATCH &&
+      error.kindName === "POLICY_ERROR_CHECKSUM_MISMATCH" &&
+      tp[error.kindName] === error.kind &&
       error.span[0] === start &&
       error.span[1] === start + 16,
   );
   assert.throws(() => tp.Policy.parse(new Uint8Array(4)), TextPolicyError);
+  // An error that is not about a policy string has no kind.
+  assert.throws(
+    () => tp.Options.forMaxInput(-1),
+    (error) => error.kind === null && error.kindName === null,
+  );
 });
 
 test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer detachment", () => {
@@ -1183,11 +1190,12 @@ const unsupported = (message) => (err) =>
   err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED && err.message === message;
 
 test("a module of another ABI is refused when it loads", async () => {
-  // Another major version, older or newer, or the ABI numbers before major and minor.
-  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"]]) {
+  // Another major version, older or newer, the ABI numbers before major and minor, or an earlier
+  // minor version.
+  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"], [0x1_0000, "1.0"]]) {
     await assert.rejects(
       loadTextPolicy(stubLibrary(abi, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT)),
-      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.0 or a later 1.x`),
+      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.1 or a later 1.x`),
     );
   }
   // A later minor version of the same major loads.
@@ -1197,14 +1205,14 @@ test("a module of another ABI is refused when it loads", async () => {
 test("inspection of another version or format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
   for (const [inspectionAbi, tag, message] of [
-    [5, INSPECTION_FORMAT, "the module implements experimental ABI 5; this binding uses 4"],
+    [6, INSPECTION_FORMAT, "the module implements experimental ABI 6; this binding uses 5"],
     [
       EXPERIMENTAL_ABI_VERSION,
       "inspection-experimental-4",
       'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
-    const stub = await loadTextPolicy(stubLibrary(0x1_0000, inspectionAbi, tag));
+    const stub = await loadTextPolicy(stubLibrary(0x1_0001, inspectionAbi, tag));
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
       assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
@@ -1214,7 +1222,7 @@ test("inspection of another version or format is refused before the module inspe
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
-  const compatible = await loadTextPolicy(stubLibrary(0x1_0000, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
+  const compatible = await loadTextPolicy(stubLibrary(0x1_0001, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
   assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   assert.throws(() => compatible.review(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   // The real module reports what the binding reads, and every result carries the format.
@@ -1495,6 +1503,26 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     const { explanation, nextStep } = tp.explain(second.reasons[0].id);
     assert.ok(explanation.length > 0 && nextStep.startsWith("Remove"));
     assert.equal(tp.explain("cr@2"), null);
+    // Each finding in words, from the catalogue's phrases, quoting the text before it.
+    const { rules, reasons } = tp.catalogue();
+    const found = (id) => [...rules, ...reasons].find((entry) => entry.id === id).found;
+    assert.deepEqual(refused.descriptions, [
+      `${found("repertoire:outside_repertoire")} (GRINNING FACE, U+1F600) after 'A'`,
+      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'A\u{1F600}'`,
+    ]);
+    // The quoted text is cut between graphemes, never inside an emoji's two UTF-16 units.
+    const emoji = username.admit(`a${"\u{1F600}".repeat(5)}b\u{200B}`, username.optionsForText(40));
+    assert.equal(
+      emoji.descriptions.at(-1),
+      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'a${"\u{1F600}".repeat(5)}b'`,
+    );
+    const short = username.admit("ab", username.optionsForText(40));
+    assert.deepEqual(short.descriptions, [`${found("limit:min")} (2 graphemes, at least 3)`]);
+    // A cleaning's refusal quotes its proposed text.
+    const cleaned = username.clean(REMOVE_ETX, "\u0003Jo\u{200B}hn", username.optionsForText(40));
+    assert.deepEqual(cleaned.admission.descriptions, [
+      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'Jo'`,
+    ]);
   } finally {
     username.dispose();
   }

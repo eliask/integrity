@@ -283,6 +283,10 @@ fn the_design_guide_example_runs() {
             .next_step
             .starts_with("Remove the direction control.")
     );
+    assert_eq!(
+        format!("Your name {}.", explanation.found),
+        "Your name contains a direction control."
+    );
     assert!(refused.checks_not_run(&name).contains(Check::Limits));
     assert!(
         catalogue::check(Check::Limits)

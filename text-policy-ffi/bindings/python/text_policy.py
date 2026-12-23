@@ -5,11 +5,11 @@ stable admission ABI, version `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a
 another major version, or of an earlier minor version, raises `TextPolicyError` with
 `Status.UNSUPPORTED` before any other call.
 
-A refusal's `findings`, `inspect` and cleaning (`transform` and `Policy.clean`) are
-experimental: the binding checks that the library implements experimental ABI
+A refusal's `findings` and `descriptions`, `inspect` and cleaning (`transform` and
+`Policy.clean`) are experimental: the binding checks that the library implements experimental ABI
 `EXPERIMENTAL_ABI_VERSION` (and for inspection the format `INSPECTION_FORMAT`). `inspect`,
 `transform` and `Policy.clean` raise `TextPolicyError` with `Status.UNSUPPORTED` otherwise,
-without calling the library, and a refusal's `findings` is then None.
+without calling the library, and a refusal's `findings` and `descriptions` are then None.
 
 `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
 keyed by IDs that stay when the words change.
@@ -38,9 +38,9 @@ from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
-ABI_VERSION_MINOR = 0
+ABI_VERSION_MINOR = 1
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
-EXPERIMENTAL_ABI_VERSION = 4
+EXPERIMENTAL_ABI_VERSION = 5
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
@@ -152,9 +152,10 @@ class TextPolicyError(Exception):
     A policy string `Policy.parse` refuses also gives its `kind`, a `PolicyErrorKind`, and
     `span`, the `(start, end)` byte range of the string that shows the defect;
     `is_unavailable()` says whether the pin is unavailable in this library rather than invalid.
-    An error about an edition, the one a refused pin names or one that `Policy.build`,
-    `Policy.with_edition` or `inspect` was given but the library does not install, gives it as
-    `requested_edition` and the installed edition IDs as `installed_editions`.
+    The edition a refused pin names, for every kind but `INVALID_SYNTAX`, `UNSUPPORTED_VERSION`
+    and `CHECKSUM_MISMATCH` (`UNKNOWN_ID` and `NO_REPAIR` included), or one that `Policy.build`,
+    `Policy.with_edition` or `inspect` was given but the library does not install, comes as
+    `requested_edition`, with the installed edition IDs as `installed_editions`.
 
     A cap that stopped a call (`INPUT_TOO_LARGE`, `OUTPUT_CAPACITY`, `STORAGE_CAPACITY`) gives
     `resource` (`"input"`, `"output"` or `"storage"`), `limit`, the configured maximum, `actual`,
@@ -522,8 +523,9 @@ class EditedCharacter(TypedDict):
 
 class Finding(TypedDict):
     """Experimental: everything a refusal found at one location. `reasons` lists the primary, in
-    catalogue order, first; `scalar` and `name` give the character, or `name` what the primary
-    reason matched; `edited` names the character a repair would edit, while `location` gives the
+    catalogue order, first; `scalar` and `name` give the first character any reason matched, else
+    the character a repair conflict would edit, and only without one does `name` say what the
+    primary reason matched; `edited` names the character a repair would edit, while `location` gives the
     neighbors it affects."""
 
     edited: EditedCharacter | None
@@ -622,31 +624,38 @@ class CataloguePreset(TypedDict):
 
 
 class CatalogueReason(TypedDict):
-    """A reason that is not a rule, keyed `kind:member`, such as `limit:max`."""
+    """A reason that is not a rule, keyed `kind:member`, such as `limit:max`. `noun` names what was
+    found inside a sentence ("a character this field does not accept"), and `found` completes a
+    sentence whose subject is the field ("is longer than this field allows")."""
 
     explanation: str
+    found: str
     id: str
     next_step: str
+    noun: str
 
 
 CatalogueReviewReason = TypedDict(
     "CatalogueReviewReason",
-    {"class": int, "explanation": str, "id": str, "label": str, "next_step": str},
+    {"class": int, "explanation": str, "found": str, "id": str, "label": str, "next_step": str, "noun": str},
 )
-"""A `review@1` reason, with its class and short label."""
+"""A `review@1` reason, with its class, short label and phrases, as for `CatalogueReason`."""
 
 
 class _CatalogueRuleText(TypedDict):
     can_repair: bool
     description: str
+    found: str
     id: str
     next_step: str
+    noun: str
     summary: str
     title: str
 
 
 class CatalogueRule(_CatalogueRuleText, total=False):
-    """A rule: `summary` is its one-line explanation, `next_step` what to do about a finding."""
+    """A rule: `summary` is its one-line explanation, `next_step` what to do about a finding, and
+    `noun` and `found` its phrases, as for `CatalogueReason`."""
 
     content_label: str
     repair_effect: str
@@ -693,7 +702,11 @@ class Refused:
     (`counts`), the first violations in order (`violations`, with `total` and `truncated`), the
     refused text at the failing stage when asked for and kept (`diagnostic`), and, experimental,
     the violations grouped by location with the checks left unrun (`findings`; None when the
-    library's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`)."""
+    library's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`), and each finding in words for
+    the person who typed the text (`descriptions`, one per item of `findings`, in order; None with
+    it). A description completes a sentence whose subject is the field, as in
+    `f"Your display name {description}."`: "contains an invisible character (ZERO WIDTH SPACE,
+    U+200B) after 'Jo'"."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
     at: Stage
@@ -701,6 +714,7 @@ class Refused:
     violations: KeptList[Violation]
     diagnostic: Diagnostic | None
     findings: Findings | None
+    descriptions: list[str] | None
 
 
 @dataclass(frozen=True)
@@ -1072,8 +1086,18 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
     declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
+    # The experimental calls change with the experimental version, and a library of another one may
+    # lack them: the binding then makes none of them, and admission still works.
     declare("tp_experimental_abi_version", u32)
+    if cdll.tp_experimental_abi_version() != EXPERIMENTAL_ABI_VERSION:
+        return cdll
     declare("tp_admission_findings_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
+    declare(
+        "tp_admission_finding_describe", u32, _TpAdmissionPtr, size, u32, u8_ptr, size, u8_ptr, size, size_ptr
+    )
+    declare(
+        "tp_admission_finding_describe_utf16", u32, _TpAdmissionPtr, size, u16_ptr, size, u8_ptr, size, size_ptr
+    )
     declare("tp_inspection_format", u32, ctypes.POINTER(u8_ptr), size_ptr)
     out_inspection = ctypes.POINTER(_TpInspectionPtr)
     declare(
@@ -1185,7 +1209,7 @@ def _edition_error(lib: ctypes.CDLL, status: int, edition: str) -> TextPolicyErr
     installed = [entry["id"] for entry in _editions(lib)]
     return TextPolicyError(
         status,
-        f"this library does not install edition {edition!r}; it installs {', '.join(installed)}",
+        f"this library does not install edition {edition!r}; it installs {', '.join(installed) or 'no edition'}",
         requested_edition=edition,
         installed_editions=installed,
     )
@@ -1492,8 +1516,8 @@ class Policy:
 
     def options_for_input(self, max_input_bytes: int) -> Options:
         """The caps for admitting inputs of up to `max_input_bytes` bytes under this policy, two
-        per UTF-16 code unit: `Options.for_max_input`'s, with a lower output cap for a policy
-        that repairs nothing. Size it from what the field takes, never from the input at hand;
+        per UTF-16 code unit: `Options.for_max_input`'s, with an output cap of one and a half
+        times the input, rounded down, for a policy that repairs nothing. Size it from what the field takes, never from the input at hand;
         a longer input raises `INPUT_TOO_LARGE` with `resource`, `limit` and `actual`."""
         _check_u64(max_input_bytes, "max_input_bytes")
         out = Options()
@@ -1549,8 +1573,13 @@ class Policy:
             status = lib.tp_admit_bytes(ptr, int(enc), buf, length, ctypes.byref(options), keep, ctypes.byref(out))
         _check_capacity(status, options)
         _check_status(status, "tp_admit")
+        def describe(index: int, b: Any, c: int, n: Any) -> int:
+            if units:
+                return int(lib.tp_admission_finding_describe_utf16(out, index, buf, length, b, c, n))
+            return int(lib.tp_admission_finding_describe(out, index, int(enc), buf, length, b, c, n))
+
         try:
-            return _read_admission(lib, out, input_data if isinstance(input_data, str) else None)
+            return _read_admission(lib, out, describe, input_data if isinstance(input_data, str) else None)
         finally:
             lib.tp_admission_free(out)
 
@@ -1667,10 +1696,17 @@ def inspect(
         lib.tp_inspection_free(out)
 
 
-def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bool = False) -> Accepted | Refused:
+def _read_admission(
+    lib: ctypes.CDLL,
+    out: Any,
+    describe: Callable[[int, Any, int, Any], int],
+    located_in: str | None,
+    utf8: bool = False,
+) -> Accepted | Refused:
     """The result the admission handle `out` holds. Its ranges into the admitted text count code
     points of `located_in` when it is given: the library counts them in UTF-16 code units of it,
-    or in UTF-8 bytes when `utf8`."""
+    or in UTF-8 bytes when `utf8`. `describe(index, buf, cap, len)` writes finding `index` in
+    words, quoting the admitted input."""
     record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
     if located_in is not None:
         _locate_input_in_code_points(record, located_in, utf8)
@@ -1683,10 +1719,17 @@ def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bo
         return Accepted(text=accepted, **record)
     if outcome == OUTCOME_REFUSE:
         findings = None
+        descriptions = None
         if lib.tp_experimental_abi_version() == EXPERIMENTAL_ABI_VERSION:
             findings = _read_json(
                 lambda b, c, n: lib.tp_admission_findings_json(out, b, c, n), "tp_admission_findings_json"
             )
+            descriptions = [
+                _read_sized_bytes(
+                    lambda b, c, n, index=index: describe(index, b, c, n), "tp_admission_finding_describe", 256
+                ).decode("utf-8")
+                for index in range(len(findings["items"]))
+            ]
             if located_in is not None:
                 _to_code_points(_finding_spans(findings), located_in, *_encoded_widths(utf8))
         return Refused(
@@ -1695,6 +1738,7 @@ def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bo
             violations=_kept(record["violations"]),
             diagnostic=record.get("diagnostic"),
             findings=findings,
+            descriptions=descriptions,
         )
     raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
 
@@ -1775,7 +1819,18 @@ def _run_recipe(
         if policy is None:
             _to_code_points([change["output"] for change in changes], proposed, _NON_ASCII, _utf8_width)
             return Transformed(proposed=proposed, changes=changes, history=record["history"])
-        admission = _read_admission(lib, lib.tp_cleaning_admission(out), proposed, utf8=True)
+        proposed_bytes = proposed.encode("utf-8")
+        proposed_buf, proposed_len = _bytes_arg(proposed_bytes)
+        cleaned_admission = lib.tp_cleaning_admission(out)
+
+        def describe(index: int, b: Any, c: int, n: Any) -> int:
+            return int(
+                lib.tp_admission_finding_describe(
+                    cleaned_admission, index, int(Encoding.UTF8), proposed_buf, proposed_len, b, c, n
+                )
+            )
+
+        admission = _read_admission(lib, cleaned_admission, describe, proposed, utf8=True)
         if changes is not None and isinstance(admission, Accepted):
             _to_code_points([change["output"] for change in changes], admission.text, _NON_ASCII, _utf8_width)
         return Cleaned(proposed=proposed, admission=admission, changes=changes, history=record["history"])
@@ -1953,6 +2008,23 @@ def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> t
         ctypes.string_at(explanation, explanation_len.value).decode("utf-8"),
         ctypes.string_at(next_step, next_step_len.value).decode("utf-8"),
     )
+
+
+def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
+    """The code-point range `[start, end)` of `value`, as the ranges of a `str` count, in UTF-16
+    code units: the range a browser's `textarea.setSelectionRange(start, end)` takes, since a
+    code point above U+FFFF takes two units. Needs no library."""
+    if not isinstance(value, str):
+        raise TypeError(f"value must be a str, got {type(value).__name__}")
+    for name, index in (("start", start), ("end", end)):
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise TypeError(f"{name} must be an int, got {type(index).__name__}")
+    if not 0 <= start <= end <= len(value):
+        raise TextPolicyError(
+            STATUS_INVALID_ARGUMENT, f"[{start}, {end}) is not a range of a str of {len(value)} code points"
+        )
+    before = len(_SUPPLEMENTARY.findall(value, 0, start))
+    return start + before, end + before + len(_SUPPLEMENTARY.findall(value, start, end))
 
 
 def _check_options(options: Any) -> None:
@@ -2162,4 +2234,5 @@ __all__ = [
     "explain",
     "inspect",
     "transform",
+    "utf16_range",
 ]

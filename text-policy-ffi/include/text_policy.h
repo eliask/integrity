@@ -21,12 +21,12 @@ extern "C" {
  * Two interfaces with separate versions:
  *
  * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
- *   (1.0): parse or build a pinned policy, admit a text under it, and read the
+ *   (1.1): parse or build a pinned policy, admit a text under it, and read the
  *   accepted text, the refusal or the repair ledger. A minor release only adds:
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
  *   new major version and a new library name.
- * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 4, and for inspection results
+ * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 5, and for inspection results
  *   the format tag `tp_inspection_format()` returns): inspection, which counts
  *   what a text contains under one edition with no policy, review with the
  *   `review@1` warning classification, a refusal's findings grouped by
@@ -46,10 +46,12 @@ extern "C" {
  * check `tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION`, and for
  * inspection `tp_inspection_format()`.
  *
- * Library names: the shared library's name carries the major version, so two
- * majors can be installed side by side and a program never loads one it was
- * not built for. On Linux the file is `libtext_policy_ffi.so.1`, its SONAME,
- * with `libtext_policy_ffi.so` a link to it for the linker. The plan for macOS
+ * Library names: the packaged shared library's name carries the major
+ * version, so two majors can be installed side by side and a program never
+ * loads one it was not built for. On Linux the package's file is
+ * `libtext_policy_ffi.so.1`, its SONAME, with `libtext_policy_ffi.so` a link
+ * to it for the linker. A plain `cargo build` library has no SONAME and loads
+ * by its own name, `libtext_policy_ffi.so`. The plan for macOS
  * is `libtext_policy_ffi.1.dylib` with that install name, and for Windows
  * `text_policy_ffi-1.dll` with its import library.
  *
@@ -192,7 +194,7 @@ extern "C" {
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
-#define TP_ABI_VERSION_MINOR UINT32_C(0)
+#define TP_ABI_VERSION_MINOR UINT32_C(1)
 /* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
 #define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
 /* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
@@ -335,11 +337,20 @@ typedef uint32_t tp_reason_kind_t;
  * location kind and half-open range `[start, end)` in the input's units (0 and
  * 0 for `TP_LOCATION_WHOLE_FIELD`, the covering range for
  * `TP_LOCATION_DISJOINT`), its reason kind, the character it matched or
- * `TP_SCALAR_NONE`, the rule ID for `TP_REASON_RULE` and
+ * `TP_SCALAR_NONE`, which is no code point, so test for it before printing
+ * `U+%04X` (a malformed input has none), the rule ID for `TP_REASON_RULE` and
  * `TP_REASON_REPAIR_CONFLICT` (`NULL` and 0 otherwise), and `reason_id`, the
  * reason's catalogue ID that `tp_explain()` takes: the rule ID for a rule, and
  * otherwise `kind:member` as the record spells it, such as `limit:max`. Both
- * IDs are borrowed from the library. The record's JSON has the rest.
+ * IDs are borrowed from the library.
+ *
+ * Since 1.1, a `TP_REASON_LIMIT` violation also gives the limit's `unit` (a
+ * `TP_UNIT_` constant), the policy's `bound` and the `actual` length of the
+ * repaired text in that unit, so "at most 80, found 81" needs no JSON; the
+ * three are 0 for every other reason. Whether the bound is a maximum or a
+ * minimum is in `reason_id`: `limit:max` or `limit:min`. A 1.0 library leaves
+ * these members as the caller set them, so check `tp_abi_version()` first. The
+ * record's JSON has the rest.
  */
 typedef struct tp_violation_t {
     uint32_t size;
@@ -352,8 +363,12 @@ typedef struct tp_violation_t {
     size_t rule_len;
     const uint8_t *reason_id;
     size_t reason_id_len;
+    /* Since 1.1. */
+    tp_unit_t unit;
+    uint64_t bound;
+    uint64_t actual;
 } tp_violation_t;
-#define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0}
+#define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0, 0, 0, 0}
 
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;
@@ -485,8 +500,8 @@ tp_status_t tp_policy_settings_json(
  * Populate `*out_options`, initialized with `TP_OPTIONS_INIT`, with the caps
  * for admitting inputs of up to `max_input_bytes` under `policy`:
  * `tp_options_for_max_input()`'s, with an output cap of one and a half times
- * the input for a policy that repairs nothing, since such an admission
- * produces only the decoded input. An input over the cap gives
+ * the input, rounded down (1001 bytes give 1501), for a policy that repairs
+ * nothing, since such an admission produces only the decoded input. An input over the cap gives
  * `TP_STATUS_INPUT_TOO_LARGE` without being read: say it is too large to
  * check, with the maximum, rather than report a length violation.
  */
@@ -765,7 +780,7 @@ tp_status_t tp_admission_json(
  * every inspection request.
  */
 
-#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(4)
+#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(5)
 
 /* Return the experimental ABI version implemented by this library (`TP_EXPERIMENTAL_ABI_VERSION`). */
 uint32_t tp_experimental_abi_version(void);
@@ -846,6 +861,51 @@ tp_status_t tp_admission_finding_reason(
 tp_status_t tp_admission_finding_name(
     const TpAdmission *admission,
     size_t index,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Write finding `index` in words for the person who typed the text, as UTF-8
+ * with no NUL terminator, the way a JSON writer does. The words complete a
+ * sentence whose subject is the field: the catalogue's `found` phrase, the
+ * character's name and code point when the finding has one, then the text
+ * before it on its line, at most 12 graphemes and 64 scalars cut at a grapheme
+ * boundary, with the line number after the first line, or a length limit's
+ * numbers:
+ *
+ *     contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'
+ *     is shorter than this field requires (2 graphemes, at least 3)
+ *
+ * so `printf("Your display name %.*s.\n", (int)len, buf)` shows it. A
+ * character in the quoted text that a reader could not see appears as
+ * `<U+XXXX>`. The catalogue's English can change in any release; key your own
+ * translations by `reason_id`.
+ *
+ * `input_ptr` must be the input the admission read, in the same encoding; for
+ * native UTF-16 units call `tp_admission_finding_describe_utf16()`. Returns
+ * `TP_STATUS_INVALID_ARGUMENT` for an `index` past the findings, or an input
+ * too short for the finding or cut inside a character there, and
+ * `TP_STATUS_UNSUPPORTED` for a pass.
+ */
+tp_status_t tp_admission_finding_describe(
+    const TpAdmission *admission,
+    size_t index,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/* `tp_admission_finding_describe()` for an admission of native UTF-16 code units. */
+tp_status_t tp_admission_finding_describe_utf16(
+    const TpAdmission *admission,
+    size_t index,
+    const uint16_t *units_ptr,
+    size_t units_len,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len

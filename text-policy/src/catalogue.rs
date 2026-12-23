@@ -37,6 +37,24 @@ pub struct RuleText {
     pub repair_effect: Option<&'static str>,
     /// What the person who entered the text can do about a finding.
     pub next_step: &'static str,
+    /// What a finding is, as a noun phrase that goes inside a sentence: `an invisible character`.
+    pub noun: &'static str,
+    /// What was found, completing a sentence whose subject is the text or the field: `contains
+    /// an invisible character`, as in "Your display name contains an invisible character."
+    pub found: &'static str,
+}
+
+impl RuleText {
+    /// The rule as a reason: its summary as the explanation, with its next step and phrases.
+    pub const fn explanation(&self) -> Explanation {
+        Explanation {
+            id: self.id,
+            explanation: self.summary,
+            next_step: self.next_step,
+            noun: self.noun,
+            found: self.found,
+        }
+    }
 }
 
 /// A preset's name and explanation.
@@ -71,6 +89,12 @@ pub struct Explanation {
     pub explanation: &'static str,
     /// What the person who entered the text can do, in one sentence.
     pub next_step: &'static str,
+    /// What was found, as a noun phrase that goes inside a sentence: `a character this field
+    /// does not accept`.
+    pub noun: &'static str,
+    /// What was found, completing a sentence whose subject is the text or the field: `is longer
+    /// than this field allows`, as in "Your display name is longer than this field allows."
+    pub found: &'static str,
 }
 
 /// A check a refusal left unrun.
@@ -155,12 +179,7 @@ pub fn resource(resource: Resource) -> &'static Explanation {
 pub fn reason(reason: &Reason) -> Explanation {
     let index = match *reason {
         Reason::Rule { id, .. } => {
-            let rule = rule(id);
-            return Explanation {
-                id: rule.id,
-                explanation: rule.summary,
-                next_step: rule.next_step,
-            };
+            return rule(id).explanation();
         }
         Reason::OutsideRepertoire { kind } => match kind {
             MatchKind::UnsupportedSpelling => text::REPERTOIRE_UNSUPPORTED_SPELLING,
@@ -204,11 +223,7 @@ pub fn reason_id(reason: &Reason) -> &'static str {
 /// the ID as it is.
 pub fn explain(id: &str) -> Option<Explanation> {
     if let Some(rule) = text::RULES.iter().find(|rule| rule.id == id) {
-        return Some(Explanation {
-            id: rule.id,
-            explanation: rule.summary,
-            next_step: rule.next_step,
-        });
+        return Some(rule.explanation());
     }
     text::REASONS
         .iter()
@@ -222,9 +237,10 @@ pub fn explain(id: &str) -> Option<Explanation> {
 /// `{"checks":[{"explanation","id","title"}],"editions":[{"digest","id"}],
 /// "packs":[{"description","id","short_label","summary","title"}],
 /// "presets":[{"description","id","rules":{"cr@1":"repair",...},"summary","title"}],
-/// "reasons":[{"explanation","id","next_step"}],"review_reasons":[{"class","explanation","id",
-/// "label","next_step"}],"rules":[{"can_repair","content_label"?,"description","id","next_step",
-/// "repair_effect"?,"summary","title"}],"units":[{"explanation","id","title"}]}`.
+/// "reasons":[{"explanation","found","id","next_step","noun"}],"review_reasons":[{"class",
+/// "explanation","found","id","label","next_step","noun"}],"rules":[{"can_repair",
+/// "content_label"?,"description","found","id","next_step","noun","repair_effect"?,"summary",
+/// "title"}],"units":[{"explanation","id","title"}]}`.
 ///
 /// Every list is in catalogue order, the order of the policy documentation.
 pub fn write_json(out: &mut dyn fmt::Write) -> fmt::Result {
@@ -297,8 +313,10 @@ pub fn write_json(out: &mut dyn fmt::Write) -> fmt::Result {
             field(out, ",\"content_label\":", label)?;
         }
         field(out, ",\"description\":", entry.description)?;
+        field(out, ",\"found\":", entry.found)?;
         field(out, ",\"id\":", entry.id)?;
         field(out, ",\"next_step\":", entry.next_step)?;
+        field(out, ",\"noun\":", entry.noun)?;
         if let Some(effect) = entry.repair_effect {
             field(out, ",\"repair_effect\":", effect)?;
         }
@@ -328,11 +346,13 @@ fn explanation(
     } else {
         field(out, "{\"explanation\":", entry.explanation)?;
     }
+    field(out, ",\"found\":", entry.found)?;
     field(out, ",\"id\":", entry.id)?;
     if let Some(reason) = review {
         field(out, ",\"label\":", reason.label())?;
     }
     field(out, ",\"next_step\":", entry.next_step)?;
+    field(out, ",\"noun\":", entry.noun)?;
     out.write_char('}')
 }
 
@@ -401,6 +421,20 @@ mod tests {
         assert_eq!(explain("limit:max").unwrap().id, "limit:max");
         assert_eq!(explain("tag-payload").unwrap().id, "tag-payload");
         assert_eq!(explain("cr@2"), None);
+        // Every entry carries the phrases an application builds its own sentence from.
+        let invisible = explain("invisibles@1").unwrap();
+        assert_eq!(
+            format!("Your name {}.", invisible.found),
+            "Your name contains an invisible character."
+        );
+        assert_eq!(invisible.noun, "an invisible character");
+        assert_eq!(
+            explain("limit:max").unwrap().found,
+            "is longer than this field allows"
+        );
+        let mut json = String::new();
+        write_json(&mut json).unwrap();
+        assert!(json.contains("\"noun\":\"a character this field does not accept\""));
         let limit = Reason::Limit {
             unit: Unit::Graphemes,
             direction: Direction::Min,

@@ -3,8 +3,8 @@
 // checks that it declares every export and every member of the API object and of a policy.
 
 export declare const ABI_VERSION_MAJOR: 1;
-export declare const ABI_VERSION_MINOR: 0;
-export declare const EXPERIMENTAL_ABI_VERSION: 4;
+export declare const ABI_VERSION_MINOR: 1;
+export declare const EXPERIMENTAL_ABI_VERSION: 5;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -260,7 +260,7 @@ export interface EditedCharacter {
   name: string;
   scalar: number;
 }
-/** Experimental: everything a refusal found at one location. `reasons` lists the primary, in catalogue order, first; `scalar` and `name` give the character, or `name` what the primary reason matched; `edited` names the character a repair would edit, while `location` gives the neighbors it affects. */
+/** Experimental: everything a refusal found at one location. `reasons` lists the primary, in catalogue order, first; `scalar` and `name` give the first character any reason matched, else the character a repair conflict would edit, and only without one does `name` say what the primary reason matched; `edited` names the character a repair would edit, while `location` gives the neighbors it affects. */
 export interface Finding {
   edited: EditedCharacter | null;
   location: Location;
@@ -328,26 +328,32 @@ export interface CataloguePreset {
   summary: string;
   title: string;
 }
-/** A reason that is not a rule, keyed `kind:member`, such as `limit:max`. */
+/** A reason that is not a rule, keyed `kind:member`, such as `limit:max`. `noun` names what was found inside a sentence ("a character this field does not accept"), and `found` completes a sentence whose subject is the field ("is longer than this field allows"). */
 export interface CatalogueReason {
   explanation: string;
+  found: string;
   id: string;
   next_step: string;
+  noun: string;
 }
 export interface CatalogueReviewReason {
   class: number;
   explanation: string;
+  found: string;
   id: string;
   label: string;
   next_step: string;
+  noun: string;
 }
-/** A rule: `summary` is its one-line explanation, `next_step` what to do about a finding. */
+/** A rule: `summary` is its one-line explanation, `next_step` what to do about a finding, and `noun` and `found` its phrases, as for `CatalogueReason`. */
 export interface CatalogueRule {
   can_repair: boolean;
   content_label?: string;
   description: string;
+  found: string;
   id: string;
   next_step: string;
+  noun: string;
   repair_effect?: string;
   summary: string;
   title: string;
@@ -392,7 +398,8 @@ export interface Pass {
 /**
  * A refusal: the stage that failed, the count of each subject and the first violations, and,
  * experimental, the violations grouped by location with the checks left unrun (`findings`, null
- * when the module's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`).
+ * when the module's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`), and each finding in words
+ * for the person who typed the text (`descriptions`, null with `findings`).
  */
 export interface Refusal {
   outcome: typeof OUTCOME_REFUSE;
@@ -401,6 +408,12 @@ export interface Refusal {
   violations: KeptList<Violation>;
   diagnostic: Diagnostic | null;
   findings: Findings | null;
+  /**
+   * One per item of `findings`, in order: words that complete a sentence whose subject is the
+   * field, as in `` `Your display name ${description}.` ``, such as "contains an invisible character
+   * (ZERO WIDTH SPACE, U+200B) after 'Jo'".
+   */
+  descriptions: string[] | null;
 }
 
 export type Admission = Pass | Refusal;
@@ -538,9 +551,11 @@ export declare class TextPolicyError extends Error {
   readonly statusName: string | null;
   /** For a refused policy string, what is wrong with it; null otherwise. */
   readonly kind: PolicyErrorKind | null;
+  /** The kind's constant name, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`; `tp[error.kindName] === error.kind`. */
+  readonly kindName: string | null;
   /** For a refused policy string, the `[start, end]` byte range that shows the defect. */
   readonly span: [number, number] | null;
-  /** The edition a refused pin names, or one a call was given that the module does not install. */
+  /** The edition a refused pin names (every kind but INVALID_SYNTAX, UNSUPPORTED_VERSION and CHECKSUM_MISMATCH), or one a call was given that the module does not install. */
   readonly requestedEdition: string | null;
   /** The installed edition IDs, beside `requestedEdition`. */
   readonly installedEditions: string[] | null;
