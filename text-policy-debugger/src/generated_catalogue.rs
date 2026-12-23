@@ -59,7 +59,7 @@ pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
         id: "prose@1",
         title: "Multiline prose",
         summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
-        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and direction marks, and refuses object placeholders. For CommonMark bodies, permit line-end whitespace.",
+        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants and soft hyphens. For CommonMark bodies, permit line-end whitespace.",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -707,7 +707,7 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks U+200E, U+200F and U+061C, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts",
         doc_target: "text-policy/docs/policies.md#invisibles-and-format-characters",
         repair_effect: None,
         examples: &[

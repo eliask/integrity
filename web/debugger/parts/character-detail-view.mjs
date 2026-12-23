@@ -194,8 +194,12 @@ export function createCharacterDetailView(container, callbacks = {}) {
           textContent: `${sel.contextSentence} ${sel.policyEffectSentence}`,
         }),
       );
+      const opening = root.hidden;
       root.hidden = false;
       root.replaceChildren(...children);
+      // A detail that just opened is scrolled into view, so a tap near the bottom of a small
+      // screen does not open it below the fold.
+      if (opening) root.scrollIntoView?.({ block: "nearest" });
     },
 
     destroy() {
