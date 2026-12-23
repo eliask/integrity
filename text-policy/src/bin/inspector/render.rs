@@ -2072,7 +2072,9 @@ pub(super) fn input_error(
                 out.write_str(",\"label\":")?;
                 records::string(out, label, true)?;
             }
-            out.write_str(",\"outcome\":\"error\",\"exit\":2,\"error\":{\"kind\":\"io\",\"message\":")?;
+            out.write_str(
+                ",\"outcome\":\"error\",\"exit\":2,\"error\":{\"kind\":\"io\",\"message\":",
+            )?;
             records::string(out, message, true)?;
             out.write_char('}')?;
             write_paths(out, args, &source.paths())?;
