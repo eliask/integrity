@@ -7,21 +7,21 @@
 use super::NormalizationError;
 use crate::EditionBackend;
 
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 #[path = "combining_class.rs"]
 mod combining_class;
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 #[path = "composition.rs"]
 mod composition;
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 #[path = "decomposition.rs"]
 mod decomposition;
 
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 pub(crate) use combining_class::CANONICAL_COMBINING_CLASS;
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 pub(crate) use composition::COMPOSITION;
-#[cfg(feature = "edition-u18")]
+#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 pub(crate) use decomposition::{CANONICAL_DECOMPOSITION, CANONICAL_DECOMPOSITION_CHARS};
 
 fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), NormalizationError> {

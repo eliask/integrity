@@ -345,54 +345,83 @@ impl EditionBackend {
     }
 }
 
+/// The backend of an edition whose generated tables are in modules `$properties` and `$names`
+/// in scope and whose normalization tables are in `$normalization`, with its name and anatomy
+/// table statics. Every edition uses this one definition, so editions differ only in their tables.
+#[cfg_attr(
+    not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
+    allow(unused_macros)
+)]
+macro_rules! edition_backend {
+    (
+        $properties:ident,
+        $names:ident,
+        $($normalization:ident)::+,
+        $compressed_names:path,
+        $anatomy:path
+    ) => {
+        crate::EditionBackend {
+            id: $properties::EDITION_ID,
+            digest: $properties::EDITION_DIGEST,
+            manifest_json: $properties::EDITION_MANIFEST_JSON,
+            unicode_version: $properties::UNICODE_VERSION,
+            emoji_version: $properties::EMOJI_VERSION,
+            cldr_version: $properties::CLDR_VERSION,
+            common_props: crate::CommonPropsSource::Paged {
+                top: $properties::COMMON_PROPS_TOP,
+                mid: $properties::COMMON_PROPS_MID,
+                pages: $properties::COMMON_PROPS_PAGES,
+                leaf: $properties::COMMON_PROPS_LEAF,
+            },
+            grapheme_classes: $properties::GRAPHEME_CLASSES,
+            grapheme_extender_mask: $properties::GRAPHEME_EXTENDER_MASK,
+            grapheme_dfa: $properties::GRAPHEME_DFA,
+            script_names: $properties::SCRIPT_NAMES,
+            letter_scripts: $properties::LETTER_SCRIPTS,
+            mark_scripts: $properties::MARK_SCRIPTS,
+            flag_ids: $properties::FLAG_IDS,
+            canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
+            canonical_decomposition: $($normalization)::+::CANONICAL_DECOMPOSITION,
+            canonical_decomposition_chars:
+                $($normalization)::+::CANONICAL_DECOMPOSITION_CHARS,
+            composition: $($normalization)::+::COMPOSITION,
+            modern_hangul_lead: $($normalization)::+::unicode_modern_hangul_lead,
+            compose_hangul: $($normalization)::+::unicode_compose_hangul,
+            decompose_hangul: $($normalization)::+::unicode_decompose_hangul,
+            standardized_variants: $properties::STANDARDIZED_VARIANTS,
+            ivd_sequences: $properties::IVD_SEQUENCES,
+            has_emoji_data: cfg!(feature = "emoji"),
+            #[cfg(feature = "emoji")]
+            emoji_records: $properties::EMOJI_RECORDS,
+            #[cfg(feature = "emoji")]
+            emoji_arcs: $properties::EMOJI_ARCS,
+            #[cfg(feature = "emoji")]
+            emoji_ranks: $properties::EMOJI_RANKS,
+            #[cfg(feature = "emoji")]
+            text_presentation: $properties::TEXT_PRESENTATION,
+            scalar_name_prefixes: $names::SCALAR_NAME_PREFIXES,
+            has_hangul_names: true,
+            has_scalar_names: cfg!(feature = "scalar-names"),
+            #[cfg(feature = "scalar-names")]
+            compressed_names: Some(&$compressed_names),
+            has_anatomy: cfg!(feature = "anatomy"),
+            #[cfg(feature = "anatomy")]
+            anatomy: Some(&$anatomy),
+        }
+    };
+}
+
 #[cfg(feature = "edition-u18")]
-static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
-    id: generated_properties::EDITION_ID,
-    digest: generated_properties::EDITION_DIGEST,
-    manifest_json: generated_properties::EDITION_MANIFEST_JSON,
-    unicode_version: generated_properties::UNICODE_VERSION,
-    emoji_version: generated_properties::EMOJI_VERSION,
-    cldr_version: generated_properties::CLDR_VERSION,
-    common_props: CommonPropsSource::Paged {
-        top: generated_properties::COMMON_PROPS_TOP,
-        mid: generated_properties::COMMON_PROPS_MID,
-        pages: generated_properties::COMMON_PROPS_PAGES,
-        leaf: generated_properties::COMMON_PROPS_LEAF,
-    },
-    grapheme_classes: generated_properties::GRAPHEME_CLASSES,
-    grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
-    grapheme_dfa: generated_properties::GRAPHEME_DFA,
-    script_names: generated_properties::SCRIPT_NAMES,
-    letter_scripts: generated_properties::LETTER_SCRIPTS,
-    mark_scripts: generated_properties::MARK_SCRIPTS,
-    flag_ids: generated_properties::FLAG_IDS,
-    canonical_combining_class: normalization::tables::CANONICAL_COMBINING_CLASS,
-    canonical_decomposition: normalization::tables::CANONICAL_DECOMPOSITION,
-    canonical_decomposition_chars: normalization::tables::CANONICAL_DECOMPOSITION_CHARS,
-    composition: normalization::tables::COMPOSITION,
-    modern_hangul_lead: normalization::tables::unicode_modern_hangul_lead,
-    compose_hangul: normalization::tables::unicode_compose_hangul,
-    decompose_hangul: normalization::tables::unicode_decompose_hangul,
-    standardized_variants: generated_properties::STANDARDIZED_VARIANTS,
-    ivd_sequences: generated_properties::IVD_SEQUENCES,
-    has_emoji_data: cfg!(feature = "emoji"),
-    #[cfg(feature = "emoji")]
-    emoji_records: generated_properties::EMOJI_RECORDS,
-    #[cfg(feature = "emoji")]
-    emoji_arcs: generated_properties::EMOJI_ARCS,
-    #[cfg(feature = "emoji")]
-    emoji_ranks: generated_properties::EMOJI_RANKS,
-    #[cfg(feature = "emoji")]
-    text_presentation: generated_properties::TEXT_PRESENTATION,
-    scalar_name_prefixes: generated_scalar_names::SCALAR_NAME_PREFIXES,
-    has_hangul_names: true,
-    has_scalar_names: cfg!(feature = "scalar-names"),
-    #[cfg(feature = "scalar-names")]
-    compressed_names: Some(&names::U18_COMPRESSED_NAMES),
-    has_anatomy: cfg!(feature = "anatomy"),
-    #[cfg(feature = "anatomy")]
-    anatomy: Some(&anatomy::U18_ANATOMY_TABLES),
-};
+static U18_0_2026_BACKEND: EditionBackend = edition_backend!(
+    generated_properties,
+    generated_scalar_names,
+    normalization::tables,
+    names::U18_COMPRESSED_NAMES,
+    anatomy::U18_ANATOMY_TABLES
+);
+
+#[cfg(any(edition_fixture, edition_fixture_unicode_only))]
+mod fixture_edition;
 
 /// Kind of sanctioned two-scalar Unicode variation sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -456,6 +485,13 @@ impl Edition {
     #[cfg(feature = "edition-u18")]
     pub const U18_0_2026: Self = Self {
         backend: &U18_0_2026_BACKEND,
+    };
+
+    /// The test-only fixture edition (`u18.0.0-e18.0-cldr49-r99`), which only edition-matrix test
+    /// builds compile. [fixture_edition.rs](fixture_edition.rs)
+    #[cfg(any(edition_fixture, edition_fixture_unicode_only))]
+    pub const TEST_FIXTURE: Self = Self {
+        backend: &fixture_edition::BACKEND,
     };
 
     /// Canonical edition identifier string.

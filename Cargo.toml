@@ -5,6 +5,8 @@ resolver = "2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# The edition matrix compiles a test-only fixture edition with these (text-policy/tests/edition-matrix).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(edition_fixture)", "cfg(edition_fixture_unicode_only)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

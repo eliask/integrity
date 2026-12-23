@@ -5,7 +5,10 @@
 //! with another edition's packs, styled table, script lists or fast path.
 
 // A build with no edition feature installs nothing, so the installation helpers go unused.
-#![cfg_attr(not(feature = "edition-u18"), allow(dead_code, unused_macros))]
+#![cfg_attr(
+    not(any(feature = "edition-u18", edition_fixture)),
+    allow(dead_code, unused_macros)
+)]
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -191,10 +194,21 @@ install!(
     generated_properties
 );
 
+// The test-only fixture edition: edition-matrix test builds only, after every real edition.
+#[cfg(edition_fixture)]
+install!(
+    TEST_FIXTURE,
+    TEST_FIXTURE_GROUPS,
+    bounded_unicode::Edition::TEST_FIXTURE,
+    generated_properties_fixture
+);
+
 /// The installed editions, oldest first.
 static INSTALLED: &[Edition] = &[
     #[cfg(feature = "edition-u18")]
     Edition(&U18_0_0_E18_0_CLDR49_R1),
+    #[cfg(edition_fixture)]
+    Edition(&TEST_FIXTURE),
 ];
 
 /// Every edition this crate has tables for, oldest first, with the Cargo feature that installs

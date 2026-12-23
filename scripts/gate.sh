@@ -4,7 +4,9 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 # --full adds the slow checks: RustSec advisories, which change when advisories are published, the
 # ICU4X comparison, which matters when Unicode data changes, the behaviour digests of every assigned
-# scalar in context, and worst-case growth up to the 512 KiB and 524,288-unit caps.
+# scalar in context, worst-case growth up to the 512 KiB and 524,288-unit caps, and the edition
+# matrix, which builds every binding with a test-only second edition beside, instead of and half
+# beside edition 1.
 full=false
 case "${1:-}" in
     "") ;;
@@ -288,6 +290,11 @@ if $full; then
     cargo test -p text-policy --release --locked --offline --test behaviour_digests --test worst_case \
         -- --ignored --nocapture
     node browser-extension/tests/worst-case.mjs
+
+    # Pinned strings from every binding load with the same meaning in every binding, and adding,
+    # combining or half installing an edition changes no pinned string's results.
+    echo "== Edition matrix =="
+    "${run_python[@]}" text-policy/tests/edition-matrix/run.py
 fi
 
 echo "== Destination results =="
