@@ -15,6 +15,11 @@ use super::{Args, ByteSpan, InputEncoding, Status};
 
 const GRAPHEME_EXCERPT_CAP: usize = 256;
 
+/// What the property columns of a scalar line mean.
+const LEGEND: &str = "  key      gc General_Category, ccc Canonical_Combining_Class, sc Script, \
+                      scx Script_Extensions, G3:start the first scalar of grapheme cluster 3 \
+                      (cont: a later one)\n";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DecodeStatus {
     Complete,
@@ -616,7 +621,7 @@ fn human_anatomy(
     }
     writeln!(
         out,
-        " | {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
+        " | input {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
         report.valid_prefix_end,
         s(report.valid_prefix_end),
         report.total_scalars,
@@ -629,7 +634,17 @@ fn human_anatomy(
         report.edition.id()
     )?;
     if let Some(ref span) = report.range {
-        writeln!(out, "  range    [{}..{})", span.start, span.end)?;
+        write!(out, "  range    [{}..{})", span.start, span.end)?;
+        if let Some(edge) = super::range_inside_scalar(report.encoding, input, span) {
+            write!(
+                out,
+                "  ({edge} inside a scalar; the scalars it overlaps are listed whole)"
+            )?;
+        }
+        out.write_char('\n')?;
+    }
+    if scalars.0 > 0 {
+        out.write_str(LEGEND)?;
     }
     if !report.has_anatomy || !report.has_scalar_names {
         let avail = |flag: bool| if flag { "available" } else { "unavailable" };

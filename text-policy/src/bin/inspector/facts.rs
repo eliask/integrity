@@ -14,6 +14,7 @@ use text_policy::inspection::{
 use text_policy::{BuildError, Class, Edition, Input, OperationError, Options};
 
 use crate::inventory::{Population, scalar_inventory};
+use crate::{Stdout, parse_count, quote, split_option_values};
 
 use crate::json::{JcsValue, ParseLimits};
 use crate::records;
@@ -174,8 +175,24 @@ struct Args {
     bounds: Bounds,
 }
 
+/// The options that take a value, which may also be written `--option=value`.
+const VALUE_OPTIONS: &[&str] = &[
+    "--ranges",
+    "--samples",
+    "--by",
+    "--results",
+    "--spans",
+    "--witnesses",
+    "--input-bytes",
+    "--storage-bytes",
+    "--max-ids",
+    "--max-id-bytes",
+    "--max-strata",
+    "--edition",
+];
+
 fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
-    let mut args = args.peekable();
+    let mut args = split_option_values(args, |name| VALUE_OPTIONS.contains(&name)).into_iter();
     let mut text: Option<OsString> = None;
     let mut samples = None;
     let mut by = None;
@@ -198,13 +215,9 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
             args.next()
                 .ok_or_else(|| usage(format!("{name} requires a value")))
         };
-        let number = |raw: OsString, name: &str| {
-            raw.to_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .ok_or_else(|| usage(format!("{name} requires a nonnegative integer")))
-        };
+        let number = |raw: OsString, name: &str| parse_count(name, &raw).map_err(usage);
         match flag {
-            Some("--help") => return Ok(None),
+            Some("--help" | "-h") => return Ok(None),
             Some("--") => positional = true,
             Some("--manifest") => manifest = true,
             Some("--inventory") => inventory = true,
@@ -236,7 +249,10 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
                 }
             }
             Some(other) if other != "-" && other.starts_with('-') => {
-                return Err(usage(format!("unknown facts option {other:?}")));
+                return Err(usage(format!(
+                    "unknown facts option {}",
+                    quote(arg.as_os_str())
+                )));
             }
             _ => {
                 words += 1;
@@ -295,7 +311,8 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
         Some(raw) => raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
             let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
             usage(format!(
-                "edition {raw:?} is not installed in this build (installed: {})",
+                "edition {} is not installed in this build (installed: {})",
+                quote(&raw),
                 installed.join(", ")
             ))
         })?,
@@ -319,17 +336,13 @@ fn to_usize(value: u64) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
+pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> CliResult<u8> {
     let Some(options) = parse(args)? else {
-        io::stdout()
-            .lock()
-            .write_all(HELP.as_bytes())
-            .map_err(output_error)?;
+        stdout.write_all(HELP.as_bytes()).map_err(output_error)?;
         return Ok(0);
     };
     let plan = Plan::new(options.edition, options.spans).map_err(|error| (2, error.to_string()))?;
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+    let mut out = BufWriter::new(stdout);
     let code = match &options.mode {
         Mode::Manifest => {
             writeln!(out, "{}", plan.manifest_json()).map_err(output_error)?;
@@ -349,10 +362,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             let mut summary = Summary::new(&plan, by.clone(), options.witnesses);
             let mut results = match results {
                 Some(path) => Some(BufWriter::new(File::create(path).map_err(|error| {
-                    (
-                        2,
-                        format!("cannot create {} ({error})", Path::new(path).display()),
-                    )
+                    (2, format!("cannot create {} ({error})", quote(path)))
                 })?)),
                 None => None,
             };
@@ -375,8 +385,8 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             for path in paths {
                 let bytes = read_file(path, usize::MAX)?;
                 let summary = Summary::parse(&bytes, &plan)
-                    .map_err(|message| (2, format!("{}: {message}", Path::new(path).display())))?;
-                let at = |message: String| (2, format!("{}: {message}", Path::new(path).display()));
+                    .map_err(|message| (2, format!("{}: {message}", quote(path))))?;
+                let at = |message: String| (2, format!("{}: {message}", quote(path)));
                 let summary = match merged {
                     None => summary,
                     Some(mut merged) => {
@@ -414,7 +424,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
                         .find(|(class, _)| class_id(*class) == *id)
                         .map(|(_, population)| population)
                 })
-                .ok_or_else(|| usage(format!("unknown population {id:?}")))?;
+                .ok_or_else(|| usage(format!("unknown population {}", quote(id.as_ref()))))?;
             out.write_all(population.listing().as_bytes())
                 .map_err(output_error)?;
             0
@@ -437,12 +447,7 @@ fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
     } else {
         File::open(Path::new(path)).and_then(|mut file| read(&mut file))
     };
-    result.map_err(|error| {
-        (
-            2,
-            format!("cannot read {} ({error})", Path::new(path).display()),
-        )
-    })
+    result.map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
 }
 
 /// Inspect each record of a JSON Lines file. Returns whether any text was not inspected or
@@ -455,12 +460,8 @@ fn run_samples(
     summary: &mut Summary,
     mut results: Option<&mut BufWriter<File>>,
 ) -> CliResult<bool> {
-    let file = File::open(Path::new(path)).map_err(|error| {
-        (
-            2,
-            format!("cannot read {} ({error})", Path::new(path).display()),
-        )
-    })?;
+    let file = File::open(Path::new(path))
+        .map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))?;
     let mut reader = BufReader::new(file);
     // A JSON escape spells a scalar in at most 12 bytes.
     let bounds = options.bounds;
@@ -505,7 +506,7 @@ fn run_samples(
             record
                 .get(key)
                 .and_then(JcsValue::as_str)
-                .ok_or_else(|| at(&format!("a record needs a string {key:?}")))
+                .ok_or_else(|| at(&format!("a record needs a string {}", quote(key.as_ref()))))
         };
         let id = string("id")?;
         let text = string("text")?;
@@ -514,7 +515,7 @@ fn run_samples(
             None => "all",
         };
         if seen.contains(id) {
-            return Err(at(&format!("duplicate sample id {id:?}")));
+            return Err(at(&format!("duplicate sample id {}", quote(id.as_ref()))));
         }
         if seen.len() >= bounds.ids {
             return Err(at(&format!(
@@ -950,7 +951,11 @@ impl Summary {
         let value = JcsValue::parse_with_limits(bytes, limits)
             .map_err(|error| format!("invalid summary JSON ({error})"))?;
         let object = value.as_object().ok_or("a summary is a JSON object")?;
-        let field = |key: &str| object.get(key).ok_or(format!("missing {key:?}"));
+        let field = |key: &str| {
+            object
+                .get(key)
+                .ok_or(format!("missing {}", quote(key.as_ref())))
+        };
         let string = |value: &JcsValue, what: &str| {
             value
                 .as_str()
@@ -1062,7 +1067,7 @@ impl Summary {
                 let id = string(feature.get("id").ok_or("feature id")?, "id")?;
                 let index = plan
                     .feature_index(&id)
-                    .ok_or(format!("unknown feature {id:?}"))?;
+                    .ok_or(format!("unknown feature {}", quote(id.as_ref())))?;
                 let mut stat = FeatureStat {
                     occurrences: counter(feature.get("occurrences"), "occurrences")?,
                     samples: counter(feature.get("samples"), "samples")?,
@@ -1093,7 +1098,10 @@ impl Summary {
                         if Some(rebuilt.key.as_str())
                             != witness.get("key").and_then(JcsValue::as_str)
                         {
-                            return Err(format!("witness key of {sample:?} does not match"));
+                            return Err(format!(
+                                "witness key of {} does not match",
+                                quote(sample.as_ref())
+                            ));
                         }
                         stat.witnesses.push(rebuilt);
                     }
@@ -1101,7 +1109,7 @@ impl Summary {
                 parsed.features.insert(index, stat);
             }
             if summary.strata.insert(name.clone(), parsed).is_some() {
-                return Err(format!("stratum {name:?} appears twice"));
+                return Err(format!("stratum {} appears twice", quote(name.as_ref())));
             }
         }
         Ok(summary)

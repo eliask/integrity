@@ -17,7 +17,7 @@ use super::records::{self, Style};
 use super::{Args, Check, Status, names};
 
 /// The version of the JSON report format.
-const SCHEMA: u32 = 6;
+const SCHEMA: u32 = 7;
 
 /// A report under construction, never longer than its cap.
 pub(super) struct Output {
@@ -43,6 +43,12 @@ impl Output {
     fn clear(&mut self) {
         self.text.clear();
         self.exhausted = false;
+    }
+
+    /// Replace the report with `text`, whatever the cap: for the one report too small to cut.
+    fn replace_uncapped(&mut self, text: &str) {
+        self.clear();
+        self.text.push_str(text);
     }
 }
 
@@ -97,6 +103,8 @@ pub(super) struct Head<'a> {
     /// The first word of the human headline.
     name: &'a str,
     pub(super) status: Status,
+    /// The input a stopped report is about, with its JSON key: the one over the input cap.
+    pub(super) subject: Option<(&'a str, &'a OsStr)>,
 }
 
 impl<'a> Head<'a> {
@@ -107,6 +115,7 @@ impl<'a> Head<'a> {
             label: None,
             name: operation,
             status,
+            subject: None,
         }
     }
 
@@ -117,6 +126,7 @@ impl<'a> Head<'a> {
             label: Some(label),
             name: label,
             status,
+            subject: None,
         }
     }
 
@@ -127,11 +137,19 @@ impl<'a> Head<'a> {
             label: Some(label),
             name: "explain",
             status,
+            subject: None,
         }
     }
 
     pub(super) const fn with_status(self, status: Status) -> Self {
         Self { status, ..self }
+    }
+
+    pub(super) const fn with_subject(self, subject: (&'a str, &'a OsStr)) -> Self {
+        Self {
+            subject: Some(subject),
+            ..self
+        }
     }
 
     /// The first word of the human headline.
@@ -206,12 +224,33 @@ pub(super) fn report(
     });
     let stopped = head.with_status(status);
     if !attempt(out, stopped, None)? {
-        out.clear();
         let mut line = String::new();
-        let _ = write!(line, "{}: ", stopped.name).and_then(|()| verdict(&mut line, stopped));
-        eprintln!("{line}");
+        if args.json {
+            // A program reading JSON always gets a document: the error alone, past the cap.
+            let _ = write!(
+                line,
+                "{{\"schema\":{SCHEMA},\"operation\":\"{}\",\"outcome\":\"{}\"",
+                stopped.operation,
+                status.outcome_id()
+            )
+            .and_then(|()| json_error(&mut line, error_of(status)))
+            .and_then(|()| line.write_str("}\n"));
+            out.replace_uncapped(&line);
+        } else {
+            out.clear();
+            let _ = write!(line, "{}: ", stopped.name).and_then(|()| verdict(&mut line, stopped));
+            super::warn(line);
+        }
     }
     Ok(status)
+}
+
+/// The error of a stopped status.
+const fn error_of(status: Status) -> OperationError {
+    match status {
+        Status::Stopped(error) => error,
+        _ => OperationError::Internal,
+    }
 }
 
 /// Report an operation that gave no result: its headline, and in JSON its error, limit and
@@ -255,11 +294,21 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
     Ok(())
 }
 
+/// Each input name as a JSON string. A name that is not UTF-8 is written lossily, with U+FFFD
+/// for each malformed sequence, and its exact bytes follow in hex as `KEY_bytes_hex`.
 fn write_paths(out: &mut Output, args: &Args, paths: &[(&str, &OsStr)]) -> fmt::Result {
     if args.json {
         for (key, path) in paths {
             write!(out, ",\"{key}\":")?;
-            json_escaped(out, path.as_encoded_bytes())?;
+            let bytes = path.as_encoded_bytes();
+            records::string(out, &String::from_utf8_lossy(bytes), true)?;
+            if std::str::from_utf8(bytes).is_err() {
+                write!(out, ",\"{key}_bytes_hex\":\"")?;
+                for byte in bytes {
+                    write!(out, "{byte:02x}")?;
+                }
+                out.write_char('"')?;
+            }
         }
     }
     Ok(())
@@ -301,11 +350,26 @@ fn verdict(out: &mut impl Write, head: Head<'_>) -> fmt::Result {
                 (_, true) => "STOPPED",
             };
             write!(out, "{word} (")?;
-            match error {
-                OperationError::InputTooLarge { limit } => {
+            match (error, head.subject) {
+                (OperationError::InputTooLarge { limit }, Some((key, path))) => {
+                    if key != "path" {
+                        write!(out, "{key} ")?;
+                    }
+                    if path == "-" {
+                        out.write_str("standard input")?;
+                    } else {
+                        out.write_str(&super::quote(path))?;
+                    }
+                    write!(
+                        out,
+                        " is longer than the {limit}-byte input cap; to check it, raise the cap \
+                         with --input-bytes N"
+                    )?;
+                }
+                (OperationError::InputTooLarge { limit }, None) => {
                     write!(out, "input longer than the {limit}-byte input cap")?;
                 }
-                other => write!(out, "{other}")?,
+                (other, _) => write!(out, "{other}")?,
             }
             return out.write_char(')');
         }
@@ -693,8 +757,9 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
     }
 }
 
-/// `the candidate check: 2 violations (controls@1 1, bidi-controls@1 1)`: where admission
-/// failed, and the exact count of violations per subject.
+/// `the candidate check: 2 violations (controls@1 1; bidi-controls@1 1)`: where admission
+/// failed, and the exact count of violations per subject. A length limit gives the measured
+/// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     stage_words(out, refused.at())?;
     write!(
@@ -705,10 +770,34 @@ pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> f
     )?;
     for (i, (subject, count)) in refused.counts().enumerate() {
         if i > 0 {
-            out.write_str(", ")?;
+            out.write_str("; ")?;
         }
-        subject_words(out, subject)?;
-        write!(out, " {count}")?;
+        let Subject::Limit { unit, direction } = subject else {
+            subject_words(out, subject)?;
+            write!(out, " {count}")?;
+            continue;
+        };
+        let bound = match direction {
+            Direction::Min => "minimum",
+            _ => "maximum",
+        };
+        let measured =
+            refused
+                .violations()
+                .iter()
+                .find_map(|violation| match *violation.reason() {
+                    Reason::Limit {
+                        unit: found,
+                        direction: way,
+                        bound,
+                        actual,
+                    } if found == unit && way == direction => Some((actual, bound)),
+                    _ => None,
+                });
+        match measured {
+            Some((actual, limit)) => write!(out, "{}: {actual}, {bound} {limit}", unit.id())?,
+            None => write!(out, "{}: outside the {bound}", unit.id())?,
+        }
     }
     out.write_char(')')
 }
@@ -748,6 +837,45 @@ pub(super) fn further(out: &mut impl Write, shown: usize, total: u64, item: &str
         writeln!(out, "  {rest} further {item}{} not listed", s(rest))?;
     }
     Ok(())
+}
+
+/// [`further`] for the violations of a refusal, `shown` of them listed where `requested` were
+/// asked for. When a refusal keeps fewer than were asked for, its ceiling is the reason.
+pub(super) fn further_violations(
+    out: &mut impl Write,
+    shown: usize,
+    refused: &Refused,
+    requested: usize,
+) -> fmt::Result {
+    let rest = refused
+        .total()
+        .saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+    if rest == 0 {
+        return Ok(());
+    }
+    write!(out, "  {rest} further violation{} not listed", s(rest))?;
+    if shown == refused.violations().len() && requested > shown {
+        write!(
+            out,
+            " (a refusal keeps its first {})",
+            text_policy::WITNESSES
+        )?;
+    }
+    out.write_char('\n')
+}
+
+/// `  looks like UTF-16LE (byte-order mark); ...` for input that starts with a UTF-16 byte-order
+/// mark, which only anatomy and explain decode.
+pub(super) fn utf16_hint(out: &mut impl Write, input: &[u8]) -> fmt::Result {
+    let (name, id) = match input {
+        [0xFF, 0xFE, ..] => ("UTF-16LE", "utf16le"),
+        [0xFE, 0xFF, ..] => ("UTF-16BE", "utf16be"),
+        _ => return Ok(()),
+    };
+    writeln!(
+        out,
+        "  looks like {name} (byte-order mark); use anatomy or explain with --encoding {id}"
+    )
 }
 
 /// The refused value at the failing stage, which `--detail` asks for. It is never accepted text.
@@ -837,6 +965,9 @@ pub(super) fn admission(
             Admission::Refuse(refused) => {
                 human_first_violation(out, edition, refused)?;
                 writeln!(out, " | edition {}", edition.id())?;
+                if refused.at() == CheckPoint::Ingress {
+                    utf16_hint(out, input)?;
+                }
                 out.write_str("  Refused at ")?;
                 human_refusal_counts(out, refused)?;
                 out.write_char('\n')?;
@@ -847,7 +978,7 @@ pub(super) fn admission(
                     for violation in violations.iter().take(kept) {
                         human_violation(out, edition, unit, violation)?;
                     }
-                    further(out, kept, refused.total(), "violation")?;
+                    further_violations(out, kept, refused, args.findings_cap)?;
                 }
                 if args.detail && cut.detail() {
                     human_diagnostic(out, refused)?;
@@ -872,7 +1003,7 @@ fn human_pass(
     accepted: &Accepted<'_>,
 ) -> fmt::Result {
     let repairs = accepted.repairs();
-    out.write_str(" | ")?;
+    out.write_str(" | output ")?;
     human_counts(out, accepted.counts())?;
     match repairs.len() {
         0 => out.write_str(" | no repairs")?,
@@ -935,7 +1066,7 @@ pub(super) fn inspection(
         }
         match inspection {
             Ok(inspection) => {
-                out.write_str(" | ")?;
+                out.write_str(" | input ")?;
                 human_counts(out, inspection.counts())?;
                 writeln!(out, " | edition {}", edition.id())?;
                 if !measure {
@@ -959,6 +1090,9 @@ pub(super) fn inspection(
                     span.end,
                     edition.id()
                 )?;
+                if span.start == 0 {
+                    utf16_hint(out, input)?;
+                }
             }
         }
         if args.detail && cut.detail() {
@@ -1074,9 +1208,23 @@ pub(super) fn compare(
 ) -> Result<Status, (u8, String)> {
     let paths = [("before", before), ("after", after)];
     report(out, args, head, &paths, |out, cut| {
+        // Where one input is a prefix of the other, the shorter one ended there.
+        let ended = match difference {
+            Some(offset) if offset == a.len().min(b.len()) && a.len() != b.len() => {
+                Some(if a.len() < b.len() {
+                    ("before", "after", b.len())
+                } else {
+                    ("after", "before", a.len())
+                })
+            }
+            _ => None,
+        };
         if args.json {
             if let Some(offset) = difference {
                 write!(out, ",\"first_difference\":{offset}")?;
+            }
+            if let Some((shorter, _, _)) = ended {
+                write!(out, ",\"ended\":\"{shorter}\"")?;
             }
             if args.detail && cut.detail() {
                 json_source(out, "before_source", a)?;
@@ -1086,6 +1234,13 @@ pub(super) fn compare(
         }
         if let Some(offset) = difference {
             write!(out, " at byte {offset}")?;
+        }
+        if let Some((shorter, longer, length)) = ended {
+            write!(
+                out,
+                " ({shorter} ends there; {longer} is {length} byte{})",
+                s(length)
+            )?;
         }
         out.write_char('\n')?;
         if args.detail && cut.detail() {

@@ -493,7 +493,11 @@ def check_cli(cases, pins, installs) -> None:
             if edition in installed:
                 check(result.returncode in (0, 1), f"{name}: text-inspect {' '.join(args)[:120]} runs", stderr[:200])
             elif pinned:
-                check(result.returncode == 2 and f'"{edition}" (bytes 4..{4 + len(edition)})' in stderr,
+                # A build that has never heard of the edition says it is not installed and lists what is;
+                # one that knows it but compiled it out names the disabled feature. Both quote the
+                # edition and its bytes.
+                names_it = f'"{edition}"' in stderr and f"(bytes 4..{4 + len(edition)})" in stderr
+                check(result.returncode == 2 and names_it,
                       f"{name}: text-inspect refuses {' '.join(args)[:120]} over its edition", stderr[:200])
             else:
                 refusal = f'edition "{edition}" is not installed in this build (installed: {", ".join(installed)})'
