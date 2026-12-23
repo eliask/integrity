@@ -3,10 +3,12 @@
 
 use std::fmt::{self, Write as _};
 
+use text_policy::changes::Changes;
 use text_policy::inspection::INSPECTION_FORMAT;
-use text_policy::{BomMode, Edition, EncodingFailure, LimitBounds, Location, Policy, Unit};
+use text_policy::transform::TransformHistory;
+use text_policy::{BomMode, Edition, EncodingFailure, Input, LimitBounds, Location, Policy, Unit};
 
-use crate::records;
+use crate::records::{self, Style};
 
 /// Where a JSON writer puts its bytes: nowhere, only counting them, or a caller's buffer, which
 /// it never writes past.
@@ -99,6 +101,108 @@ pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) ->
         records::encoding_error_id(failure.kind())
     )?;
     records::location(out, &Location::Exact(failure.location()))?;
+    out.write_char('}')
+}
+
+/// `{"error":"invalid_utf8","location":{...}}`: where the input of a transform or cleaning stops
+/// being well formed.
+pub(crate) fn malformed_input(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
+    write!(
+        out,
+        "{{\"error\":\"{}\",\"location\":",
+        records::encoding_error_id(failure.kind())
+    )?;
+    records::location(out, &Location::Exact(failure.location()))?;
+    out.write_char('}')
+}
+
+/// The unit an input's locations count, as the caller passed it.
+#[derive(Clone, Copy)]
+pub(crate) enum InputUnit {
+    /// Bytes of UTF-8.
+    Utf8Bytes,
+    /// Bytes of UTF-16LE or UTF-16BE, two per code unit.
+    Utf16Bytes,
+    /// Native UTF-16 code units.
+    Utf16Units,
+}
+
+impl InputUnit {
+    pub(crate) const fn of(input: &Input<'_>) -> Self {
+        match input {
+            Input::Utf16LeBytes(_) | Input::Utf16BeBytes(_) => Self::Utf16Bytes,
+            Input::Utf16Units(_) => Self::Utf16Units,
+            _ => Self::Utf8Bytes,
+        }
+    }
+}
+
+/// Offsets into a decoded text, given as its UTF-8 bytes, in the units of the input it was decoded
+/// from: `base` units of a consumed byte-order mark, then the units of the text before the offset.
+/// Offsets asked for in ascending order take one pass over the text in all.
+pub(crate) struct InputOffsets<'t> {
+    text: &'t str,
+    unit: InputUnit,
+    base: usize,
+    byte: usize,
+    units: usize,
+}
+
+impl<'t> InputOffsets<'t> {
+    pub(crate) const fn new(text: &'t str, unit: InputUnit, base: usize) -> Self {
+        Self {
+            text,
+            unit,
+            base,
+            byte: 0,
+            units: 0,
+        }
+    }
+
+    /// The input offset of UTF-8 byte `byte` of the text, which must start a character.
+    fn at(&mut self, byte: usize) -> Result<usize, fmt::Error> {
+        if byte < self.byte {
+            (self.byte, self.units) = (0, 0);
+        }
+        let piece = self.text.get(self.byte..byte).ok_or(fmt::Error)?;
+        self.units += match self.unit {
+            InputUnit::Utf8Bytes => piece.len(),
+            InputUnit::Utf16Bytes => 2 * piece.encode_utf16().count(),
+            InputUnit::Utf16Units => piece.encode_utf16().count(),
+        };
+        self.byte = byte;
+        self.base.checked_add(self.units).ok_or(fmt::Error)
+    }
+}
+
+/// `{"changes":[{...},...]|null,"history":{...}}`: the net changes of a transform or cleaning,
+/// each original range in the input's units by `offsets`, null for a refused cleaning, and the
+/// transform history.
+pub(crate) fn cleaning(
+    out: &mut Sink<'_>,
+    style: Style,
+    changes: Option<&Changes<'_>>,
+    mut offsets: InputOffsets<'_>,
+    history: &TransformHistory,
+) -> fmt::Result {
+    out.write_str("{\"changes\":")?;
+    match changes {
+        None => out.write_str("null")?,
+        Some(changes) => {
+            out.write_char('[')?;
+            for (i, change) in changes.iter().enumerate() {
+                if i > 0 {
+                    out.write_char(',')?;
+                }
+                let range = change.original_range();
+                let original = offsets.at(range.start)?..offsets.at(range.end)?;
+                records::change_in(out, style, &change, original)?;
+            }
+            out.write_char(']')?;
+        }
+    }
+    out.write_str(",\"history\":")?;
+    records::transform_history(out, style, history)?;
     out.write_char('}')
 }
 

@@ -26,13 +26,14 @@ extern "C" {
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
  *   new major version and a new library name.
- * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 3, and for inspection results
+ * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 4, and for inspection results
  *   the format tag `tp_inspection_format()` returns): inspection, which counts
  *   what a text contains under one edition with no policy, review with the
- *   `review@1` warning classification, and a refusal's findings grouped by
- *   location. Its calls and results can change in any release; a change gets a
- *   new `TP_EXPERIMENTAL_ABI_VERSION`, and a new inspection result shape a new
- *   format tag.
+ *   `review@1` warning classification, a refusal's findings grouped by
+ *   location, and cleaning, which runs a recipe of transforms the caller chose
+ *   and admits the result. Its calls and results can change in any release; a
+ *   change gets a new `TP_EXPERIMENTAL_ABI_VERSION`, and a new inspection result
+ *   shape a new format tag.
  *
  * Check before use, before any other call:
  *
@@ -83,8 +84,11 @@ extern "C" {
  *   TpAdmission *                 caller  freed                        tp_admission_free()
  *   TpInspection *                caller  freed                        tp_inspection_free()
  *   TpReview *                    caller  freed                        tp_review_free()
+ *   TpCleaning *                  caller  freed                        tp_cleaning_free()
  *   tp_policy_string() bytes      policy  tp_policy_free(policy)       (borrowed)
  *   tp_admission_accepted_utf8()  result  tp_admission_free(result)    (borrowed)
+ *   tp_cleaning_proposed_utf8(),
+ *     tp_cleaning_admission()     result  tp_cleaning_free(result)     (borrowed)
  *   tp_inspection_format() bytes  library the library is unloaded      (borrowed)
  *   tp_status_name() string       library the library is unloaded      (borrowed)
  *   tp_explain() text             library the library is unloaded      (borrowed)
@@ -108,7 +112,8 @@ extern "C" {
  *                                      tp_editions_json, tp_catalogue_json and the like
  *   borrowed library strings           yes: immutable until the library is unloaded
  *   TpPolicyBuilder *, TpAdmission *,  no: one thread at a time, or your own lock;
- *   TpInspection *, TpReview *         hand one to another thread between calls
+ *   TpInspection *, TpReview *,        hand one to another thread between calls
+ *   TpCleaning *
  *
  * Statuses: every fallible call returns a `tp_status_t`.
  *
@@ -116,8 +121,9 @@ extern "C" {
  *   TP_STATUS_INVALID_ARGUMENT   a NULL or misaligned pointer, an unknown constant,
  *                                a struct `size` below its 1.0 size
  *   TP_STATUS_POLICY_ERROR       a refused policy string, with its kind in
- *                                `tp_policy_error_t`, or builder settings that
- *                                make no policy
+ *                                `tp_policy_error_t`, builder settings that
+ *                                make no policy, or a recipe that does not
+ *                                parse
  *   TP_STATUS_UNSUPPORTED        from a builder, `tp_policy_with_edition()` or
  *                                an inspection, an edition this build does not
  *                                install or a rule, pack or preset ID it does
@@ -127,7 +133,9 @@ extern "C" {
  *                                text of a refusal; an ID `tp_explain()` does
  *                                not know; a nonzero struct member this library
  *                                does not know; or an inspection request
- *                                version this library does not implement
+ *                                version this library does not implement; from
+ *                                a cleaning, a recipe edition this build does
+ *                                not install or an operation it cannot run
  *   TP_STATUS_INPUT_TOO_LARGE    the input is longer than the input cap; it was
  *                                not read
  *   TP_STATUS_OUTPUT_CAPACITY    a text the call produces is longer than the
@@ -749,7 +757,7 @@ tp_status_t tp_admission_json(
 );
 
 /*
- * Experimental: findings, inspection and review
+ * Experimental: findings, inspection, review and cleaning
  *
  * Negotiate before use: `tp_experimental_abi_version()` must equal the
  * `TP_EXPERIMENTAL_ABI_VERSION` this header defines, and for an inspection
@@ -757,7 +765,7 @@ tp_status_t tp_admission_json(
  * every inspection request.
  */
 
-#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(3)
+#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(4)
 
 /* Return the experimental ABI version implemented by this library (`TP_EXPERIMENTAL_ABI_VERSION`). */
 uint32_t tp_experimental_abi_version(void);
@@ -1045,6 +1053,157 @@ tp_review_outcome_t tp_review_outcome(const TpReview *review);
  */
 tp_status_t tp_review_json(
     const TpReview *review,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Cleaning: run a recipe of transforms the caller chose over a text, and with
+ * `tp_clean_*` admit the whole proposed text under a policy. A transform is the
+ * caller's content decision, never a repair the policy authorized, so the
+ * proposed text is never accepted text: only the admission's pass gives that.
+ *
+ * A recipe is its experimental text form, UTF-8 bytes such as
+ * `tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003,collapse-spaces`:
+ * the edition and the operations in the order they run. Only the canonical
+ * spelling parses.
+ */
+
+/* The outcome of a transform or cleaning: the recipe ran, or nothing ran because the input is malformed. */
+typedef uint32_t tp_cleaning_outcome_t;
+#define TP_CLEANING_INVALID UINT32_C(0)
+#define TP_CLEANING_COMPLETE UINT32_C(1)
+#define TP_CLEANING_INVALID_ENCODING UINT32_C(2)
+
+typedef struct TpCleaning TpCleaning;
+
+/*
+ * Run the recipe in the `recipe_len` bytes at `recipe_ptr` over raw encoded
+ * bytes, decoded strictly with a leading U+FEFF kept as text. Encodings and
+ * `input_ptr` follow `tp_admit_bytes()`, and `options` caps the call with the
+ * statuses of an admission. On success, `*out_cleaning` receives an owned
+ * handle whose outcome is `TP_CLEANING_COMPLETE`, or for a malformed input
+ * `TP_CLEANING_INVALID_ENCODING`: nothing ran and nothing was replaced with
+ * U+FFFD. A recipe that does not parse returns `TP_STATUS_POLICY_ERROR`; one
+ * naming an edition this build does not install, or with an operation that
+ * needs Unicode data this build lacks for its edition, `TP_STATUS_UNSUPPORTED`.
+ * Each writes a diagnostic into `err_buf` (up to `err_cap` bytes, the whole
+ * length in `*err_len`) as `tp_policy_parse()` does; every other status writes
+ * none and sets `*err_len` to 0.
+ */
+tp_status_t tp_transform_bytes(
+    const uint8_t *recipe_ptr,
+    size_t recipe_len,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    const tp_options_t *options,
+    TpCleaning **out_cleaning,
+    uint8_t *err_buf,
+    size_t err_cap,
+    size_t *err_len
+);
+
+/* `tp_transform_bytes()` for native-endian UTF-16 code units, as in `tp_admit_utf16()`. */
+tp_status_t tp_transform_utf16(
+    const uint8_t *recipe_ptr,
+    size_t recipe_len,
+    const uint16_t *units_ptr,
+    size_t units_len,
+    const tp_options_t *options,
+    TpCleaning **out_cleaning,
+    uint8_t *err_buf,
+    size_t err_cap,
+    size_t *err_len
+);
+
+/*
+ * `tp_transform_bytes()`, then admit the whole proposed text under `policy`:
+ * decoding follows the policy's byte-order-mark setting, and
+ * `tp_cleaning_admission()` lends the admission. A policy under another edition
+ * than the recipe's returns `TP_STATUS_INVALID_ARGUMENT` with a diagnostic.
+ */
+tp_status_t tp_clean_bytes(
+    const TpPolicy *policy,
+    const uint8_t *recipe_ptr,
+    size_t recipe_len,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    const tp_options_t *options,
+    TpCleaning **out_cleaning,
+    uint8_t *err_buf,
+    size_t err_cap,
+    size_t *err_len
+);
+
+/* `tp_clean_bytes()` for native-endian UTF-16 code units, as in `tp_admit_utf16()`. */
+tp_status_t tp_clean_utf16(
+    const TpPolicy *policy,
+    const uint8_t *recipe_ptr,
+    size_t recipe_len,
+    const uint16_t *units_ptr,
+    size_t units_len,
+    const tp_options_t *options,
+    TpCleaning **out_cleaning,
+    uint8_t *err_buf,
+    size_t err_cap,
+    size_t *err_len
+);
+
+/* Free a cleaning handle and the admission it lends (`NULL` is a safe no-op). */
+void tp_cleaning_free(TpCleaning *cleaning);
+
+/* Return the outcome, or `TP_CLEANING_INVALID` if `cleaning == NULL`. */
+tp_cleaning_outcome_t tp_cleaning_outcome(const TpCleaning *cleaning);
+
+/*
+ * Borrow the proposed UTF-8 text: what the recipe made of the input. It is not
+ * accepted text; show it only labelled as proposed. Returns
+ * `TP_STATUS_UNSUPPORTED` (and sets `*out_ptr = NULL`, `*out_len = 0`) for a
+ * malformed input. Valid until `tp_cleaning_free(cleaning)`.
+ */
+tp_status_t tp_cleaning_proposed_utf8(
+    const TpCleaning *cleaning,
+    const uint8_t **out_ptr,
+    size_t *out_len
+);
+
+/*
+ * Borrow the admission of a cleaning's proposed text, which every
+ * `tp_admission_*()` reader takes; never free it. Its accepted text is the only
+ * accepted output, and its locations count UTF-8 bytes of the proposed text.
+ * `NULL` for a transform, a malformed input or `NULL`. Valid until
+ * `tp_cleaning_free(cleaning)`.
+ */
+const TpAdmission *tp_cleaning_admission(const TpCleaning *cleaning);
+
+/*
+ * Write the cleaning record as canonical JSON, the way a JSON writer does.
+ *
+ * A completed transform or cleaning is `{"changes":[C,...]|null,"history":H}`:
+ * - `changes`, the net changes in position order, from the input to the proposed
+ *   text of a transform or the accepted text of a cleaning; null when the policy
+ *   refused the proposed text. A change is `{"operations":[N,...],
+ *   "original":[S,E],"output":[S,E],"precision":"exact"|"composed"|"coarse",
+ *   "removed":"...","replacement":"...","rules":["cr@1",...]}`: `original` in
+ *   the input's units (bytes, or UTF-16 code units for `tp_*_utf16()`),
+ *   `output` in UTF-8 bytes of the result, `operations` the positions in the
+ *   recipe and `rules` the admission repairs that contributed. Applying the
+ *   changes in order to the input gives the result.
+ * - `H`, what each operation changed, in the order they ran:
+ *   `{"recipe":"tx-experimental-1:...","steps":[{"edits":[{"after":[S,E],
+ *   "before":[S,E],"replacement":"..."},...],"index":N,"operation":"..."},...]}`,
+ *   with `before` and `after` in UTF-8 bytes of the text the operation was given
+ *   and of the text it made.
+ *
+ * A malformed input is `{"error":E,"location":L}`, with `E` and `L` as in an
+ * inspection's. Returns `TP_STATUS_BUFFER_TOO_SMALL` (with the required length
+ * in `*out_len`) and no bytes if `out_cap < *out_len`.
+ */
+tp_status_t tp_cleaning_json(
+    const TpCleaning *cleaning,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len

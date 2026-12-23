@@ -399,7 +399,7 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 0));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
-        (3, 3)
+        (4, 4)
     );
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
@@ -3285,4 +3285,331 @@ fn one_policy_serves_many_threads_at_once() {
     });
     // SAFETY: Every thread has joined.
     unsafe { tp_policy_free(policy) };
+}
+
+const REMOVE_ETX: &str = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003";
+
+/// The input of a transform or cleaning: bytes in an encoding, or native UTF-16 code units.
+#[derive(Clone, Copy)]
+enum Text<'a> {
+    Bytes(TpEncoding, &'a [u8]),
+    Units(&'a [u16]),
+}
+
+/// Run `recipe` over `input` and, with a policy, clean it: the status, the handle (null unless the
+/// status is OK) and the diagnostic.
+fn clean_raw(
+    policy: Option<*const TpPolicy>,
+    recipe: &[u8],
+    input: Text<'_>,
+    options: *const tp_options_t,
+) -> (TpStatus, *mut TpCleaning, String) {
+    let mut cleaning: *mut TpCleaning = ptr::dangling_mut();
+    let mut err_buf = [0u8; 512];
+    let mut err_len = 999usize;
+    let (buf, cap, len) = (err_buf.as_mut_ptr(), err_buf.len(), &raw mut err_len);
+    let (r, rl) = (recipe.as_ptr(), recipe.len());
+    // SAFETY: Every pointer is to a local that outlives the call, with its length.
+    let status = unsafe {
+        match (policy, input) {
+            (None, Text::Bytes(encoding, bytes)) => tp_transform_bytes(
+                r,
+                rl,
+                encoding,
+                bytes.as_ptr(),
+                bytes.len(),
+                options,
+                &raw mut cleaning,
+                buf,
+                cap,
+                len,
+            ),
+            (None, Text::Units(units)) => tp_transform_utf16(
+                r,
+                rl,
+                units.as_ptr(),
+                units.len(),
+                options,
+                &raw mut cleaning,
+                buf,
+                cap,
+                len,
+            ),
+            (Some(policy), Text::Bytes(encoding, bytes)) => tp_clean_bytes(
+                policy,
+                r,
+                rl,
+                encoding,
+                bytes.as_ptr(),
+                bytes.len(),
+                options,
+                &raw mut cleaning,
+                buf,
+                cap,
+                len,
+            ),
+            (Some(policy), Text::Units(units)) => tp_clean_utf16(
+                policy,
+                r,
+                rl,
+                units.as_ptr(),
+                units.len(),
+                options,
+                &raw mut cleaning,
+                buf,
+                cap,
+                len,
+            ),
+        }
+    };
+    if status != TP_STATUS_OK {
+        assert!(cleaning.is_null());
+    }
+    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(cap)).unwrap_or(&[]));
+    (status, cleaning, message.into_owned())
+}
+
+/// What a cleaning handle gives: its outcome, its proposed text and its JSON. Frees the handle,
+/// after `admission` has read the admission it lends.
+fn cleaning_result(
+    cleaning: *mut TpCleaning,
+    admission: impl FnOnce(*const TpAdmission),
+) -> (TpCleaningOutcome, Option<String>, String) {
+    // SAFETY: `cleaning` is live until freed below, and the out slots are on the stack.
+    unsafe {
+        let outcome = tp_cleaning_outcome(cleaning);
+        let mut out_ptr: *const u8 = ptr::dangling();
+        let mut out_len = 99usize;
+        let proposed = match tp_cleaning_proposed_utf8(cleaning, &raw mut out_ptr, &raw mut out_len)
+        {
+            TP_STATUS_OK => Some(
+                String::from_utf8(std::slice::from_raw_parts(out_ptr, out_len).to_vec())
+                    .unwrap_or_default(),
+            ),
+            status => {
+                assert_eq!(status, TP_STATUS_UNSUPPORTED);
+                assert!(out_ptr.is_null());
+                None
+            }
+        };
+        let json =
+            read_sized_json(|b, c, l| tp_cleaning_json(cleaning, b, c, l)).unwrap_or_else(|e| e);
+        assert!(parse_json(&json).is_ok(), "{json}");
+        admission(tp_cleaning_admission(cleaning));
+        tp_cleaning_free(cleaning);
+        (outcome, proposed, json)
+    }
+}
+
+/// The record of one removal, at `original` in the input's units and `output` in UTF-8 bytes of
+/// the result, by the recipe's operation 0, with the history of a `remove=U+0003` recipe whose
+/// edit is at `before` and `after`, UTF-8 bytes of the texts the operation read and wrote.
+fn etx_record(original: [usize; 2], output: [usize; 2], before: [usize; 2]) -> String {
+    format!(
+        "{{\"changes\":[{{\"operations\":[0],\"original\":[{},{}],\"output\":[{},{}],\
+         \"precision\":\"exact\",\"removed\":\"\\u0003\",\"replacement\":\"\",\"rules\":[]}}],\
+         \"history\":{{\"recipe\":\"{REMOVE_ETX}\",\"steps\":[{{\"edits\":[{{\"after\":[{},{}],\
+         \"before\":[{},{}],\"replacement\":\"\"}}],\"index\":0,\"operation\":\"remove=U+0003\"}}]}}}}",
+        original[0], original[1], output[0], output[1], before[0], before[0], before[0], before[1]
+    )
+}
+
+/// The field case: END OF TEXT pasted into a command line, removed by the recipe, and the rest
+/// accepted under `prose@1`, with the change and the admission the handle lends.
+#[test]
+fn a_cleaning_removes_what_the_recipe_names_and_admits_the_rest() {
+    let policy = build(&[Set::Preset("prose@1")]);
+    let input = "echo hi\u{3} && rm -rf foo\n";
+    let (status, cleaning, message) = clean_raw(
+        Some(policy),
+        REMOVE_ETX.as_bytes(),
+        Text::Bytes(TP_ENCODING_UTF8, input.as_bytes()),
+        &options_for(1024),
+    );
+    assert_eq!((status, message.as_str()), (TP_STATUS_OK, ""));
+    let (outcome, proposed, json) = cleaning_result(cleaning, |admission| {
+        // SAFETY: The cleaning lends `admission` until it is freed.
+        assert_eq!(unsafe { tp_admission_outcome(admission) }, TP_OUTCOME_PASS);
+        assert_eq!(
+            accepted(admission).as_deref(),
+            Some(b"echo hi && rm -rf foo\n".as_slice())
+        );
+    });
+    assert_eq!(outcome, TP_CLEANING_COMPLETE);
+    assert_eq!(proposed.as_deref(), Some("echo hi && rm -rf foo\n"));
+    assert_eq!(json, etx_record([7, 8], [7, 7], [7, 8]));
+    // SAFETY: Freed once, after the cleaning.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// A change's original range counts the input as passed: UTF-8 bytes, UTF-16LE bytes or native
+/// code units, after a character above U+FFFF and a byte-order mark a policy strips. The output
+/// range and the history count UTF-8 bytes.
+#[test]
+fn change_ranges_count_the_input_as_passed() {
+    let text = "\u{1F600}a\u{3}b";
+    let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let options = options_for(1024);
+    for (input, original) in [
+        (Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()), [5, 6]),
+        (Text::Bytes(TP_ENCODING_UTF16_LE, &le), [6, 8]),
+        (Text::Units(&units), [3, 4]),
+    ] {
+        let (status, cleaning, _) = clean_raw(None, REMOVE_ETX.as_bytes(), input, &options);
+        assert_eq!(status, TP_STATUS_OK);
+        let (outcome, proposed, json) =
+            cleaning_result(cleaning, |admission| assert!(admission.is_null()));
+        assert_eq!(outcome, TP_CLEANING_COMPLETE);
+        assert_eq!(proposed.as_deref(), Some("\u{1F600}ab"));
+        assert_eq!(json, etx_record(original, [5, 5], [5, 6]));
+    }
+    let policy = build(PROSE_STRIP);
+    let with_bom = [b"\xEF\xBB\xBF".as_slice(), b"a\x03b"].concat();
+    let le_bom = [b"\xFF\xFE".as_slice(), b"a\0\x03\0b\0"].concat();
+    for (input, original) in [
+        (Text::Bytes(TP_ENCODING_UTF8, &with_bom), [4, 5]),
+        (Text::Bytes(TP_ENCODING_UTF16_LE, &le_bom), [4, 6]),
+    ] {
+        let (status, cleaning, _) = clean_raw(Some(policy), REMOVE_ETX.as_bytes(), input, &options);
+        assert_eq!(status, TP_STATUS_OK);
+        let (_, proposed, json) = cleaning_result(cleaning, |admission| {
+            assert_eq!(accepted(admission).as_deref(), Some(b"ab".as_slice()));
+        });
+        assert_eq!(proposed.as_deref(), Some("ab"));
+        assert_eq!(json, etx_record(original, [1, 1], [1, 2]));
+    }
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// A proposed text the policy refuses is no accepted text: the handle lends the refusal, located
+/// in the proposed text, and gives no net changes.
+#[test]
+fn a_refused_cleaning_gives_the_proposed_text_and_the_refusal() {
+    let policy = build(&[Set::Preset("prose@1")]);
+    let input: Vec<u16> = "a\u{3}b\u{7}".encode_utf16().collect();
+    let (status, cleaning, _) = clean_raw(
+        Some(policy),
+        REMOVE_ETX.as_bytes(),
+        Text::Units(&input),
+        &options_for(1024),
+    );
+    assert_eq!(status, TP_STATUS_OK);
+    let (outcome, proposed, json) = cleaning_result(cleaning, |admission| {
+        // SAFETY: The cleaning lends `admission` until it is freed.
+        assert_eq!(
+            unsafe { tp_admission_outcome(admission) },
+            TP_OUTCOME_REFUSE
+        );
+        assert_eq!(accepted(admission), None);
+        let mut violation = tp_violation_t::default();
+        // SAFETY: As above, with `violation` on the stack.
+        let status = unsafe { tp_admission_violation(admission, 0, &raw mut violation) };
+        assert_eq!(status, TP_STATUS_OK);
+        assert_eq!(
+            (violation.start, violation.end, violation.scalar),
+            (2, 3, 7)
+        );
+    });
+    assert_eq!(outcome, TP_CLEANING_COMPLETE);
+    assert_eq!(proposed.as_deref(), Some("ab\u{7}"));
+    assert!(
+        json.starts_with("{\"changes\":null,\"history\":{"),
+        "{json}"
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// A recipe that does not parse is a policy error and one this build cannot run is unsupported,
+/// each with a diagnostic; malformed input is an outcome located in the input, never replaced.
+#[test]
+fn recipe_errors_and_malformed_input_are_told_apart() {
+    let options = options_for(1024);
+    let text = Text::Bytes(TP_ENCODING_UTF8, b"ab");
+    for (recipe, expected, said) in [
+        (
+            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus".as_slice(),
+            TP_STATUS_POLICY_ERROR,
+            "not a recipe: recipe does not parse at byte 42",
+        ),
+        (
+            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=u+0003",
+            TP_STATUS_POLICY_ERROR,
+            "not a recipe: recipe does not parse at byte 42",
+        ),
+        (
+            b"tx-experimental-1:\xFF",
+            TP_STATUS_POLICY_ERROR,
+            "not a recipe: recipe does not parse at byte 18",
+        ),
+        (
+            b"tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc",
+            TP_STATUS_UNSUPPORTED,
+            "this build does not install edition u99.0.0-e99.0-cldr99-r1; it installs u18.0.0-e18.0-cldr49-r1",
+        ),
+    ] {
+        let (status, cleaning, message) = clean_raw(None, recipe, text, &options);
+        assert_eq!((status, message.as_str()), (expected, said));
+        assert!(cleaning.is_null());
+    }
+    let policy = build(&[Set::Preset("prose@1")]);
+    let lone = [0x61, 0xD800];
+    for (who, input, malformed) in [
+        (
+            None,
+            Text::Bytes(TP_ENCODING_UTF8, b"a\xFF\x03"),
+            "{\"error\":\"invalid_utf8\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}",
+        ),
+        (
+            Some(policy.cast_const()),
+            Text::Units(&lone),
+            "{\"error\":\"unpaired_high_surrogate\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}",
+        ),
+    ] {
+        let (status, cleaning, message) = clean_raw(who, REMOVE_ETX.as_bytes(), input, &options);
+        assert_eq!((status, message.as_str()), (TP_STATUS_OK, ""));
+        let (outcome, proposed, json) =
+            cleaning_result(cleaning, |admission| assert!(admission.is_null()));
+        assert_eq!(
+            (outcome, proposed, json.as_str()),
+            (TP_CLEANING_INVALID_ENCODING, None, malformed)
+        );
+    }
+    // Arguments and caps fail as an admission's do, with no handle and no diagnostic.
+    let long = Text::Bytes(TP_ENCODING_UTF8, b"abc");
+    let small = options_for(2);
+    for (who, input, given, expected) in [
+        (
+            Some(ptr::null()),
+            text,
+            &raw const options,
+            TP_STATUS_INVALID_ARGUMENT,
+        ),
+        (None, text, ptr::null(), TP_STATUS_INVALID_ARGUMENT),
+        (
+            None,
+            Text::Bytes(TP_ENCODING_UTF16_NATIVE, b"ab"),
+            &raw const options,
+            TP_STATUS_UNSUPPORTED,
+        ),
+        (None, long, &raw const small, TP_STATUS_INPUT_TOO_LARGE),
+    ] {
+        let (status, cleaning, message) = clean_raw(who, REMOVE_ETX.as_bytes(), input, given);
+        assert_eq!((status, message.as_str()), (expected, ""));
+        assert!(cleaning.is_null());
+    }
+    // SAFETY: `NULL` handles are safe for every reader and free.
+    unsafe {
+        assert_eq!(tp_cleaning_outcome(ptr::null()), TP_CLEANING_INVALID);
+        assert!(tp_cleaning_admission(ptr::null()).is_null());
+        let mut len = 9usize;
+        assert_eq!(
+            tp_cleaning_json(ptr::null(), ptr::null_mut(), 0, &raw mut len),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        tp_cleaning_free(ptr::null_mut());
+        tp_policy_free(policy);
+    }
 }

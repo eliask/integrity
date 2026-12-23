@@ -76,6 +76,10 @@ RECORDS = [
     "EditedCharacter",
     "Finding",
     "Findings",
+    "Change",
+    "TransformEdit",
+    "TransformStep",
+    "TransformHistory",
     "CatalogueCheck",
     "CatalogueEdition",
     "CataloguePack",
@@ -238,10 +242,12 @@ def kept(item: object) -> type:
     return typing.TypedDict(f"Kept{getattr(item, '__name__', 'Item')}", {"items": list[item], "total": int, "truncated": bool})  # type: ignore[valid-type,operator]
 
 
-# The records each call returns, in their JSON form: what `tp_admission_json` and
-# `tp_inspection_json` write, `dataclasses.asdict` of a Python result less `text`, and
-# `JSON.stringify` of a JavaScript result less `outcome` and `text`. A refusal's `diagnostic` is
-# absent from the C record unless asked for, and None or null in the bindings when not kept.
+# The records each call returns, in their JSON form: what `tp_admission_json`,
+# `tp_inspection_json` and `tp_cleaning_json` write, `dataclasses.asdict` of a Python result less
+# `text`, `proposed` and `admission`, and `JSON.stringify` of a JavaScript result less `outcome`,
+# `text`, `proposed` and `admission`. A cleaning's admission is checked as a pass or a refusal. A
+# refusal's `diagnostic` is absent from the C record unless asked for, and None or null in the
+# bindings when not kept.
 SHAPES: dict[str, type] = {
     "pass": typing.TypedDict("Pass", {"counts": tp.Counts, "ingress": tp.Ingress, "repairs": list[tp.Repair]}),
     "refusal": typing.TypedDict(
@@ -270,6 +276,10 @@ SHAPES: dict[str, type] = {
     "invalid_encoding": typing.TypedDict(
         "Malformed",
         {"error": tp.InvalidEncodingReason.__annotations__["error"], "format": str, "location": tp.ExactLocation},
+    ),
+    "cleaning": typing.TypedDict("Cleaning", {"changes": list[tp.Change] | None, "history": tp.TransformHistory}),
+    "malformed_input": typing.TypedDict(
+        "MalformedInput", {"error": tp.InvalidEncodingReason.__annotations__["error"], "location": tp.ExactLocation}
     ),
     "settings": tp.PolicySettings,
     "findings": tp.Findings,

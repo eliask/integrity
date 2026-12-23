@@ -721,6 +721,17 @@ pub(crate) fn change(
     style: Style,
     change: &text_policy::changes::Change<'_>,
 ) -> fmt::Result {
+    change_in(out, style, change, change.original_range())
+}
+
+/// [`change`] with `original`, its original range in the units of the input as the caller passed
+/// it, such as UTF-16 code units, which the C library converts.
+pub(crate) fn change_in(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    change: &text_policy::changes::Change<'_>,
+    original: Range<usize>,
+) -> fmt::Result {
     out.write_str("{\"operations\":[")?;
     for (i, index) in change.operations().enumerate() {
         if i > 0 {
@@ -729,7 +740,7 @@ pub(crate) fn change(
         write!(out, "{index}")?;
     }
     out.write_str("],\"original\":")?;
-    span_pair(out, change.original_range())?;
+    span_pair(out, original)?;
     out.write_str(",\"output\":")?;
     span_pair(out, change.output_range())?;
     write!(

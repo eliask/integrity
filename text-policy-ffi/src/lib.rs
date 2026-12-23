@@ -1,7 +1,7 @@
 //! C ABI and WebAssembly exports for `text-policy`. Admission is the stable ABI, whose major and
-//! minor versions [`TP_ABI_VERSION`] packs: a minor release only adds. Inspection, review and
-//! findings are experimental and negotiated on their own with [`TP_EXPERIMENTAL_ABI_VERSION`];
-//! inspection results also carry the inspection format tag.
+//! minor versions [`TP_ABI_VERSION`] packs: a minor release only adds. Inspection, review,
+//! findings and cleaning are experimental and negotiated on their own with
+//! [`TP_EXPERIMENTAL_ABI_VERSION`]; inspection results also carry the inspection format tag.
 #![allow(unsafe_code)]
 #![deny(
     unsafe_op_in_unsafe_fn,
@@ -26,17 +26,21 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::slice;
 
+use text_policy::changes::{self as change_view, Changes, ChangesError};
 use text_policy::inspection::review::{self as review_tier, Medium, ReviewOutcome, ReviewRequest};
 use text_policy::inspection::{
     self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
 };
+use text_policy::transform::{
+    self as cleaning, RECIPE_PREFIX, Recipe, RecipeError, TransformError,
+};
 use text_policy::{
-    Action, Admission, BomMode, BuildError, Edition, Input, LimitBounds, Location, OperationError,
-    Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind, PresetId, Reason,
-    Repertoire, Resource, RuleId, Unit, Violation, catalogue,
+    Action, Admission, BomMode, BuildError, Edition, EncodingFailure, Input, LimitBounds, Location,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind,
+    PresetId, Reason, Repertoire, Resource, RuleId, Unit, Violation, catalogue,
 };
 
-use json::{Clipped, Sink};
+use json::{Clipped, InputOffsets, InputUnit, Sink};
 use records::Style;
 
 /// The stable admission ABI's major version: a library of another major version is not this ABI.
@@ -48,10 +52,10 @@ pub const TP_ABI_VERSION_MINOR: u32 = 0;
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
 /// The experimental call interface, which must match exactly: the layout of
-/// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*` and `tp_review_*` entry
-/// points and the findings of an admission. Inspection results' meaning is the inspection format
-/// tag's.
-pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 3;
+/// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*`, `tp_review_*`,
+/// `tp_transform_*` and `tp_clean_*` entry points and the findings of an admission. Inspection
+/// results' meaning is the inspection format tag's.
+pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 4;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -91,6 +95,16 @@ pub const TP_REVIEW_CLEAR: TpReviewOutcome = 1;
 pub const TP_REVIEW_ATTENTION: TpReviewOutcome = 2;
 /// The input is malformed in its encoding; nothing was classified.
 pub const TP_REVIEW_INVALID_ENCODING: TpReviewOutcome = 3;
+
+/// The outcome of a transform or a cleaning: the recipe ran, or nothing ran because the input is
+/// malformed.
+pub type TpCleaningOutcome = u32;
+/// No result: a `NULL` handle.
+pub const TP_CLEANING_INVALID: TpCleaningOutcome = 0;
+/// The recipe ran: a proposed text, its changes and history, and for a cleaning its admission.
+pub const TP_CLEANING_COMPLETE: TpCleaningOutcome = 1;
+/// The input is malformed in its encoding, so nothing ran and nothing was replaced.
+pub const TP_CLEANING_INVALID_ENCODING: TpCleaningOutcome = 2;
 
 pub type TpEncoding = u32;
 pub const TP_ENCODING_UTF8: TpEncoding = 1;
@@ -400,6 +414,16 @@ pub struct TpInspection {
 pub struct TpReview {
     result: Result<ReviewOutcome, OperationError>,
     request: ReviewRequest,
+}
+
+/// Opaque single-owner result of a transform or a cleaning: the proposed text, none for a
+/// malformed input; for a cleaning, the admission of the proposed text; and the record
+/// `tp_cleaning_json` writes, made with the result, since the changes and history it holds
+/// borrow texts the handle does not keep.
+pub struct TpCleaning {
+    proposed: Option<String>,
+    admission: Option<TpAdmission>,
+    record: String,
 }
 
 const _: () = {
@@ -727,7 +751,8 @@ unsafe fn free_handle<T>(handle: *mut T) {
 }
 
 /// Return the experimental ABI version implemented by this library: the layout of
-/// `tp_inspection_request_t` and `tp_finding_t`, and the inspection, review and findings calls.
+/// `tp_inspection_request_t` and `tp_finding_t`, and the inspection, review, findings and
+/// cleaning calls.
 #[unsafe(no_mangle)]
 pub extern "C" fn tp_experimental_abi_version() -> u32 {
     TP_EXPERIMENTAL_ABI_VERSION
@@ -2473,6 +2498,490 @@ pub unsafe extern "C" fn tp_review_json(
         unsafe {
             write_json(out_buf, out_cap, out_len, |sink| {
                 review_tier::write_json(sink, &review.request, &review.result, false)
+            })
+        }
+    })
+}
+
+/// Why a transform or cleaning gave no result: a status, with a diagnostic when it has one.
+enum Stop {
+    Status(TpStatus),
+    /// The recipe is not one: `TP_STATUS_POLICY_ERROR`.
+    Recipe(RecipeError),
+    /// The recipe names an edition this build does not install: `TP_STATUS_UNSUPPORTED`.
+    RecipeEdition(String),
+    /// The operation at this index needs data this build lacks: `TP_STATUS_UNSUPPORTED`.
+    Unavailable {
+        index: usize,
+        operation: &'static str,
+        edition: Edition,
+    },
+    /// The policy and the recipe name other editions: `TP_STATUS_INVALID_ARGUMENT`.
+    EditionMismatch {
+        policy: Edition,
+        recipe: Edition,
+    },
+}
+
+impl Stop {
+    const fn status(&self) -> TpStatus {
+        match self {
+            Self::Status(status) => *status,
+            Self::Recipe(_) => TP_STATUS_POLICY_ERROR,
+            Self::RecipeEdition(_) | Self::Unavailable { .. } => TP_STATUS_UNSUPPORTED,
+            Self::EditionMismatch { .. } => TP_STATUS_INVALID_ARGUMENT,
+        }
+    }
+}
+
+impl From<TpStatus> for Stop {
+    fn from(status: TpStatus) -> Self {
+        Self::Status(status)
+    }
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Status(_) => Ok(()),
+            Self::Recipe(error) => write!(out, "not a recipe: {error}"),
+            Self::RecipeEdition(id) => write!(out, "{}", EditionNotInstalled(id)),
+            Self::Unavailable {
+                index,
+                operation,
+                edition,
+            } => write!(
+                out,
+                "recipe operation {index} ({operation}) needs Unicode data this build lacks for edition {}",
+                edition.id()
+            ),
+            Self::EditionMismatch { policy, recipe } => write!(
+                out,
+                "the policy is under edition {} and the recipe under {}; both must name one",
+                policy.id(),
+                recipe.id()
+            ),
+        }
+    }
+}
+
+/// The recipe in the `recipe_len` bytes at `recipe_ptr`, read from its text form.
+///
+/// # Safety
+/// If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+unsafe fn recipe_from_raw(recipe_ptr: *const u8, recipe_len: usize) -> Result<Recipe, Stop> {
+    // SAFETY: Upheld by the caller.
+    let bytes = unsafe { slice_from_raw_bytes(recipe_ptr, recipe_len) }
+        .ok_or(Stop::Status(TP_STATUS_INVALID_ARGUMENT))?;
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        Stop::Recipe(RecipeError::Syntax {
+            at: error.valid_up_to(),
+        })
+    })?;
+    text.parse::<Recipe>().map_err(|error| match error {
+        RecipeError::UnknownEdition => Stop::RecipeEdition(
+            text.strip_prefix(RECIPE_PREFIX)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .and_then(|rest| rest.split_once(':'))
+                .map_or("", |(edition, _)| edition)
+                .to_owned(),
+        ),
+        error => Stop::Recipe(error),
+    })
+}
+
+/// A copy of `text` whose allocation can fail.
+fn copy_text(text: &str) -> Result<String, TpStatus> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(text.len())
+        .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
+    copy.push_str(text);
+    Ok(copy)
+}
+
+/// The JSON `write` produces, in a string allocated to its measured length.
+fn render(write: impl Fn(&mut Sink<'_>) -> fmt::Result) -> Result<String, TpStatus> {
+    let mut counter = Sink::counter();
+    write(&mut counter).map_err(|_| TP_STATUS_INTERNAL_ERROR)?;
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(counter.len())
+        .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
+    buf.resize(counter.len(), 0);
+    let mut sink = Sink::buffer(&mut buf);
+    let written = write(&mut sink).map(|()| sink.len());
+    if written != Ok(buf.len()) {
+        return Err(TP_STATUS_INTERNAL_ERROR);
+    }
+    String::from_utf8(buf).map_err(|_| TP_STATUS_INTERNAL_ERROR)
+}
+
+fn changes_status(error: ChangesError) -> TpStatus {
+    match error {
+        ChangesError::Operation(error) => operation_status(error),
+        _ => TP_STATUS_INTERNAL_ERROR,
+    }
+}
+
+/// The handle for a transform's result: the proposed text, the record of `changes` and the
+/// history, and the admission of a cleaning.
+fn cleaning_handle(
+    transformed: &cleaning::Transformed<'_>,
+    changes: Option<&Changes<'_>>,
+    unit: InputUnit,
+    admission: Option<TpAdmission>,
+) -> Result<*mut TpCleaning, Stop> {
+    let style = Style {
+        edition: transformed.history().recipe().edition(),
+        ascii: false,
+    };
+    let base = transformed
+        .consumed_signature()
+        .map_or(0, |signature| signature.end);
+    let record = render(|sink| {
+        let offsets = InputOffsets::new(transformed.original(), unit, base);
+        json::cleaning(sink, style, changes, offsets, transformed.history())
+    })?;
+    let handle = TpCleaning {
+        proposed: Some(copy_text(transformed.as_str())?),
+        admission,
+        record,
+    };
+    Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
+}
+
+/// The result of a transform that stopped: a handle for a malformed input, else why it stopped.
+fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpCleaning, Stop> {
+    match error {
+        TransformError::InvalidEncoding(failure) => malformed_handle(&failure),
+        TransformError::Unavailable { operation } => Err(Stop::Unavailable {
+            index: operation,
+            operation: recipe
+                .operations()
+                .get(operation)
+                .map_or("", cleaning::Operation::name),
+            edition: recipe.edition(),
+        }),
+        TransformError::Operation(error) => Err(operation_status(error).into()),
+        _ => Err(TP_STATUS_INTERNAL_ERROR.into()),
+    }
+}
+
+fn malformed_handle(failure: &EncodingFailure) -> Result<*mut TpCleaning, Stop> {
+    let handle = TpCleaning {
+        proposed: None,
+        admission: None,
+        record: render(|sink| json::malformed_input(sink, failure))?,
+    };
+    Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
+}
+
+/// Run the recipe in the `recipe_len` bytes at `recipe_ptr` over `input` and, with a policy,
+/// admit the proposed text under it.
+///
+/// # Safety
+/// `policy` and `options` must be `NULL` or valid for reads for the call, and if
+/// `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+unsafe fn run_recipe(
+    policy: Option<*const TpPolicy>,
+    recipe_ptr: *const u8,
+    recipe_len: usize,
+    input: Result<Input<'_>, TpStatus>,
+    options: *const tp_options_t,
+) -> Result<*mut TpCleaning, Stop> {
+    // SAFETY: Upheld by the caller.
+    let policy = match policy.map(|policy| unsafe { policy.as_ref() }) {
+        Some(None) => return Err(TP_STATUS_INVALID_ARGUMENT.into()),
+        Some(Some(policy)) => Some(&policy.policy),
+        None => None,
+    };
+    // SAFETY: Upheld by the caller.
+    let options = unsafe { options_from_ffi(options) }?;
+    let input = input?;
+    // SAFETY: Upheld by the caller.
+    let recipe = unsafe { recipe_from_raw(recipe_ptr, recipe_len) }?;
+    let unit = InputUnit::of(&input);
+    let Some(policy) = policy else {
+        return match cleaning::transform(&recipe, input, &options) {
+            Ok(transformed) => {
+                let changes = change_view::proposed_changes(&transformed, &options)
+                    .map_err(changes_status)?;
+                cleaning_handle(&transformed, Some(&changes), unit, None)
+            }
+            Err(error) => transform_stop(error, &recipe),
+        };
+    };
+    if policy.edition() != recipe.edition() {
+        return Err(Stop::EditionMismatch {
+            policy: policy.edition(),
+            recipe: recipe.edition(),
+        });
+    }
+    match cleaning::clean(&recipe, policy, input, &options) {
+        Ok(cleaned) => {
+            let changes = change_view::cleaned_changes(&cleaned, &options)
+                .transpose()
+                .map_err(changes_status)?;
+            let admission = TpAdmission {
+                admission: cleaned.admission().clone(),
+                edition: policy.edition(),
+                checks_not_run: cleaned
+                    .refused()
+                    .map_or(0, |refused| refused.checks_not_run(policy).bits()),
+            };
+            cleaning_handle(
+                cleaned.transformed(),
+                changes.as_ref(),
+                unit,
+                Some(admission),
+            )
+        }
+        Err(error) => transform_stop(error, &recipe),
+    }
+}
+
+/// Clear `*out` and `*err_len`, then store the handle `make` gives, or write why it stopped.
+///
+/// # Safety
+/// `out` must be `NULL` or writable, and if non-null, `err_len` writable and `err_buf` writable
+/// for `err_cap` bytes.
+unsafe fn store_cleaning(
+    out: *mut *mut TpCleaning,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+    make: impl FnOnce() -> Result<*mut TpCleaning, Stop>,
+) -> TpStatus {
+    let mut stopped = None;
+    // SAFETY: Upheld by the caller.
+    let status = unsafe {
+        store_handle(out, || {
+            make().map_err(|stop| {
+                let status = stop.status();
+                stopped = Some(stop);
+                status
+            })
+        })
+    };
+    let message = stopped.unwrap_or(Stop::Status(status));
+    // SAFETY: Upheld by the caller.
+    unsafe { write_diagnostic(&message, err_buf, err_cap, err_len) };
+    status
+}
+
+/// Experimental: run the recipe whose text form is the `recipe_len` bytes at `recipe_ptr` over
+/// raw encoded bytes, within the caps in `options`.
+///
+/// # Safety
+/// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `options` must be non-null and valid for reads.
+/// - `out_cleaning` must be non-null and writable.
+/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_transform_bytes(
+    recipe_ptr: *const u8,
+    recipe_len: usize,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    options: *const tp_options_t,
+    out_cleaning: *mut *mut TpCleaning,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+            let input = slice_from_raw_bytes(input_ptr, input_len)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT)
+                .and_then(|bytes| byte_input(encoding, bytes));
+            run_recipe(None, recipe_ptr, recipe_len, input, options)
+        })
+    }
+}
+
+/// Experimental: [`tp_transform_bytes`] for native-endian UTF-16 code units.
+///
+/// # Safety
+/// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
+/// - `options` must be non-null and valid for reads.
+/// - `out_cleaning` must be non-null and writable.
+/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_transform_utf16(
+    recipe_ptr: *const u8,
+    recipe_len: usize,
+    units_ptr: *const u16,
+    units_len: usize,
+    options: *const tp_options_t,
+    out_cleaning: *mut *mut TpCleaning,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+            let input = slice_from_raw_u16(units_ptr, units_len)
+                .map(Input::Utf16Units)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT);
+            run_recipe(None, recipe_ptr, recipe_len, input, options)
+        })
+    }
+}
+
+/// Experimental: run the recipe over raw encoded bytes, then admit the whole proposed text under
+/// `policy`, within the caps in `options`.
+///
+/// # Safety
+/// - `policy` and `options` must be non-null and valid for reads.
+/// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_cleaning` must be non-null and writable.
+/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_clean_bytes(
+    policy: *const TpPolicy,
+    recipe_ptr: *const u8,
+    recipe_len: usize,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    options: *const tp_options_t,
+    out_cleaning: *mut *mut TpCleaning,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+            let input = slice_from_raw_bytes(input_ptr, input_len)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT)
+                .and_then(|bytes| byte_input(encoding, bytes));
+            run_recipe(Some(policy), recipe_ptr, recipe_len, input, options)
+        })
+    }
+}
+
+/// Experimental: [`tp_clean_bytes`] for native-endian UTF-16 code units.
+///
+/// # Safety
+/// - `policy` and `options` must be non-null and valid for reads.
+/// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
+/// - `out_cleaning` must be non-null and writable.
+/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_clean_utf16(
+    policy: *const TpPolicy,
+    recipe_ptr: *const u8,
+    recipe_len: usize,
+    units_ptr: *const u16,
+    units_len: usize,
+    options: *const tp_options_t,
+    out_cleaning: *mut *mut TpCleaning,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+            let input = slice_from_raw_u16(units_ptr, units_len)
+                .map(Input::Utf16Units)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT);
+            run_recipe(Some(policy), recipe_ptr, recipe_len, input, options)
+        })
+    }
+}
+
+/// Free a cleaning handle (`NULL` is a safe no-op), with the admission it lends.
+///
+/// # Safety
+/// `cleaning` must either be `NULL` or a handle returned by `tp_transform_*` or `tp_clean_*`
+/// that has not already been freed and has no active concurrent readers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_cleaning_free(cleaning: *mut TpCleaning) {
+    // SAFETY: Upheld by the caller.
+    unsafe { free_handle(cleaning) }
+}
+
+/// Return the cleaning outcome, or `TP_CLEANING_INVALID` if `cleaning == NULL`.
+///
+/// # Safety
+/// If `cleaning` is non-null, it must point to a live `TpCleaning`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_cleaning_outcome(cleaning: *const TpCleaning) -> TpCleaningOutcome {
+    // SAFETY: Upheld by the caller.
+    match unsafe { cleaning.as_ref() }.map(|c| c.proposed.is_some()) {
+        Some(true) => TP_CLEANING_COMPLETE,
+        Some(false) => TP_CLEANING_INVALID_ENCODING,
+        None => TP_CLEANING_INVALID,
+    }
+}
+
+/// Borrow the proposed UTF-8 text: what the recipe made of the input, never accepted text.
+///
+/// # Safety
+/// - `cleaning` must be `NULL` or point to a live `TpCleaning`.
+/// - `out_ptr` and `out_len` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_cleaning_proposed_utf8(
+    cleaning: *const TpCleaning,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Caller guarantees `cleaning` is `NULL` or live.
+        let bytes = match unsafe { cleaning.as_ref() }.map(|c| c.proposed.as_deref()) {
+            Some(Some(proposed)) => Ok(proposed.as_bytes()),
+            Some(None) => Err(TP_STATUS_UNSUPPORTED),
+            None => Err(TP_STATUS_INVALID_ARGUMENT),
+        };
+        // SAFETY: Caller guarantees the out pointers are `NULL` or writable.
+        unsafe { borrow_bytes(bytes, out_ptr, out_len) }
+    })
+}
+
+/// Borrow the admission of a cleaning's proposed text, valid until `tp_cleaning_free(cleaning)`;
+/// `NULL` for a transform, a malformed input or `NULL`.
+///
+/// # Safety
+/// `cleaning` must be `NULL` or point to a live `TpCleaning`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *const TpAdmission {
+    // SAFETY: Upheld by the caller.
+    unsafe { cleaning.as_ref() }
+        .and_then(|c| c.admission.as_ref())
+        .map_or(ptr::null(), ptr::from_ref)
+}
+
+/// Write the cleaning record as canonical JSON: the net changes and the history, or where a
+/// malformed input stops being well formed.
+///
+/// # Safety
+/// - `cleaning` must be `NULL` or point to a live `TpCleaning`.
+/// - `out_len` must be non-null and writable.
+/// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_cleaning_json(
+    cleaning: *const TpCleaning,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Caller guarantees `cleaning` is `NULL` or live.
+        let Some(cleaning) = (unsafe { cleaning.as_ref() }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        // SAFETY: `out_buf`/`out_len` validity upheld by caller.
+        unsafe {
+            write_json(out_buf, out_cap, out_len, |sink| {
+                sink.write_str(&cleaning.record)
             })
         }
     })

@@ -16,6 +16,13 @@ tp_admission_violation 1.0
 tp_admit_bytes 1.0
 tp_admit_utf16 1.0
 tp_catalogue_json 1.0
+tp_clean_bytes experimental
+tp_clean_utf16 experimental
+tp_cleaning_admission experimental
+tp_cleaning_free experimental
+tp_cleaning_json experimental
+tp_cleaning_outcome experimental
+tp_cleaning_proposed_utf8 experimental
 tp_editions_json 1.0
 tp_experimental_abi_version experimental
 tp_explain 1.0
@@ -49,5 +56,7 @@ tp_review_json experimental
 tp_review_outcome experimental
 tp_review_utf16 experimental
 tp_status_name 1.0
+tp_transform_bytes experimental
+tp_transform_utf16 experimental
 tp_wasm_alloc 1.0
 tp_wasm_dealloc 1.0

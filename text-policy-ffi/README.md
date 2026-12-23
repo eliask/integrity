@@ -1,6 +1,6 @@
 # Use text-policy from C, Python and JavaScript
 
-Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later releases only add to; a refusal's findings grouped by location, inspection and review are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
+Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later releases only add to; a refusal's findings grouped by location, inspection, review and cleaning are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
 The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline. Nothing is published to a registry yet: the install commands below take the files that [Build the packages](#build-the-packages) writes, and [Use a build without packages](#use-a-build-without-packages) needs only `cargo build`.
 
@@ -322,8 +322,8 @@ Every C call that can fail returns a `uint32_t` status. The bindings retry `BUFF
 | `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | The call needed a larger output or storage cap | Nothing |
 | `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped | Nothing |
 | `INVALID_ARGUMENT` | A null or misaligned pointer, an unknown constant, a value out of range, or a struct whose `size` is below its 1.0 size | Nothing; fix the call |
-| `UNSUPPORTED` | From a builder, a move to another edition or an inspection, an edition this build does not install or a rule, pack or preset ID it does not know; native UTF-16 passed to `*_bytes`; the accepted text of a refusal or a violation or finding of a pass; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; or an incompatible library or experimental call | Nothing |
-| `POLICY_ERROR` | A refused policy string, with its kind; or a builder setting that makes no policy, including a definition the build's features leave out | No policy was made |
+| `UNSUPPORTED` | From a builder, a move to another edition, an inspection or a cleaning, an edition this build does not install or a rule, pack or preset ID it does not know; a recipe operation that needs Unicode data the build lacks; native UTF-16 passed to `*_bytes`; the accepted text of a refusal or a violation or finding of a pass; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; or an incompatible library or experimental call | Nothing |
+| `POLICY_ERROR` | A refused policy string, with its kind; a builder setting that makes no policy, including a definition the build's features leave out; or a cleaning recipe that does not parse | No policy was made, or nothing was cleaned |
 | `BUFFER_TOO_SMALL` | A JSON writer's buffer is too small; `*out_len` holds the size needed | Retry with that size |
 
 A malformed input is a decision, not an error: admission refuses it at `ingress` with an `invalid_encoding` violation, and inspection returns `TP_INSPECTION_INVALID_ENCODING`. A cap that is too small never changes a decision: all caps under which a call completes give the same result. [Failures and deadlines](../text-policy/docs/guarantees.md#failures-and-deadlines)
@@ -342,10 +342,10 @@ The kind says more where the reader has evidence. `FEATURE_DISABLED` means the b
 
 ## What stays fixed
 
-Admission is a stable ABI with a major and a minor version, now 1.0; findings, inspection and review are experimental and negotiated on their own.
+Admission is a stable ABI with a major and a minor version, now 1.0; findings, inspection, review and cleaning are experimental and negotiated on their own.
 
 - **Admission, stable.** Policies, builders, editions, caps, the catalogue calls, admission and its record. A minor release only adds: functions, constants, members at the end of a struct, and record members, which a reader ignores when it does not know them. Removing or changing anything is a new major version, with a new library name. Before any other call, check `tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)`: the library must have the same major version and a minor version at least the one you need, the header's unless you use only an earlier minor's calls. The bindings check it when they load the library and raise or throw `UNSUPPORTED`.
-- **Experimental.** The findings calls (`tp_admission_finding*` and `tp_admission_checks_not_run`), inspection (`tp_inspect_*`) and review (`tp_review_*`), with the layouts of `tp_finding_t` and the inspection request, have their own version, `TP_EXPERIMENTAL_ABI_VERSION` (3), which must match exactly, and inspection results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before an experimental call, compare `tp_experimental_abi_version()` with the version you use, and before inspecting `tp_inspection_format()` with the tag you read. The bindings check both: inspection and review raise or throw `UNSUPPORTED` without calling the library, and a refusal's `findings` is `None` or `null`; admission keeps working.
+- **Experimental.** The findings calls (`tp_admission_finding*` and `tp_admission_checks_not_run`), inspection (`tp_inspect_*`), review (`tp_review_*`) and cleaning (`tp_transform_*`, `tp_clean_*` and `tp_cleaning_*`, with the recipe's text form), with the layouts of `tp_finding_t` and the inspection request, have their own version, `TP_EXPERIMENTAL_ABI_VERSION` (4), which must match exactly, and inspection results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before an experimental call, compare `tp_experimental_abi_version()` with the version you use, and before inspecting `tp_inspection_format()` with the tag you read. The bindings check both: inspection, review and cleaning raise or throw `UNSUPPORTED` without calling the library, and a refusal's `findings` is `None` or `null`; admission keeps working.
 
 **Growable structs.** Every struct you pass in or out starts with `uint32_t size`, which its `_INIT` macro sets to `sizeof` the struct your header declares: `TP_OPTIONS_INIT`, `TP_POLICY_ERROR_INIT`, `TP_VIOLATION_INIT` and `TP_FINDING_INIT`. The library reads and writes only the members within that size, so a program built against 1.0 keeps working with a 1.3 library whose structs have grown. A struct the library reads, `tp_options_t`, gives a member your size leaves out its default, and refuses a nonzero member past what the library knows with `UNSUPPORTED`, because it cannot honor it; a struct the library writes keeps your values past what it knows. A size below the struct's 1.0 size, such as a zeroed struct, is `INVALID_ARGUMENT`. The inspection request is the exception: its leading `uint32_t version`, which the library reads before anything else, names its layout, since experimental calls are replaced rather than grown.
 
@@ -353,7 +353,7 @@ Admission is a stable ABI with a major and a minor version, now 1.0; findings, i
 
 **Library names.** The shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
 
-**Threads.** A `TpPolicy` is immutable: share one between threads, and free it once every call using it has returned. The calls that take no handle, such as `tp_abi_version`, `tp_status_name`, `tp_explain`, `tp_editions_json` and `tp_catalogue_json`, and the strings the library lends are safe from any thread. A builder, an admission, an inspection and a review belong to one thread at a time: use your own lock, or hand one to another thread between calls. [`one_policy_serves_many_threads_at_once` in ffi_abi.rs](tests/ffi_abi.rs)
+**Threads.** A `TpPolicy` is immutable: share one between threads, and free it once every call using it has returned. The calls that take no handle, such as `tp_abi_version`, `tp_status_name`, `tp_explain`, `tp_editions_json` and `tp_catalogue_json`, and the strings the library lends are safe from any thread. A builder, an admission, an inspection, a review and a cleaning belong to one thread at a time: use your own lock, or hand one to another thread between calls. [`one_policy_serves_many_threads_at_once` in ffi_abi.rs](tests/ffi_abi.rs)
 
 Four identities answer four questions, and none stands in for another: the ABI version says how to make a call, the inspection format how to read an inspection, the edition which Unicode data applies, and the pinned policy what admission does. The committed lists of exported symbols and struct layouts, checked by `scripts/gate.sh`, hold the ABI to these rules. [abi/](abi)
 
@@ -375,11 +375,11 @@ The bindings check the input cap before they copy the input. A `tp_options_t` wi
 
 ## Where ranges point
 
-Every range is a half-open pair `[start, end]` in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations) in the input as passed, and a repair's `surviving` in the accepted text as returned. Only a repair's `before` always counts UTF-8 bytes, of a repair pass's input, which the caller never holds. A pass's record names the input's unit in `ingress.offset_unit`; a refusal's record has no `ingress`, and its ranges count in the unit of the input as passed, as listed below.
+Every range is a half-open pair `[start, end]` in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations, a change's `original`) in the input as passed, a repair's `surviving` in the accepted text and a change's `output` in the result as returned, and a cleaning's admission in its proposed text as returned. Only a repair's `before` and the ranges of a transform history always count UTF-8 bytes, of texts the caller never holds. A pass's record names the input's unit in `ingress.offset_unit`; a refusal's record has no `ingress`, and its ranges count in the unit of the input as passed, as listed below.
 
-- **C:** bytes of a byte input and UTF-16 code units of `tp_*_utf16`; `surviving` in UTF-8 bytes of the accepted text.
-- **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving` in code points of the accepted `str`.
-- **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving` in code units of the accepted string.
+- **C:** bytes of a byte input and UTF-16 code units of `tp_*_utf16`; `surviving`, a change's `output` and a cleaning's admission in UTF-8 bytes of the text they point into.
+- **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code points of the `str` they point into.
+- **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code units of the string they point into.
 
 A browser counts UTF-16 code units, as `textarea.setSelectionRange(start, end)` does, so a Python server that highlights a refused character in a form converts each code-point range of the submitted `str`:
 
@@ -538,6 +538,41 @@ To learn what in a text deserves a reader's attention, review it: `tp_review_byt
 
 A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` with no handle, and JavaScript throws them. Say the text was not checked; never treat it as clear. `tp_review_outcome()` gives `TP_REVIEW_CLEAR`, `TP_REVIEW_ATTENTION` or `TP_REVIEW_INVALID_ENCODING` without parsing the JSON.
 
+## Clean text before admission
+
+When a policy refuses text whose author wants it changed, such as END OF TEXT (U+0003) pasted from a PDF, run a recipe of transforms and admit the result: `policy.clean(recipe, value, options)` in Python and JavaScript, `tp_clean_bytes` or `tp_clean_utf16` in C. Store only the admission's accepted text. The proposed text is what the recipe made, and the policy can still refuse it. Cleaning is experimental. [Clean text before admission: operations, selectors and recipes for copied text](../text-policy/docs/cleaning.md)
+
+```python
+RECIPE = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"
+with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
+    cleaned = policy.clean(RECIPE, "echo hi\u0003 && rm -rf foo\n", policy.options_for_text(1000))
+    if isinstance(cleaned, tp.Cleaned) and isinstance(cleaned.admission, tp.Accepted):
+        print(repr(cleaned.admission.text))
+        for change in cleaned.changes:
+            print(change["original"], repr(change["removed"]), "->", repr(change["replacement"]), change["operations"])
+```
+
+```text
+'echo hi && rm -rf foo\n'
+[7, 8] '\x03' -> '' [0]
+```
+
+- **The recipe** is its text form, `tx-experimental-1:EDITION:OP,OP,...`, under the policy's edition; only the canonical spelling parses. `tp.transform(recipe, value, options)` in both bindings, or `tp_transform_bytes` and `tp_transform_utf16` in C, runs a recipe with no policy and gives only the proposed text.
+- **The result.** Python gives `tp.Cleaned(proposed, admission, changes, history)`, and JavaScript `{ outcome: CLEANING_COMPLETE, proposed, admission, changes, history }`. `admission` is the pass or refusal `admit` gives, of the proposed text, so its locations point into `proposed`. `changes` lists what changed from the input to the accepted text, transforms and repairs together, and is `None` or `null` when the policy refused the proposed text. Show a refused cleaning's proposed text only labelled as proposed, beside the refusal. A transform's result has no `admission`, and its `changes` run to the proposed text.
+- **Malformed input** gives `tp.MalformedInput(error, location)` in Python, `{ outcome: CLEANING_INVALID_ENCODING, error, location }` in JavaScript and the outcome `TP_CLEANING_INVALID_ENCODING` in C. No operation ran and nothing was replaced with U+FFFD: decode the input correctly first.
+- **Errors.** A recipe that does not parse raises or returns `POLICY_ERROR`, with the byte where it stops in the message or diagnostic. A recipe naming an edition the build does not install is `UNSUPPORTED`, with `requested_edition` (`requestedEdition`) and the installed editions, and so is an operation that needs Unicode data the build lacks for the recipe's edition, such as `nfkc` outside `u18.0.0-e18.0-cldr49-r1`. A policy under another edition than the recipe's is `INVALID_ARGUMENT`.
+- **In C**, `tp_cleaning_proposed_utf8()` borrows the proposed text, `tp_cleaning_admission()` lends the admission, which every `tp_admission_*()` reader takes and which you never free, and `tp_cleaning_json()` writes the cleaning record. The C call writes a diagnostic for the three errors above, as `tp_policy_parse()` does.
+
+### The cleaning record
+
+```text
+{"changes":[C, ...]|null, "history":H}
+```
+
+- A change `C` is `{"operations":[N, ...], "original":[S,E], "output":[S,E], "precision":"exact"|"composed"|"coarse", "removed":"...", "replacement":"...", "rules":["id", ...]}`: the range of the input it replaced and the range of the result its replacement fills ([Where ranges point](#where-ranges-point)), the text it removed and the text that replaces it, the recipe positions and the admission repairs that contributed, and its precision. `exact` is one edit, `composed` overlapping edits of several steps that cannot be divided, and `coarse` the text from the first difference to the last, when the precise list does not fit the storage cap. Applying the changes in order to the input gives the result exactly. The list is derived, neither unique nor minimal: the history and the repair ledger stay the records.
+- `H` is `{"recipe":"tx-experimental-1:...", "steps":[{"edits":[{"after":[S,E], "before":[S,E], "replacement":"..."}, ...], "index":N, "operation":"remove=U+0003"}, ...]}`: one step per operation in the order they ran, including those that changed nothing, with each edit's range in the text the operation was given (`before`) and in the text it made (`after`), in UTF-8 bytes.
+- A malformed input gives `{"error":E, "location":{"kind":"exact", "span":[S,E]}}`, with `error` as in an admission's `invalid_encoding` violation.
+
 ## C reference
 
 `#include "text_policy.h"`. Every call that can fail returns a `tp_status_t` ([Publish only on a decision](#publish-only-on-a-decision)), and `tp_status_name(status)` names it for a log line. The header gives each call's parameters and the exact statuses.
@@ -569,7 +604,8 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `tp_admission_checks_not_run(admission)`, `tp_admission_finding(admission, index, finding)`, `tp_admission_finding_reason(admission, index, reason, violation)`, `tp_admission_finding_name(admission, index, buf, cap, len)`, `tp_admission_findings_json(admission, buf, cap, len)` | Experimental findings ([The findings record](#the-findings-record)) |
 | `tp_inspection_format(ptr, len)`, `tp_inspect_bytes(...)`, `tp_inspect_utf16(...)`, `tp_inspection_outcome(...)`, `tp_inspection_json(...)` | Experimental inspection ([The inspection record](#the-inspection-record)) |
 | `tp_review_bytes(edition, len, encoding, input, len, medium, shown, options, review)`, `tp_review_utf16(...)`, `tp_review_outcome(...)`, `tp_review_json(...)` | Experimental review with `review@1` ([The review document](#the-review-document)) |
-| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free`, `tp_review_free` | Free a handle; `NULL` does nothing |
+| `tp_clean_bytes(policy, recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_clean_utf16(...)`, `tp_transform_bytes(recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_transform_utf16(...)`, `tp_cleaning_outcome(...)`, `tp_cleaning_proposed_utf8(...)`, `tp_cleaning_admission(...)`, `tp_cleaning_json(...)` | Experimental cleaning ([Clean text before admission](#clean-text-before-admission)) |
+| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free`, `tp_review_free`, `tp_cleaning_free` | Free a handle; `NULL` does nothing |
 | `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | WebAssembly hosts' allocator |
 
 ### Handles and ownership
@@ -581,8 +617,10 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `TpAdmission *` | caller | freed | `tp_admission_free()` |
 | `TpInspection *` | caller | freed | `tp_inspection_free()` |
 | `TpReview *` | caller | freed | `tp_review_free()` |
+| `TpCleaning *` | caller | freed | `tp_cleaning_free()` |
 | `tp_policy_string()` bytes | the policy | `tp_policy_free(policy)` | borrowed |
 | `tp_admission_accepted_utf8()` bytes | the admission | `tp_admission_free(admission)` | borrowed |
+| `tp_cleaning_proposed_utf8()` bytes, `tp_cleaning_admission()` admission | the cleaning | `tp_cleaning_free(cleaning)` | borrowed |
 | `tp_inspection_format()` bytes, `tp_status_name()` strings, `tp_explain()` text, `tp_violation_t.rule` and `.reason_id` bytes | the library | the library is unloaded | borrowed |
 | JSON from `*_json()`, diagnostics, builder messages, finding names | caller | your buffer | yours |
 | Input buffers | caller | the call returns | yours |
@@ -591,7 +629,7 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 - Inputs are pointer and length and may contain NUL bytes; `TP_STR(s)` gives both for a NUL-terminated string, and needs `<string.h>`. A pointer may be `NULL` only when its length is zero, and UTF-16 units must be 2-byte aligned.
 - A JSON writer measures its JSON and writes all of it or nothing. Call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len`. Then call it with a buffer of that length, and it returns `OK`. Writers allocate nothing.
 - Discriminants are `uint32_t` constants, never C enums, and zero is never valid: an outcome of 0 is `TP_OUTCOME_INVALID`, and a zero action, unit or BOM mode is `INVALID_ARGUMENT`.
-- A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission, an inspection or a review belongs to one thread at a time ([Threads](#what-stays-fixed)).
+- A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission, an inspection, a review or a cleaning belongs to one thread at a time ([Threads](#what-stays-fixed)).
 - Every struct you pass starts from its `_INIT` macro, which sets its `size` ([Growable structs](#what-stays-fixed)).
 - WebAssembly hosts allocate with `tp_wasm_alloc(size)`, which returns 8-byte aligned memory, a non-null sentinel for size 0, or `NULL`, and free with `tp_wasm_dealloc(ptr, size)`. Any call can grow memory, so take views of `memory.buffer` again after each call.
 
@@ -614,7 +652,9 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `policy.options_for_input(max_input_bytes)` | The caps for inputs of up to `max_input_bytes` bytes under this policy ([Size the caps](#size-the-caps)) | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.options_for_text(max_code_points)` | The caps for a `str` of up to `max_code_points` code points; a longer one raises `INPUT_TOO_LARGE` with `unit` `"code_points"` before it is copied | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic, findings)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, and `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library's experimental version is not the binding's | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
+| `policy.clean(recipe, input_data, options, *, encoding=None)` | Experimental: `tp.Cleaned(proposed, admission, changes, history)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`. | `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library's experimental version is not the binding's; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`. |
 | `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
+| `tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)` | Experimental: `tp.Transformed(proposed, changes, history)` with no admission, or `tp.MalformedInput` | As `policy.clean`, less the check of the policy's edition |
 | `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
 
 | Parameter | Type and default | Meaning |
@@ -636,8 +676,9 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `reason_id` | `str` | A catalogue ID: a rule ID, `kind:member` such as `limit:max`, or a `review@1` reason |
 | `max_code_points` | `int`, code points | The longest `str` the field takes, as `len()` counts it |
 | `rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars` | As in the signature | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
+| `recipe` | `str` | A recipe's text form, such as `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text)) |
 
-Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome` or `tp.InspectionOutcome`. `tp.KeptList(items, total, truncated)` iterates, indexes and measures its `items`.
+Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome`, `tp.InspectionOutcome` or `tp.CleaningOutcome`. `tp.KeptList(items, total, truncated)` iterates, indexes and measures its `items`.
 
 ## JavaScript reference
 
@@ -660,9 +701,11 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `policy.optionsForInput(maxInputBytes)` | The caps for inputs of up to `maxInputBytes` bytes under this policy | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.optionsForText(maxUnits)` | The caps for a string of up to `maxUnits` UTF-16 code units; a longer one throws `STATUS_INPUT_TOO_LARGE` with `unit` `"utf16_units"` before it is copied | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: OUTCOME_PASS, text, counts, ingress, repairs }` or `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic, findings }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` is experimental, as in Python | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `STATUS_INVALID_ARGUMENT` for `options` that are not `Options`, an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy. |
+| `policy.clean(recipe, input, options, { encoding })` | Experimental: `{ outcome: CLEANING_COMPLETE, proposed, admission, changes, history }` or `{ outcome: CLEANING_INVALID_ENCODING, error, location }`, as in Python | As in Python, with `STATUS_` names; `STATUS_INVALID_ARGUMENT` for a recipe that is not a string |
 | `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
 | `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: INSPECTION_COMPLETE, ... }` or `{ outcome: INSPECTION_INVALID_ENCODING, error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
 | `tp.review(edition, input, options, { encoding, medium, shown })` | Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"` | `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `STATUS_INVALID_ARGUMENT` for another member or medium |
+| `tp.transform(recipe, input, options, { encoding })` | Experimental: `{ outcome: CLEANING_COMPLETE, proposed, changes, history }` or `{ outcome: CLEANING_INVALID_ENCODING, error, location }`, as in Python | As for `policy.clean`, less the check of the policy's edition |
 | `tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)` | The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise | — |
 
 | Parameter | Type and default | Meaning |
@@ -681,6 +724,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `diagnostic` | Boolean; `false` | As in Python |
 | `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes` | A non-negative safe integer or a BigInt, bytes | As in Python's `max_input_bytes` and caps |
 | `rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars` | `rules` is `null` unless given, `packs` `true`, the others 0 or `false` | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
+| `recipe` | String | As in Python |
 | `medium`, `shown` | `"string"` unless given, and 64 | Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document) |
 | `size`, `ptr` | Numbers, bytes and a memory address | As `tp_wasm_alloc` and `tp_wasm_dealloc` take them |
 
@@ -724,6 +768,7 @@ match policy.admit(value, &options) {
 | The findings, experimental | `Refused::findings` gives `Findings` of `Finding`; `Refused::checks_not_run` gives `Checks` of `Check` |
 | The catalogue | `text_policy::catalogue`: `rule`, `reason`, `explain`, `check`, `unit`, `write_json` |
 | A repair | `Repair`, in a `RepairLedger` |
+| A cleaning, experimental | `text_policy::transform`: `Recipe`, `transform`, `clean`; `text_policy::changes`: `proposed_changes`, `cleaned_changes` |
 | No decision | `OperationError`, whose `resource_failure()` gives a `ResourceFailure`, and a builder's `BuildError` |
 
 Rust locations count UTF-8 bytes, or UTF-16 code units for `Input::Utf16Units`. [Check text fields in Rust](../text-policy/README.md) · [Rust API guide](../text-policy/docs/design.md)

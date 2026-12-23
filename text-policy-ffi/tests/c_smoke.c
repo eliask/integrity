@@ -13,7 +13,7 @@
 #define SMOKE_HAS_MMAP 1
 #endif
 
-/* The layout the header gives the request of experimental ABI 3: the version first. */
+/* The layout the header gives the experimental inspection request: the version first. */
 _Static_assert(offsetof(tp_inspection_request_t, version) == 0, "version first");
 _Static_assert(offsetof(tp_inspection_request_t, scalars) == 16, "scalars");
 _Static_assert(offsetof(tp_inspection_request_t, rules) == 24, "rules after the counts and flags");
@@ -70,6 +70,19 @@ static char *review_json(const TpReview *review) {
     check(buf != NULL, "malloc");
     size_t written = 0;
     check(tp_review_json(review, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "review json");
+    check(written == needed, "written == needed");
+    buf[written] = '\0';
+    return buf;
+}
+
+/* The cleaning's JSON, NUL-terminated, in a buffer the caller frees. */
+static char *cleaning_json(const TpCleaning *cleaning) {
+    size_t needed = 0;
+    check(tp_cleaning_json(cleaning, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "cleaning json size probe");
+    char *buf = malloc(needed + 1);
+    check(buf != NULL, "malloc");
+    size_t written = 0;
+    check(tp_cleaning_json(cleaning, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "cleaning json");
     check(written == needed, "written == needed");
     buf[written] = '\0';
     return buf;
@@ -488,6 +501,73 @@ int main(void) {
         ) == TP_STATUS_UNSUPPORTED && not_inspected == NULL,
         "another request version"
     );
+
+    /* 8. Clean a pasted command line: the recipe removes END OF TEXT, and prose@1 accepts the rest.
+       The proposed text is never accepted text; only the admission the cleaning lends gives that. */
+    const char *recipe = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003";
+    const char *pasted = "echo hi\x03 && rm -rf foo\n";
+    TpCleaning *cleaned = NULL;
+    check(
+        tp_clean_bytes(
+            policy, TP_STR(recipe), TP_ENCODING_UTF8, TP_STR(pasted), &options, &cleaned, err_buf,
+            sizeof(err_buf), &err_len
+        ) == TP_STATUS_OK && err_len == 0,
+        "clean"
+    );
+    check(tp_cleaning_outcome(cleaned) == TP_CLEANING_COMPLETE, "cleaning complete");
+    const TpAdmission *cleaned_admission = tp_cleaning_admission(cleaned);
+    check(tp_admission_outcome(cleaned_admission) == TP_OUTCOME_PASS, "the proposed text is accepted");
+    const uint8_t *text = NULL;
+    size_t text_len = 0;
+    check(tp_admission_accepted_utf8(cleaned_admission, &text, &text_len) == TP_STATUS_OK, "accepted");
+    check(text_len == 22 && memcmp(text, "echo hi && rm -rf foo\n", 22) == 0, "accepted text");
+    char *record = cleaning_json(cleaned);
+    check(
+        strstr(record, "{\"changes\":[{\"operations\":[0],\"original\":[7,8],\"output\":[7,7],"
+                       "\"precision\":\"exact\",\"removed\":\"\\u0003\",\"replacement\":\"\",\"rules\":[]}],")
+            == record,
+        "the change, in input bytes"
+    );
+    free(record);
+    tp_cleaning_free(cleaned);
+
+    /* A transform of UTF-16 counts the change's original range in code units, past U+1F600. */
+    const uint16_t units_in[] = {0xD83D, 0xDE00, 'a', 0x0003, 'b'};
+    check(
+        tp_transform_utf16(TP_STR(recipe), units_in, 5, &options, &cleaned, NULL, 0, NULL) == TP_STATUS_OK,
+        "transform utf16"
+    );
+    check(tp_cleaning_admission(cleaned) == NULL, "a transform admits nothing");
+    check(tp_cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_OK, "proposed");
+    check(text_len == 6 && memcmp(text, "\xF0\x9F\x98\x80" "ab", 6) == 0, "proposed text");
+    record = cleaning_json(cleaned);
+    check(strstr(record, "\"original\":[3,4],\"output\":[5,5]") != NULL, "code units in, UTF-8 bytes out");
+    free(record);
+    tp_cleaning_free(cleaned);
+
+    /* A recipe that does not parse is a policy error; malformed input is an outcome, never U+FFFD. */
+    check(
+        tp_transform_bytes(
+            TP_STR("tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus"), TP_ENCODING_UTF8, TP_STR("ab"),
+            &options, &cleaned, err_buf, sizeof(err_buf), &err_len
+        ) == TP_STATUS_POLICY_ERROR && cleaned == NULL && err_len > 0,
+        "recipe syntax error"
+    );
+    const uint8_t bad_utf8[] = {'a', 0xFF};
+    check(
+        tp_transform_bytes(TP_STR(recipe), TP_ENCODING_UTF8, bad_utf8, 2, &options, &cleaned, NULL, 0, NULL)
+            == TP_STATUS_OK,
+        "transform malformed"
+    );
+    check(tp_cleaning_outcome(cleaned) == TP_CLEANING_INVALID_ENCODING, "malformed outcome");
+    check(tp_cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_UNSUPPORTED, "no proposed text");
+    record = cleaning_json(cleaned);
+    check(
+        strcmp(record, "{\"error\":\"invalid_utf8\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}") == 0,
+        "malformed record"
+    );
+    free(record);
+    tp_cleaning_free(cleaned);
 
     /* 9. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);
