@@ -2,6 +2,8 @@
 
 use std::fmt::{self, Write as _};
 
+use text_policy::inspection::review::Medium;
+
 use crate::json::{JcsObject, JcsValue, ParseLimits, write_jcs_string};
 
 pub const PROTOCOL_FAMILY: &str = "text-policy-debugger";
@@ -261,6 +263,15 @@ pub(crate) enum RequestOp {
         range: ParsedSpan,
         budget: ParsedDebugBudget,
     },
+    /// What in a registered specimen deserves attention, under `review@1`.
+    Review {
+        key: ParsedAnalysisKey,
+        edition: String,
+        medium: Medium,
+        core_options: ParsedCoreOptions,
+        /// Locations kept in the reply; the counts are exact whatever it is.
+        shown: usize,
+    },
     /// A chunk of a value a retained run holds, by run ID.
     ReadValue {
         run: String,
@@ -312,6 +323,7 @@ fn known_op_name(s: &str) -> Option<&'static str> {
         "evaluate" => Some("evaluate"),
         "inspect-range" => Some("inspect-range"),
         "read-value" => Some("read-value"),
+        "review" => Some("review"),
         _ => None,
     }
 }
@@ -811,6 +823,45 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 edition,
                 range,
                 budget,
+            }
+        }
+        "review" => {
+            let key_val = op_obj.get("key").ok_or_else(|| {
+                ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
+            })?;
+            let key = parse_analysis_key(key_val, "operation.key", &ctx)?;
+            let edition =
+                req_non_empty_str(op_obj, "edition", "operation.edition", &ctx)?.to_owned();
+            let medium = match req_str(op_obj, "medium", "operation.medium", &ctx)? {
+                "file" => Medium::File,
+                "string" => Medium::String,
+                _ => {
+                    return Err(ctx.err(
+                        RpcErrorCode::InvalidRequest,
+                        "operation.medium must be \"file\" or \"string\"",
+                    ));
+                }
+            };
+            let options_val = op_obj.get("core_options").ok_or_else(|| {
+                ctx.err(
+                    RpcErrorCode::InvalidRequest,
+                    "operation.core_options is required",
+                )
+            })?;
+            let core_options = parse_core_options(options_val, "operation.core_options", &ctx)?;
+            let shown = req_index_usize(op_obj, "shown", "operation.shown", &ctx)?;
+            if shown > MAX_PAGE_ITEMS {
+                return Err(ctx.err(
+                    RpcErrorCode::ResourceLimit,
+                    format!("operation.shown ({shown}) exceeds cap {MAX_PAGE_ITEMS}"),
+                ));
+            }
+            RequestOp::Review {
+                key,
+                edition,
+                medium,
+                core_options,
+                shown,
             }
         }
         "read-value" => {

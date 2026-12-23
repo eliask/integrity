@@ -9,6 +9,7 @@ import path from "node:path";
 import {
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -24,7 +25,7 @@ test("a worker of a newer build refuses to start, and the page asks the reader t
     cdp = await launchChromiumCdp(chromeBin);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
-    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/` });
+    await openWithProsePolicy(cdp, `http://127.0.0.1:${port}/text-policy/`);
     await cdp.waitFor(`() => (${DECISION}).includes('Accepted with 1 repair')`, "first result", 60000);
 
     // The site is updated: the next worker to start finds another build.

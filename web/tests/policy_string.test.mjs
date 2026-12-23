@@ -67,24 +67,25 @@ test("a draft starts from a preset, and only the rules decide its label", async 
   });
   assert.equal(policy.pinned, VECTORS.valid["bom-strip"].string);
 
-  // A rule edit is Custom; editing it back to the preset's action is the preset again.
+  // A rule edit is the preset, modified; editing it back to the preset's action is the preset
+  // again.
   policy = await compile({ preset: "prose@1", repertoire: latin, rules: { "emoji@1": "reject" } });
-  assert.equal(policy.label, "Custom");
+  assert.equal(policy.label, "prose@1, modified");
   policy = await compile({ preset: "prose@1", repertoire: latin, rules: { "emoji@1": "permit" } });
   assert.equal(policy.label, "prose@1");
   assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
 });
 
 test("the panel label follows the rule map while the preset stays the starting point", async () => {
-  const session = createDebuggerSession({ client: await startClient() });
+  const session = createDebuggerSession({ client: await startClient(), baseFieldId: "prose@1" });
   await session.init();
   const panel = () => session.getViewModel().policyPanel;
   assert.equal(panel().applied.label, "Multiline prose");
   assert.equal(panel().policyString, PROSE_ANY);
 
   await session.setRuleAction("line-end-whitespace@1", "reject");
-  assert.equal(panel().applied.label, "Custom");
-  assert.equal(panel().applied.labelNote, "Its rules match no preset exactly.");
+  assert.equal(panel().applied.label, "Multiline prose, modified");
+  assert.equal(panel().applied.labelNote, null);
   assert.equal(panel().fieldId, "prose@1");
   assert.match(panel().policyString, /,line-end-whitespace@1=reject,/);
 
@@ -95,7 +96,7 @@ test("the panel label follows the rule map while the preset stays the starting p
 });
 
 test("the applied policy lists its repertoire, limits, BOM handling and edition", async () => {
-  const session = createDebuggerSession({ client: await startClient() });
+  const session = createDebuggerSession({ client: await startClient(), baseFieldId: "prose@1" });
   await session.init();
   const vector = VECTORS.valid["label-latin-greek-max-80"];
   const vm = await session.applyLinkPolicy(vector.string);
@@ -118,11 +119,14 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
     units.policyPanel.applied.length,
     "At most 96 UTF-8 bytes; at least 1 code point; 2 to 50 UTF-16 units; 1 to 40 grapheme clusters",
   );
-  assert.equal(units.policyPanel.applied.label, "Custom");
+  assert.equal(
+    units.policyPanel.applied.label,
+    "Selected checks (1 rule, 1\u201340 graphemes, at least 1 scalar, 2\u201350 UTF-16 units, at most 96 bytes)",
+  );
 });
 
 test("every valid vector and short form restores to controls that spell the same pinned string", async () => {
-  const session = createDebuggerSession({ client: await startClient() });
+  const session = createDebuggerSession({ client: await startClient(), baseFieldId: "prose@1" });
   await session.init();
   const cases = [
     ...Object.entries(VECTORS.valid).map(([name, v]) => [name, v.string, v.string]),
@@ -131,14 +135,16 @@ test("every valid vector and short form restores to controls that spell the same
   for (const [name, input, pinned] of cases) {
     const vm = await session.applyLinkPolicy(input);
     assert.equal(vm.policyPanel.linkError, null, `${name}: ${input}`);
-    assert.equal(vm.policyPanel.policyString, pinned, `${name}: ${input}`);
+    // A policy with no rules, packs or limits is no field policy, which the panel shows as such.
+    const none = session.getState().policy.label === "No field restrictions";
+    assert.equal(vm.policyPanel.policyString, none ? null : pinned, `${name}: ${input}`);
     assert.equal(vm.decision.kind === "error", false, `${name}: text is checked`);
     assert.equal(session.getState().policy.pinned, pinned, `${name}: the applied policy`);
   }
 });
 
 test("every invalid vector is refused, suspends checking, and Reset resumes it", async () => {
-  const session = createDebuggerSession({ client: await startClient() });
+  const session = createDebuggerSession({ client: await startClient(), baseFieldId: "prose@1" });
   await session.init();
   // A link is read as a pinned string when it starts with a version marker and as a short form
   // otherwise, so the pinned reader's vectors apply to marked strings only.
@@ -176,10 +182,64 @@ test("every invalid vector is refused, suspends checking, and Reset resumes it",
 
 test("an empty link selects the default policy", async () => {
   const label = VECTORS.valid["label-latin-greek-max-80"].string;
-  const session = createDebuggerSession({ client: await startClient(), initialPolicyString: label });
+  const session = createDebuggerSession({
+    client: await startClient(),
+    baseFieldId: "prose@1",
+    initialPolicyString: label,
+  });
   await session.init();
   assert.equal(session.getViewModel().policyPanel.policyString, label);
   const vm = await session.applyLinkPolicy("");
   assert.equal(vm.policyPanel.policyString, PROSE_ANY);
   assert.equal(vm.policyPanel.canReset, false);
+});
+
+test("with no field policy the page answers with the review and names no policy", async () => {
+  const session = createDebuggerSession({ client: await startClient() });
+  await session.init();
+  let vm = session.getViewModel();
+  // The first screen: an empty editor, nothing to inspect yet, and no field policy.
+  assert.equal(vm.sourceText, "");
+  assert.equal(vm.review.headline, "Nothing to inspect yet");
+  assert.equal(vm.policyPanel.fieldId, "none");
+  assert.equal(vm.policyPanel.fieldActive, false);
+  assert.equal(vm.policyPanel.applied, null);
+  assert.equal(vm.decision.kind, "none");
+  assert.equal(vm.decision.heading, "No field policy selected");
+  assert.equal(vm.policyPanel.emptyReason, "No field policy is selected, so no rule checks this text.");
+
+  vm = await session.setTypedText("Please verify p\u0430ypal.com now");
+  assert.equal(vm.review.outcome, "attention");
+  assert.equal(vm.review.headline, "Review recommended: 1 warning location");
+  const [word] = vm.review.warnings;
+  assert.equal(word.label, "Mixed-script word");
+  assert.deepEqual(
+    word.word.map((seg) => [seg.text, seg.odd]),
+    [["p", false], ["\u0430", true], ["ypal", false]],
+  );
+  assert.equal(word.detailLines[0], "U+0430 CYRILLIC SMALL LETTER A is Cyrillic");
+  // No green verdict stands in for the review.
+  assert.equal(vm.decision.kind, "none");
+
+  // Choosing a field adds its verdict, named by its policy, below the review.
+  vm = await session.selectFieldProfile("label@1");
+  assert.equal(vm.review.outcome, "attention");
+  assert.equal(vm.decision.heading, "Refused");
+  assert.equal(vm.decision.policyName, "Single-line label");
+  assert.equal(vm.policyPanel.fieldActive, true);
+
+  // A repair is a change, not plain acceptance.
+  vm = await session.selectFieldProfile("prose@1");
+  vm = await session.setTypedText("note\u200Bbook");
+  assert.equal(vm.decision.heading, "Accepted with 1 repair");
+  assert.equal(vm.decision.repaired, true);
+  assert.equal(vm.review.warnings[0].label, "Hidden spacing");
+
+  // Rules chosen without a field make a policy that says what it checks.
+  vm = await session.selectFieldProfile("none");
+  assert.equal(vm.decision.kind, "none");
+  vm = await session.setRuleAction("bidi-controls@1", "reject");
+  assert.equal(vm.policyPanel.applied.label, "Selected checks (1 rule)");
+  assert.equal(vm.decision.policyName, "Selected checks (1 rule)");
+  assert.equal(vm.decision.heading, "Accepted unchanged");
 });

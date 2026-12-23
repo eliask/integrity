@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -218,7 +219,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
         : "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')";
 
     for (const id of EXAMPLE_IDS) {
-      await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+      await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
       await setViewport(1280, 800);
       await cdp.waitFor(
         "() => document.querySelectorAll('[data-role=\"example-select\"] option:not([disabled])').length >= 5 && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
@@ -442,7 +443,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     const viewportCheck1280 = await cdp.evaluate(`({
       detailText: document.querySelector('[data-part="character-detail"]').textContent,
       revealText: document.querySelector('[data-role="active-line-reveal"]').textContent,
-      resultBottom: document.querySelector('[data-part="decision"]').getBoundingClientRect().bottom,
+      // The inspection is the page's answer, right below the text.
+      resultBottom: document.querySelector('[data-part="review"]').getBoundingClientRect().bottom,
       winHeight: window.innerHeight,
     })`);
     assert.match(viewportCheck1280.revealText, /ZWSP.*SHY|SHY/);

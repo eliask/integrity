@@ -22,7 +22,8 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-    const open = async (hash = "") => {
+    // The policy scenarios start from prose@1, which the page link names.
+    const open = async (hash = "#prose@1:any") => {
       // A change of the hash alone keeps the old page, whose verdict or link error would satisfy
       // the wait below, so every open starts from an empty document.
       await cdp.send("Page.navigate", { url: "about:blank" });
@@ -58,6 +59,8 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.match(tagSummary, /^28 hidden tag characters: invisible characters that software can read as text\. Tag payload sequences refuses them\.$/);
     assert.doesNotMatch(await read("body"), /Exclamation mark/);
     assert.equal(await cdp.evaluate(`document.querySelectorAll('.itd-active-line-reveal .itd-reveal-token').length`), 1);
+    // The inspection above the policy says what the hidden characters spell.
+    assert.match(await read('[data-part="review"]'), /28 hidden tag letters spell "ignore previous instructions"\./);
 
     // W2: a direction mark has a readable chip and a one-line explanation.
     await type("abc‏def");

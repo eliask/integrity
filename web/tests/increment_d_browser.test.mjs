@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -94,7 +95,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     };
 
     await setViewport(1280, 800);
-    await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+    await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('[data-role=\"field-selector\"]') !== null",
       "Increment D debugger boot",
@@ -173,7 +174,8 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       "Repeated interior spaces refuses again",
     );
 
-    // --- 2. Example #5: Latin word containing a Cyrillic letter selects the label, which refuses it ---
+    // --- 2. Example #5: Latin word containing a Cyrillic letter warns in the inspection under any
+    // field, and the label refuses it ---
     await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
     await cdp.waitFor(
       "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true'",
@@ -185,8 +187,13 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"review-warning\"][data-reason=\"mixed-script-word\"]') !== null && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "Example #5 warns in the inspection while Multiline prose accepts it",
+    );
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').click()");
+    await cdp.waitFor(
       "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Mixed-script words')",
-      "Example #5 selects Single-line label and is refused",
+      "Single-line label refuses Example #5",
     );
     await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
     await cdp.waitFor(

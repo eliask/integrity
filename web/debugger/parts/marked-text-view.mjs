@@ -135,7 +135,7 @@ export function createMarkedTextView(container, callbacks = {}) {
     });
     customOpt = el("option", {
       value: "__custom__",
-      textContent: "Custom text",
+      textContent: "Your text",
     });
     fileOpt = el("option", {
       value: "__file__",
@@ -237,7 +237,7 @@ export function createMarkedTextView(container, callbacks = {}) {
         autocomplete: "off",
         autocapitalize: "off",
         rows: 1,
-        placeholder: "Type, paste, or open a file to inspect…",
+        placeholder: "Paste text to inspect",
         "aria-label": "Text to inspect",
       })
     : null;

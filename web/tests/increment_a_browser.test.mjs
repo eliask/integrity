@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -91,10 +92,19 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
   assert.equal(ignored, st);
   assert.equal(ignored.phase, "checking");
 
+  // A verdict appears only under a chosen field policy.
   const settled = reduce(st, {
     type: "EVAL_SETTLED",
     evalSeq: 2,
     acceptedText: "notebook",
+    policy: {
+      label: "prose@1",
+      repertoire: { mode: "unrestricted" },
+      limits: {},
+      bom: "text",
+      edition: "u18.0.0-e18.0-cldr49-r1",
+      pinned: "tp1:test",
+    },
     evaluationVm: { verdictKind: "pass", frame: { ledgers: [] } },
   });
   assert.equal(settled.phase, "ready");
@@ -125,7 +135,7 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
     const networkFailures = [];
     const originPrefix = `http://127.0.0.1:${serverInfo.port}/`;
     const wsRef = cdp;
-    await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+    await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
 
     await cdp.waitFor(
       `() => {
@@ -224,7 +234,9 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           attrStrings,
           rects: {
             policyHeadBottom: policyHead.getBoundingClientRect().bottom,
+            policyHeadTop: policyHead.getBoundingClientRect().top,
             mainTop: mainRegion.getBoundingClientRect().top,
+            mainBottom: mainRegion.getBoundingClientRect().bottom,
             resultBottom: result.getBoundingClientRect().bottom,
             policyRulesTop: policyRules.getBoundingClientRect().top,
           },
@@ -261,9 +273,10 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       assert.match(snapshot.policyRulesText, /Repairs this text in 1 place\./);
 
       if (vp.mobile) {
+        // The text and its inspection come first; the field policy is a later choice.
         assert.ok(
-          snapshot.rects.policyHeadBottom <= snapshot.rects.mainTop + 2,
-          "On 390px mobile, Field policy should sit above text surface",
+          snapshot.rects.mainBottom <= snapshot.rects.policyHeadTop + 2,
+          "On 390px mobile, the text surface should sit above Field policy",
         );
         assert.ok(
           snapshot.rects.resultBottom <= snapshot.rects.policyRulesTop + 2,

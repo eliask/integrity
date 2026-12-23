@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
+use text_policy::inspection::review::{self, Medium, ReviewRequest};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
@@ -246,6 +247,13 @@ impl DemoEngine {
                 range,
                 budget,
             } => self.op_read_value(req, run, value, range, budget),
+            RequestOp::Review {
+                key,
+                edition,
+                medium,
+                core_options,
+                shown,
+            } => self.op_review(req, key, edition, *medium, *core_options, *shown),
         }
     }
 
@@ -597,52 +605,13 @@ impl DemoEngine {
         options: &Options,
         detail: DetailRequest,
     ) -> Result<EngineReply, RequestError> {
-        let temp_utf8: String;
-        let input: Input<'_> = match (&specimen.payload, key.analysis.interpretation) {
-            (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
-                match encoding {
-                    ByteEncoding::Utf8 => Input::Utf8Bytes(b),
-                    ByteEncoding::Utf16Le => Input::Utf16LeBytes(b),
-                    ByteEncoding::Utf16Be => Input::Utf16BeBytes(b),
-                }
-            }
-            (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
-                let s = std::str::from_utf8(b).map_err(|_| {
-                    RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::InvalidValue,
-                        "decoded-text interpretation requires valid UTF-8 bytes",
-                    )
-                })?;
-                Input::Str(s)
-            }
-            (SpecimenPayload::Utf16Units(u), ParsedInterpretation::NativeUtf16) => {
-                Input::Utf16Units(u)
-            }
-            (SpecimenPayload::Utf16Units(u), ParsedInterpretation::DecodedText) => {
-                temp_utf8 = String::from_utf16(u).map_err(|_| {
-                        RequestError::new(
-                            &req.request_id,
-                            &req.worker_epoch,
-                            req.op_name,
-                            RpcErrorCode::InvalidValue,
-                            "decoded-text interpretation requires valid UTF-16 without unpaired surrogates",
-                        )
-                    })?;
-                Input::Str(&temp_utf8)
-            }
-            _ => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InvalidRequest,
-                    "interpretation kind does not match specimen storage kind",
-                ));
-            }
-        };
+        let mut temp_utf8 = String::new();
+        let input = specimen_input(
+            req,
+            &specimen.payload,
+            key.analysis.interpretation,
+            &mut temp_utf8,
+        )?;
 
         let admission = policy
             .admit(input, options)
@@ -721,6 +690,79 @@ impl DemoEngine {
                     "allocation failed serializing evaluate response",
                 )
             })
+    }
+
+    /// What in a registered specimen deserves attention, under `review@1`: the review's JSON, in
+    /// the input's units, for every verdict, including a review that could not finish. Nothing
+    /// is retained.
+    fn op_review(
+        &mut self,
+        req: &ParsedRequest,
+        key: &ParsedAnalysisKey,
+        edition: &str,
+        medium: Medium,
+        core_options: ParsedCoreOptions,
+        shown: usize,
+    ) -> Result<EngineReply, RequestError> {
+        let edition = Edition::from_id(edition).ok_or_else(|| {
+            RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::UnsupportedCapability,
+                format!("edition {edition} is not installed in this build"),
+            )
+        })?;
+        let spec_key = (key.specimen.id.clone(), key.specimen.revision.clone());
+        let specimen = self.specimens.get(&spec_key).cloned().ok_or_else(|| {
+            RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::InvalidValue,
+                format!(
+                    "specimen {}@{} is not registered",
+                    key.specimen.id, key.specimen.revision
+                ),
+            )
+        })?;
+        // The debugger is built with every table and matcher a review needs.
+        let request = ReviewRequest::new(edition, medium)
+            .map_err(|_| operation_error(req, OperationError::Internal))?
+            .shown(shown);
+        let mut temp_utf8 = String::new();
+        let input = specimen_input(req, &specimen.payload, key.interpretation, &mut temp_utf8)?;
+        let result = review::review(input, &request, &options_from_core(core_options));
+
+        let mut out = FallibleString::new();
+        let res = (|| -> fmt::Result {
+            write_ok_envelope_prefix(req, &mut out)?;
+            // What was reviewed, which the client checks against what it asked for.
+            out.write_str("{\"key\":{\"interpretation\":")?;
+            write_interpretation_json(key.interpretation, &mut out)?;
+            out.write_str(",\"run\":")?;
+            write_str(&mut out, &key.run)?;
+            out.write_str(",\"specimen\":{\"id\":")?;
+            write_str(&mut out, &key.specimen.id)?;
+            out.write_str(",\"revision\":")?;
+            write_str(&mut out, &key.specimen.revision)?;
+            out.write_str("}},\"op\":\"review\",\"review\":")?;
+            review::write_json(&mut out, &request, &result, false)?;
+            out.write_str("}}")
+        })();
+        res.map(|()| EngineReply {
+            json: out.into_string(),
+            buffers: Vec::new(),
+        })
+        .map_err(|_| {
+            RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::ResourceLimit,
+                "allocation failed serializing review response",
+            )
+        })
     }
 
     /// The anatomy of a range of a registered specimen. Nothing is retained: the frame carries
@@ -1073,6 +1115,58 @@ pub(crate) fn write_ok_envelope_prefix(
     out.write_str(",\"status\":\"ok\",\"worker_epoch\":")?;
     write_str(out, &req.worker_epoch)?;
     out.write_str(",\"operation\":")
+}
+
+/// The engine input for a specimen read under `interpretation`. Decoded text from UTF-16 is
+/// converted into `temp_utf8`, which the input then borrows.
+fn specimen_input<'a>(
+    req: &ParsedRequest,
+    payload: &'a SpecimenPayload,
+    interpretation: ParsedInterpretation,
+    temp_utf8: &'a mut String,
+) -> Result<Input<'a>, RequestError> {
+    let invalid = |code, message: &str| {
+        RequestError::new(
+            &req.request_id,
+            &req.worker_epoch,
+            req.op_name,
+            code,
+            message,
+        )
+    };
+    Ok(match (payload, interpretation) {
+        (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
+            match encoding {
+                ByteEncoding::Utf8 => Input::Utf8Bytes(b),
+                ByteEncoding::Utf16Le => Input::Utf16LeBytes(b),
+                ByteEncoding::Utf16Be => Input::Utf16BeBytes(b),
+            }
+        }
+        (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
+            Input::Str(std::str::from_utf8(b).map_err(|_| {
+                invalid(
+                    RpcErrorCode::InvalidValue,
+                    "decoded-text interpretation requires valid UTF-8 bytes",
+                )
+            })?)
+        }
+        (SpecimenPayload::Utf16Units(u), ParsedInterpretation::NativeUtf16) => Input::Utf16Units(u),
+        (SpecimenPayload::Utf16Units(u), ParsedInterpretation::DecodedText) => {
+            *temp_utf8 = String::from_utf16(u).map_err(|_| {
+                invalid(
+                    RpcErrorCode::InvalidValue,
+                    "decoded-text interpretation requires valid UTF-16 without unpaired surrogates",
+                )
+            })?;
+            Input::Str(temp_utf8)
+        }
+        _ => {
+            return Err(invalid(
+                RpcErrorCode::InvalidRequest,
+                "interpretation kind does not match specimen storage kind",
+            ));
+        }
+    })
 }
 
 pub(crate) const fn options_from_core(core: ParsedCoreOptions) -> Options {

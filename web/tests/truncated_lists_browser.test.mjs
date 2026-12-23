@@ -10,6 +10,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -57,7 +58,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/` });
+    await openWithProsePolicy(cdp, `http://127.0.0.1:${port}/text-policy/`);
     await cdp.waitFor(
       "() => /^Accepted/.test(document.querySelector('[data-role=\"verdict-heading\"]')?.textContent ?? '')",
       "the first example",

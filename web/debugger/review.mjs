@@ -1,0 +1,211 @@
+/**
+ * What the page shows of a review@1 result: the engine's answer to "what in this text deserves
+ * attention?", with no field policy. The engine classifies, counts and ranks; this module only
+ * words what it reports, using the engine's own labels so the page, `text-inspect` and the
+ * extension say the same thing.
+ *
+ * Pure ES module (no DOM).
+ */
+
+import { formatCodePointHex, formatListPlain } from "./present.mjs";
+
+const count = (n) => n.toLocaleString("en-US");
+const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+
+/** Classes 5 and 6 only describe. */
+const DESCRIBED_CLASS_NAMES = Object.freeze({ 5: "Typography", 6: "Layout" });
+
+/**
+ * Text quoted from the input, with every character that could hide or reorder what is drawn
+ * (format, private-use, unassigned and separator characters) written as its code point.
+ */
+function quoted(text) {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, (ch) => `[${formatCodePointHex(ch.codePointAt(0))}]`);
+}
+
+/** `U+202E RIGHT-TO-LEFT OVERRIDE`, or the code point alone when the engine gave no name. */
+function scalarLabel(item) {
+  const hex = formatCodePointHex(item.scalar);
+  return item.name ? `${hex} ${item.name}` : hex;
+}
+
+/** The word of a mixed-script location, cut into runs with each odd letter marked. */
+function wordSegments(location, sourceMap) {
+  const [start, end] = location.span;
+  const odd = [...(location.word?.odd?.items ?? [])].sort((a, b) => a.span[0] - b.span[0]);
+  const segments = [];
+  let at = start;
+  for (const letter of odd) {
+    const [s, e] = letter.span;
+    if (s < at || e > end) continue;
+    if (s > at) segments.push(Object.freeze({ text: quoted(sourceMap.decodeNativeSlice(at, s)), odd: false }));
+    segments.push(Object.freeze({ text: quoted(sourceMap.decodeNativeSlice(s, e)), odd: true }));
+    at = e;
+  }
+  if (at < end) segments.push(Object.freeze({ text: quoted(sourceMap.decodeNativeSlice(at, end)), odd: false }));
+  return Object.freeze(segments);
+}
+
+/** What a location's detail adds: the odd letters, the hidden tag text or a byte reading. */
+function locationDetail(location, sourceMap) {
+  const lines = [];
+  let word = null;
+  if (location.word) {
+    const odd = location.word.odd?.items ?? [];
+    word = wordSegments(location, sourceMap);
+    for (const letter of odd) {
+      const scripts = formatListPlain((letter.scripts ?? []).map((s) => s.name));
+      lines.push(`${formatCodePointHex(letter.scalar)} ${letter.name ?? ""} is ${scripts || "another script"}`.replace(/  +/g, " "));
+    }
+    const majority = location.word.majority?.name;
+    if (majority) lines.push(`The other letters can be ${majority}.`);
+  }
+  if (location.tags) {
+    const { text, length, truncated } = location.tags;
+    lines.push(
+      `${plural(length, "hidden tag letter")} spell "${quoted(text)}"${truncated ? " (the start of it)" : ""}.`,
+    );
+  }
+  if (location.possible_bytes) {
+    const { bytes, length, text } = location.possible_bytes;
+    lines.push(
+      `Possible byte encoding: read as bytes, the ${plural(length, "selector")} give ${bytes}${length * 3 - 1 > bytes.length ? " …" : ""}${text !== null ? `, which reads "${quoted(text)}"` : ""}. This is one possible reading, not a certainty.`,
+    );
+  }
+  return { word, lines: Object.freeze(lines) };
+}
+
+/** Why a review gave no result, in plain words. */
+function unfinished(review) {
+  switch (review.outcome) {
+    case "invalid":
+      return {
+        headline: "Not valid text",
+        detail: `It cannot be decoded at ${review.location?.span ? `${review.location.span[0]}..${review.location.span[1]}` : "one place"}, so nothing else was inspected.`,
+      };
+    case "not-evaluated":
+      return {
+        headline: "Not inspected",
+        detail: `The text is longer than the ${count(review.limit ?? 0)}-byte input cap, so it was not read. It is not known to be clear.`,
+      };
+    default:
+      return {
+        headline: "Inspection could not finish",
+        detail:
+          review.limit !== null && review.limit !== undefined
+            ? `It needed more than its ${count(review.limit)}-byte cap. The text is not known to be clear.`
+            : "The engine stopped before it finished. The text is not known to be clear.",
+      };
+  }
+}
+
+/**
+ * The review region's view model. `markers` are the page's character markers, so a location
+ * that one of them marks can be shown in the text.
+ */
+export function buildReviewView({ review, phase, sourceMap, markers = [] }) {
+  if (!review) {
+    return Object.freeze({
+      status: phase === "loading" || phase === "checking" ? "checking" : "unavailable",
+      outcome: null,
+      headline:
+        phase === "loading" || phase === "checking" ? "Inspecting…" : "Inspection unavailable",
+      detail: null,
+      warnings: Object.freeze([]),
+      descriptions: Object.freeze([]),
+      shownNote: null,
+    });
+  }
+  if (review.outcome !== "clear" && review.outcome !== "attention") {
+    const { headline, detail } = unfinished(review);
+    return Object.freeze({
+      status: "complete",
+      outcome: review.outcome,
+      headline,
+      detail,
+      warnings: Object.freeze([]),
+      descriptions: Object.freeze([]),
+      shownNote: null,
+    });
+  }
+
+  // An empty editor has nothing to answer about yet.
+  if (review.counts.scalars === 0) {
+    return Object.freeze({
+      status: "complete",
+      outcome: "empty",
+      headline: "Nothing to inspect yet",
+      detail: "Paste or type text, or open a file, to see what in it deserves attention.",
+      warnings: Object.freeze([]),
+      descriptions: Object.freeze([]),
+      shownNote: null,
+    });
+  }
+
+  const items = review.locations.items;
+  const lines = sourceMap?.lines?.length ?? 1;
+  const size = `${plural(review.counts.scalars, "character")}, ${plural(lines, "line")}`;
+  const markerAt = (span) =>
+    markers.find((m) => m.nativeStart === span[0] && m.nativeEnd === span[1]) ??
+    markers.find((m) => m.nativeStart >= span[0] && m.nativeEnd <= span[1]) ??
+    null;
+
+  let shown = 0;
+  const warnings = review.reasons
+    .filter((r) => r.class <= 4)
+    .map((reason) => {
+      const first = items.find((item) => item.reason === reason.reason) ?? null;
+      if (first) shown += 1;
+      const detail = first ? locationDetail(first, sourceMap) : { word: null, lines: [] };
+      const scalars = first?.scalars?.items ?? [];
+      const marker = first ? markerAt(first.span) : null;
+      return Object.freeze({
+        reason: reason.reason,
+        label: reason.label,
+        count: reason.locations,
+        where: first
+          ? `${reason.locations > 1 ? "first at " : ""}line ${first.line}, column ${first.column}`
+          : null,
+        // A run names its first character and how many it has.
+        what:
+          scalars.length === 0 || first.word || first.tags
+            ? null
+            : first.scalars.total > 1
+              ? `${scalarLabel(scalars[0])} and ${plural(first.scalars.total - 1, "more character")}`
+              : scalarLabel(scalars[0]),
+        word: detail.word,
+        detailLines: detail.lines,
+        secondary: Object.freeze([...(first?.secondary ?? [])]),
+        markerId: marker?.id ?? null,
+      });
+    });
+
+  const descriptions = [];
+  for (const [cls, name] of Object.entries(DESCRIBED_CLASS_NAMES)) {
+    const reasons = review.reasons.filter((r) => String(r.class) === cls);
+    if (reasons.length > 0) {
+      descriptions.push(
+        Object.freeze({
+          name,
+          text: reasons.map((r) => `${r.label} ${count(r.locations)}`).join(", "),
+        }),
+      );
+    }
+  }
+
+  const headline =
+    review.outcome === "attention"
+      ? `Review recommended: ${plural(review.warnings, "warning location")}`
+      : "No inspection warnings";
+  return Object.freeze({
+    status: "complete",
+    outcome: review.outcome,
+    headline,
+    detail: size,
+    warnings: Object.freeze(warnings),
+    descriptions: Object.freeze(descriptions),
+    // Each row shows its kind's first location; say how many warning locations that leaves out.
+    shownNote:
+      shown < review.warnings ? `${count(shown)} of ${plural(review.warnings, "warning location")} shown` : null,
+  });
+}
