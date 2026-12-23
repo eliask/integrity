@@ -6,6 +6,7 @@ use std::fmt;
 
 mod accounting;
 mod admission;
+pub mod changes;
 mod coordinates;
 mod editions;
 mod execution;
@@ -37,6 +38,7 @@ mod profile;
 // The command, the tests and the debugger include this file too.
 #[allow(dead_code)]
 mod sha256;
+pub mod transform;
 
 pub use admission::{
     Accepted, Admission, CheckPoint, Diagnostic, Direction, IngressInfo, MAX_LOCATION_SPANS,

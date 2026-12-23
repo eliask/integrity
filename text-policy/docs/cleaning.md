@@ -1,0 +1,108 @@
+# Clean text before admission
+
+When a policy refuses text that its author wants changed, such as END OF TEXT (U+0003) from a PDF, a LINE SEPARATOR (U+2028) from Word or a tab from a spreadsheet, run a recipe of transforms and admit the result. Call `text_policy::transform::clean` with the recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The transform layer is experimental: its operations, recipe form and change view may change in a later release. [Policies](policies.md) · [What each preset leaves alone](policies.md#what-each-preset-leaves-alone)
+
+```rust
+use text_policy::changes::cleaned_changes;
+use text_policy::transform::{Operation, Recipe, Selector, clean};
+use text_policy::{Edition, Options, PolicyBuilder, PresetId};
+
+fn paste(pasted: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let edition = Edition::U18_0_2026;
+    let policy = PolicyBuilder::new(edition).preset(PresetId::PROSE_V1).build()?;
+    let recipe = Recipe::new(edition, vec![
+        Operation::Remove(Selector::ControlsExceptTabAndLineEndings),
+        Operation::Replace(Selector::scalars(['\u{2028}']).ok_or("empty")?, "\n".into()),
+    ])?;
+    let options = Options::for_max_input(64 * 1024);
+    let cleaned = clean(&recipe, &policy, pasted, &options)?;
+    if let Some(changes) = cleaned_changes(&cleaned, &options) {
+        for change in changes?.iter() {
+            println!("{:?} {:?} -> {:?}", change.original_range(), change.removed(), change.replacement());
+        }
+    } else {
+        // The policy still refuses something; its locations are in cleaned.transformed().as_str().
+        println!("{:?}", cleaned.refused());
+    }
+    Ok(())
+}
+```
+
+## Why cleaning is separate from admission
+
+Admission has two actions on what a rule matches: refuse it, or make a repair that the policy declares equivalent for the field, such as CRLF to LF. Deleting a character or straightening a quote is a decision about the content, which the author or caller makes, so it is recorded as theirs. A transform never appears in admission's repair ledger, and admission checks the transformed text in full, because a deletion or a fold can join letters, form a new grapheme cluster or bring two spaces together. Refused text never becomes accepted output: a caller can show the proposed text, labelled as such, and the refusal.
+
+The steps, in order:
+
+1. Strict decoding. Malformed input is an error, never replaced with U+FFFD; decode it correctly first. `transform` keeps a leading U+FEFF as text; `clean` follows the policy's byte-order-mark setting.
+2. The recipe's operations, in their declared order. Each runs once over the text the previous one left, and none repeats until nothing changes.
+3. The proposed text and its history: each operation's edits, in the coordinates of the text it was given.
+4. Admission of the whole proposed text under the policy, with its own ledger.
+5. The accepted text, or the refusal.
+
+The call's `Options` bound every step: the input cap, the output cap for each text a step makes, and the storage cap for the texts and history held at once. A call that exceeds a cap gives an error, never partial text.
+
+## Operations
+
+| Operation | What it does | Watch for |
+| --- | --- | --- |
+| `remove=SELECTOR` | Deletes each match | Deleting a character between two letters joins them |
+| `replace=SELECTOR>SCALARS` | Writes the replacement in place of each match | Adjacent matches each get one |
+| `collapse-spaces` | Replaces each run of two or more U+0020 SPACE with one | Only ASCII spaces; NO-BREAK SPACE is not a space here |
+| `fold-width` | Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC | Turns IDEOGRAPHIC SPACE (U+3000) into a space; halfwidth katakana and their voiced marks combine |
+| `nfkc` | Applies every compatibility mapping, then NFC | Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters |
+| `ascii-punctuation` | Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--` and the ellipsis with `...` | Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs |
+
+The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+2012, U+2013, U+2014, U+2018, U+2019, U+201A, U+201C, U+201D, U+201E and U+2026. [`ASCII_PUNCTUATION` in transform/mod.rs](../src/transform/mod.rs)
+
+| Selector | Matches |
+| --- | --- |
+| `U+XXXX`, joined by `+` | Those scalars, such as `U+0009+U+2028` |
+| `controls` | Every control character (category `Cc`), line endings included |
+| `controls-except-line-endings` | Every control character except LF and CR |
+| `controls-except-tab-line-endings` | Every control character except TAB, LF and CR |
+| `direction-controls` | Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069) |
+| `direction-marks` | U+200E, U+200F and U+061C, wherever they are |
+| `invalid-tags` | Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole |
+| `unexpected-invisibles` | What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept |
+
+There is no operation that removes everything a policy refuses, because a refusal can name a whole word, a length or a repertoire that no deletion fixes. There is no dehyphenation of line-end hyphens, which needs a dictionary and a language; no lossy decoding; and no emoji removal.
+
+## Recipes for copied text
+
+These recipes give the accepted text a writer wanted from typical copied text. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens, space and hyphen variants; the commit policy is the same but trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs)
+
+| Source | Markdown or commit message | Label (`label@1`) |
+| --- | --- | --- |
+| PDF: U+0003, FORM FEED, ligatures, doubled spaces | `remove=controls-except-tab-line-endings,nfkc,collapse-spaces` | `nfkc` |
+| Word: U+2028, curly quotes, dashes | `replace=U+2028>U+000A`; add `ascii-punctuation` for a commit message | `ascii-punctuation` |
+| Word line break and table cell: VERTICAL TAB, BELL | `replace=U+000B>U+000A,remove=U+0007` | None needed |
+| Web: TAB, en dash, ellipsis | None needed, since both policies allow TAB; `replace=U+0009>U+0020` under plain `prose@1`; add `ascii-punctuation` for a commit message | `ascii-punctuation` |
+| Email: em dash | None needed; `ascii-punctuation` for a commit message | None needed |
+| Spreadsheet cell: TAB | `remove=U+0009` | None needed |
+
+The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
+
+## The change view
+
+`changes::changes(original, accepted, options)` lists what admission's repairs changed, `changes::cleaned_changes` what a cleaning changed, transforms and repairs together, and `changes::proposed_changes` what a transform alone proposed. Each change gives its range in the original and in the result, the replaced and replacing text, the operations and rules that contributed, and a precision:
+
+- `exact`: one edit of one operation or repair rule;
+- `composed`: edits of several steps that overlap, such as a CR that `cr@1` made LF and `outer-whitespace@1` then trimmed, which cannot be divided between them;
+- `coarse`: the text from the first difference to the last, when the precise list does not fit the storage cap.
+
+Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. Original ranges are UTF-8 bytes of the decoded input. A test applies the view to 20,000 seeded strings of up to nine characters drawn from 20 that copied text often carries, such as NO-BREAK SPACE, ZERO WIDTH SPACE, CR, a byte-order mark and a combining accent, under each of `label@1` and `prose@1`; 2,590 of the 7,756 `label@1` inputs it repaired have repairs whose ledger sources overlap. It also applies the view to 20,000 random recipes followed by admission. [changes_invariant.rs](../tests/changes_invariant.rs)
+
+## Recipe text
+
+A recipe's experimental text form names the edition and the operations in order, separate from the `tp1:` policy string:
+
+```text
+tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=controls-except-tab-line-endings,replace=U+2028>U+000A,collapse-spaces
+```
+
+Only the canonical spelling parses: scalars in upper case and, in a selector, in scalar order. A recipe holds at most 64 operations, and a scalar list or replacement at most 64 scalars.
+
+## Compatibility tables
+
+`nfkc` and `fold-width` use tables generated from the edition's pinned `UnicodeData.txt`. They exist for edition `u18.0.0-e18.0-cldr49-r1`; another edition gives an `Unavailable` error for those two operations. A test regenerates the tables and compares them byte for byte, and checks `nfkc` against the `unicode-normalization` crate for every scalar; after the input changes, run it with `TEXT_POLICY_WRITE_TRANSFORM_TABLES=1`. [transform_tables.rs](../tests/transform_tables.rs) · [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
