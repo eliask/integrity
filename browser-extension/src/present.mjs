@@ -44,23 +44,6 @@ function plural(count, one, many = `${one}s`) {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
-/**
- * A Unicode character name as running text: "NO-BREAK SPACE" becomes "no-break space" and
- * "LINE FEED (LF)" becomes "line feed". A code point suffix keeps its capitals.
- */
-export function readerName(name) {
-  return name
-    .replace(/\s*\([^)]*\)/g, "")
-    .toLowerCase()
-    .replace(/-([0-9a-f]{4,6})$/, (_, hex) => `-${hex.toUpperCase()}`);
-}
-
-/** "3 no-break spaces", "1 right-to-left override". */
-function countedName(count, name) {
-  const one = readerName(name);
-  return plural(count, one, /(s|x|z|ch|sh)$/.test(one) ? `${one}es` : `${one}s`);
-}
-
 /** A UCD script name as running text: "Hanifi_Rohingya" becomes "Hanifi Rohingya". */
 function scriptName(name) {
   return name.replaceAll("_", " ");
@@ -175,11 +158,16 @@ export function segmentsText(segments) {
         return `[${codePointLabel(segment.cp)}]`;
       }
       if (segment.more !== undefined) {
-        return `[${plural(segment.more, "more character")}]`;
+        return `[${plural(segment.more, "more code point")}]`;
       }
       return segment.mark ? `[${segment.text}]` : segment.text;
     })
     .join("");
+}
+
+/** A sample as every tool writes a character: "U+200B ZERO WIDTH SPACE", or just its code points. */
+export function characterLabel(sample) {
+  return sample.name ? `${sample.label} ${sample.name}` : sample.label;
 }
 
 /**
@@ -358,7 +346,9 @@ function loudLine(view) {
     return `${view.title}${count}: ${segmentsText(word.segments)}${where}`;
   }
   if (view.tags && view.tags.length > 0) {
-    return `${view.title}${count}: ${quotedTags(view.tags[0])}`;
+    // The headline goes to the toolbar tooltip and notifications, so it gives the length of hidden
+    // text and leaves the decoded text to the popup, which labels it.
+    return `${view.title}${count}: ${view.tags[0].length.toLocaleString("en")} spell hidden text`;
   }
   if (view.bytes && view.bytes.length > 0 && view.bytes[0].text !== null) {
     return `${view.title}${count}: possibly \u201C${view.bytes[0].text}\u201D`;
@@ -367,13 +357,16 @@ function loudLine(view) {
     return itemName(view);
   }
   const [sample] = view.samples;
-  return `${view.title}${count}: ${sample.name ? `${readerName(sample.name)} · ` : ""}${sample.label}`;
+  return `${view.title}${count}: ${characterLabel(sample)}`;
 }
 
-/** A described item for the headline: "3 no-break spaces" for one named kind, else "Emoji (2)". */
+/** A described item for the headline: "U+00A0 NO-BREAK SPACE ×3" for one named kind, else "Emoji (2)". */
 function quietLine(view) {
   const [sample] = view.samples;
-  return view.samples.length === 1 && sample.name && view.reason !== "emoji" ? countedName(view.count, sample.name) : itemName(view);
+  if (view.samples.length === 1 && sample.name && view.reason !== "emoji") {
+    return `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`;
+  }
+  return itemName(view);
 }
 
 /**
@@ -415,6 +408,7 @@ export function presentInspection(result, text) {
       writing: null,
       items: [],
       shown: null,
+      characters: null,
     };
   }
   const { review } = result;
@@ -443,6 +437,8 @@ export function presentInspection(result, text) {
     headline,
     loud,
     incomplete: null,
+    // What a reader counts as characters: grapheme clusters, as `text-inspect measure` counts them.
+    characters: review.counts.graphemes,
     writing,
     items,
     shown: loud && drawn < review.warnings ? `${drawn.toLocaleString("en")} of ${plural(review.warnings, "warning location")} shown` : null,
@@ -487,11 +483,16 @@ export function differences(selected, supplied) {
     if (end < part.length && isLowSurrogate(part.charCodeAt(end))) {
       end += 1;
     }
-    return { segments: safeSegments(part, 0, end), more: part.length - end };
+    // Counted in code points, the unit every position in the extension and the debugger uses.
+    return { segments: safeSegments(part, 0, end), more: Array.from(part.slice(end)).length };
   };
+  // A shared start never ends inside a surrogate pair: back up to its start.
+  if (prefix > 0 && prefix < selected.length && isLowSurrogate(selected.charCodeAt(prefix))) {
+    prefix -= 1;
+  }
   return {
     where: prefix === selected.length ? "end" : prefix === 0 ? "start" : "middle",
-    at: prefix,
+    at: Array.from(selected.slice(0, prefix)).length,
     removed: shown(selected.slice(prefix, selected.length - suffix)),
     added: shown(supplied.slice(prefix, supplied.length - suffix)),
   };
@@ -544,6 +545,7 @@ export function presentCopy(copy, selectedView, suppliedView) {
     loud: pageDiffers || Boolean(selectedView?.loud) || Boolean(page?.view?.loud),
     selection: {
       length: copy.selected.length,
+      characters: selectedView?.characters ?? null,
       opening: selectedText === null ? null : opening(selectedText, SELECTION_SHOWN),
     },
     selected: selectedView,

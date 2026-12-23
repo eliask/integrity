@@ -30,9 +30,13 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** Shown beside a copy button when the browser refused the write. */
+const COPY_FAILED_NOTE = "The browser did not allow the copy. Select the text above and copy it by hand.";
+
 const PILL_CLASS = Object.freeze({
   accepted: "is-pass",
   refused: "is-refuse",
+  "cannot-clean": "is-refuse",
   "not-checked": "is-refuse",
 });
 
@@ -60,7 +64,8 @@ export function createCleaningView(container, callbacks = {}) {
     "data-role": "clean-result",
     "aria-live": "polite",
   });
-  root.append(title, intro, fieldset, result);
+  const command = el("p", { className: "itd-cleaning-command", "data-role": "clean-command" });
+  root.append(title, intro, fieldset, command, result);
   container.replaceChildren(root);
 
   const boxes = new Map();
@@ -133,6 +138,11 @@ export function createCleaningView(container, callbacks = {}) {
         if (box && box.checked !== step.checked) box.checked = step.checked;
       }
 
+      command.hidden = !c.command;
+      command.replaceChildren(
+        ...(c.command ? ["Equivalent command: ", el("code", { className: "itd-cleaning-command-code", textContent: c.command })] : []),
+      );
+
       const children = [
         el(
           "div",
@@ -156,6 +166,18 @@ export function createCleaningView(container, callbacks = {}) {
             "ul",
             { className: "itd-cleaning-reasons", "data-role": "clean-reasons" },
             ...c.reasons.map((reason) => el("li", { textContent: reason })),
+          ),
+        );
+      }
+      if (c.unfixed.length > 0 && c.unfixedHeading) {
+        children.push(
+          el("p", { className: "itd-result-note", "data-role": "clean-unfixed-heading", textContent: c.unfixedHeading }),
+          el(
+            "ul",
+            { className: "itd-cleaning-unfixed", "data-role": "clean-unfixed" },
+            ...c.unfixed.map((u) =>
+              el("li", {}, el("strong", { textContent: `${u.label}:` }), u.nextStep ? ` ${u.nextStep}` : ""),
+            ),
           ),
         );
       }
@@ -184,10 +206,14 @@ export function createCleaningView(container, callbacks = {}) {
                 type: "button",
                 className: "itd-btn-secondary",
                 "data-role": p.copyKind === "accepted" ? "copy-clean-accepted" : "copy-clean-proposed",
-                textContent: vm.cleanCopied ? "Copied" : p.copyLabel,
+                textContent: vm.cleanCopied === "failed" ? "Could not copy" : vm.cleanCopied ? "Copied" : p.copyLabel,
                 onClick: () => callbacks.onCopy?.(p.copyText),
               }),
-              p.copyNote ? el("span", { className: "itd-result-note", "data-role": "clean-copy-note", textContent: p.copyNote }) : null,
+              vm.cleanCopied === "failed"
+                ? el("span", { className: "itd-copy-failed", "data-role": "copy-failed", role: "alert", textContent: COPY_FAILED_NOTE })
+                : p.copyNote
+                  ? el("span", { className: "itd-result-note", "data-role": "clean-copy-note", textContent: p.copyNote })
+                  : null,
             ),
           ),
         );

@@ -2,6 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
+use text_policy::inspection::review;
 use text_policy::{Check, Edition, PackId, PresetId, RuleId, catalogue};
 
 use crate::codec::{CORE_OPTIONS, FallibleString, write_str};
@@ -169,6 +170,21 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         let Some(entry) = catalogue::explain(id) else {
             return Err(fmt::Error);
         };
+        out.write_str("{\"explanation\":")?;
+        write_str(out, entry.explanation)?;
+        out.write_str(",\"id\":")?;
+        write_str(out, entry.id)?;
+        out.write_str(",\"next_step\":")?;
+        write_str(out, entry.next_step)?;
+        out.write_char('}')?;
+    }
+    // What each `review@1` reason means and what to do about it, keyed by its reason ID.
+    out.write_str("],\"review_reasons\":[")?;
+    for (idx, &reason) in review::Reason::ALL.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        let entry = catalogue::review_reason(reason);
         out.write_str("{\"explanation\":")?;
         write_str(out, entry.explanation)?;
         out.write_str(",\"id\":")?;
