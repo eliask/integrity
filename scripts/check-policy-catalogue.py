@@ -40,6 +40,8 @@ RULE_KEYS = {
     "content_label",
     "summary",
     "next_step",
+    "noun",
+    "found",
     "description",
     "repair_effect",
     "docs_data",
@@ -55,7 +57,7 @@ LOCATION_KEYS = ("location", "witness", "witness_span")
 WITNESS_ESCAPE = re.compile(r'\\u\{([0-9A-F]{4,6})\}|\\([nrt"\\])')
 # The repertoire is a field parameter rather than a rule in the field lists, so the catalogue
 # states its action in the field table.
-REPERTOIRE_DOC_KEYS = (RULE_KEYS - {"next_step"}) | {"docs_field_action"}
+REPERTOIRE_DOC_KEYS = (RULE_KEYS - {"next_step", "noun", "found"}) | {"docs_field_action"}
 
 # The reasons that are not a rule, each `kind:member` as the record spells it; the library maps every
 # reason, resource and check it reports to one of these, so a missing entry fails its build.
@@ -80,8 +82,8 @@ REASON_IDS = [
 CHECK_IDS = ["repairs", "rules", "normalization", "limits"]
 UNIT_IDS = ["bytes", "scalars", "utf16", "graphemes"]
 SECTION_KEYS = {
-    "reasons": {"id", "explanation", "next_step"},
-    "review_reasons": {"id", "explanation", "next_step"},
+    "reasons": {"id", "explanation", "next_step", "noun", "found"},
+    "review_reasons": {"id", "explanation", "next_step", "noun", "found"},
     "checks": {"id", "title", "explanation"},
     "units": {"id", "title", "explanation"},
 }
@@ -390,6 +392,14 @@ def check_sentence(val, ctx: str) -> str:
     return text
 
 
+def check_phrase(val, ctx: str) -> str:
+    """Nouns and "found" phrases go inside a sentence: lowercase first word, no final period."""
+    text = check_plain_ui_text(val, ctx)
+    if not text[0].islower() or text.endswith("."):
+        raise ValueError(f"{ctx}: write a phrase that starts in lowercase and has no final period: {text!r}")
+    return text
+
+
 def validate_sections(data: dict, review_ids: list[str]) -> None:
     """The reasons, checks, units and review reasons: exactly the expected IDs, in order, with text."""
     expected = {
@@ -410,6 +420,8 @@ def validate_sections(data: dict, review_ids: list[str]) -> None:
             for key in sorted(SECTION_KEYS[section] - {"id"}):
                 if key == "title":
                     check_plain_ui_text(entry[key], f"{ctx}.{key}")
+                elif key in ("noun", "found"):
+                    check_phrase(entry[key], f"{ctx}.{key}")
                 else:
                     check_sentence(entry[key], f"{ctx}.{key}")
 
@@ -497,6 +509,8 @@ def render_library_catalogue(
             f"        content_label: {rust_opt_str(r.get('content_label'))},",
             f"        repair_effect: {rust_opt_str(r.get('repair_effect'))},",
             f"        next_step: {rust_str(r['next_step'])},",
+            f"        noun: {rust_str(r['noun'])},",
+            f"        found: {rust_str(r['found'])},",
             "    },",
         ])
     lines.extend(["];", "", "/// In `PresetId::ALL` order.", f"pub(crate) static PRESETS: [PresetText; {len(preset_order)}] = ["])
@@ -532,6 +546,8 @@ def render_library_catalogue(
                 f"        id: {rust_str(entry['id'])},",
                 f"        explanation: {rust_str(entry['explanation'])},",
                 f"        next_step: {rust_str(entry['next_step'])},",
+                f"        noun: {rust_str(entry['noun'])},",
+                f"        found: {rust_str(entry['found'])},",
                 "    },",
             ])
         lines.append("];")
@@ -724,6 +740,8 @@ def validate_and_render(root: Path = ROOT):
         check_plain_ui_text(r.get("title", ""), f"rules.{rid}.title")
         check_plain_ui_text(r.get("summary", ""), f"rules.{rid}.summary")
         check_sentence(r.get("next_step", ""), f"rules.{rid}.next_step")
+        check_phrase(r.get("noun", ""), f"rules.{rid}.noun")
+        check_phrase(r.get("found", ""), f"rules.{rid}.found")
         check_plain_ui_text(r.get("description", ""), f"rules.{rid}.description")
         check_plain_ui_text(r.get("docs_data", ""), f"rules.{rid}.docs_data")
         check_doc_target(r.get("doc_target", ""), f"rules.{rid}", root)
