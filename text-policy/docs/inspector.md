@@ -140,7 +140,7 @@ A selector is `U+XXXX` scalars joined by `+`, or `controls`, `controls-except-li
 
 ## Check how a file ends
 
-`--final-newline=one`, beside inspect or a policy, checks that each file ends with exactly one conventional line ending, LF or CRLF. `--final-newline=optional`, which `--final-newline` alone selects, allows a file without one, and `--final-newline=none` allows none. Three findings are distinct: a missing ending, extra endings (blank lines at the end), and an unusual one, such as a lone CR, VT, FF, NEL, U+2028 or U+2029. A finding is a `warning[final-newline]` line; in a file that otherwise passed, it makes the outcome `attention` and the exit status 1, while the headline keeps the verdict of the inspection or the policy. An empty file has no finding. Text policies treat a final line feed as text: `outer-whitespace@1` matches it, so a source scan checks file endings with this option instead.
+`--final-newline=one`, beside inspect or a policy, checks that each file ends with exactly one conventional line ending, LF or CRLF. `--final-newline=optional`, which `--final-newline` alone selects, allows a file without one, and `--final-newline=none` allows none. The mode goes after `=`: `--final-newline one` is refused with that hint, since `one` would read as a file. Three findings are distinct: a missing ending, extra endings (blank lines at the end), and an unusual one, such as a lone CR, VT, FF, NEL, U+2028 or U+2029. A finding is a `warning[final-newline]` line; in a file that otherwise passed, it makes the outcome `attention` and the exit status 1, while the headline keeps the verdict of the inspection or the policy. An empty file has no finding. Text policies treat a final line feed as text: `outer-whitespace@1` matches it, so a source scan checks file endings with this option instead.
 
 ```text
 extra.txt:2:1: warning[final-newline]: 2 extra line endings at the end of the file (blank lines)
@@ -156,7 +156,7 @@ Each input is checked on its own with its own caps. An input that cannot be read
 
 ## Choose an operation
 
-`text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help`, `-V` is `--version`, `-q` is `--quiet` and `-o` is `--output`.
+`text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and for an operation that takes several inputs the options that choose them and their caps; `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help`, `-V` is `--version`, `-q` is `--quiet` and `-o` is `--output`.
 
 | Arguments | Result |
 | --- | --- |

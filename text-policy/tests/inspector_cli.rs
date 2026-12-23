@@ -1631,6 +1631,10 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
+        (
+            &["--final-newline", "one", file][..],
+            "--final-newline takes its mode after =, as --final-newline=one",
+        ),
         // Accepted text is UTF-8, so it is never written over or beside a UTF-16 file.
         (
             &[
@@ -4302,6 +4306,21 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         "checked 0 inputs (the --files-from list is empty)\n"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Each page of an operation that takes several inputs names the options that choose them.
+#[test]
+fn batch_operation_pages_list_the_input_options() {
+    for page in ["inspect", "measure", "policy", "clean", "target"] {
+        let output = command().args(["help", page]).output().unwrap();
+        assert!(
+            text(&output).contains("Inputs and caps: --files-from PATH"),
+            "{page}: {}",
+            text(&output)
+        );
+    }
+    let output = command().args(["help", "compare"]).output().unwrap();
+    assert!(!text(&output).contains("--files-from"));
 }
 
 /// `facts --results` writes a new file: it never writes over the samples file, under any name,

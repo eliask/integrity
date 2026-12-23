@@ -51,19 +51,31 @@ impl Topic {
 }
 
 pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
-    match topic {
-        Topic::Reference => reference(out),
-        Topic::Inspect => out.write_all(INSPECT.as_bytes()),
-        Topic::Measure => out.write_all(MEASURE.as_bytes()),
-        Topic::Anatomy => out.write_all(ANATOMY.as_bytes()),
-        Topic::Policy => out.write_all(POLICY.as_bytes()),
-        Topic::Clean => out.write_all(CLEAN.as_bytes()),
-        Topic::Explain => out.write_all(EXPLAIN.as_bytes()),
-        Topic::Compare => out.write_all(COMPARE.as_bytes()),
-        Topic::Target => out.write_all(TARGET.as_bytes()),
-        Topic::Facts => out.write_all(facts::HELP.as_bytes()),
+    let (page, batch) = match topic {
+        Topic::Reference => return reference(out),
+        Topic::Inspect => (INSPECT, true),
+        Topic::Measure => (MEASURE, true),
+        Topic::Anatomy => (ANATOMY, false),
+        Topic::Policy => (POLICY, true),
+        Topic::Clean => (CLEAN, true),
+        Topic::Explain => (EXPLAIN, false),
+        Topic::Compare => (COMPARE, false),
+        Topic::Target => (TARGET, true),
+        Topic::Facts => (facts::HELP, false),
+    };
+    out.write_all(page.as_bytes())?;
+    if batch {
+        out.write_all(BATCH.as_bytes())?;
     }
+    Ok(())
 }
+
+/// The options of every operation that takes several inputs.
+const BATCH: &str = "\
+Inputs and caps: --files-from PATH (one path per line, or NUL-ended with --null),
+--stdin-filename NAME, --skip-binary, --quiet, --input-bytes N, --findings N and
+--report-bytes N. text-inspect --help describes every option.
+";
 
 const INSPECT: &str = "\
 Usage: text-inspect [inspect] [--detail] [--format FORMAT] [--final-newline[=MODE]] [FILE...]

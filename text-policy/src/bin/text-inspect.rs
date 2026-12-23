@@ -1169,7 +1169,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut positional = false;
     let mut transforms: Vec<transform::Operation> = Vec::new();
     let mut words = Vec::new();
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         if positional || arg == "-" || !arg.as_encoded_bytes().starts_with(b"-") {
             words.push((arg, positional));
@@ -1271,6 +1271,17 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             "--print-policy-string" => print_policy_string = true,
             "--final-newline" => {
                 once(options.final_newline.is_some())?;
+                // A mode after a space reads as a file; it was meant as the mode.
+                if let Some(mode) = args.peek().and_then(|next| next.to_str())
+                    && final_newline::Mode::parse(mode).is_some()
+                    && !Path::new(mode).exists()
+                {
+                    return Err(format!(
+                        "--final-newline takes its mode after =, as --final-newline={mode}; \
+                         alone it means --final-newline=optional"
+                    )
+                    .into());
+                }
                 options.final_newline = Some(final_newline::Mode::Optional);
             }
             "--files-from" => {
