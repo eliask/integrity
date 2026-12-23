@@ -1110,6 +1110,25 @@ class TestReference(unittest.TestCase):
                     self.assertIn(rule, {v["reason"].get("rule") for v in refused.violations})
                     self.assertIn(span, [v["location"].get("span") for v in refused.violations])
 
+    def test_the_match_members_follow_the_specification(self) -> None:
+        # The README's copy of core-1.md's match table went stale once; hold its kinds, the kinds
+        # that carry `scalar` and the order of `classes` to the specification.
+        spec = (REPO_ROOT / "text-policy/spec/core-1.md").read_text(encoding="utf-8")
+        table = spec[spec.index("\n### Match kinds\n") : spec.index("\n### Active matchers\n")]
+        rows = [line.strip("|").split(" | ") for line in table.splitlines() if line.startswith("| `")][1:]  # not the header
+        kinds = [code_spans(row[0])[0] for row in rows]
+        with_scalar = {code_spans(row[0])[0] for row in rows if "scalar" in code_spans(row[1])}
+        (spec_order,) = re.findall(r"It lists the scalar's classes in this order: (.*?)\.", table)
+
+        text = README.read_text(encoding="utf-8")
+        members = text[text.index("A match `M` is") : text.index("[Refusals](")]
+        (readme_kinds,) = re.findall(r"- `K` is one of (.*?)\.\n", members)
+        (readme_scalar,) = re.findall(r"- `scalar`, the code point, comes with kinds (.*?)\.", members)
+        (readme_order,) = re.findall(r"It lists them in this order: (.*?)\.\n", members)
+        self.assertEqual(code_spans(readme_kinds), kinds)
+        self.assertEqual(set(code_spans(readme_scalar)), with_scalar)
+        self.assertEqual(code_spans(readme_order), code_spans(spec_order))
+
 
 def c_record(policy: tp.Policy, data: bytes, encoding: int, options: tp.Options) -> dict[str, object]:
     """The record C gets for `data`: the library's own JSON, read through ctypes."""
