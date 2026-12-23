@@ -209,7 +209,7 @@ pub(super) fn report(
         out.clear();
         let mut line = String::new();
         let _ = write!(line, "{}: ", stopped.name).and_then(|()| verdict(&mut line, stopped));
-        eprintln!("{line}");
+        super::warn(line);
     }
     Ok(status)
 }

@@ -143,7 +143,7 @@ Each conclusion has its own outcome, which `--json` gives as `outcome` and the h
 | `not-evaluated` | 3 | An input is longer than `--input-bytes` |
 | `stopped` | 3 | The operation or its report needs more output or storage than its cap, or an allocation failed |
 
-Usage, I/O and internal errors exit 2, as does an invalid policy or an edition the build does not install. `compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts the accepted bytes on standard output and a status headline on standard error. Redirect it to a separate file to keep your draft available. `--write` never writes refused text; if the accepted bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
+Usage, I/O and internal errors exit 2, as does an invalid policy or an edition the build does not install. When the program reading standard output stops early, as `head` does, a report ends quietly with the exit status of its outcome, and `--write` exits 2 quietly, since the accepted bytes were not all delivered. A standard output that cannot be written, such as one opened read-only, is an error. `compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts the accepted bytes on standard output and a status headline on standard error. Redirect it to a separate file to keep your draft available. `--write` never writes refused text; if the accepted bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
 
 ## Machine-readable output
 

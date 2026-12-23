@@ -1380,11 +1380,82 @@ fn json_reports_custom_actions_with_original_ranges() {
 
 #[test]
 fn unsafe_path_names_are_escaped_in_errors() {
-    let output = pipe(&["bad\x1Bname"], b"");
+    // facts names inputs in the same quoted escapes as every other operation.
+    for args in [
+        &["bad\x1Bname"][..],
+        &["facts", "bad\x1Bname"][..],
+        &["facts", "--samples", "bad\x1Bname"][..],
+        &["facts", "--edition", "bad\x1Bname"][..],
+    ] {
+        let output = pipe(args, b"");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(
+            stderr.contains(r#""bad\u{001B}name""#),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains('\x1B'));
+    }
+}
+
+#[test]
+fn a_reader_that_stops_early_ends_a_report_quietly_with_its_outcome() {
+    // The report passes the pipe buffer, so the reader leaving breaks the pipe.
+    let input = temp_file("long-report");
+    std::fs::write(&input, "x".repeat(20_000)).unwrap();
+    let mut child = command()
+        .args(["anatomy", "--findings", "100000"])
+        .arg(&input)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text_of(&output.stderr), "");
+
+    // --write delivers the accepted bytes themselves, so an undelivered rest is an error, quiet
+    // since its reader left.
+    let input = temp_file("long-write");
+    std::fs::write(&input, "x".repeat(200_000)).unwrap();
+    let mut child = command()
+        .args(["--input-bytes", "200000", "--repair", "cr@1", "--write"])
+        .arg(&input)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = std::str::from_utf8(&output.stderr).unwrap();
-    assert!(stderr.contains(r"\u{001B}"));
-    assert!(!stderr.contains('\x1B'));
+    assert_eq!(text_of(&output.stderr), "");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unwritable_streams_give_exit_status_2_without_a_panic() {
+    // Standard error that cannot be written: the error has no reader, and the status says it.
+    let output = command()
+        .arg("no-such-file")
+        .stderr(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+
+    // A read-only standard output is an error, not a silent success.
+    let output = command()
+        .arg("--version")
+        .stdout(std::fs::File::open("/dev/null").unwrap())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text_of(&output.stderr).starts_with("text-inspect: cannot write output"));
+}
+
+fn text_of(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).unwrap()
 }
 
 #[test]

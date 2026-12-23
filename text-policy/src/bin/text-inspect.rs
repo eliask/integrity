@@ -114,7 +114,9 @@ Outcomes (JSON \"outcome\" and exit status):
   attention      1  target terminal found bytes that can act on a terminal or its reader
   not-evaluated  3  an input is longer than --input-bytes
   stopped        3  the operation or its report needs more output or storage than its cap
-Usage, I/O and internal errors exit 2.
+Usage, I/O and internal errors exit 2. When the reader of standard output stops early, as
+head does, a report ends quietly with its outcome's exit status, and --write exits 2 quietly,
+since the accepted bytes were not all delivered.
 ";
 
 /// The caps paragraph of the help, which names the default storage cap this build computes.
@@ -224,6 +226,52 @@ enum Target {
 
 fn quote(s: &OsStr) -> String {
     format!("\"{}\"", text_policy::escape(s.as_encoded_bytes()))
+}
+
+/// The arguments with each `--option=value` split in two where `takes_value` names the option,
+/// up to a `--` that ends the options.
+fn split_option_values(
+    args: impl Iterator<Item = OsString>,
+    takes_value: impl Fn(&str) -> bool,
+) -> Vec<OsString> {
+    let mut split = Vec::new();
+    let mut options = true;
+    for arg in args {
+        if options {
+            if arg == "--" {
+                options = false;
+            } else if let Some((name, value)) = arg.to_str().and_then(|s| s.split_once('='))
+                && name.starts_with("--")
+                && takes_value(name)
+            {
+                split.push(name.into());
+                split.push(value.into());
+                continue;
+            }
+        }
+        split.push(arg);
+    }
+    split
+}
+
+/// The nonnegative decimal integer `raw` given to `option`.
+fn parse_count(option: &str, raw: &OsStr) -> Result<u64, String> {
+    let digits = raw
+        .to_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    match digits.map(str::parse::<u64>) {
+        Some(Ok(count)) => Ok(count),
+        Some(Err(_)) => Err(format!(
+            "invalid value {} for \"{option}\": the largest accepted is {}",
+            quote(raw),
+            u64::MAX
+        )),
+        None => Err(format!(
+            "invalid value {} for \"{option}\": expected a whole number in decimal digits, \
+             without a sign or a suffix such as K or M",
+            quote(raw)
+        )),
+    }
 }
 
 fn parse_range(raw: &OsStr) -> Result<ByteSpan, String> {
@@ -874,6 +922,73 @@ fn output_error(error: io::Error) -> (u8, String) {
     (2, format!("cannot write output ({error})"))
 }
 
+/// Write `line` to standard error. A standard error that cannot be written has no reader to
+/// tell, so the failure is ignored and the exit status still reports the outcome.
+fn warn(line: impl std::fmt::Display) {
+    let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// Standard output, written through a descriptor of its own so that a closed or read-only
+/// standard output is an error, which `io::stdout` hides. When the reader stops reading, as
+/// `head -c1` does, the rest of the output is dropped quietly and `reader_left` is set.
+pub(crate) struct Stdout {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
+    file: io::Stdout,
+    reader_left: bool,
+}
+
+impl Stdout {
+    fn open() -> io::Result<Self> {
+        #[cfg(unix)]
+        let file = {
+            use std::os::fd::AsFd;
+            File::from(io::stdout().as_fd().try_clone_to_owned()?)
+        };
+        #[cfg(not(unix))]
+        let file = io::stdout();
+        Ok(Self {
+            file,
+            reader_left: false,
+        })
+    }
+
+    /// Whether the reader stopped reading before the output ended.
+    const fn reader_left(&self) -> bool {
+        self.reader_left
+    }
+
+    /// `result`, with a broken pipe recorded as the reader leaving.
+    fn note<T>(&mut self, result: io::Result<T>, done: T) -> io::Result<T> {
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                self.reader_left = true;
+                Ok(done)
+            }
+            result => result,
+        }
+    }
+}
+
+impl Write for Stdout {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.reader_left {
+            return Ok(bytes.len());
+        }
+        let result = self.file.write(bytes);
+        self.note(result, bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.reader_left {
+            return Ok(());
+        }
+        let result = self.file.flush();
+        self.note(result, ())
+    }
+}
+
 /// Report an operation that gave no result, and return its exit status.
 fn stop(
     out: &mut render::Output,
@@ -893,6 +1008,7 @@ fn run_admission(
     head: Head<'_>,
     policy: &Policy,
     file: &OsStr,
+    stdout: &mut Stdout,
 ) -> Result<u8, (u8, String)> {
     let input = read(file, input_cap(args.caps))?;
     let options = args.caps.with_diagnostic(args.detail);
@@ -916,20 +1032,23 @@ fn run_admission(
             };
             return stop(out, args, head, &[("path", file)], error);
         }
-        let mut stdout = io::stdout().lock();
         stdout
             .write_all(bytes)
             .and_then(|()| stdout.flush())
             .map_err(output_error)?;
+        if stdout.reader_left() {
+            // The accepted bytes were not delivered: an error, but the reader left, so quietly.
+            return Err((2, String::new()));
+        }
         let repairs = accepted.repairs().len();
-        eprintln!(
+        warn(format_args!(
             "{}: pass | {} output byte{} | {repairs} repair{} | edition {}",
             head.name(),
             bytes.len(),
             render::s(bytes.len()),
             render::s(repairs),
             policy.edition().id()
-        );
+        ));
         return Ok(status.exit());
     }
     let head = head.with_status(status);
@@ -972,24 +1091,23 @@ fn run_inspection(
     Ok(status.exit())
 }
 
-fn run(args: Args) -> Result<u8, (u8, String)> {
+fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
     let caps = args.caps;
     let input_cap = input_cap(caps);
     let output_cap = usize::try_from(caps.output_bytes()).unwrap_or(usize::MAX);
     let mut out = render::Output::new(output_cap);
     if let Some(pinned) = &args.announce {
-        writeln!(io::stderr().lock(), "policy: {pinned}").map_err(output_error)?;
+        warn(format_args!("policy: {pinned}"));
     }
 
     let exit = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {
-            writeln!(io::stdout().lock(), "{policy_string}").map_err(output_error)?;
+            writeln!(stdout, "{policy_string}").map_err(output_error)?;
             return Ok(0);
         }
         Operation::Help => {
-            let mut stdout = io::stdout().lock();
             write!(stdout, "{HELP}")
-                .and_then(|()| write_caps_help(&mut stdout))
+                .and_then(|()| write_caps_help(stdout))
                 .and_then(|()| {
                     writeln!(
                         stdout,
@@ -1017,7 +1135,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         }
         Operation::Version => {
             writeln!(
-                io::stdout().lock(),
+                stdout,
                 "text-inspect {} ({})",
                 env!("CARGO_PKG_VERSION"),
                 env!("TEXT_INSPECT_SOURCE_REVISION")
@@ -1033,7 +1151,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         }
         Operation::Policy { policy, path } => {
             let head = Head::labelled("admit", render::policy_label(policy), Status::Pass);
-            run_admission(&mut out, &args, head, policy, path)?
+            run_admission(&mut out, &args, head, policy, path, stdout)?
         }
         Operation::Compare(before, after) => {
             let head = Head::plain("compare", Status::Pass);
@@ -1075,7 +1193,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 .build()
                 .map_err(|e| (2, e.to_string()))?;
             let head = Head::labelled("target", "code-bidi", Status::Pass);
-            run_admission(&mut out, &args, head, &policy, file)?
+            run_admission(&mut out, &args, head, &policy, file, stdout)?
         }
         Operation::Anatomy {
             path,
@@ -1104,28 +1222,36 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
     };
 
     if args.write {
-        io::stderr().lock().write_all(out.as_bytes())
+        let _ = io::stderr().lock().write_all(out.as_bytes());
     } else {
-        let mut stdout = io::stdout().lock();
         stdout
             .write_all(out.as_bytes())
             .and_then(|()| stdout.flush())
+            .map_err(output_error)?;
     }
-    .map_err(output_error)?;
     Ok(exit)
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
-    let result = if args.peek().is_some_and(|first| first == "facts") {
-        facts::run(args.skip(1))
-    } else {
-        parse(args).map_err(|message| (2, message)).and_then(run)
-    };
+    let result = Stdout::open()
+        .map_err(|error| (2, format!("cannot use standard output ({error})")))
+        .and_then(|mut stdout| {
+            if args.peek().is_some_and(|first| first == "facts") {
+                facts::run(args.skip(1), &mut stdout)
+            } else {
+                parse(args)
+                    .map_err(|message| (2, message))
+                    .and_then(|args| run(args, &mut stdout))
+            }
+        });
     match result {
         Ok(code) => ExitCode::from(code),
         Err((code, message)) => {
-            eprintln!("text-inspect: {message}");
+            // An empty message is an error already shown, or one with no reader to tell.
+            if !message.is_empty() {
+                warn(format_args!("text-inspect: {message}"));
+            }
             ExitCode::from(code)
         }
     }
