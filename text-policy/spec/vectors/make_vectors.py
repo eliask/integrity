@@ -111,8 +111,7 @@ def digest_vector(domain, value):
 # a repair, every pack and the three presets.
 REPAIRABLE = {
     "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
-    "controls-except-lf@1": False, "controls-except-tab-lf-cr@1": False,
-    "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
+    "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
     "detached-marks@1": False, "direction-marks@1": False, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
     "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
@@ -148,9 +147,13 @@ PRESETS = {
         ),
         **dict.fromkeys([*PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "non-nfc@1"], "repair"),
     },
-    # Literal source text: rejects only, no repairs.
+    # Literal source text: rejects every hidden character, repairs nothing.
     "source@1": dict.fromkeys(
-        ["bidi-controls@1", "invisibles@1", "tag-payloads@1", "controls-except-tab-lf-cr@1"],
+        [
+            "bidi-controls@1", "blank-substitutes@1", "controls-except-tab-lf@1",
+            "direction-marks@1", "invisibles@1", "nonstandard-separators@1",
+            "object-replacements@1", "soft-hyphens@1", "tag-payloads@1", "unassigned@1",
+        ],
         "reject",
     ),
 }

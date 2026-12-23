@@ -366,7 +366,6 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             RuleId::INVISIBLES_V1,
             RuleId::CONTROLS_V1,
             RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1,
             RuleId::STYLED_ALPHANUMERICS_V1,
             RuleId::PRIVATE_USE_V1,
             RuleId::UNASSIGNED_V1,
@@ -392,9 +391,6 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
-                    }
-                    RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => {
-                        has(Class::Control) && !matches!(c, '\t' | '\n' | '\r')
                     }
                     RuleId::OBJECT_REPLACEMENTS_V1 => c == '\u{FFFC}',
                     RuleId::PRIVATE_USE_V1 => has(Class::PrivateUse),

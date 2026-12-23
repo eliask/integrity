@@ -134,8 +134,8 @@ note = "Refuses double interior spaces that collapse visually."
 [[fields]]
 id = "source@1"
 title = "Literal source text"
-summary = "For source code, configuration and other files checked as they are stored. Refuses hidden and direction-changing characters and terminal controls; changes nothing."
-description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls, unexplained invisible characters, hidden tag text and control characters other than tab, line feed and carriage return. No repairs, normalization, trimming, repertoire or length limit."
+summary = "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing."
+description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks, except one at the very start or end of the text; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -148,13 +148,26 @@ expect_accepted = "fn main() {\r\n\tlet x = 1; \r\n}"
 note = "Source text keeps its own layout: nothing is repaired."
 
 [[fields.examples]]
-id = "source-rlm-pass"
-label = "Positive: a right-to-left mark in a string literal passes"
-kind = "positive"
+id = "source-rlm-refuse"
+label = "Negative: a right-to-left mark in a string literal"
+kind = "negative"
 text = "s = \"\u05E9\u05DC\u05D5\u05DD\u200F (hello)\""
-expect_verdict = "pass"
-expect_accepted = "s = \"\u05E9\u05DC\u05D5\u05DD\u200F (hello)\""
-note = "Direction marks have legitimate uses in strings and comments; the preset leaves them out."
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "direction-marks@1"
+expect_span = [13, 16]
+note = "A reviewer cannot see a direction mark, so the preset refuses it; permit direction marks for right-to-left strings."
+
+[[fields.examples]]
+id = "source-lone-cr-refuse"
+label = "Negative: a carriage return without a line feed"
+kind = "negative"
+text = "status = ok\rstatus = failed"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls-except-tab-lf@1"
+expect_span = [11, 12]
+note = "A lone carriage return lets a terminal print the second half over the first."
 
 [[fields.examples]]
 id = "source-trojan-refuse"
@@ -174,7 +187,7 @@ kind = "negative"
 text = "print(\"\u001B[31mred\")"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf-cr@1"
+expect_rule = "controls-except-tab-lf@1"
 expect_span = [7, 8]
 note = "Refuses ESC, which a terminal treats as the start of a command."
 
@@ -644,40 +657,6 @@ expect_refusal = "rule"
 expect_rule = "controls-except-tab-lf@1"
 expect_span = [1, 2]
 note = "Refuses standalone CR unless Windows line-ending normalization is enabled."
-
-[[rules]]
-id = "controls-except-tab-lf-cr@1"
-title = "Control characters except tabs and line endings"
-summary = "Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings."
-next_step = "Remove the control character. Retyping the text removes it."
-noun = "a control character"
-found = "contains a control character"
-description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D)"
-location = "Each matched scalar"
-witness = 'a\u{001B}b'
-witness_span = [1, 2]
-docs_data = "Unicode 18.0.0"
-doc_target = "text-policy/docs/policies.md#control-characters"
-
-[[rules.examples]]
-id = "controls-except-tab-lf-cr-pass"
-label = "Positive: tab, LF, CRLF and a lone CR pass"
-kind = "positive"
-text = "a\tb\nc\r\nd\re"
-expect_verdict = "pass"
-expect_accepted = "a\tb\nc\r\nd\re"
-note = "Allows every line ending a source file can have."
-
-[[rules.examples]]
-id = "controls-except-tab-lf-cr-escape-refuse"
-label = "Negative: escape refused"
-kind = "negative"
-text = "a\u001B[2Jb"
-expect_verdict = "refuse"
-expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf-cr@1"
-expect_span = [1, 2]
-note = "Refuses ESC, which starts a terminal command."
 
 [[rules]]
 id = "controls-except-lf@1"

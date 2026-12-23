@@ -102,7 +102,7 @@ FIELD_TABLE_ORDER = [
     "direction-marks@1",
     "invisibles@1",
     "controls-except-lf@1",
-    "controls-except-tab-lf-cr@1",
+    "controls-except-tab-lf@1",
     "tag-payloads@1",
     "private-use@1",
     "unassigned@1",
@@ -428,15 +428,17 @@ def validate_sections(data: dict, review_ids: list[str]) -> None:
 
 def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
     """The field table's action for a rule: "Refuses" or "Repairs", scoped to the fields that select
-    it when not all do."""
+    it when not all do, and one scoped action per action when fields select it differently."""
     actions = {field: rules[rid] for field, rules in field_rules.items() if rid in rules}
-    if len(set(actions.values())) != 1:
-        raise ValueError(f"{rid}: the fields select it with different actions {actions}; the field table cannot show that")
-    action = {"reject": "Refuses", "repair": "Repairs"}[next(iter(actions.values()))]
-    if len(actions) == len(field_rules):
-        return action
-    scope = " and ".join(FIELD_TABLE_SCOPE[field] for field in sorted(actions, key=list(FIELD_TABLE_SCOPE).index))
-    return f"{action}, {scope} only"
+    if len(set(actions.values())) == 1 and len(actions) == len(field_rules):
+        return {"reject": "Refuses", "repair": "Repairs"}[next(iter(actions.values()))]
+    parts = []
+    for action, word in (("repair", "Repairs"), ("reject", "refuses")):
+        fields = sorted((f for f, a in actions.items() if a == action), key=list(FIELD_TABLE_SCOPE).index)
+        if fields:
+            parts.append(f"{word}, {' and '.join(FIELD_TABLE_SCOPE[f] for f in fields)} only")
+    text = "; ".join(parts)
+    return text[0].upper() + text[1:]
 
 
 def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -> tuple[str, str]:
@@ -462,7 +464,7 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
             entry = rules_by_id[rid]
             action = field_action(rid, field_rules)
         stops = entry["summary"]
-        if action.startswith("Repairs"):
+        if action.startswith("Repairs"):  # a rule some field repairs
             stops += f" Repair {entry['repair_effect']}."
         field_rows.append(f"| `{rid}` | {action} | {stops} |")
 

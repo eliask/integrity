@@ -52,11 +52,6 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     ("any:controls@1=reject", "a\tb", &["scalar"]),
     ("any:controls-except-tab-lf@1=reject", "a\rb", &["scalar"]),
-    (
-        "any:controls-except-tab-lf-cr@1=reject",
-        "a\u{001B}b",
-        &["scalar"],
-    ),
     ("any:controls-except-lf@1=reject", "a\tb", &["scalar"]),
     (
         "any:styled-alphanumerics@1=reject",

@@ -504,12 +504,6 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .map(|(_, &(at, c))| (at..at + c.len_utf8(), scalar_kind(c)))
             .collect();
     }
-    if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 {
-        return scalar_findings(|c| {
-            Edition::U18_0_2026.classes(c).contains(Class::Control)
-                && !matches!(c, '\t' | '\n' | '\r')
-        });
-    }
     if rule == RuleId::OBJECT_REPLACEMENTS_V1 {
         return scalar_findings(|c| c == '\u{FFFC}');
     }
@@ -3346,23 +3340,6 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
     for scalar in ['\u{FF00}', '\u{FFEF}', '\u{2460}', '\u{FB01}'] {
         assert!(passes(&width, format!("a{scalar}").as_str()), "{scalar:?}");
     }
-
-    // TAB, LF, CRLF and a lone CR pass; every other control is refused.
-    let source_controls =
-        unrestricted_policy([(RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Action::Reject)]);
-    assert!(passes(&source_controls, "a\tb\nc\r\nd\re"));
-    assert_eq!(
-        witnesses(&refuse(
-            &source_controls,
-            "\u{0000}\u{001B}[0m\u{007F}\u{0085}"
-        )),
-        [
-            "controls-except-tab-lf-cr@1 E[0,1)",
-            "controls-except-tab-lf-cr@1 E[1,2)",
-            "controls-except-tab-lf-cr@1 E[5,6)",
-            "controls-except-tab-lf-cr@1 E[6,8)",
-        ]
-    );
 }
 
 #[test]
@@ -3372,13 +3349,14 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    // Layout, line endings, NFD, typography, direction marks and placeholders pass unchanged.
+    // Layout, LF and CRLF line endings, NFD, typography, Braille, joiners that spelling needs
+    // and a direction mark at the very end pass unchanged.
     for text in [
         "fn main() {\r\n\tlet x = 1;   \r\n}\n\n",
         "cafe\u{0301} \u{00A0} a  b \u{2011}",
-        "s = \"\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}\"",
-        "\u{FFFC}\u{2800}\u{FF41}",
+        "\u{2801}\u{2800}\u{2803} \u{FF41} \u{3042}\u{3000}\u{3044}",
         "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}",
     ] {
         let accepted = accept(&source, text);
         assert_eq!(accepted.as_str(), text);
@@ -3388,10 +3366,21 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
         ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
         ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
-        (
-            "print(\"\u{001B}[31m\")",
-            "controls-except-tab-lf-cr@1 E[7,8)",
-        ),
+        ("print(\"\u{001B}[31m\")", "controls-except-tab-lf@1 E[7,8)"),
+        // Everything a reviewer calls hidden: direction marks, soft hyphens, the JavaScript line
+        // terminators, object placeholders, Braille blanks, unassigned code points and
+        // noncharacters, and a lone CR.
+        ("a\u{200E}b", "direction-marks@1 E[1,4)"),
+        ("a\u{200F}b", "direction-marks@1 E[1,4)"),
+        ("a\u{061C}b", "direction-marks@1 E[1,3)"),
+        ("a\u{00AD}b", "soft-hyphens@1 E[1,3)"),
+        ("a\u{2028}b", "nonstandard-separators@1 E[1,4)"),
+        ("a\u{2029}b", "nonstandard-separators@1 E[1,4)"),
+        ("a\u{FFFC}b", "object-replacements@1 E[1,4)"),
+        ("a\u{2800}b", "blank-substitutes@1 E[1,4)"),
+        ("a\u{0378}b", "unassigned@1 E[1,3)"),
+        ("a\u{FFFE}b", "unassigned@1 E[1,4)"),
+        ("ok\rfailed", "controls-except-tab-lf@1 E[2,3)"),
     ] {
         assert!(
             witnesses(&refuse(&source, text)).contains(&refused.to_owned()),

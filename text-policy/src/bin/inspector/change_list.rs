@@ -132,8 +132,7 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
         match *id {
             RuleId::CONTROLS_V1
             | RuleId::CONTROLS_EXCEPT_LF_V1
-            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-            | RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => match scalar {
+            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => match scalar {
                 Some('\t') => separators.push(('\t', "SPACE")),
                 // Word writes a manual line break as VT; NEL is a line break too.
                 Some(c @ ('\u{000B}' | '\u{0085}')) => separators.push((c, "LF")),

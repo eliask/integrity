@@ -3747,8 +3747,8 @@ fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
             .current_dir(&dir)
             .args([
                 option.as_str(),
-                "--policy",
-                "source@1",
+                "--policy-string",
+                "any:bidi-controls@1=reject",
                 "--format=json",
                 file,
             ])

@@ -316,12 +316,19 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::UNASSIGNED_V1, Action::Reject),
 ];
 
-/// Literal source text: no repairs, so the accepted text is the input.
+/// Literal source text: every character a reviewer calls hidden is refused, and nothing is
+/// repaired, so the accepted text is the input. Tabs and LF and CRLF line endings pass.
 const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-    (RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Action::Reject),
+    (RuleId::BLANK_SUBSTITUTES_V1, Action::Reject),
+    (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject),
+    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
     (RuleId::INVISIBLES_V1, Action::Reject),
+    (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
+    (RuleId::SOFT_HYPHENS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
+    (RuleId::UNASSIGNED_V1, Action::Reject),
 ];
 
 /// The action of every catalogue rule, indexed by rule.

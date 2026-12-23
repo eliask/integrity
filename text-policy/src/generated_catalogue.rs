@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 30] = [
+pub(crate) static RULES: [RuleText; 29] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -77,17 +77,6 @@ pub(crate) static RULES: [RuleText; 30] = [
         summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
         content_label: Some("Control characters"),
-        repair_effect: None,
-        next_step: "Remove the control character. Retyping the text removes it.",
-        noun: "a control character",
-        found: "contains a control character",
-    },
-    RuleText {
-        id: "controls-except-tab-lf-cr@1",
-        title: "Control characters except tabs and line endings",
-        summary: "Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings.",
-        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D)",
-        content_label: None,
         repair_effect: None,
         next_step: "Remove the control character. Retyping the text removes it.",
         noun: "a control character",
@@ -354,8 +343,8 @@ pub(crate) static PRESETS: [PresetText; 3] = [
     PresetText {
         id: "source@1",
         title: "Literal source text",
-        summary: "For source code, configuration and other files checked as they are stored. Refuses hidden and direction-changing characters and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls, unexplained invisible characters, hidden tag text and control characters other than tab, line feed and carriage return. No repairs, normalization, trimming, repertoire or length limit.",
+        summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks, except one at the very start or end of the text; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 

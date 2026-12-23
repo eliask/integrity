@@ -31,11 +31,6 @@ pub(super) fn scalar_rule(
             {
                 Event::complete(span, kind)
             }
-            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1
-                if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n' | '\r') =>
-            {
-                Event::complete(span, kind)
-            }
             RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
                 Event::complete(span, kind)
             }

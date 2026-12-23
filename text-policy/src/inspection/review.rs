@@ -76,16 +76,15 @@ const NON_JOINER_REACH: usize = 4;
 
 /// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
 /// `controls-except-lf@1` and `line-breaks@1` are left out: controls, TAB and line feeds come from
-/// the scan of scalar facts, which also classifies what `controls-except-tab-lf-cr@1`,
-/// `direction-marks@1`, `object-replacements@1` and `blank-substitutes@1` match; those four run so
-/// that a review counts their matches.
-pub const RULES: [RuleId; 25] = [
+/// the scan of scalar facts, which also classifies what `direction-marks@1`,
+/// `object-replacements@1` and `blank-substitutes@1` match; those three run so that a review
+/// counts their matches.
+pub const RULES: [RuleId; 24] = [
     RuleId::TAG_PAYLOADS_V1,
     RuleId::EMOJI_V1,
     RuleId::BIDI_CONTROLS_V1,
     RuleId::DIRECTION_MARKS_V1,
     RuleId::INVISIBLES_V1,
-    RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1,
     RuleId::STYLED_ALPHANUMERICS_V1,
     RuleId::PRIVATE_USE_V1,
     RuleId::UNASSIGNED_V1,
@@ -1162,7 +1161,6 @@ impl Classifier<'_> {
             // These match single scalars that the scalar facts classify; the arms name the
             // reason a match without one would get.
             RuleId::DIRECTION_MARKS_V1 => Reason::DirectionMark,
-            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 => Reason::Control,
             RuleId::OBJECT_REPLACEMENTS_V1 => Reason::ObjectPlaceholder,
             RuleId::BLANK_SUBSTITUTES_V1 => Reason::BlankSubstitute,
             RuleId::INVISIBLES_V1 | RuleId::PASTE_DEBRIS_V1 => match kind {

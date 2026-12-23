@@ -2,7 +2,7 @@
 "inspection_format":"inspection-experimental-3",
 "edition":"u18.0.0-e18.0-cldr49-r1",
 "edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-"feature_digest":"fa2918c7c08721d8220c4fdf762e00f14344af922c639efb0cc81e23034a86f2",
+"feature_digest":"5eab98dfc918abee5acdc16b35bbfe17639626c8249b223b3d791c482fb5814e",
 "scalars":1112064,
 "features":[
 {"id":"prop/gc/Lu@1","scalars":1906,"ranges":673,"fingerprint":"1ee26ccd398349b23329e942795eddffa9552df4406776428ea8b0f94d1c3ab9"},
@@ -408,7 +408,6 @@
 {"id":"rule/invisibles@1","population":"singleton","scalars":4202,"ranges":23,"fingerprint":"65ff0630e98dd0f9187563a167c330918c622641d001d1e3105c846209ea3939","by_category":{"Lo":4,"Mn":263,"Cf":166,"Cn":3769},"by_class":{"class/Format":166,"class/BidiControl":9,"class/JoinControl":2,"class/VariationSelector":260,"class/DefaultIgnorable":4170,"class/TagPayload":95,"class/LanguageTag":1,"class/CancelTag":1,"class/Unassigned":3769}},
 {"id":"rule/controls@1","population":"singleton","scalars":65,"ranges":2,"fingerprint":"5a810d50c5ca25c310287b6d4a302b18fc891dbfbdc60c9cf11b0d62816001b5","by_category":{"Cc":65},"by_class":{"class/Control":65,"class/WhiteSpace":6}},
 {"id":"rule/controls-except-tab-lf@1","population":"singleton","scalars":63,"ranges":3,"fingerprint":"5a39d2ae404e65eb30796ae6e6832ea7def645a940736d4c21754989a4c45c27","by_category":{"Cc":63},"by_class":{"class/Control":63,"class/WhiteSpace":4}},
-{"id":"rule/controls-except-tab-lf-cr@1","population":"singleton","scalars":62,"ranges":4,"fingerprint":"b957465ea979d15ff67f02012fb85efb61c534a5c17114ac9cea2ef56d45072b","by_category":{"Cc":62},"by_class":{"class/Control":62,"class/WhiteSpace":3}},
 {"id":"rule/controls-except-lf@1","population":"singleton","scalars":64,"ranges":3,"fingerprint":"7c874b0815b4ae9a75bd1cb89d4cac21321d579b81270e83c4fb8e2d68fe155e","by_category":{"Cc":64},"by_class":{"class/Control":64,"class/WhiteSpace":5}},
 {"id":"rule/styled-alphanumerics@1","population":"singleton","scalars":2107,"ranges":125,"fingerprint":"1286d8df65be88d4b320e5184f6cffc59846b2de8651383b6da7a6c34d0adcd7","by_category":{"Lu":467,"Ll":505,"Lm":325,"Lo":150,"Nd":70,"No":85,"So":505},"by_class":{}},
 {"id":"rule/width-forms@1","population":"singleton","scalars":225,"ranges":7,"fingerprint":"b9ba89e7535c47b10cdeca417524af5ae44d2100c1950af15d88cd10c8ee5a9e","by_category":{"Lu":26,"Ll":26,"Lm":3,"Lo":107,"Nd":10,"Pc":1,"Pd":1,"Ps":5,"Pe":5,"Po":18,"Sm":11,"Sc":5,"Sk":3,"So":4},"by_class":{"class/DefaultIgnorable":1}},

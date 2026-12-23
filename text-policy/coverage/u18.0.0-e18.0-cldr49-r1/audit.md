@@ -70,7 +70,6 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/invisibles@1` | 4,202 | 23 | Cn 3,769, Mn 263, Cf 166, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
-| `rule/controls-except-tab-lf-cr@1` | 62 | 4 | Cc 62 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
 | `rule/styled-alphanumerics@1` | 2,107 | 125 | Ll 505, So 505, Lu 467, Lm 325 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
@@ -119,7 +118,6 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-lf@1` | superset | LF passes. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | superset | TAB and LF pass; CR passes inside CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | conditional: [crlf](#mechanisms) |  |
-| `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf-cr@1` | superset | TAB, LF and CR pass, a lone CR included. |
 | `prop/gc/Cc@1` | 65 | rule | `cr@1` | superset | CR alone or in CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `line-breaks@1` | overlap | LF, VT, FF, CR and NEL; CRLF counts once. |
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |

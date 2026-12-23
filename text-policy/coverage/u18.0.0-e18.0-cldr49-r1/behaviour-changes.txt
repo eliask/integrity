@@ -70,7 +70,6 @@ rule/direction-marks@1 scalars=1c5c219531b9 contexts=1bac52eced83 texts=ced6de02
 rule/invisibles@1 scalars=ba05fac54cdd contexts=a9ef3dc608fa texts=2dc45456426d the direction marks moved to direction-marks@1
 rule/controls@1 texts=fc0af67c7dd7 catalogue examples for the new rules joined the probe texts
 rule/controls-except-tab-lf@1 texts=2bba814a053c catalogue examples for the new rules joined the probe texts
-rule/controls-except-tab-lf-cr@1 scalars=b26d68bcf621 contexts=08f35654689d texts=be80a99a62b7 new rule: controls other than TAB, LF and CR, for source text
 rule/controls-except-lf@1 texts=959e0d7a88b0 catalogue examples for the new rules joined the probe texts
 rule/width-forms@1 scalars=9f1d190fed7e contexts=c23deffe8d11 texts=30c966cddfed new rule: <wide> and <narrow> forms other than U+3000
 rule/object-replacements@1 scalars=c24933aee673 contexts=39def6b4706e texts=025948e2ac64 new rule: U+FFFC
@@ -107,3 +106,24 @@ field/prose@1:latin-text@1 texts=ceee124d77c1 a catalogue example with U+3012 an
 refusal/prose@1:latin-text@1 texts=3d4afc585bf8 a catalogue example with U+3012 and U+266A joined the probe texts
 field/source@1:latin-text@1 texts=8670f0224d6a a catalogue example with U+3012 and U+266A joined the probe texts
 refusal/source@1:latin-text@1 texts=1010e39e60e5 a catalogue example with U+3012 and U+266A joined the probe texts
+rule/controls@1 texts=533ded9f00d5 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/controls-except-tab-lf@1 texts=5ffdb2764912 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/controls-except-lf@1 texts=882914e11314 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/cr@1 texts=e4aecc6bad15 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/line-breaks@1 texts=6fe33d8da95d the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/cyrillic-text@1 texts=9677ebfd002a the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/east-asian-text@1 texts=4a0146415be4 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/greek-text@1 texts=fc6ae177bbf6 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/latin-text@1 texts=ac9bbad413aa the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/label@1:any texts=1fab9e556e24 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/label@1:any texts=e8ae323ffce0 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/label@1:latin-text@1 texts=62e63122f57b the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/label@1:latin-text@1 texts=14f78bfcfc28 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/prose@1:any texts=4b496bab7b38 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/prose@1:any texts=9b935c9d81a1 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/prose@1:latin-text@1 texts=8972184a9e19 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/prose@1:latin-text@1 texts=60c889c94f29 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/source@1:any scalars=c1ec1be35276 contexts=eab3cbbaa3dc texts=ad718956472e source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+refusal/source@1:any scalars=de24147f936e contexts=ddf1d17f8c85 texts=f1edfbcf7da6 source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+field/source@1:latin-text@1 scalars=b41782c7b2f6 contexts=5a8f2926b5ed texts=c4baac21c32d source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+refusal/source@1:latin-text@1 scalars=10640cc38358 contexts=fc1e6f9aa8cd texts=a4722227710e source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR

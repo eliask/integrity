@@ -1898,9 +1898,11 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
             "exhaustive_0_to_3",
         )?;
         assert_eq!(total, 4369);
+        // Enough accepted texts for the property to bite; source@1 refuses the lone CR and the
+        // soft hyphen of the alphabet, so it accepts the fewest.
         assert!(
-            accepted > 1000,
-            "{preset}: expected >1000 accepted, got {accepted}"
+            accepted > 800,
+            "{preset}: expected >800 accepted, got {accepted}"
         );
     }
 
@@ -1918,8 +1920,8 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         )?;
         assert_eq!(total, 4369);
         assert!(
-            accepted > 1000,
-            "{preset} unrestricted: expected >1000 accepted, got {accepted}"
+            accepted > 800,
+            "{preset} unrestricted: expected >800 accepted, got {accepted}"
         );
     }
 

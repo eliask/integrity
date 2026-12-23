@@ -66,13 +66,6 @@ mechanism = "crlf"
 [[disposition]]
 predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "controls-except-tab-lf-cr@1"
-relation = "superset"
-note = "TAB, LF and CR pass, a lone CR included."
-
-[[disposition]]
-predicate = "prop/gc/Cc@1"
-kind = "rule"
 definition = "cr@1"
 relation = "superset"
 note = "CR alone or in CRLF."

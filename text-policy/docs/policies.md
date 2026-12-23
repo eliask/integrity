@@ -6,7 +6,17 @@ A field's policy is a preset's rule map plus a repertoire, length limits and any
 
 `prose@1` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens, which a browser honours in a narrow column. `label@1` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
 
-`source@1` checks literal source text: the bytes of a file or a code review as they are stored. It cannot tell an identifier from a string or a comment, so it refuses only what is wrong anywhere in such text: direction controls, which make code read differently from how it compiles, unexplained invisible characters, hidden tag text, and control characters other than tab, line feed and carriage return. It repairs nothing, normalizes nothing, trims nothing and sets no repertoire or length, so the accepted text is the input. A narrower check refuses only direction controls: `any:bidi-controls@1=reject`. Because it refuses every unexplained invisible character, it also refuses a zero-width non-joiner beside a space or punctuation, which Persian keyboards leave in ordinary prose, and stray zero-width spaces: 34 of 997 Persian and 7 of 997 Hindi corpus sentences have one. In code an invisible difference at the end of a string literal is a hiding place, so `source@1` keeps refusing them; check Persian or Hindi prose files in a repository, such as translations and documentation, with `prose@1`, which removes them.
+`source@1` checks literal source text: the bytes of a file or a code review as they are stored. It cannot tell an identifier from a string or a comment, so it refuses everything a reviewer cannot see or that changes what is shown, wherever it stands:
+
+- direction controls, which make code read differently from how it compiles, and direction marks, except one that is the very first or last character of the text;
+- invisible characters that no writing system or emoji sequence needs, soft hyphens and hidden tag text;
+- U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, which end a line in JavaScript and some editors but not in others, and the Ogham and ideographic spaces outside their own scripts;
+- object placeholders (U+FFFC), Braille blanks outside Braille, unassigned code points and noncharacters;
+- control characters other than tab and line feed, including a carriage return that no line feed follows, which lets a terminal print one line over another.
+
+Tabs, LF and CRLF line endings, trailing and repeated spaces, typographic spaces and hyphens, decomposed accents and every writing system pass. It repairs nothing, normalizes nothing, trims nothing and sets no repertoire or length, so the accepted text is the input. A narrower check refuses only direction controls: `any:bidi-controls@1=reject`. Because it refuses every unexplained invisible character, it also refuses a zero-width non-joiner beside a space or punctuation, which Persian keyboards leave in ordinary prose, and stray zero-width spaces: 34 of 997 Persian and 7 of 997 Hindi corpus sentences have one. In code an invisible difference at the end of a string literal is a hiding place, so `source@1` keeps refusing them; check Persian or Hindi prose files in a repository, such as translations and documentation, with `prose@1`, which removes them.
+
+The same check suits text bound for a language model, where hidden characters can carry instructions that a person reviewing the text never sees: use `source@1`, which refuses them and changes nothing else. Arabic, Hebrew and Persian text uses direction marks between words, so for right-to-left text permit them and keep everything else: `source@1:any:direction-marks@1=permit`. Direction controls stay refused in both.
 
 The destination decides the rest:
 
@@ -29,7 +39,7 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
 | No-break and typographic spaces | Passes | Replaced by a space | Passes | `space-variants@1=reject` |
 | Fullwidth letters and digits, halfwidth katakana | Passes | Passes | Passes | `width-forms@1=reject`, for identifier-like fields |
 | Superscripts and styled letters, such as m² and ℝ | Passes | Refused | Passes | `styled-alphanumerics@1=reject` |
-| A direction mark inside the text | Passes | Refused | Passes | `direction-marks@1=reject` |
+| A direction mark inside the text | Passes | Refused | Refused | `direction-marks@1=reject` |
 
 Fullwidth forms are everyday Japanese and Chinese writing: 103 of 997 Japanese corpus sentences contain them, and 40 of 54 Japanese display names written for the field trials contained one other than the ideographic space. [Width forms](#width-forms)
 
@@ -62,26 +72,26 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 | Rule | Action | What it stops |
 | --- | --- | --- |
 | `cr@1` | Repairs, prose and labels only | Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds. Repair converts each to a line feed (LF). |
-| `soft-hyphens@1` | Repairs, labels only | Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison. Repair removes them. |
+| `soft-hyphens@1` | Repairs, labels only; refuses, source text only | Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison. Repair removes them. |
 | `paste-debris@1` | Repairs, prose and labels only | Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
 | `space-variants@1` | Repairs, labels only | Spaces that differ in width or prevent a line break, and can give text another spelling for comparison. Repair replaces each with an ordinary space. |
 | `hyphen-variants@1` | Repairs, labels only | Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line. Repair replaces each with an ordinary hyphen (-). |
 | `non-nfc@1` | Repairs, prose and labels only | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule. |
-| `direction-marks@1` | Refuses, labels only | Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text. |
+| `direction-marks@1` | Refuses, labels and source text only | Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text. |
 | `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule. |
 | `controls-except-lf@1` | Refuses, prose and labels only | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
-| `controls-except-tab-lf-cr@1` | Refuses, source text only | Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings. |
+| `controls-except-tab-lf@1` | Refuses, source text only | Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses, prose and labels only | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
-| `unassigned@1` | Refuses, prose and labels only | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
-| `object-replacements@1` | Refuses, prose and labels only | Placeholders for an embedded object, such as an image, that copying left behind without the object. |
-| `nonstandard-separators@1` | Refuses, prose and labels only | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
+| `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
+| `object-replacements@1` | Refuses | Placeholders for an embedded object, such as an image, that copying left behind without the object. |
+| `nonstandard-separators@1` | Refuses | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
 | `detached-marks@1` | Refuses, prose and labels only | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
 | `excessive-marks@1` | Refuses, prose and labels only | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
 | `blank@1` | Refuses, labels only | Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match. |
-| `blank-substitutes@1` | Refuses, labels only | The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space. |
+| `blank-substitutes@1` | Refuses, labels and source text only | The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space. |
 | `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. Repair trims them. |
 | `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them. |
 | `line-breaks@1` | Refuses, labels only | Line breaks, which a one-line label cannot show and which can make one entry look like several. |
@@ -213,7 +223,6 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts | Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one. For example, `"a\u{200B}b"` at `[1,4)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF | Each matched scalar. For example, `"a\rb"` at `[1,2)`. |  | Unicode 18.0.0 |
-| `controls-except-tab-lf-cr@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D) | Each matched scalar. For example, `"a\u{001B}b"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> | Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`. |  | Unicode 18.0.0 |
 | `width-forms@1` | Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE | Each matched scalar. For example, `"a\u{FF41}"` at `[1,4)`. |  | Unicode 18.0.0 |
@@ -276,7 +285,7 @@ Matching is bounded by the grapheme cluster, the group of characters Unicode tre
 
 Preserve line-breaking and spacing instructions in text that readers see. For search or comparison, derive a separate spelling when the application considers those distinctions equivalent. `prose@1` preserves typographic spaces, hyphen variants and soft hyphens. `label@1` folds the space and hyphen variants and removes soft hyphens for compact single-line display. [Destination results](../../destinations/README.md#no-break-spaces-and-hyphens-in-narrow-columns)
 
-U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally shows nothing when the word fits. Permit `soft-hyphens@1` to keep that instruction, repair it to remove the instruction, or reject it to refuse the alternative spelling. To keep soft hyphens while refusing other paste debris, reject `paste-debris@1` and `invisibles@1` and permit `soft-hyphens@1`. In Chromium, `Donaudampfschiff\u{00AD}fahrt` breaks at its soft hyphen in a 160-pixel column, with a hyphen, and overflows the column without it. [CSS Text Level 3, hyphenation](https://www.w3.org/TR/css-text-3/#hyphens-property)
+U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally shows nothing when the word fits. Permit `soft-hyphens@1` to keep that instruction, repair it to remove the instruction, or reject it to refuse the alternative spelling, as `source@1` does. To keep soft hyphens while refusing other paste debris, reject `paste-debris@1` and `invisibles@1` and permit `soft-hyphens@1`. In Chromium, `Donaudampfschiff\u{00AD}fahrt` breaks at its soft hyphen in a 160-pixel column, with a hyphen, and overflows the column without it. [CSS Text Level 3, hyphenation](https://www.w3.org/TR/css-text-3/#hyphens-property)
 
 `paste-debris@1` matches U+2060 WORD JOINER, U+FEFF ZERO WIDTH NO-BREAK SPACE (also used as a byte-order mark), and U+200B ZERO WIDTH SPACE except when U+200B sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts. When checking U+200B neighbors, it skips the U+2060 and U+FEFF scalars it deletes on both sides, but not U+200B itself, so `ก\u{2060}\u{200B}ข` repairs to `ก\u{200B}ข` whereas `ก\u{200B}\u{200B}ข` deletes both. A soft hyphen is a neighbor like any letter: `prose@1` keeps the one in `ก\u{00AD}\u{200B}ข`, so the U+200B is no word break and `prose@1` repairs the text to `ก\u{00AD}ข`, while `label@1` removes the soft hyphen first and keeps the U+200B, giving `ก\u{200B}ข`. Zero-width space marks word breaks in Thai, Khmer, Lao, and Myanmar, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
 
@@ -316,7 +325,7 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK are invisible characters with the direction of a letter. A name-final mark keeps a right-to-left name from pulling punctuation or digits after it into its own direction, and the field trials' hand-made names used them that way. Inside a value a mark can also reorder what is shown: in a right-to-left context, `<Arabic word> photo.png\u{200F}x.exe` displays as `x.exe photo.png`, so its visible end is not its real one.
 
-`direction-marks@1` matches each mark except one that is the first or the last scalar of a text holding other characters. `label@1` rejects it, so a display name can end with a mark but not hide one inside. `prose@1` and `source@1` leave it out: prose and source text use marks anywhere, such as in a Hebrew string literal. A field that must have none rejects `direction-marks@1` and `bidi-controls@1` both; a text of nothing but marks is refused under the rule, since it marks no text. [Unicode bidirectional algorithm, implicit directional marks](https://www.unicode.org/reports/tr9/tr9-52.html#Implicit_Directional_Marks)
+`direction-marks@1` matches each mark except one that is the first or the last scalar of a text holding other characters. `label@1` rejects it, so a display name can end with a mark but not hide one inside, and so does `source@1`, where a reviewer cannot see one. `prose@1` leaves it out: right-to-left prose uses marks anywhere. For a Hebrew or Arabic string literal in source text, permit the rule: `source@1:any:direction-marks@1=permit`. A field that must have none rejects `direction-marks@1` and `bidi-controls@1` both; a text of nothing but marks is refused under the rule, since it marks no text. [Unicode bidirectional algorithm, implicit directional marks](https://www.unicode.org/reports/tr9/tr9-52.html#Implicit_Directional_Marks)
 
 ## Invisibles and format characters
 
@@ -329,7 +338,7 @@ Reject `emoji@1` if the field also refuses emoji.
 
 ## Control characters
 
-`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. `controls-except-tab-lf-cr@1` also allows a lone CR, so it accepts every line ending a source file can have, and `source@1` rejects it; it still refuses escape, backspace, NUL, DEL and the C1 controls, which terminals treat as commands. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range, since a terminal prints the text after it over the start of its line. `source@1` rejects it, so source files keep LF or CRLF line endings and tabs. It refuses escape, backspace, NUL, DEL and the C1 controls, which terminals treat as commands. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing `cr@1` converts CR and CRLF before the control rule checks the candidate.
 
@@ -345,11 +354,11 @@ The rule is reject-only and no preset selects it: fullwidth digits, Latin letter
 
 ## Object placeholders
 
-`object-replacements@1` matches U+FFFC OBJECT REPLACEMENT CHARACTER, which a rich-text editor puts where an image or other embedded object stood. Copied as plain text it stands for an object the text no longer has. `prose@1` and `label@1` reject it; `source@1` leaves it out, since a file can hold one on purpose.
+`object-replacements@1` matches U+FFFC OBJECT REPLACEMENT CHARACTER, which a rich-text editor puts where an image or other embedded object stood. Copied as plain text it stands for an object the text no longer has. Every preset rejects it.
 
 ## Braille blanks
 
-`blank-substitutes@1` matches U+2800 BRAILLE PATTERN BLANK, which displays as empty space but is not whitespace, so trimming leaves it and a name made of it looks empty. Inside Braille text it is the space between words: a run of U+2800 that a non-blank Braille pattern (U+2801–U+28FF) touches on either side passes. `label@1` rejects the rule; `prose@1` and `source@1` leave it out. `blank@1` also matches a text made only of U+2800.
+`blank-substitutes@1` matches U+2800 BRAILLE PATTERN BLANK, which displays as empty space but is not whitespace, so trimming leaves it and a name made of it looks empty. Inside Braille text it is the space between words: a run of U+2800 that a non-blank Braille pattern (U+2801–U+28FF) touches on either side passes. `label@1` and `source@1` reject the rule; `prose@1` leaves it out. `blank@1` also matches a text made only of U+2800.
 
 ## Private-use and unassigned scalars
 

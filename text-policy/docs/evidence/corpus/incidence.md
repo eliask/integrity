@@ -41,7 +41,6 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/invisibles@1` | · | · | 2 | 34 | · | · | 7 | · |
 | `rule/controls@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-tab-lf@1` | · | · | · | · | · | · | · | · |
-| `rule/controls-except-tab-lf-cr@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-lf@1` | · | · | · | · | · | · | · | · |
 | `rule/styled-alphanumerics@1` | · | · | · | · | · | · | · | · |
 | `rule/width-forms@1` | · | · | · | · | · | 103 | · | · |
@@ -145,7 +144,7 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `altered/cyrillic-a` | `mixed-script-words@1` |
 | `altered/zwsp-command` | `invisibles@1`, `paste-debris@1` |
 | `altered/rlo-filename` | `bidi-controls@1`, `invisibles@1` |
-| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-tab-lf-cr@1`, `controls-except-lf@1` |
+| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-lf@1` |
 | `altered/mixed-digits` | none |
 | `altered/zalgo` | `non-nfc@1`, `excessive-marks@1` |
 | `altered/trailing-spaces` | `line-end-whitespace@1`, `outer-whitespace@1`, `repeated-spaces@1` |

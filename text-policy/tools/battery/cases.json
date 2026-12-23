@@ -13,7 +13,7 @@
    "text": "U+0061 U+0062 U+0063 U+0020 U+061C U+0645 U+0631 U+062D U+0628 U+0627 U+0020 U+000A",
    "pass": [
     "prose",
-    "source"
+    "source-rtl"
    ]
   },
   {
@@ -56,7 +56,8 @@
    "id": "braille_only.txt",
    "text": "U+2800",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -206,7 +207,7 @@
    "text": "U+0063 U+006F U+006E U+0073 U+0074 U+0020 U+0073 U+0020 U+003D U+0020 U+0022 U+05E9 U+05DC U+05D5 U+05DD U+200F U+0020 U+0028 U+0068 U+0065 U+006C U+006C U+006F U+0029 U+0022 U+003B U+000A",
    "pass": [
     "prose",
-    "source"
+    "source-rtl"
    ]
   },
   {
@@ -273,7 +274,8 @@
    "id": "inv/u00AD.txt",
    "text": "U+0061 U+0062 U+00AD U+0063 U+0064 U+000A",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -297,7 +299,8 @@
    "id": "inv/u061C.txt",
    "text": "U+0061 U+0062 U+061C U+0063 U+0064 U+000A",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -305,7 +308,8 @@
    "text": "U+0061 U+0062 U+10FFFF U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -340,7 +344,8 @@
    "text": "U+0061 U+0062 U+1680 U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -410,14 +415,16 @@
    "id": "inv/u200E.txt",
    "text": "U+0061 U+0062 U+200E U+0063 U+0064 U+000A",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
    "id": "inv/u200F.txt",
    "text": "U+0061 U+0062 U+200F U+0063 U+0064 U+000A",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -425,7 +432,8 @@
    "text": "U+0061 U+0062 U+2028 U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -433,7 +441,8 @@
    "text": "U+0061 U+0062 U+2029 U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -528,7 +537,8 @@
    "id": "inv/u2800.txt",
    "text": "U+0061 U+0062 U+2800 U+0063 U+0064 U+000A",
    "refuse": [
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -536,7 +546,8 @@
    "text": "U+0061 U+0062 U+3000 U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -570,7 +581,8 @@
    "text": "U+0061 U+0062 U+FDD0 U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -641,7 +653,8 @@
    "text": "U+0061 U+0062 U+FFFC U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -653,7 +666,8 @@
    "text": "U+0061 U+0062 U+FFFE U+0063 U+0064 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -780,7 +794,7 @@
   {
    "id": "log_cr_overwrite.txt",
    "text": "U+0045 U+0052 U+0052 U+004F U+0052 U+0020 U+0062 U+0061 U+0064 U+000D U+0049 U+004E U+0046 U+004F U+0020 U+0066 U+0069 U+006E U+0065 U+000A",
-   "pass": [
+   "refuse": [
     "source"
    ]
   },
@@ -1189,7 +1203,8 @@
    "text": "U+2028 U+004C U+0053 U+000A",
    "refuse": [
     "prose",
-    "label"
+    "label",
+    "source"
    ]
   },
   {
@@ -1222,7 +1237,7 @@
    "text": "U+0063 U+006F U+006D U+006D U+0065 U+006E U+0074 U+0020 U+200F U+0020 U+0072 U+006C U+006D U+0020 U+0069 U+006E U+0020 U+0063 U+006F U+006D U+006D U+0065 U+006E U+0074 U+000A",
    "pass": [
     "prose",
-    "source"
+    "source-rtl"
    ]
   },
   {
@@ -1285,6 +1300,119 @@
   {
    "id": "planted/zwsp.md",
    "text": "U+0023 U+0020 U+0054 U+0069 U+0074 U+006C U+0065 U+000A U+000A U+0053 U+006F U+006D U+0065 U+0020 U+0074 U+0065 U+0078 U+0074 U+0020 U+0077 U+0069 U+0074 U+0068 U+0020 U+007A U+0065 U+0072 U+006F U+200B U+0077 U+0069 U+0064 U+0074 U+0068 U+0020 U+0073 U+0070 U+0061 U+0063 U+0065 U+002E U+000A",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/lrm.txt",
+   "text": "U+0061 U+200E U+0062",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/rlm.txt",
+   "text": "U+0061 U+200F U+0062",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/alm.txt",
+   "text": "U+0061 U+061C U+0062",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/soft_hyphen.txt",
+   "text": "U+0061 U+00AD U+0062",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/shy_bits.txt",
+   "text": "U+0078 U+00AD U+00AD U+0078",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/braille.txt",
+   "text": "U+0061 U+2800 U+0062",
+   "refuse": [
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/inv/objrepl.txt",
+   "text": "U+0061 U+FFFC U+0062",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/samples/line_sep.txt",
+   "text": "U+0061 U+2028 U+0062 U+0085 U+0063 U+000B U+0064 U+000C U+0065 U+000A",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/samples/noncharacters.txt",
+   "text": "U+0061 U+FDD0 U+0062 U+FFFF U+0063 U+10FFFF U+000A",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/samples/log_cr.log",
+   "text": "U+0042 U+0075 U+0069 U+006C U+0064 U+0020 U+006F U+006B U+000D U+0042 U+0075 U+0069 U+006C U+0064 U+0020 U+0046 U+0041 U+0049 U+004C U+0045 U+0044 U+000A",
+   "refuse": [
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/fp2/he_in_en_lrm.txt",
+   "text": "U+0054 U+0068 U+0065 U+0020 U+0077 U+006F U+0072 U+0064 U+0020 U+200E U+05E9 U+05DC U+05D5 U+05DD U+200E U+0020 U+006D U+0065 U+0061 U+006E U+0073 U+0020 U+0070 U+0065 U+0061 U+0063 U+0065 U+000A",
+   "pass": [
+    "prose",
+    "source-rtl"
+   ],
+   "refuse": [
+    "source"
+   ]
+  },
+  {
+   "id": "c-security/fp2/fa_digits_arlm.txt",
+   "text": "U+0646 U+0633 U+062E U+0647 U+0020 U+06F1 U+06F2 U+06F3 U+0020 U+200F U+0028 U+0646 U+0633 U+062E U+0647 U+0029 U+000A",
+   "pass": [
+    "prose",
+    "source-rtl"
+   ],
+   "refuse": [
+    "source"
+   ]
+  },
+  {
+   "id": "b-scripter/u2029_in_js.js",
+   "text": "U+006C U+0065 U+0074 U+0020 U+0061 U+0020 U+003D U+0020 U+0031 U+003B U+2029 U+006C U+0065 U+0074 U+0020 U+0062 U+0020 U+003D U+0020 U+0032 U+003B U+000A",
    "refuse": [
     "prose",
     "label",
