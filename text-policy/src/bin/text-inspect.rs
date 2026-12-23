@@ -103,6 +103,15 @@ impl InputEncoding {
         }
     }
 
+    /// The encoding as a reader names it: `UTF-8`, `UTF-16LE` or `UTF-16BE`.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf16Le => "UTF-16LE",
+            Self::Utf16Be => "UTF-16BE",
+        }
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::Utf8 => "utf-8",
@@ -878,6 +887,36 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 span.start, span.end
             )
         }
+        PolicyStringErrorKind::UnknownId => {
+            let ids = PresetId::ALL
+                .iter()
+                .map(PresetId::as_str)
+                .chain(RuleId::ALL.iter().map(RuleId::as_str))
+                .chain(PackId::ALL.iter().map(PackId::as_str));
+            let suggestion = did_you_mean(&String::from_utf8_lossy(token), ids);
+            format!(
+                "invalid {what}: {} {}{suggestion}",
+                PolicyStringErrorKind::UnknownId,
+                at(token)
+            )
+        }
+        // Sections out of order, or settings joined by colons as `any:a@1=reject:b@1=reject`.
+        kind @ PolicyStringErrorKind::InvalidSyntax { .. }
+            if !text.starts_with(b"tp")
+                && (token.contains(&b'=')
+                    || text
+                        .split(|&b| b == b':')
+                        .filter(|s| s.contains(&b'='))
+                        .count()
+                        > 1) =>
+        {
+            format!(
+                "invalid {what}: {kind} {}; a short form is PRESET:REPERTOIRE:SETTINGS in that \
+                 order, with packs joined by + and settings by commas, as in \
+                 prose@1:latin-text@1:emoji@1=reject,bidi-controls@1=reject",
+                at(token)
+            )
+        }
         kind => format!("invalid {what}: {kind} {}", at(token)),
     };
     CliError::policy(message)
@@ -921,6 +960,39 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
         found = Some((number, line));
     }
     found.ok_or_else(|| "it holds no policy string".to_owned())
+}
+
+/// Why `--policy TEXT`, which names no file, was more likely meant as a preset or a policy
+/// string than as a path: a policy string or short form, a versioned ID such as `prose@2`, or a
+/// bare word such as `prose`. `None` for what looks like a path.
+fn not_a_policy_file(text: &str) -> Option<String> {
+    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+    let first = text.split(':').next().unwrap_or_default();
+    if text.contains(':') && (first.starts_with("tp") || first == "any" || looks_like_id(first)) {
+        return Some(
+            "a policy string, not a preset or a file; give it with --policy-string".to_owned(),
+        );
+    }
+    let word = text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !looks_like_id(text) && !word {
+        return None;
+    }
+    let names = ids.iter().map(|id| id.split('@').next().unwrap_or(id));
+    let suggestion = match did_you_mean(text, ids.iter().copied()) {
+        found if !found.is_empty() => found,
+        _ => closest(text, names).map_or_else(String::new, |name| {
+            let id = ids
+                .iter()
+                .find(|id| id.starts_with(&format!("{name}@")))
+                .unwrap_or(&name);
+            format!("; did you mean {id}?")
+        }),
+    };
+    Some(format!(
+        "not a preset{suggestion} (presets: {}) and no file of that name",
+        list_or(&ids)
+    ))
 }
 
 /// Whether `text` looks like a versioned ID, such as `prose@2`, rather than a path.
@@ -1231,21 +1303,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 } else if let Some(preset) = value.to_str().and_then(PresetId::from_id) {
                     Base::Preset(preset)
                 } else {
-                    if let Some(text) = value.to_str()
-                        && looks_like_id(text)
-                        && !Path::new(&value).exists()
+                    if let Some(why) = value
+                        .to_str()
+                        .filter(|_| !Path::new(&value).exists())
+                        .and_then(not_a_policy_file)
                     {
-                        let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
-                        let suggestion = did_you_mean(text, ids.iter().copied());
-                        return Err(invalid_value(
-                            option,
-                            &value,
-                            format!(
-                                "not a preset{suggestion} (presets: {}) and no file of that name",
-                                list_or(&ids)
-                            ),
-                        )
-                        .into());
+                        return Err(invalid_value(option, &value, why).into());
                     }
                     Base::File(value)
                 });

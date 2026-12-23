@@ -419,12 +419,12 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(name) = head.name {
                 write!(out, "{name}: ")?;
             }
-            verdict(out, head)
+            verdict(out, head, args.encoding)
         }
         Format::Github => {
             if let Status::Stopped(_) = head.status {
                 let mut message = String::new();
-                verdict(&mut message, head)?;
+                verdict(&mut message, head, args.encoding)?;
                 diagnostic::github_error(out, head.display, &message)?;
             }
             Ok(())
@@ -517,7 +517,11 @@ fn write_end(out: &mut Output, args: &Args, cut: bool) -> fmt::Result {
 }
 
 /// The human verdict of a report.
-fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
+fn verdict(
+    out: &mut (impl Write + ?Sized),
+    head: Head<'_>,
+    encoding: super::InputEncoding,
+) -> fmt::Result {
     let explain = head.operation == "explain";
     let word = match head.status {
         // A policy check says how it passed after the head: requirements met, or repaired.
@@ -525,8 +529,10 @@ fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
         Status::Clear => "no inspection warnings",
         Status::Changed => "refused by --require-unchanged",
         Status::Attention if head.operation == "inspect" => "review recommended",
+        Status::Pass if head.operation == "measure" => {
+            return write!(out, "valid {}", encoding.name());
+        }
         Status::Pass => match head.operation {
-            "measure" => "valid UTF-8",
             "compare" => "identical bytes",
             "anatomy" => "complete",
             "target" => "nothing to flag",
@@ -538,7 +544,7 @@ fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
         Status::Different => "bytes differ",
         Status::Attention => "attention needed",
         Status::Invalid if head.operation == "anatomy" => "decode failed",
-        Status::Invalid => "malformed UTF-8",
+        Status::Invalid => return write!(out, "malformed {}", encoding.name()),
         Status::Stopped(stop) => {
             let word = match (stop.outcome_id(), explain) {
                 ("not-evaluated", false) => "not evaluated",
@@ -957,6 +963,11 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
 /// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     stage_words(out, refused.at())?;
+    refusal_counts(out, refused)
+}
+
+/// `: 2 violations (controls@1 1; bidi-controls@1 1)`, the counts of [`human_refusal_counts`].
+fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     write!(
         out,
         ": {} violation{} (",
@@ -1085,17 +1096,22 @@ pub(super) fn further_violations(
     out.write_char('\n')
 }
 
-/// `  looks like UTF-16LE (byte-order mark); ...` for input that starts with a UTF-16 byte-order
-/// mark, or advice to find the real encoding of other malformed input.
-pub(super) fn utf16_hint(out: &mut impl Write, input: &[u8]) -> fmt::Result {
+/// `  looks like UTF-16LE (byte-order mark); ...` for UTF-8 input that starts with a UTF-16
+/// byte-order mark, or advice to find the real encoding of other malformed input.
+pub(super) fn utf16_hint(
+    out: &mut impl Write,
+    input: &[u8],
+    encoding: super::InputEncoding,
+) -> fmt::Result {
     let (name, id) = match input {
-        [0xFF, 0xFE, ..] => ("UTF-16LE", "utf16le"),
-        [0xFE, 0xFF, ..] => ("UTF-16BE", "utf16be"),
+        [0xFF, 0xFE, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16LE", "utf16le"),
+        [0xFE, 0xFF, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16BE", "utf16be"),
         _ => {
             return writeln!(
                 out,
-                "  the text is not UTF-8: find out how it was encoded and convert it, for example \
-                 with iconv -f WINDOWS-1252 -t UTF-8"
+                "  the text is not {}: find out which encoding it was saved in and convert it, \
+                 with iconv -f THAT-ENCODING -t UTF-8",
+                encoding.name()
             );
         }
     };
@@ -1536,8 +1552,14 @@ pub(super) fn admission(
                     if proposed.is_some() {
                         out.write_str(" after cleaning")?;
                     }
-                    out.write_str(" at ")?;
-                    human_refusal_counts(out, refused)?;
+                    // Rules are checked at the candidate check, so the headline names a stage
+                    // only when another one refused.
+                    if refused.at() == CheckPoint::Candidate {
+                        refusal_counts(out, refused)?;
+                    } else {
+                        out.write_str(" at ")?;
+                        human_refusal_counts(out, refused)?;
+                    }
                     // The checks the refusal never reached, so the reader does not take the text
                     // to meet them.
                     let not_run = refused.checks_not_run(policy);
@@ -1588,7 +1610,7 @@ pub(super) fn admission(
                 if text(args) {
                     further_violations(out, kept, refused, args.findings_cap)?;
                     if refused.at() == CheckPoint::Ingress {
-                        utf16_hint(out, input)?;
+                        utf16_hint(out, input, args.encoding)?;
                     }
                     if let Some(command) = clean_command(args, refused, recipe, source) {
                         writeln!(out, "  to preview a cleaning: {command}")?;
@@ -1843,9 +1865,9 @@ fn encoding_failure(
         &message,
     )?;
     if text(args) && span.start == 0 {
-        utf16_hint(out, input)?;
+        utf16_hint(out, input, args.encoding)?;
     } else if text(args) {
-        utf16_hint(out, b"")?;
+        utf16_hint(out, b"", args.encoding)?;
     }
     Ok(())
 }
@@ -1925,11 +1947,7 @@ pub(super) fn review(
                 writeln!(
                     out,
                     "  {}, {} character{}, {lines} line{}",
-                    match args.encoding {
-                        super::InputEncoding::Utf8 => "UTF-8",
-                        super::InputEncoding::Utf16Le => "UTF-16LE",
-                        super::InputEncoding::Utf16Be => "UTF-16BE",
-                    },
+                    args.encoding.name(),
                     counts.graphemes,
                     s(counts.graphemes),
                     s(lines)

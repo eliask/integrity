@@ -142,8 +142,9 @@ cannot tell an identifier from a string or a comment; it refuses direction contr
 characters, tag text and terminal controls and changes nothing. Each file gets a headline that
 names the policy by what it checks (a preset, \"prose@1, modified (...)\", \"Selected checks
 (...)\", \"Writing systems only (...)\", \"Length only (...)\" or \"No field restrictions\") and
-says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused at\" the
-check that failed with the exact count per rule. A repaired text gets one line per change, in
+says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused\" with the
+exact count per rule, and the check that failed when it came before or after the rules, such
+as \"refused at ingress\" for malformed text. A repaired text gets one line per change, in
 position order: PATH:LINE:COL: change[RULE]: removed U+200B ZERO WIDTH SPACE. A refusal gets
 one line per violation kept, PATH:LINE:COL: warning[RULE]: U+XXXX NAME, and where a cleaning
 would remove or replace what it names, a runnable text-inspect clean line to preview it.
@@ -309,8 +310,9 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
            lines that start with #. A value that names a preset is the preset; write ./prose@1
            for a file of that name.
 --policy-string STRING takes a pinned tp1: string exactly, or a short form such as label@1:any
-           or prose@1:any:line-end-whitespace@1=reject, whose packs and settings may come in any
-           order and which uses --edition or this build's newest edition.
+           or prose@1:any:line-end-whitespace@1=reject, which uses --edition or this build's
+           newest edition. A short form is PRESET:REPERTOIRE:SETTINGS in that order, each part
+           optional: packs joined by + and settings joined by commas, each in any order.
 --edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
            inspect, measure, anatomy and target. It defaults to the newest edition this build
            installs. A pinned policy names its own edition.

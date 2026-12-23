@@ -214,7 +214,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: refused after cleaning at the candidate check: 1 violation \
+        "pdf.txt: prose@1: refused after cleaning: 1 violation \
          (controls-except-lf@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
          pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT\n\
          pdf.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \

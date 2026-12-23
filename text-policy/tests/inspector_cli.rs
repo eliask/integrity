@@ -139,7 +139,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "<stdin>: Writing systems only (latin-text@1): refused at the candidate check: 1 violation \
+            "<stdin>: Writing systems only (latin-text@1): refused: 1 violation \
              (repertoire@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
              <stdin>:1:2: warning[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
              repertoire\n"
@@ -652,7 +652,7 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["--reject", "controls@1"][..],
             &b"a\x01"[..],
             "refuse",
-            "<stdin>: Selected checks (rejects controls@1): refused at the candidate check: 1 violation",
+            "<stdin>: Selected checks (rejects controls@1): refused: 1 violation",
         ),
         // A policy refuses malformed input at ingress: still a refusal.
         (
@@ -1113,9 +1113,8 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
     assert!(output.stdout.is_empty());
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     assert!(
-        stderr.starts_with(
-            "<stdin>: Selected checks (repairs cr@1, rejects line-breaks@1): refused at the candidate check"
-        ),
+        stderr
+            .starts_with("<stdin>: Selected checks (repairs cr@1, rejects line-breaks@1): refused"),
         "{stderr}"
     );
 
@@ -1243,7 +1242,7 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     let stdout = text(&cut);
     assert!(
         stdout.starts_with(
-            "<stdin>: Selected checks (rejects controls@1): refused at the candidate check: 5 \
+            "<stdin>: Selected checks (rejects controls@1): refused: 5 \
              violations (controls@1 5) | edition"
         ),
         "{stdout}"
@@ -1624,6 +1623,36 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
+        // A policy value that names no file and looks like a preset or a string gets a hint.
+        (
+            &["--policy", "prose", file][..],
+            "not a preset; did you mean prose@1?",
+        ),
+        (
+            &["--policy", "label@1:latin-text@1", file][..],
+            "a policy string, not a preset or a file; give it with --policy-string",
+        ),
+        (
+            &["--policy-string", "latin-txt@1", file][..],
+            "unknown preset, rule or pack ID at \"latin-txt@1\" (bytes 0..11); did you mean \
+             latin-text@1?",
+        ),
+        (
+            &[
+                "--policy-string",
+                "any:invisibles@1=reject:tag-payloads@1=reject",
+                file,
+            ][..],
+            "a short form is PRESET:REPERTOIRE:SETTINGS in that order",
+        ),
+        (
+            &[
+                "--policy-string",
+                "prose@1:emoji@1=reject:latin-text@1",
+                file,
+            ][..],
+            "a short form is PRESET:REPERTOIRE:SETTINGS in that order",
+        ),
         (
             &["clean", "--remove", "U+0003", file][..],
             "clean requires a policy",
@@ -3273,7 +3302,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
         text(&output),
         "ok.rs: source@1: requirements met | output 13 bytes, 13 scalars, 13 UTF-16 units, 13 \
          grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; \
+         bidi.rs: source@1: refused: 2 violations (bidi-controls@1 1; \
          invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
          bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
@@ -4075,6 +4104,37 @@ fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
         .field("items")
         .list()[0];
     assert_eq!(location.field("tags").field("text").text(), "SYS");
+}
+
+/// A failed decode gives the input's size and labels the counts as what it decoded before the
+/// failure; malformed input names the encoding it was read in, and the advice names none.
+#[test]
+fn malformed_input_reports_name_the_encoding_and_count_what_was_decoded() {
+    let anatomy = pipe(&["anatomy", "-"], b"ab\xE2\x80");
+    assert!(
+        text(&anatomy).starts_with(
+            "anatomy: decode failed (truncated UTF-8 byte sequence at bytes 2..4) | input 4 bytes; \
+             decoded before the failure 2 bytes, 2 scalars,"
+        ),
+        "{}",
+        text(&anatomy)
+    );
+    let odd = pipe(&["measure", "--encoding", "utf16le", "-"], b"h\0i\0x");
+    assert!(
+        text(&odd).starts_with("<stdin>: measure: malformed UTF-16LE (odd UTF-16 byte length"),
+        "{}",
+        text(&odd)
+    );
+    assert!(
+        text(&odd).ends_with(
+            "  the text is not UTF-16LE: find out which encoding it was saved in and convert it, \
+             with iconv -f THAT-ENCODING -t UTF-8\n"
+        ),
+        "{}",
+        text(&odd)
+    );
+    let valid = pipe(&["measure", "--encoding", "utf16le", "-"], b"h\0i\0");
+    assert!(text(&valid).starts_with("<stdin>: measure: valid UTF-16LE |"));
 }
 
 /// `facts --results` writes a new file: it never writes over the samples file, under any name,
