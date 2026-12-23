@@ -1569,7 +1569,7 @@ explanation = "The text was not checked against the field's character rules and 
 [[checks]]
 id = "normalization"
 title = "Normalization"
-explanation = "Accented letters were not normalized, so the final text was not checked."
+explanation = "The final text, after normalization, was not checked."
 
 [[checks]]
 id = "limits"

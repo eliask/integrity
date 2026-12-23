@@ -336,6 +336,14 @@ export function formatCodePointHex(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
+/**
+ * Text quoted from the input, with every character that could hide or reorder what is drawn
+ * (format, private-use, unassigned and separator characters) written as its code point.
+ */
+export function quoted(text) {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, (ch) => `[${formatCodePointHex(ch.codePointAt(0))}]`);
+}
+
 export function presentFieldProfile(fieldId, catalogueFields = null) {
   const entry = catalogueFields?.[fieldId] ?? null;
   const fallback = FIELD_TITLES_FALLBACK[fieldId] ?? null;
@@ -980,7 +988,14 @@ function describeWhere(location, sourceMap) {
  * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)".
  */
 export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
-  const { reason } = violation;
+  return `${presentReason(violation.reason, catalogueRules)} (${describeWhere(violation.location, sourceMap)})`;
+}
+
+/**
+ * What refuses a text and what it found, such as "Control characters: U+0007 BELL", for a
+ * refusal of a text the page does not show, so no place is named.
+ */
+export function presentReason(reason, catalogueRules = null) {
   let subject;
   let what;
   switch (reason.kind) {
@@ -1007,7 +1022,23 @@ export function presentViolationLine(violation, { catalogueRules = null, sourceM
       subject = "Encoding";
       what = ENCODING_ERROR_WORDS[reason.error] ?? "not valid in its encoding";
   }
-  return `${subject}: ${what} (${describeWhere(violation.location, sourceMap)})`;
+  return `${subject}: ${what}`;
+}
+
+/**
+ * What a refusal left unchecked, from the engine's list of the checks it did not run and the
+ * catalogue's words for each, or null when it ran them all: one check's explanation, or the
+ * titles of several.
+ */
+export function checksNotRunSentence(checksNotRun, catalogueChecks) {
+  const known = (checksNotRun ?? []).filter((id) => catalogueChecks?.[id]);
+  if (known.length === 0) return null;
+  if (known.length === 1) return catalogueChecks[known[0]].explanation;
+  const titles = known.map((id) => {
+    const title = catalogueChecks[id].title;
+    return `${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+  });
+  return `Checking stopped at this problem, so these were not checked: ${formatListPlain(titles)}.`;
 }
 
 /**

@@ -317,7 +317,12 @@ fn caps_give_errors_not_encoding_failures() {
     let strip = BomMode::StripEncodedSignature;
     let policy = accept_all(strip);
     let error = |input: Input<'_>, options: Options| policy.admit(input, &options).err();
-    let too_large = |limit: u64| Some(OperationError::InputTooLarge { limit });
+    let too_large = |limit: u64, size: u64| {
+        Some(OperationError::InputTooLarge {
+            limit,
+            size: Some(size),
+        })
+    };
     let failure = |start, end, kind| -> Failure { (start..end, kind) };
 
     // 1. A UTF-8 multibyte sequence or BOM longer than the input cap.
@@ -328,7 +333,7 @@ fn caps_give_errors_not_encoding_failures() {
                 Input::Utf8Bytes(utf8_emoji),
                 OPTIONS.with_input_bytes(limit)
             ),
-            too_large(limit)
+            too_large(limit, 4)
         );
     }
     let utf8_bom_a = b"\xEF\xBB\xBFa";
@@ -338,7 +343,7 @@ fn caps_give_errors_not_encoding_failures() {
                 Input::Utf8Bytes(utf8_bom_a),
                 OPTIONS.with_input_bytes(limit)
             ),
-            too_large(limit)
+            too_large(limit, 4)
         );
     }
 
@@ -365,7 +370,7 @@ fn caps_give_errors_not_encoding_failures() {
                 Input::Utf16BeBytes(&be_emoji),
                 OPTIONS.with_input_bytes(limit)
             ),
-            too_large(limit)
+            too_large(limit, 4)
         );
     }
 
@@ -376,7 +381,7 @@ fn caps_give_errors_not_encoding_failures() {
             Input::Utf16BeBytes(&be_high_odd),
             OPTIONS.with_input_bytes(4)
         ),
-        too_large(4)
+        too_large(4, 5)
     );
     // With input_bytes: 5 it reads the trailing byte and reports UnpairedHighSurrogate [2, 4).
     assert_eq!(
@@ -399,7 +404,7 @@ fn caps_give_errors_not_encoding_failures() {
                 Input::Utf16Units(&native_emoji),
                 OPTIONS.with_input_bytes(limit)
             ),
-            too_large(limit)
+            too_large(limit, 4)
         );
     }
 

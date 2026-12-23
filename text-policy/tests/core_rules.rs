@@ -1237,7 +1237,7 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
                             assert!(
                                 matches!(
                                     err,
-                                    OperationError::InputTooLarge { limit } if limit == ib
+                                    OperationError::InputTooLarge { limit, .. } if limit == ib
                                 ) || err
                                     == OperationError::Capacity {
                                         resource: Resource::Output,
@@ -2306,7 +2306,10 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
         let limit = (bytes.len() - 1) as u64;
         assert_eq!(
             admit(options.with_input_bytes(limit)),
-            Err(OperationError::InputTooLarge { limit }),
+            Err(OperationError::InputTooLarge {
+                limit,
+                size: Some(limit + 1)
+            }),
             "{name}: one byte over the input cap must refuse"
         );
     }

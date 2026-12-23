@@ -52,6 +52,8 @@ export function deriveEvaluationViewModel(settled) {
   let verdictKind = "unavailable";
   let acceptedValue = null;
   let refusal = null;
+  // The checks the refusal left unrun, as the engine lists them from the policy that refused.
+  let checksNotRun = Object.freeze([]);
 
   if (coreAvail.status === "available" || coreAvail.status === "partial") {
     const core = coreAvail.value;
@@ -70,6 +72,7 @@ export function deriveEvaluationViewModel(settled) {
         total: violations.total,
         truncated: violations.truncated,
       });
+      checksNotRun = Object.freeze([...core.checks_not_run]);
     }
   }
 
@@ -79,6 +82,7 @@ export function deriveEvaluationViewModel(settled) {
     run: evaluation.key.run,
     acceptedValue,
     refusal,
+    checksNotRun,
     frame,
   });
 }

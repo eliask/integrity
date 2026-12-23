@@ -123,3 +123,48 @@ export function validateRelation(relation) {
   for (const t of relation.targets) validateContractSpan(t);
   return relation;
 }
+
+/**
+ * Where UTF-8 byte offsets of `text` fall in the text as the browser holds it, in one pass: for
+ * each offset, its UTF-16 index and its 1-based line and column. Lines count line feeds and
+ * columns count code points from the line's start, as the engine's review counts them. The
+ * engine's change records count UTF-8 bytes; the page's text, selections and markers count UTF-16
+ * units, so this is the one place one becomes the other. An offset inside a character or past the
+ * end throws.
+ */
+export function locateUtf8Offsets(text, offsets) {
+  const pending = [...new Set(offsets)].sort((a, b) => a - b);
+  const found = new Map();
+  let utf8 = 0;
+  let utf16 = 0;
+  let line = 1;
+  let column = 1;
+  let next = 0;
+  const settle = () => {
+    while (next < pending.length && pending[next] <= utf8) {
+      if (pending[next] !== utf8) {
+        throw new CoordinateError("split-character", `UTF-8 offset ${pending[next]} is inside a character`);
+      }
+      found.set(utf8, Object.freeze({ utf16, line, column }));
+      next += 1;
+    }
+  };
+  for (const ch of text) {
+    settle();
+    if (next === pending.length) break;
+    const cp = ch.codePointAt(0);
+    utf8 += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    utf16 += ch.length;
+    if (cp === 0x0a) {
+      line += 1;
+      column = 1;
+    } else {
+      column += 1;
+    }
+  }
+  settle();
+  if (next < pending.length) {
+    throw new CoordinateError("span-out-of-bounds", `UTF-8 offset ${pending[next]} is past the end of the text`);
+  }
+  return found;
+}

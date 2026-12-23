@@ -9,6 +9,8 @@ import * as binding from "./text-policy.mjs";
 import {
   ABI_VERSION_MAJOR,
   ABI_VERSION_MINOR,
+  CLEANING_COMPLETE,
+  CLEANING_INVALID_ENCODING,
   EXPERIMENTAL_ABI_VERSION,
   INSPECTION_COMPLETE,
   INSPECTION_FORMAT,
@@ -43,6 +45,7 @@ const NO_RULES = { edition: EDITION_ID, repertoire: "any" };
 const STORAGE_PER_INPUT_BYTE = 72;
 
 const tp = await loadTextPolicy(await readFile(WASM_URL));
+const REMOVE_ETX = `tx-experimental-1:${EDITION_ID}:remove=U+0003`;
 
 /** Run `fn` with a policy built from `options`, disposing it afterwards. */
 function withPolicy(options, fn) {
@@ -83,7 +86,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 0, 3, "inspection-experimental-3"],
+    [1, 0, 4, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -98,7 +101,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 3);
+  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 4);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -573,6 +576,8 @@ test("the README's JavaScript reference names every call with its real parameter
     "policy.dispose": policy.dispose,
     "tp.inspect": tp.inspect,
     "tp.review": tp.review,
+    "tp.transform": tp.transform,
+    "policy.clean": policy.clean,
   };
   const publicCalls = new Set();
   for (const [name, value] of Object.entries(binding)) {
@@ -602,6 +607,8 @@ test("the README's JavaScript reference names every call with its real parameter
     "policy.admit": (group) => policy.admit("a", tp.Options.forMaxInput(8), group),
     "tp.inspect": (group) => tp.inspect(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
     "tp.review": (group) => tp.review(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
+    "tp.transform": (group) => tp.transform(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
+    "policy.clean": (group) => policy.clean(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
   };
   for (const [path, params] of documented) {
     if (params === null) continue;
@@ -1190,7 +1197,7 @@ test("a module of another ABI is refused when it loads", async () => {
 test("inspection of another version or format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
   for (const [inspectionAbi, tag, message] of [
-    [4, INSPECTION_FORMAT, "the module implements experimental ABI 4; this binding uses 3"],
+    [5, INSPECTION_FORMAT, "the module implements experimental ABI 5; this binding uses 4"],
     [
       EXPERIMENTAL_ABI_VERSION,
       "inspection-experimental-4",
@@ -1201,6 +1208,9 @@ test("inspection of another version or format is refused before the module inspe
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
       assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
+      if (inspectionAbi !== EXPERIMENTAL_ABI_VERSION) {
+        assert.throws(() => stub.transform(REMOVE_ETX, input, caps), unsupported(message));
+      }
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
@@ -1399,16 +1409,21 @@ test("JavaScript records have the types the Python binding declares", async () =
   const encodings = { utf8_bytes: "utf-8", utf16le_bytes: "utf-16le", utf16be_bytes: "utf-16be" };
   const entries = [];
   const add = (result) => {
-    const { outcome, text, ...record } = result;
+    const { outcome, text, proposed, admission, ...record } = result;
     const inspected = record.format !== undefined;
     const shape = inspected
       ? outcome === INSPECTION_COMPLETE
         ? "inspection"
         : "invalid_encoding"
-      : text !== undefined
-        ? "pass"
-        : "refusal";
+      : record.history !== undefined
+        ? "cleaning"
+        : record.error !== undefined
+          ? "malformed_input"
+          : text !== undefined
+            ? "pass"
+            : "refusal";
     entries.push({ shape, record: asRecord(record) });
+    if (admission !== undefined) add(admission);
   };
   for (const vec of doc.vectors) {
     const policy = tp.Policy.parse(vec.policy);
@@ -1429,9 +1444,15 @@ test("JavaScript records have the types the Python binding declares", async () =
   for (const input of ["Caf\u{E9} \u{430}\u{200B}\u{1F600}", new Uint8Array([0x61, 0xff])]) {
     add(tp.inspect(EDITION_ID, input, options, { occurrences: 8, characters: 8, scalars: 8 }));
   }
+  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (policy) => {
+    for (const input of ["a\u0003b", "a\u0003\u0007", new Uint8Array([0x61, 0xff])]) {
+      add(policy.clean(REMOVE_ETX, input, options));
+    }
+  });
+  add(tp.transform(REMOVE_ETX, "\u{1F600}\u0003", options));
   assert.deepEqual(
     [...new Set(entries.map((entry) => entry.shape))].sort(),
-    ["inspection", "invalid_encoding", "pass", "refusal", "settings"],
+    ["cleaning", "inspection", "invalid_encoding", "malformed_input", "pass", "refusal", "settings"],
   );
   const dir = await mkdtemp(join(tmpdir(), "text-policy-records-"));
   try {
@@ -1520,4 +1541,80 @@ test("too large to check names the resource, its maximum and the size", () => {
   } finally {
     rejecting.dispose();
   }
+});
+
+test("a cleaning admits the proposed text, with ranges in the caller's units", () => {
+  const options = tp.Options.forMaxInput(1024);
+  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (policy) => {
+    // The field case: END OF TEXT pasted into a command line.
+    const cleaned = policy.clean(REMOVE_ETX, "echo hi\u0003 && rm -rf foo\n", options);
+    assert.equal(cleaned.outcome, CLEANING_COMPLETE);
+    assert.equal(cleaned.admission.outcome, OUTCOME_PASS);
+    assert.equal(cleaned.admission.text, "echo hi && rm -rf foo\n");
+    assert.equal(cleaned.proposed, "echo hi && rm -rf foo\n");
+    assert.deepEqual(cleaned.changes, [
+      {
+        operations: [0],
+        original: [7, 8],
+        output: [7, 7],
+        precision: "exact",
+        removed: "\u0003",
+        replacement: "",
+        rules: [],
+      },
+    ]);
+    assert.deepEqual(cleaned.history, {
+      recipe: REMOVE_ETX,
+      steps: [{ edits: [{ after: [7, 7], before: [7, 8], replacement: "" }], index: 0, operation: "remove=U+0003" }],
+    });
+
+    // A refused cleaning: the proposed text and the refusal located in it, no accepted text.
+    const refused = policy.clean(REMOVE_ETX, "\u{1F600}\u0003b\u0007", options);
+    assert.equal(refused.admission.outcome, OUTCOME_REFUSE);
+    assert.equal(refused.admission.text, undefined);
+    assert.equal(refused.proposed, "\u{1F600}b\u0007");
+    assert.equal(refused.changes, null);
+    assert.deepEqual(refused.admission.violations[0].location, { kind: "exact", span: [3, 4] });
+    assert.deepEqual(refused.admission.findings.items[0].location.span, [3, 4]);
+    assert.equal(refused.proposed.slice(3, 4), "\u0007");
+
+    // Malformed input runs no operation and replaces nothing.
+    const malformed = policy.clean(REMOVE_ETX, "\u{1F600}\uD800\u0003", options);
+    assert.deepEqual(malformed, {
+      outcome: CLEANING_INVALID_ENCODING,
+      error: "unpaired_high_surrogate",
+      location: { kind: "exact", span: [2, 3] },
+    });
+  });
+
+  // UTF-16 code units of a string, bytes of bytes; the result in code units, the history in UTF-8 bytes.
+  const text = "\u{1F600}a\u0003b";
+  for (const [input, encoding, original] of [
+    [text, undefined, [3, 4]],
+    [new TextEncoder().encode(text), undefined, [5, 6]],
+    [u16ArrayToNativeBytes(Array.from({ length: text.length }, (_, i) => text.charCodeAt(i))), "utf-16", [3, 4]],
+  ]) {
+    const result = tp.transform(REMOVE_ETX, input, options, { encoding });
+    assert.equal(result.outcome, CLEANING_COMPLETE);
+    assert.equal(result.admission, undefined);
+    assert.equal(result.proposed, "\u{1F600}ab");
+    assert.deepEqual([result.changes[0].original, result.changes[0].output], [original, [3, 3]]);
+    assert.deepEqual(result.history.steps[0].edits[0].before, [5, 6]);
+  }
+  assert.equal(text.slice(3, 4), "\u0003");
+
+  // A recipe that does not parse and one this module cannot run are different errors.
+  assert.throws(
+    () => tp.transform(`tx-experimental-1:${EDITION_ID}:remove=bogus`, "a", options),
+    (err) => err.status === STATUS_POLICY_ERROR && err.message === "not a recipe: recipe does not parse at byte 42",
+  );
+  assert.throws(
+    () => tp.transform("tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc", "a", options),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+  );
+  assert.throws(
+    () => tp.transform(42, "a", options),
+    (err) => err.status === STATUS_INVALID_ARGUMENT,
+  );
+  assert.throws(() => tp.transform(REMOVE_ETX, "abc", tp.Options.forMaxInput(4)), tooLarge);
 });

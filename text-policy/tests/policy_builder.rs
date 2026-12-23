@@ -908,7 +908,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
             Input::utf8_bytes(b"\xEF\xBB\xBFa"),
             &OPTIONS.with_input_bytes(cap),
         );
-        assert_eq!(short, Err(OperationError::InputTooLarge { limit: cap }));
+        assert_eq!(
+            short,
+            Err(OperationError::InputTooLarge {
+                limit: cap,
+                size: Some(4)
+            })
+        );
     }
 
     // 7. An exact 3-byte BOM-only input passes with empty output and signature 0..3.

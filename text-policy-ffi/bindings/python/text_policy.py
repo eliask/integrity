@@ -5,10 +5,11 @@ stable admission ABI, version `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a
 another major version, or of an earlier minor version, raises `TextPolicyError` with
 `Status.UNSUPPORTED` before any other call.
 
-A refusal's `findings`, `inspect` and the review are experimental: the binding checks that the
-library implements experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
-`INSPECTION_FORMAT`). `inspect` raises `TextPolicyError` with `Status.UNSUPPORTED` otherwise,
-without calling the library's inspection, and a refusal's `findings` is then None.
+A refusal's `findings`, `inspect` and cleaning (`transform` and `Policy.clean`) are
+experimental: the binding checks that the library implements experimental ABI
+`EXPERIMENTAL_ABI_VERSION` (and for inspection the format `INSPECTION_FORMAT`). `inspect`,
+`transform` and `Policy.clean` raise `TextPolicyError` with `Status.UNSUPPORTED` otherwise,
+without calling the library, and a refusal's `findings` is then None.
 
 `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
 keyed by IDs that stay when the words change.
@@ -39,7 +40,7 @@ ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
 ABI_VERSION_MINOR = 0
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
-EXPERIMENTAL_ABI_VERSION = 3
+EXPERIMENTAL_ABI_VERSION = 4
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
@@ -65,6 +66,12 @@ class Outcome(IntEnum):
 
 
 class InspectionOutcome(IntEnum):
+    INVALID = 0
+    COMPLETE = 1
+    INVALID_ENCODING = 2
+
+
+class CleaningOutcome(IntEnum):
     INVALID = 0
     COMPLETE = 1
     INVALID_ENCODING = 2
@@ -118,6 +125,10 @@ OUTCOME_REFUSE = int(Outcome.REFUSE)
 INSPECTION_INVALID = int(InspectionOutcome.INVALID)
 INSPECTION_COMPLETE = int(InspectionOutcome.COMPLETE)
 INSPECTION_INVALID_ENCODING = int(InspectionOutcome.INVALID_ENCODING)
+
+CLEANING_INVALID = int(CleaningOutcome.INVALID)
+CLEANING_COMPLETE = int(CleaningOutcome.COMPLETE)
+CLEANING_INVALID_ENCODING = int(CleaningOutcome.INVALID_ENCODING)
 
 ENCODING_UTF8 = int(Encoding.UTF8)
 ENCODING_UTF16_NATIVE = int(Encoding.UTF16_NATIVE)
@@ -534,6 +545,51 @@ class Findings(TypedDict):
     truncated: bool
 
 
+class Change(TypedDict):
+    """Experimental: one net change of a transform or cleaning. `original` is the range of the
+    input it replaced, counted as an admission counts the input, and `output` the range of the
+    result its `replacement` fills, in code points (UTF-16 code units in JavaScript); `removed`
+    is the input text it replaced. `operations` are the positions in the recipe, and `rules` the
+    admission repairs, that contributed. `precision` is `exact` for one edit, `composed` for
+    overlapping edits of several steps, and `coarse` for the text from the first difference to
+    the last when the precise list did not fit the storage cap."""
+
+    operations: list[int]
+    original: list[int]
+    output: list[int]
+    precision: Literal["exact", "composed", "coarse"]
+    removed: str
+    replacement: str
+    rules: list[str]
+
+
+class TransformEdit(TypedDict):
+    """Experimental: one edit of a recipe operation. `before` is the range it replaced in the text
+    the operation was given, and `after` where its `replacement` lies in the text it made, both
+    in UTF-8 bytes of those texts."""
+
+    after: list[int]
+    before: list[int]
+    replacement: str
+
+
+class TransformStep(TypedDict):
+    """Experimental: what one recipe operation changed: its position (`index`), its text form
+    (`operation`) and its edits in position order, none when it changed nothing."""
+
+    edits: list[TransformEdit]
+    index: int
+    operation: str
+
+
+class TransformHistory(TypedDict):
+    """Experimental: what each operation of the recipe, given in its text form, changed, in the
+    order they ran."""
+
+    recipe: str
+    steps: list[TransformStep]
+
+
 class CatalogueCheck(TypedDict):
     """A check a refusal can leave unrun."""
 
@@ -677,6 +733,43 @@ class InvalidEncoding:
     location: ExactLocation
 
 
+@dataclass(frozen=True)
+class Transformed:
+    """Experimental: what a recipe made of a text. `proposed` is the proposed text, never accepted
+    text; `changes` lists what changed from the input to it, and `history` what each operation
+    changed."""
+
+    outcome: ClassVar[CleaningOutcome] = CleaningOutcome.COMPLETE
+    proposed: str
+    changes: list[Change]
+    history: TransformHistory
+
+
+@dataclass(frozen=True)
+class Cleaned:
+    """Experimental: what a recipe made of a text, and the policy's admission of all of it. Only an
+    `Accepted` admission's `text` is accepted text; show `proposed` only labelled as proposed.
+    The admission's ranges count code points of `proposed`. `changes` lists what changed from the
+    input to the accepted text, transforms and repairs together, and is None when the policy
+    refused the proposed text; `history` gives what each operation changed."""
+
+    outcome: ClassVar[CleaningOutcome] = CleaningOutcome.COMPLETE
+    proposed: str
+    admission: Accepted | Refused
+    changes: list[Change] | None
+    history: TransformHistory
+
+
+@dataclass(frozen=True)
+class MalformedInput:
+    """Experimental: an input malformed in its encoding, so no recipe ran and nothing was replaced:
+    the `error` and the `location` of the first malformed subsequence."""
+
+    outcome: ClassVar[CleaningOutcome] = CleaningOutcome.INVALID_ENCODING
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
+    location: ExactLocation
+
+
 class Bounds(TypedDict, total=False):
     """Inclusive bounds on one unit, counted on the accepted text; a bound left out is open."""
 
@@ -714,6 +807,13 @@ _TpPolicyPtr = ctypes.POINTER(_TpPolicy)
 _TpPolicyBuilderPtr = ctypes.POINTER(_TpPolicyBuilder)
 _TpAdmissionPtr = ctypes.POINTER(_TpAdmission)
 _TpInspectionPtr = ctypes.POINTER(_TpInspection)
+
+
+class _TpCleaning(ctypes.Structure):
+    pass
+
+
+_TpCleaningPtr = ctypes.POINTER(_TpCleaning)
 
 
 class Options(ctypes.Structure):
@@ -983,6 +1083,17 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_inspection_free", None, _TpInspectionPtr)
     declare("tp_inspection_outcome", u32, _TpInspectionPtr)
     declare("tp_inspection_json", u32, _TpInspectionPtr, u8_ptr, size, size_ptr)
+    out_cleaning = ctypes.POINTER(_TpCleaningPtr)
+    tail = (options_ptr, out_cleaning, u8_ptr, size, size_ptr)
+    declare("tp_transform_bytes", u32, u8_ptr, size, u32, u8_ptr, size, *tail)
+    declare("tp_transform_utf16", u32, u8_ptr, size, u16_ptr, size, *tail)
+    declare("tp_clean_bytes", u32, _TpPolicyPtr, u8_ptr, size, u32, u8_ptr, size, *tail)
+    declare("tp_clean_utf16", u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, *tail)
+    declare("tp_cleaning_free", None, _TpCleaningPtr)
+    declare("tp_cleaning_outcome", u32, _TpCleaningPtr)
+    declare("tp_cleaning_proposed_utf8", u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)
+    declare("tp_cleaning_admission", _TpAdmissionPtr, _TpCleaningPtr)
+    declare("tp_cleaning_json", u32, _TpCleaningPtr, u8_ptr, size, size_ptr)
     return cdll
 
 
@@ -1439,34 +1550,32 @@ class Policy:
         _check_capacity(status, options)
         _check_status(status, "tp_admit")
         try:
-            record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
-            if isinstance(input_data, str):
-                _locate_input_in_code_points(record, input_data)
-            outcome = lib.tp_admission_outcome(out)
-            if outcome == OUTCOME_PASS:
-                accepted = _read_borrowed_bytes(
-                    lambda p, n: lib.tp_admission_accepted_utf8(out, p, n), "tp_admission_accepted_utf8"
-                ).decode("utf-8")
-                _locate_surviving_in_code_points(record["repairs"], accepted)
-                return Accepted(text=accepted, **record)
-            if outcome == OUTCOME_REFUSE:
-                findings = None
-                if lib.tp_experimental_abi_version() == EXPERIMENTAL_ABI_VERSION:
-                    findings = _read_json(
-                        lambda b, c, n: lib.tp_admission_findings_json(out, b, c, n), "tp_admission_findings_json"
-                    )
-                    if isinstance(input_data, str):
-                        _to_code_points(_finding_spans(findings), input_data, _SUPPLEMENTARY, _utf16_width)
-                return Refused(
-                    at=record["at"],
-                    counts=record["counts"],
-                    violations=_kept(record["violations"]),
-                    diagnostic=record.get("diagnostic"),
-                    findings=findings,
-                )
-            raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
+            return _read_admission(lib, out, input_data if isinstance(input_data, str) else None)
         finally:
             lib.tp_admission_free(out)
+
+    def clean(
+        self,
+        recipe: str,
+        input_data: str | bytes | bytearray | memoryview,
+        options: Options,
+        *,
+        encoding: str | int | None = None,
+    ) -> Cleaned | MalformedInput:
+        """Experimental: run `recipe`, a recipe's text form such as
+        `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"`, over a `str` or encoded
+        bytes, then admit the whole proposed text under this policy.
+
+        Returns `Cleaned`, whose `admission` is `Accepted` or `Refused` as `admit` gives them,
+        with ranges in code points of the proposed text; or `MalformedInput` for a malformed
+        input, which no recipe ran over. A change's `original` counts the input as `admit` does.
+        Raises `TextPolicyError` with `POLICY_ERROR` and the reason for a recipe that does not
+        parse, `UNSUPPORTED` for a recipe edition the library does not install (with
+        `requested_edition` and `installed_editions`) or an operation it cannot run, and
+        `INVALID_ARGUMENT` for a recipe under another edition than the policy's. The input and
+        the caps raise as in `admit`.
+        """
+        return _run_recipe(self._lib, self._require_ptr(), recipe, input_data, options, encoding)
 
 
 def inspect(
@@ -1558,15 +1667,136 @@ def inspect(
         lib.tp_inspection_free(out)
 
 
-def _check_inspection(lib: ctypes.CDLL) -> None:
-    """Raise unless `lib` takes the inspection request this binding writes and writes the format
-    it reads."""
+def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bool = False) -> Accepted | Refused:
+    """The result the admission handle `out` holds. Its ranges into the admitted text count code
+    points of `located_in` when it is given: the library counts them in UTF-16 code units of it,
+    or in UTF-8 bytes when `utf8`."""
+    record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
+    if located_in is not None:
+        _locate_input_in_code_points(record, located_in, utf8)
+    outcome = lib.tp_admission_outcome(out)
+    if outcome == OUTCOME_PASS:
+        accepted = _read_borrowed_bytes(
+            lambda p, n: lib.tp_admission_accepted_utf8(out, p, n), "tp_admission_accepted_utf8"
+        ).decode("utf-8")
+        _locate_surviving_in_code_points(record["repairs"], accepted)
+        return Accepted(text=accepted, **record)
+    if outcome == OUTCOME_REFUSE:
+        findings = None
+        if lib.tp_experimental_abi_version() == EXPERIMENTAL_ABI_VERSION:
+            findings = _read_json(
+                lambda b, c, n: lib.tp_admission_findings_json(out, b, c, n), "tp_admission_findings_json"
+            )
+            if located_in is not None:
+                _to_code_points(_finding_spans(findings), located_in, *_encoded_widths(utf8))
+        return Refused(
+            at=record["at"],
+            counts=record["counts"],
+            violations=_kept(record["violations"]),
+            diagnostic=record.get("diagnostic"),
+            findings=findings,
+        )
+    raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
+
+
+def transform(
+    recipe: str,
+    input_data: str | bytes | bytearray | memoryview,
+    options: Options,
+    *,
+    encoding: str | int | None = None,
+    lib_path: str | os.PathLike[str] | None = None,
+) -> Transformed | MalformedInput:
+    """Experimental: run `recipe`, a recipe's text form such as
+    `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"`, over a `str` or encoded bytes,
+    with no policy.
+
+    Returns `Transformed`, whose `proposed` text is no accepted text: admit it, or use
+    `Policy.clean`, before storing it. Returns `MalformedInput` for a malformed input, which no
+    recipe ran over. A change's `original` counts the input as `Policy.admit` does, and its
+    `output` code points of `proposed`. Raises as `Policy.clean` does.
+    """
+    return _run_recipe(_get_library(lib_path), None, recipe, input_data, options, encoding)
+
+
+def _run_recipe(
+    lib: ctypes.CDLL,
+    policy: _TpPolicyPtr | None,
+    recipe: str,
+    input_data: str | bytes | bytearray | memoryview,
+    options: Options,
+    encoding: str | int | None,
+) -> Any:
+    """Run `recipe` over `input_data` and, with `policy`, admit the proposed text under it."""
+    _check_experimental(lib)
+    _check_options(options)
+    recipe_buf, recipe_len = _id_arg(recipe, "recipe")
+    units, enc, buf, length = _input_buffer(input_data, encoding, options)
+    out = _TpCleaningPtr()
+    err_cap = 1024
+    err_buf = (ctypes.c_uint8 * err_cap)()
+    err_len = ctypes.c_size_t(0)
+    tail = (ctypes.byref(options), ctypes.byref(out), err_buf, err_cap, ctypes.byref(err_len))
+    if policy is None:
+        context = "tp_transform"
+        if units:
+            status = lib.tp_transform_utf16(recipe_buf, recipe_len, buf, length, *tail)
+        else:
+            status = lib.tp_transform_bytes(recipe_buf, recipe_len, int(enc), buf, length, *tail)
+    else:
+        context = "tp_clean"
+        if units:
+            status = lib.tp_clean_utf16(policy, recipe_buf, recipe_len, buf, length, *tail)
+        else:
+            status = lib.tp_clean_bytes(policy, recipe_buf, recipe_len, int(enc), buf, length, *tail)
+    if status == STATUS_UNSUPPORTED:
+        named = recipe.split(":", 2)
+        if len(named) == 3 and named[1] not in (entry["id"] for entry in _editions(lib)):
+            raise _edition_error(lib, status, named[1])
+    if err_len.value > 0:
+        raise TextPolicyError(status, ctypes.string_at(err_buf, min(err_len.value, err_cap)).decode("utf-8", "replace"))
+    _check_capacity(status, options)
+    _check_status(status, context)
+    try:
+        record = _read_json(lambda b, c, n: lib.tp_cleaning_json(out, b, c, n), "tp_cleaning_json")
+        outcome = lib.tp_cleaning_outcome(out)
+        if outcome == CLEANING_INVALID_ENCODING:
+            if isinstance(input_data, str):
+                _locate_input_in_code_points(record, input_data)
+            return MalformedInput(**record)
+        if outcome != CLEANING_COMPLETE:
+            raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_cleaning_outcome returned {outcome}")
+        proposed = _read_borrowed_bytes(
+            lambda p, n: lib.tp_cleaning_proposed_utf8(out, p, n), "tp_cleaning_proposed_utf8"
+        ).decode("utf-8")
+        changes = record["changes"]
+        if isinstance(input_data, str) and changes:
+            _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
+        if policy is None:
+            _to_code_points([change["output"] for change in changes], proposed, _NON_ASCII, _utf8_width)
+            return Transformed(proposed=proposed, changes=changes, history=record["history"])
+        admission = _read_admission(lib, lib.tp_cleaning_admission(out), proposed, utf8=True)
+        if changes is not None and isinstance(admission, Accepted):
+            _to_code_points([change["output"] for change in changes], admission.text, _NON_ASCII, _utf8_width)
+        return Cleaned(proposed=proposed, admission=admission, changes=changes, history=record["history"])
+    finally:
+        lib.tp_cleaning_free(out)
+
+
+def _check_experimental(lib: ctypes.CDLL) -> None:
+    """Raise unless `lib` implements the experimental calls and layouts this binding uses."""
     version = lib.tp_experimental_abi_version()
     if version != EXPERIMENTAL_ABI_VERSION:
         raise TextPolicyError(
             STATUS_UNSUPPORTED,
             f"the library implements experimental ABI {version}; this binding uses {EXPERIMENTAL_ABI_VERSION}",
         )
+
+
+def _check_inspection(lib: ctypes.CDLL) -> None:
+    """Raise unless `lib` takes the inspection request this binding writes and writes the format
+    it reads."""
+    _check_experimental(lib)
     tag = _read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format").decode("utf-8", "replace")
     if tag != INSPECTION_FORMAT:
         raise TextPolicyError(
@@ -1586,6 +1816,11 @@ def _utf16_width(ch: str) -> int:
 def _utf8_width(ch: str) -> int:
     code = ord(ch)
     return 2 if code < 0x800 else 3 if code < 0x10000 else 4
+
+
+def _encoded_widths(utf8: bool) -> tuple[re.Pattern[str], Callable[[str], int]]:
+    """The code points that take more than one unit, and how many, in UTF-8 or in UTF-16."""
+    return (_NON_ASCII, _utf8_width) if utf8 else (_SUPPLEMENTARY, _utf16_width)
 
 
 def _to_code_points(
@@ -1638,14 +1873,14 @@ def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     return spans
 
 
-def _locate_input_in_code_points(record: dict[str, Any], text: str) -> None:
+def _locate_input_in_code_points(record: dict[str, Any], text: str, utf8: bool = False) -> None:
     """Rewrite in place the ranges of a record into the `str` `text`, which the library read as
-    UTF-16, as the code-point indices `text[start:end]` uses. Each code point of a `str` takes
-    one UTF-16 unit, a surrogate included, and one above U+FFFF two."""
+    UTF-16, or as UTF-8 when `utf8`, as the code-point indices `text[start:end]` uses. Each code
+    point of a `str` takes one UTF-16 unit, a surrogate included, and one above U+FFFF two."""
     ingress = record.get("ingress")
     if ingress is not None:
         ingress["offset_unit"] = "code_points"
-    _to_code_points(_input_spans(record), text, _SUPPLEMENTARY, _utf16_width)
+    _to_code_points(_input_spans(record), text, *_encoded_widths(utf8))
 
 
 def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: str) -> None:
@@ -1824,6 +2059,9 @@ def _input_buffer(
 __all__ = [
     "ABI_VERSION_MAJOR",
     "ABI_VERSION_MINOR",
+    "CLEANING_COMPLETE",
+    "CLEANING_INVALID",
+    "CLEANING_INVALID_ENCODING",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
@@ -1857,8 +2095,11 @@ __all__ = [
     "CatalogueReviewReason",
     "CatalogueRule",
     "CatalogueUnit",
+    "Change",
     "Character",
     "CheckStage",
+    "Cleaned",
+    "CleaningOutcome",
     "Counts",
     "CoveringLocation",
     "Diagnostic",
@@ -1883,6 +2124,7 @@ __all__ = [
     "LimitReason",
     "LimitSubject",
     "Location",
+    "MalformedInput",
     "Match",
     "Occurrence",
     "Options",
@@ -1908,6 +2150,10 @@ __all__ = [
     "Subject",
     "SubjectCount",
     "TextPolicyError",
+    "TransformEdit",
+    "TransformHistory",
+    "TransformStep",
+    "Transformed",
     "Unit",
     "Violation",
     "WholeFieldLocation",
@@ -1915,4 +2161,5 @@ __all__ = [
     "editions",
     "explain",
     "inspect",
+    "transform",
 ]

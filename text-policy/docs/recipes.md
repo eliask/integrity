@@ -82,6 +82,31 @@ prompt.txt: review recommended: 1 warning location
 prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters spelling "IGNORE" (1 location)
 ```
 
+## Clean pasted text
+
+Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy; a refusal ends with the `clean` command that removes or replaces what it names:
+
+```sh
+text-inspect --policy prose@1 draft.txt
+```
+
+```text
+draft.txt: prose@1: refused at the candidate check: 2 violations (controls-except-lf@1 2) | edition u18.0.0-e18.0-cldr49-r1
+draft.txt:2:25: warning[controls-except-lf@1]: U+0003 END OF TEXT
+draft.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)
+  to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
+```
+
+Run that line to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was:
+
+```sh
+xclip -o -selection clipboard > pasted.txt
+text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings --replace U+2028=LF \
+  -o cleaned.txt pasted.txt && xclip -i -selection clipboard cleaned.txt
+```
+
+A cleaning never decides by itself: the policy checks the whole result. Ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`. [Cleaning](cleaning.md)
+
 ## Check the clipboard before you paste
 
 Before pasting copied text at a shell prompt, check what it would do there. `nothing to flag` means it runs nothing by itself; a line break, Ctrl+C or an escape sequence is named with what it can do.

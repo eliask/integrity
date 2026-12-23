@@ -380,7 +380,7 @@ test("T072: Protocol rejects unknown versions, enums, units, and oversized pages
 
   // Capabilities: the catalogue, the caps every evaluation passes back, and the provider.
   const capabilities = {
-    catalogue: { packs: [], presets: [], rules: [] },
+    catalogue: { checks: [], packs: [], presets: [], rules: [] },
     core_options: { input_bytes: "1048576", output_bytes: "4194304", storage_bytes: "75563008" },
     provider: createStubProviderIdentity(),
   };
@@ -531,7 +531,7 @@ test("T010: Only the current worker's reply to the active request, about what th
       operation: {
         op: "capabilities",
         capabilities: {
-          catalogue: { packs: [], presets: [], rules: [] },
+          catalogue: { checks: [], packs: [], presets: [], rules: [] },
           core_options: { input_bytes: "1", output_bytes: "1", storage_bytes: "1" },
           provider: createStubProviderIdentity(),
         },

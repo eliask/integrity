@@ -66,7 +66,7 @@ fn json_error(
         write!(out, ",\"error\":\"{}\"", error_id(error))?;
     }
     match error {
-        OperationError::InputTooLarge { limit } | OperationError::Capacity { limit, .. } => {
+        OperationError::InputTooLarge { limit, .. } | OperationError::Capacity { limit, .. } => {
             write!(out, ",\"limit\":{limit}")
         }
         _ => Ok(()),

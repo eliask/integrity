@@ -125,8 +125,9 @@ impl Options {
     pub(crate) fn admit_input(&self, input: Input<'_>) -> Result<(), crate::OperationError> {
         match input_byte_len(input) {
             Some(len) if len <= self.input_bytes => Ok(()),
-            _ => Err(crate::OperationError::InputTooLarge {
+            size => Err(crate::OperationError::InputTooLarge {
                 limit: self.input_bytes,
+                size,
             }),
         }
     }
@@ -137,6 +138,7 @@ impl Options {
         match ex {
             Exhaustion::InputBytes => OperationError::InputTooLarge {
                 limit: self.input_bytes,
+                size: None,
             },
             Exhaustion::OutputBytes => OperationError::Capacity {
                 resource: Resource::Output,
@@ -536,7 +538,10 @@ mod tests {
         let largest = Options::for_max_input(u64::MAX);
         assert_eq!(
             largest.error(Exhaustion::InputBytes),
-            OperationError::InputTooLarge { limit: ceiling }
+            OperationError::InputTooLarge {
+                limit: ceiling,
+                size: None
+            }
         );
         assert_eq!(
             largest.error(Exhaustion::OutputBytes),
@@ -547,7 +552,6 @@ mod tests {
         );
 
         let caps = Options::for_max_input(u64::MAX).with_input_bytes(4);
-        let too_large = Err(OperationError::InputTooLarge { limit: 4 });
         for (input, admitted) in [
             (Input::Str("abcd"), true),
             (Input::Str("abcde"), false),
@@ -558,7 +562,14 @@ mod tests {
             (Input::Utf16Units(&[0x61, 0x62]), true),
             (Input::Utf16Units(&[0x61, 0x62, 0x63]), false),
         ] {
-            let expected = if admitted { Ok(()) } else { too_large };
+            let expected = if admitted {
+                Ok(())
+            } else {
+                Err(OperationError::InputTooLarge {
+                    limit: 4,
+                    size: input_byte_len(input),
+                })
+            };
             assert_eq!(caps.admit_input(input), expected, "{input:?}");
         }
     }

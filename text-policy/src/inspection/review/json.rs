@@ -48,7 +48,7 @@ pub fn write_json(
         Err(error) => {
             header(out, edition)?;
             let (id, limit) = match *error {
-                OperationError::InputTooLarge { limit } => ("input_too_large", Some(limit)),
+                OperationError::InputTooLarge { limit, .. } => ("input_too_large", Some(limit)),
                 OperationError::Capacity {
                     resource: Resource::Output,
                     limit,

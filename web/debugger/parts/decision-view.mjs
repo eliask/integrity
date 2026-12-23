@@ -154,6 +154,11 @@ export function createDecisionView(container, callbacks = {}) {
           }),
         );
       }
+      if (dec.checksNote) {
+        children.push(
+          el("p", { className: "itd-result-note", "data-role": "result-checks-note", textContent: dec.checksNote }),
+        );
+      }
       if (dec.incompleteNotice) {
         children.push(
           el("p", {

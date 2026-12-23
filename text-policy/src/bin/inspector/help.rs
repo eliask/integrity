@@ -16,6 +16,7 @@ pub(super) enum Topic {
     Measure,
     Anatomy,
     Policy,
+    Clean,
     Explain,
     Compare,
     Target,
@@ -24,11 +25,12 @@ pub(super) enum Topic {
 
 impl Topic {
     /// The pages `help TOPIC` names, in the order the reference lists them.
-    const NAMED: [(&'static str, Self); 8] = [
+    const NAMED: [(&'static str, Self); 9] = [
         ("inspect", Self::Inspect),
         ("measure", Self::Measure),
         ("anatomy", Self::Anatomy),
         ("policy", Self::Policy),
+        ("clean", Self::Clean),
         ("explain", Self::Explain),
         ("compare", Self::Compare),
         ("target", Self::Target),
@@ -55,6 +57,7 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
         Topic::Measure => out.write_all(MEASURE.as_bytes()),
         Topic::Anatomy => out.write_all(ANATOMY.as_bytes()),
         Topic::Policy => out.write_all(POLICY.as_bytes()),
+        Topic::Clean => out.write_all(CLEAN.as_bytes()),
         Topic::Explain => out.write_all(EXPLAIN.as_bytes()),
         Topic::Compare => out.write_all(COMPARE.as_bytes()),
         Topic::Target => out.write_all(TARGET.as_bytes()),
@@ -140,9 +143,12 @@ characters, tag text and terminal controls and changes nothing. Each file gets a
 names the policy by what it checks (a preset, \"prose@1, modified (...)\", \"Selected checks
 (...)\", \"Writing systems only (...)\", \"Length only (...)\" or \"No field restrictions\") and
 says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused at\" the
-check that failed with the exact count per rule, then one line per violation kept,
-PATH:LINE:COL: warning[RULE]: U+XXXX NAME. --require-unchanged refuses a text the policy would
-repair (outcome changed), for CI checks that must not rewrite.
+check that failed with the exact count per rule. A repaired text gets one line per change, in
+position order: PATH:LINE:COL: change[RULE]: removed U+200B ZERO WIDTH SPACE. A refusal gets
+one line per violation kept, PATH:LINE:COL: warning[RULE]: U+XXXX NAME, and where a cleaning
+would remove or replace what it names, a runnable text-inspect clean line to preview it.
+--require-unchanged refuses a text the policy would repair (outcome changed), for CI checks
+that must not rewrite.
 Writing the accepted text, for one input: -o PATH writes a new file (--overwrite replaces an
 existing one, never the input); --in-place replaces the input file atomically; --write puts
 the bytes alone on standard output. Nothing is written for a refusal. Never redirect onto the
@@ -155,6 +161,40 @@ Examples:
   text-inspect --policy prose@1 -o clean.txt draft.txt
   text-inspect --print-policy-string --policy label@1 --allow latin-text@1 > name.policy
 text-inspect --help lists the rule, preset and pack IDs.
+";
+
+const CLEAN: &str = "\
+Usage: text-inspect clean POLICY TRANSFORM... [-o PATH [--overwrite] | --in-place | --write]
+                          [--detail] [--format FORMAT] [FILE...]
+TRANSFORM, run in the order given, each once over the text the previous one left:
+  --remove SELECTOR            delete what SELECTOR matches
+  --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars) in place of each match
+  --collapse-spaces            turn each run of two or more spaces into one
+  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC;
+                               U+3000 IDEOGRAPHIC SPACE stays
+  --nfkc                       every compatibility mapping, then NFC: ligatures to letters,
+                               but also superscripts to digits and NO-BREAK SPACE to a space
+  --ascii-punctuation          curly quotes to ' and \", en dashes to -, em dashes to --, the
+                               ellipsis to ...
+SELECTOR is U+XXXX scalars joined by + (such as U+0003+U+000C), controls,
+controls-except-line-endings, controls-except-tab-line-endings, direction-controls,
+direction-marks (every one, edges included), invalid-tags (hidden tag text, each run whole) or
+unexpected-invisibles (what invisibles@1 refuses; joiners, emoji sequences and registered
+variation sequences stay).
+
+Transform each file as you choose, then check the whole result against POLICY (text-inspect
+help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
+--write nothing is written: the report is a preview, one line per change in position order,
+PATH:LINE:COL: change[WHO]: what changed, naming the transform or the policy's repair that made
+it. A text the policy still refuses gets its violations and nothing is written. Malformed
+input is refused before any transform.
+
+Examples:
+  text-inspect clean --policy prose@1 --remove U+0003 draft.txt
+  text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
+  text-inspect clean --policy label@1 --collapse-spaces --in-place names.txt
+  text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings \\
+    --remove unexpected-invisibles -o cleaned.txt pasted.txt
 ";
 
 const EXPLAIN: &str = "\
@@ -179,7 +219,10 @@ Usage: text-inspect compare [--detail] [--full-source] [--format json] [--input-
 
 Compare two inputs byte for byte, malformed UTF-8 included: identical bytes (exit 0), or the
 first differing byte (exit 1), saying which input ended there when one is a prefix of the
-other. --input-bytes caps each input on its own. At most one of BEFORE and AFTER can be -
+other. Different inputs also get each place where they differ, as a removal, an addition or a
+replacement with its line and column in both, aligned by Unicode scalars (by bytes when an
+input is not UTF-8); past 512 edits they get one region from the first difference to the last.
+--input-bytes caps each input on its own. At most one of BEFORE and AFTER can be -
 (standard input). --detail shows both inputs escaped around the first difference, and
 --full-source shows them whole.
 
@@ -218,9 +261,12 @@ Usage:
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
   text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
+  text-inspect clean POLICY TRANSFORM... [FILE...]
+                                             transform the text, then check it: a preview,
+                                             or written with -o, --in-place or --write
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
   text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string
-  text-inspect compare BEFORE AFTER          byte equality or the first differing byte
+  text-inspect compare BEFORE AFTER          byte equality, and each place the texts differ
   text-inspect target terminal-output FILE... what the text can do printed to a terminal
   text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON

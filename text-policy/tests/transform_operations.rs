@@ -183,7 +183,10 @@ fn every_text_counts_against_the_caps() {
     let caps = options().with_input_bytes(2);
     assert_eq!(
         transform(&recipe(vec![]), "abc", &caps).unwrap_err(),
-        TransformError::Operation(OperationError::InputTooLarge { limit: 2 })
+        TransformError::Operation(OperationError::InputTooLarge {
+            limit: 2,
+            size: Some(3)
+        })
     );
     let caps = options().with_storage_bytes(16);
     assert!(matches!(

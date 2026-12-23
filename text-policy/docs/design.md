@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `Ok(Admission::Pass(accepted))` | The policy accepts the text, repaired or not | Publish `accepted.as_str()` |
 | `Ok(Admission::Refuse(refused))` | The policy refuses the text | Publish nothing; show the violations |
-| `Err(OperationError::InputTooLarge { limit })` | The input is longer than the input cap and was not read | Publish nothing; no decision was made. Say the text is too large to check, with `error.resource_failure()` |
+| `Err(OperationError::InputTooLarge { limit, size })` | The input, `size` bytes long, is longer than the input cap and was not read | Publish nothing; no decision was made. Say the text is too large to check, with `error.resource_failure()` |
 | `Err(OperationError::Capacity { resource, limit })` | The call needed more output or storage than its cap | Publish nothing; no decision was made |
 | `Err(OperationError::AllocationFailed)` or `Err(OperationError::Internal)` | An allocation or an internal check failed | Publish nothing; no decision was made |
 
@@ -176,7 +176,7 @@ The catalogue's English text can change in any release, so store and compare its
 
 ## Set resource caps
 
-Build caps with `policy.options_for_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. It is `Options::for_max_input(max_input_bytes)`, with a lower output cap for a policy that repairs nothing. An input over the cap is not read: `OperationError::resource_failure()` gives the resource, its maximum and a lower bound on what the call needed, so the application can say "too large to check, maximum 64 KiB" rather than report a length violation it never measured. A length violation is a refusal, measured on the accepted text. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. The cap table gives what each cap bounds, its default and the error when it is too small. [Enforced limits](guarantees.md#enforced-limits)
+Build caps with `policy.options_for_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. It is `Options::for_max_input(max_input_bytes)`, with a lower output cap for a policy that repairs nothing. An input over the cap is not read: `OperationError::resource_failure()` gives the resource, its maximum, a lower bound on what the call needed and, for the input, its exact length, so the application can say "too large to check, maximum 64 KiB" rather than report a length violation it never measured. A length violation is a refusal, measured on the accepted text. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. The cap table gives what each cap bounds, its default and the error when it is too small. [Enforced limits](guarantees.md#enforced-limits)
 
 Admit each field of a multi-field request with its own call, and keep any limit on the request as a whole in your own code. To stop a call after a deadline, run it where you can stop it. [Deadlines](guarantees.md#failures-and-deadlines)
 

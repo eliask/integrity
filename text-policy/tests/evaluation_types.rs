@@ -193,7 +193,10 @@ fn pass_across_all_five_ingress_forms() {
     // An input over the input cap is not evaluated.
     assert_eq!(
         profile_text.admit("hello", &Options::for_max_input(0)),
-        Err(OperationError::InputTooLarge { limit: 0 })
+        Err(OperationError::InputTooLarge {
+            limit: 0,
+            size: Some(5)
+        })
     );
 
     // Unsupported repair(emoji@1) is rejected by PolicyBuilder with NoRepair.
@@ -760,7 +763,10 @@ fn budget_zero_fails_closed() {
         .unwrap();
     assert_eq!(
         profile.admit(Input::str("a"), &zero),
-        Err(OperationError::InputTooLarge { limit: 0 })
+        Err(OperationError::InputTooLarge {
+            limit: 0,
+            size: Some(1)
+        })
     );
 }
 
@@ -1042,9 +1048,17 @@ fn input_and_output_caps_clamp_to_the_32_bit_ceiling() {
         .build()
         .unwrap();
     let caps = largest.with_input_bytes(5);
-    let too_large = Err(OperationError::InputTooLarge { limit: 5 });
+    let too_large = |size| {
+        Err(OperationError::InputTooLarge {
+            limit: 5,
+            size: Some(size),
+        })
+    };
     assert!(any.admit("abcde", &caps).is_ok());
-    assert_eq!(any.admit("abcdef", &caps), too_large);
+    assert_eq!(any.admit("abcdef", &caps), too_large(6));
     assert!(any.admit(Input::utf16_units(&[0x61; 2]), &caps).is_ok());
-    assert_eq!(any.admit(Input::utf16_units(&[0x61; 3]), &caps), too_large);
+    assert_eq!(
+        any.admit(Input::utf16_units(&[0x61; 3]), &caps),
+        too_large(6)
+    );
 }

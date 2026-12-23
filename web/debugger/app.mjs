@@ -10,6 +10,7 @@ import {
   createDebuggerSession,
   getSharedEngineClient,
 } from "./parts/engine-session.mjs";
+import { createCleaningView } from "./parts/cleaning-view.mjs";
 import { createCharacterDetailView } from "./parts/character-detail-view.mjs";
 import { createDecisionView } from "./parts/decision-view.mjs";
 import { createMarkedTextView } from "./parts/marked-text-view.mjs";
@@ -19,6 +20,7 @@ import { createReviewView } from "./parts/review-view.mjs";
 export {
   CURATED_EXAMPLES,
   createCharacterDetailView,
+  createCleaningView,
   createDebuggerSession,
   createDecisionView,
   createMarkedTextView,
@@ -137,6 +139,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
       if (await writeClipboard(text)) {
         session.setCopied(true);
         if (copiedTimer) clearTimeout(copiedTimer);
+      if (cleanCopiedTimer) clearTimeout(cleanCopiedTimer);
         copiedTimer = setTimeout(() => {
           if (!disposed) session.setCopied(false);
         }, 2000);
@@ -145,6 +148,30 @@ export function mountDebuggerPage(rootEl, options = {}) {
       }
     },
   });
+
+  // A host page without the slot offers no cleaning.
+  const cleaningSlot = slot("cleaning");
+  let cleanCopiedTimer = null;
+  const cleaning = cleaningSlot
+    ? createCleaningView(cleaningSlot, {
+        onToggleStep: (stepId, checked) => {
+          void session.setCleanStep(stepId, checked);
+        },
+        onSelectMarker: (markerId, opts) => {
+          session.selectMarker(markerId, opts);
+        },
+        onCopy: async (text) => {
+          const copied = await writeClipboard(text);
+          session.setCleanCopied(copied);
+          if (cleanCopiedTimer) clearTimeout(cleanCopiedTimer);
+          if (copied) {
+            cleanCopiedTimer = setTimeout(() => {
+              if (!disposed) session.setCleanCopied(false);
+            }, 2000);
+          }
+        },
+      })
+    : null;
 
   const policyPanel = createPolicyPanelView(
     {
@@ -193,6 +220,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     review?.update(vm);
     characterDetail.update(vm);
     decision.update(vm);
+    cleaning?.update(vm);
     policyPanel.update(vm);
     if (footerSlot) {
       footerSlot.textContent = vm.aboutLine;
@@ -204,7 +232,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
 
   return {
     session,
-    parts: { markedText, review, characterDetail, decision, policyPanel },
+    parts: { markedText, review, characterDetail, decision, cleaning, policyPanel },
     init: () => session.init(),
     dispose() {
       disposed = true;
@@ -214,6 +242,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
       review?.destroy();
       characterDetail.destroy();
       decision.destroy();
+      cleaning?.destroy();
       policyPanel.destroy();
       session.dispose();
     },

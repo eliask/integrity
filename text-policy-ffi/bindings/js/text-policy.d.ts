@@ -4,7 +4,7 @@
 
 export declare const ABI_VERSION_MAJOR: 1;
 export declare const ABI_VERSION_MINOR: 0;
-export declare const EXPERIMENTAL_ABI_VERSION: 3;
+export declare const EXPERIMENTAL_ABI_VERSION: 4;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -25,6 +25,10 @@ export declare const OUTCOME_REFUSE: 2;
 export declare const INSPECTION_INVALID: 0;
 export declare const INSPECTION_COMPLETE: 1;
 export declare const INSPECTION_INVALID_ENCODING: 2;
+
+export declare const CLEANING_INVALID: 0;
+export declare const CLEANING_COMPLETE: 1;
+export declare const CLEANING_INVALID_ENCODING: 2;
 
 export declare const REVIEW_INVALID: 0;
 export declare const REVIEW_CLEAR: 1;
@@ -272,6 +276,33 @@ export interface Findings {
   total: number;
   truncated: boolean;
 }
+/** Experimental: one net change of a transform or cleaning. `original` is the range of the input it replaced, counted as an admission counts the input, and `output` the range of the result its `replacement` fills, in code points (UTF-16 code units in JavaScript); `removed` is the input text it replaced. `operations` are the positions in the recipe, and `rules` the admission repairs, that contributed. `precision` is `exact` for one edit, `composed` for overlapping edits of several steps, and `coarse` for the text from the first difference to the last when the precise list did not fit the storage cap. */
+export interface Change {
+  operations: number[];
+  original: number[];
+  output: number[];
+  precision: "exact" | "composed" | "coarse";
+  removed: string;
+  replacement: string;
+  rules: string[];
+}
+/** Experimental: one edit of a recipe operation. `before` is the range it replaced in the text the operation was given, and `after` where its `replacement` lies in the text it made, both in UTF-8 bytes of those texts. */
+export interface TransformEdit {
+  after: number[];
+  before: number[];
+  replacement: string;
+}
+/** Experimental: what one recipe operation changed: its position (`index`), its text form (`operation`) and its edits in position order, none when it changed nothing. */
+export interface TransformStep {
+  edits: TransformEdit[];
+  index: number;
+  operation: string;
+}
+/** Experimental: what each operation of the recipe, given in its text form, changed, in the order they ran. */
+export interface TransformHistory {
+  recipe: string;
+  steps: TransformStep[];
+}
 /** A check a refusal can leave unrun. */
 export interface CatalogueCheck {
   explanation: string;
@@ -392,6 +423,37 @@ export interface InvalidEncoding {
   outcome: typeof INSPECTION_INVALID_ENCODING;
   error: InvalidEncodingReason["error"];
   format: string;
+  location: ExactLocation;
+}
+
+/**
+ * Experimental: what a recipe made of a text. `proposed` is no accepted text; `changes` lists
+ * what changed from the input to it, and `history` what each operation changed.
+ */
+export interface Transformed {
+  outcome: typeof CLEANING_COMPLETE;
+  proposed: string;
+  changes: Change[];
+  history: TransformHistory;
+}
+
+/**
+ * Experimental: what a recipe made of a text and the policy's admission of all of it. Only a
+ * pass's `text` is accepted text; the admission's ranges count code units of `proposed`.
+ * `changes` runs from the input to the accepted text, and is null for a refusal.
+ */
+export interface Cleaned {
+  outcome: typeof CLEANING_COMPLETE;
+  proposed: string;
+  admission: Admission;
+  changes: Change[] | null;
+  history: TransformHistory;
+}
+
+/** Experimental: an input malformed in its encoding, so no recipe ran. */
+export interface MalformedInput {
+  outcome: typeof CLEANING_INVALID_ENCODING;
+  error: InvalidEncodingReason["error"];
   location: ExactLocation;
 }
 
@@ -525,6 +587,8 @@ export interface Policy {
   /** The same settings under another installed edition, as a new policy. */
   withEdition(edition: string): Policy;
   admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  /** Experimental: run a recipe, given in its text form, then admit the proposed text. */
+  clean(recipe: string, input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Cleaned | MalformedInput;
   /** The caps for inputs of up to `maxInputBytes` bytes under this policy. */
   optionsForInput(maxInputBytes: U64): Options;
   /** The caps for strings of up to `maxUnits` UTF-16 code units, `value.length`. */
@@ -555,6 +619,9 @@ export interface TextPolicy {
   INSPECTION_INVALID: typeof INSPECTION_INVALID;
   INSPECTION_COMPLETE: typeof INSPECTION_COMPLETE;
   INSPECTION_INVALID_ENCODING: typeof INSPECTION_INVALID_ENCODING;
+  CLEANING_INVALID: typeof CLEANING_INVALID;
+  CLEANING_COMPLETE: typeof CLEANING_COMPLETE;
+  CLEANING_INVALID_ENCODING: typeof CLEANING_INVALID_ENCODING;
   REVIEW_INVALID: typeof REVIEW_INVALID;
   REVIEW_CLEAR: typeof REVIEW_CLEAR;
   REVIEW_ATTENTION: typeof REVIEW_ATTENTION;
@@ -611,6 +678,8 @@ export interface TextPolicy {
     options: Options,
     request?: { encoding?: EncodingName; medium?: "file" | "string"; shown?: number },
   ): Review | InvalidReview;
+  /** Experimental: run a recipe, given in its text form, with no policy. */
+  transform(recipe: string, input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Transformed | MalformedInput;
   /** The module's memory, raw exports and allocator, for measurement and tests only. */
   wasm: {
     memory: WebAssembly.Memory;

@@ -178,10 +178,24 @@ fn a_cap_failure_names_its_resource_and_maximum() {
     let error = policy
         .admit(Input::Utf8Bytes(&[b'x'; 100]), &Options::for_max_input(64))
         .unwrap_err();
-    assert_eq!(error, OperationError::InputTooLarge { limit: 64 });
+    assert_eq!(
+        error,
+        OperationError::InputTooLarge {
+            limit: 64,
+            size: Some(100)
+        }
+    );
     let failure = error.resource_failure().unwrap();
     assert_eq!(failure.resource, Resource::Input);
-    assert_eq!((failure.limit, failure.at_least), (64, 65));
+    assert_eq!(
+        (failure.limit, failure.at_least, failure.observed),
+        (64, 100, Some(100))
+    );
+    let unmeasured = OperationError::InputTooLarge {
+        limit: 64,
+        size: None,
+    };
+    assert_eq!(unmeasured.resource_failure().unwrap().at_least, 65);
     assert_eq!(catalogue::resource(failure.resource).id, "resource:input");
     assert_eq!(OperationError::AllocationFailed.resource_failure(), None);
 }

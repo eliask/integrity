@@ -52,6 +52,20 @@ impl Selector {
         (!list.is_empty() && list.len() <= MAX_SCALARS).then_some(Self::Scalars(list))
     }
 
+    /// The selector a name stands for, such as `controls` or `invalid-tags`: every selector
+    /// except a scalar list.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMED
+            .iter()
+            .find(|(candidate, _)| *candidate == name)
+            .map(|(_, selector)| selector.clone())
+    }
+
+    /// The names [`Self::from_name`] reads, in order.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.iter().map(|(name, _)| *name)
+    }
+
     const NAMED: [(&'static str, Self); 7] = [
         ("controls", Self::Controls),
         (
@@ -300,10 +314,7 @@ fn parse_operation(op: &str) -> Option<Operation> {
 }
 
 fn parse_selector(text: &str) -> Option<Selector> {
-    if let Some((_, selector)) = Selector::NAMED.iter().find(|(name, _)| *name == text) {
-        return Some(selector.clone());
-    }
-    Some(Selector::Scalars(parse_scalars(text)?))
+    Selector::from_name(text).or_else(|| Some(Selector::Scalars(parse_scalars(text)?)))
 }
 
 fn parse_scalars(text: &str) -> Option<Vec<char>> {

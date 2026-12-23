@@ -3,6 +3,7 @@
 
 mod anatomy_bridge;
 mod catalogue;
+mod clean_bridge;
 mod codec;
 pub mod generated_catalogue;
 // The JSON reader and writer and SHA-256 of text-policy, which keeps them out of its public API.

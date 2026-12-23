@@ -110,7 +110,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 0, 3, "inspection-experimental-3"),
+            (1, 0, 4, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
@@ -1039,9 +1039,19 @@ def c_record(policy: tp.Policy, data: bytes, encoding: int, options: tp.Options)
 
 def python_record(result: object) -> tuple[str, dict[str, object]]:
     """A Python result's shape and its record in JSON form, as record_types.py checks it."""
-    record = dataclasses.asdict(result)  # type: ignore[call-overload]
-    record.pop("text", None)
-    shape = {tp.Accepted: "pass", tp.Refused: "refusal", tp.Inspection: "inspection", tp.InvalidEncoding: "invalid_encoding"}
+    record = {field.name: getattr(result, field.name) for field in dataclasses.fields(result)}  # type: ignore[arg-type]
+    record = json.loads(json.dumps(record, default=dataclasses.asdict))
+    for name in ("text", "proposed", "admission"):
+        record.pop(name, None)
+    shape = {
+        tp.Accepted: "pass",
+        tp.Refused: "refusal",
+        tp.Inspection: "inspection",
+        tp.InvalidEncoding: "invalid_encoding",
+        tp.Transformed: "cleaning",
+        tp.Cleaned: "cleaning",
+        tp.MalformedInput: "malformed_input",
+    }
     return shape[type(result)], record
 
 
@@ -1090,6 +1100,28 @@ class TestRecordTypes(unittest.TestCase):
                 assert isinstance(refused, tp.Refused) and refused.findings is not None
                 add("findings", refused.findings)
         add("catalogue", tp.catalogue())
+        # Cleanings, accepted and refused, a transform, and malformed input, with C's records.
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            for data in ("a\u0003b", "a\u0003\u0007"):
+                cleaned = policy.clean(REMOVE_ETX, data, options)
+                assert isinstance(cleaned, tp.Cleaned)
+                add(*python_record(cleaned))
+                add(*python_record(cleaned.admission))
+        add(*python_record(tp.transform(REMOVE_ETX, "\U0001F600\u0003", options)))
+        add(*python_record(tp.transform(REMOVE_ETX, b"a\xff", options)))
+        lib, out = tp._get_library(), tp._TpCleaningPtr()
+        for data in (b"a\x03", b"a\xff"):
+            buf, length = tp._bytes_arg(data)
+            recipe, recipe_len = tp._bytes_arg(REMOVE_ETX.encode())
+            status = lib.tp_transform_bytes(
+                recipe, recipe_len, tp.ENCODING_UTF8, buf, length, ctypes.byref(options), ctypes.byref(out), None, 0, None
+            )
+            self.assertEqual(status, tp.STATUS_OK)
+            try:
+                c = tp._read_json(lambda b, cap, n: lib.tp_cleaning_json(out, b, cap, n), "tp_cleaning_json")
+            finally:
+                lib.tp_cleaning_free(out)
+            add("cleaning" if "history" in c else "malformed_input", c)
         self.assertEqual({entry["shape"] for entry in entries}, set(record_types.SHAPES))
         self.assertEqual(record_types.check_records(entries), [])
 
@@ -1102,6 +1134,116 @@ class TestRecordTypes(unittest.TestCase):
         ):
             with self.subTest(slip=slip.keys()):
                 self.assertNotEqual(record_types.check_records([{"shape": "refusal", "record": slip}]), [])
+
+
+REMOVE_ETX = f"tx-experimental-1:{EDITION_ID}:remove=U+0003"
+
+
+class TestCleaning(unittest.TestCase):
+    """Cleaning: a recipe's proposed text, its admission, its changes and history, with ranges in
+    the caller's units."""
+
+    def test_the_field_case_is_accepted_without_its_end_of_text(self) -> None:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            cleaned = policy.clean(REMOVE_ETX, "echo hi\u0003 && rm -rf foo\n", policy.options_for_text(1000))
+        assert isinstance(cleaned, tp.Cleaned) and isinstance(cleaned.admission, tp.Accepted)
+        self.assertEqual(cleaned.outcome, tp.CleaningOutcome.COMPLETE)
+        self.assertEqual((cleaned.proposed, cleaned.admission.text), ("echo hi && rm -rf foo\n",) * 2)
+        self.assertEqual(
+            cleaned.changes,
+            [
+                {
+                    "operations": [0],
+                    "original": [7, 8],
+                    "output": [7, 7],
+                    "precision": "exact",
+                    "removed": "\u0003",
+                    "replacement": "",
+                    "rules": [],
+                }
+            ],
+        )
+        self.assertEqual(
+            cleaned.history,
+            {
+                "recipe": REMOVE_ETX,
+                "steps": [
+                    {"edits": [{"after": [7, 7], "before": [7, 8], "replacement": ""}], "index": 0, "operation": "remove=U+0003"}
+                ],
+            },
+        )
+
+    def test_change_ranges_count_the_input_as_passed_and_the_result_in_code_points(self) -> None:
+        text = "\U0001F600a\u0003b"
+        options = tp.Options.for_max_input(64)
+        # Code points of a str, bytes of UTF-8 and UTF-16LE bytes, code units of "utf-16" bytes.
+        for data, encoding, original in [
+            (text, None, [2, 3]),
+            (text.encode("utf-8"), None, [5, 6]),
+            (text.encode("utf-16-le"), "utf-16le", [6, 8]),
+            (text.encode("utf-16-le" if sys.byteorder == "little" else "utf-16-be"), "utf-16", [3, 4]),
+        ]:
+            with self.subTest(encoding=encoding, kind=type(data).__name__):
+                result = tp.transform(REMOVE_ETX, data, options, encoding=encoding)
+                assert isinstance(result, tp.Transformed)
+                self.assertEqual(result.proposed, "\U0001F600ab")
+                (change,) = result.changes
+                self.assertEqual((change["original"], change["output"]), (original, [2, 2]))
+                # The history counts UTF-8 bytes of the texts each operation read and wrote.
+                self.assertEqual(result.history["steps"][0]["edits"][0]["before"], [5, 6])
+        self.assertEqual(text[2:3], "\u0003")
+        # A policy that strips a byte-order mark counts it in the input.
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            cleaned = policy.clean(REMOVE_ETX, b"\xef\xbb\xbfa\x03b", options)
+        assert isinstance(cleaned, tp.Cleaned) and cleaned.changes is not None
+        self.assertEqual([(c["original"], c["output"]) for c in cleaned.changes], [([4, 5], [1, 1])])
+
+    def test_a_refused_cleaning_gives_the_proposed_text_and_the_refusal_in_it(self) -> None:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            cleaned = policy.clean(REMOVE_ETX, "\U0001F600\u0003b\u0007", tp.Options.for_max_input(64))
+        assert isinstance(cleaned, tp.Cleaned)
+        self.assertIsInstance(cleaned.admission, tp.Refused)
+        self.assertFalse(hasattr(cleaned.admission, "text"))
+        self.assertEqual(cleaned.proposed, "\U0001F600b\u0007")
+        self.assertIsNone(cleaned.changes)
+        # The refusal and its findings count code points of the proposed text.
+        (violation,) = cleaned.admission.violations
+        self.assertEqual(violation["location"], {"kind": "exact", "span": [2, 3]})
+        assert cleaned.admission.findings is not None
+        self.assertEqual(cleaned.admission.findings["items"][0]["location"]["span"], [2, 3])
+        self.assertEqual(cleaned.proposed[2:3], "\u0007")
+
+    def test_recipe_errors_unavailable_editions_and_malformed_input_are_told_apart(self) -> None:
+        options = tp.Options.for_max_input(64)
+        for recipe, status, message in [
+            (f"tx-experimental-1:{EDITION_ID}:remove=bogus", tp.STATUS_POLICY_ERROR, "not a recipe: recipe does not parse at byte 42"),
+            ("", tp.STATUS_POLICY_ERROR, "not a recipe: recipe does not parse at byte 0"),
+            (
+                "tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc",
+                tp.STATUS_UNSUPPORTED,
+                f"this library does not install edition 'u99.0.0-e99.0-cldr99-r1'; it installs {EDITION_ID}",
+            ),
+        ]:
+            with self.subTest(recipe=recipe), self.assertRaises(tp.TextPolicyError) as ctx:
+                tp.transform(recipe, "a", options)
+            self.assertEqual((ctx.exception.status, str(ctx.exception)), (status, message))
+        self.assertEqual(ctx.exception.requested_edition, "u99.0.0-e99.0-cldr99-r1")
+        with self.assertRaises(TypeError):
+            tp.transform(b"tx", "a", options)  # type: ignore[arg-type]
+        # Malformed input runs no operation and replaces nothing.
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            for data, error, span in [
+                ("\U0001F600\ud800\u0003", "unpaired_high_surrogate", [1, 2]),
+                (b"a\xff\x03", "invalid_utf8", [1, 2]),
+            ]:
+                for result in (tp.transform(REMOVE_ETX, data, options), policy.clean(REMOVE_ETX, data, options)):
+                    with self.subTest(data=ascii(data)):
+                        self.assertEqual(result, tp.MalformedInput(error=error, location={"kind": "exact", "span": span}))
+                        self.assertEqual(result.outcome, tp.CleaningOutcome.INVALID_ENCODING)
+            # The input cap applies before the input is copied.
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.clean(REMOVE_ETX, "abc", tp.Options.for_max_input(4))
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
 
 
 class _OtherAbiLibrary:
@@ -1154,7 +1296,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
         cases = [
-            ({"tp_experimental_abi_version": lambda: 4}, "the library implements experimental ABI 4; this binding uses 3"),
+            ({"tp_experimental_abi_version": lambda: 5}, "the library implements experimental ABI 5; this binding uses 4"),
             (
                 {"tp_inspection_format": _lending(b"inspection-experimental-4")},
                 "the library writes inspection format 'inspection-experimental-4'; "
@@ -1172,6 +1314,18 @@ class TestCompatibility(unittest.TestCase):
                     self.assertEqual(policy.admit("a", options).text, "a")
         never.assert_not_called()
         self.assertEqual(tp.inspect(EDITION_ID, "a", options).format, tp.INSPECTION_FORMAT)
+
+    def test_cleaning_of_another_experimental_version_is_refused_before_the_library_cleans(self) -> None:
+        lib = tp._get_library()
+        options = tp.Options.for_max_input(64)
+        never = mock.Mock(side_effect=AssertionError("the library was asked to clean"))
+        calls = {name: never for name in ("tp_transform_bytes", "tp_transform_utf16", "tp_clean_bytes", "tp_clean_utf16")}
+        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 5, **calls), tp.Policy.build(**NO_RULES) as policy:
+            for clean in (lambda: tp.transform(REMOVE_ETX, "a", options), lambda: policy.clean(REMOVE_ETX, b"a", options)):
+                with self.assertRaises(tp.TextPolicyError) as ctx:
+                    clean()
+                self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
+        never.assert_not_called()
 
 
 class TestCaps(unittest.TestCase):

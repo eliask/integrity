@@ -1,0 +1,470 @@
+//! `text-inspect clean`, the change list of every policy check, the clean line a refusal
+//! suggests, and `compare`'s classified differences, run through the command.
+#![cfg(all(feature = "edition-u18", feature = "emoji-data"))]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+mod support {
+    #[allow(dead_code)]
+    pub mod inspector;
+}
+
+use std::path::PathBuf;
+use std::process::Output;
+
+use support::inspector::{Json, command, pipe};
+use text_policy::transform::{Recipe, clean};
+use text_policy::{Options, Policy};
+
+/// The cleanup tester's samples (field trial E), with invisible characters escaped.
+const PDF: &str = "The e\u{FB03}cient \u{FB01}lter of the con-\ntrol system was tuned [1\u{0003} and \
+                   the e\u{FB00}ect of the\u{00AD}rmal\ndrift was \u{FB02}at. See \
+                   Fig.\u{00A0}2.\n\u{000C}Page 2 begins here  with  doubled spaces.  \n";
+const WORD: &str = "\u{FEFF}\u{201C}Hello,\u{201D} she said \u{2014} it\u{2019}s 10\u{2013}20 \
+                    pages.\r\nSecond line\u{200B} here third line   \r\nLine\u{2028}break \
+                    here\r\nFourth bonjour\u{00A0}!\r\n";
+const WEB: &str = "Title \u{2013} Site\u{200B}\n\n  Read more \u{2026}  \n\u{00AD}cafe\u{0301} \
+                   caf\u{00E9}\nTab\there\n";
+const EMAIL: &str = "> Hi Bob,\r\n>\r\n> Thanks \u{2014} see you.\r\n-- \r\nAlice \u{200B}\r\n";
+const SHEET: &str = "\u{00A0}Acme\u{00A0}Corp \t";
+const VT: &str = "Line one\u{000B}line two\u{0007}\n";
+
+const MARKDOWN: &[&str] = &[
+    "--policy",
+    "prose@1",
+    "--permit",
+    "controls-except-lf@1",
+    "--reject",
+    "controls-except-tab-lf@1",
+    "--repair",
+    "soft-hyphens@1",
+    "--repair",
+    "space-variants@1",
+    "--repair",
+    "hyphen-variants@1",
+    "--permit",
+    "line-end-whitespace@1",
+];
+
+fn commit() -> Vec<&'static str> {
+    MARKDOWN[..MARKDOWN.len() - 2].to_vec()
+}
+
+fn text(output: &Output) -> &str {
+    std::str::from_utf8(&output.stdout).unwrap()
+}
+
+fn first_line(text: &str) -> &str {
+    text.split_inclusive('\n').next().unwrap()
+}
+
+/// The policy the command builds from `policy` options, read back from its pinned string.
+fn policy(policy: &[&str]) -> Policy {
+    let output = command()
+        .arg("--print-policy-string")
+        .args(policy)
+        .output()
+        .unwrap();
+    Policy::parse(text(&output).trim_end()).unwrap()
+}
+
+/// The library's accepted text for a cleaning the command was asked for with `ops`.
+fn library(policy_args: &[&str], recipe: &str, source: &str) -> String {
+    let policy = policy(policy_args);
+    let recipe: Recipe = format!("tx-experimental-1:{}:{recipe}", policy.edition().id())
+        .parse()
+        .unwrap();
+    let cleaned = clean(&recipe, &policy, source, &Options::for_max_input(4096)).unwrap();
+    cleaned.accepted().unwrap().as_str().to_owned()
+}
+
+/// Every source into every destination: the command writes exactly the text the library
+/// accepts, and the policy accepts it.
+#[test]
+fn the_cleanup_matrix_writes_what_the_library_accepts() {
+    let markdown = MARKDOWN.to_vec();
+    let commit = commit();
+    let label = vec!["--policy", "label@1"];
+    let cases: &[(&str, &[&str], &[&str], &str)] = &[
+        (
+            PDF,
+            &markdown,
+            &[
+                "--remove",
+                "controls-except-tab-line-endings",
+                "--nfkc",
+                "--collapse-spaces",
+            ],
+            "remove=controls-except-tab-line-endings,nfkc,collapse-spaces",
+        ),
+        (
+            PDF,
+            &commit,
+            &[
+                "--remove",
+                "controls-except-tab-line-endings",
+                "--nfkc",
+                "--collapse-spaces",
+            ],
+            "remove=controls-except-tab-line-endings,nfkc,collapse-spaces",
+        ),
+        (first_line(PDF), &label, &["--nfkc"], "nfkc"),
+        (
+            WORD,
+            &markdown,
+            &["--replace", "U+2028=LF"],
+            "replace=U+2028>U+000A",
+        ),
+        (
+            WORD,
+            &commit,
+            &["--replace", "U+2028=LF", "--ascii-punctuation"],
+            "replace=U+2028>U+000A,ascii-punctuation",
+        ),
+        (
+            first_line(WORD),
+            &label,
+            &["--ascii-punctuation"],
+            "ascii-punctuation",
+        ),
+        (WEB, &commit, &["--ascii-punctuation"], "ascii-punctuation"),
+        (
+            first_line(WEB),
+            &label,
+            &["--ascii-punctuation"],
+            "ascii-punctuation",
+        ),
+        (
+            EMAIL,
+            &commit,
+            &["--ascii-punctuation"],
+            "ascii-punctuation",
+        ),
+        (SHEET, &markdown, &["--remove", "U+0009"], "remove=U+0009"),
+        (SHEET, &commit, &["--remove", "U+0009"], "remove=U+0009"),
+        (
+            VT,
+            &["--policy", "prose@1"],
+            &["--replace", "U+000B=LF", "--remove", "U+0007"],
+            "replace=U+000B>U+000A,remove=U+0007",
+        ),
+        (
+            WEB,
+            &["--policy", "prose@1"],
+            &["--replace", "U+0009=SPACE"],
+            "replace=U+0009>U+0020",
+        ),
+    ];
+    for &(source, policy_args, ops, recipe) in cases {
+        let mut args = vec!["clean"];
+        args.extend_from_slice(policy_args);
+        args.extend_from_slice(ops);
+        args.extend(["--write", "-"]);
+        let output = pipe(&args, source.as_bytes());
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(
+            text(&output),
+            library(policy_args, recipe, source),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "U+0003+U+000C",
+            "--stdin-filename",
+            "pdf.txt",
+            "-",
+        ],
+        PDF.as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        text(&output),
+        "pdf.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 \
+         units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
+         pdf.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT\n\
+         pdf.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
+         pdf.txt:4:43: change[line-end-whitespace@1]: removed \"  \"\n  \
+         preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
+    );
+}
+
+#[test]
+fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_nothing() {
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "U+0003",
+            "--stdin-filename",
+            "pdf.txt",
+            "-",
+        ],
+        PDF.as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output),
+        "pdf.txt: prose@1: refused after cleaning at the candidate check: 1 violation \
+         (controls-except-lf@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
+         pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT\n\
+         pdf.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
+         nothing written: the policy refuses the cleaned text\n"
+    );
+    let json = pipe(
+        &[
+            "clean", "--policy", "prose@1", "--remove", "U+0003", "--detail", "--format", "json",
+            "-",
+        ],
+        PDF.as_bytes(),
+    );
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("operation").text(), "clean");
+    assert_eq!(report.field("outcome").text(), "refuse");
+    assert!(report.field("recipe").text().ends_with(":remove=U+0003"));
+    assert!(!report.field("proposed").text().contains('\u{0003}'));
+    assert_eq!(report.field("changes").field("total").num(), 1);
+    assert!(report.get("accepted").is_none());
+}
+
+#[test]
+fn every_policy_check_lists_its_changes_in_plain_words() {
+    let output = pipe(
+        &["--policy", "label@1", "-"],
+        "\u{FEFF}\r\u{200C}e".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let lines: Vec<&str> = text(&output).lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "<stdin>:1:1: change[paste-debris@1]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE",
+            "<stdin>:1:2: change[cr@1, outer-whitespace@1]: removed U+000D CARRIAGE RETURN (CR)",
+            "<stdin>:1:3: change[paste-debris@1]: removed U+200C ZERO WIDTH NON-JOINER",
+        ]
+    );
+    assert!(!text(&output).contains("(spelling)"));
+    let json = pipe(
+        &["--policy", "label@1", "--format", "json", "-"],
+        "a\u{00A0}b".as_bytes(),
+    );
+    let report = Json::parse(&json.stdout);
+    let change = &report.field("changes").field("items").list()[0];
+    assert_eq!(change.field("removed").text(), "\u{00A0}");
+    assert_eq!(change.field("replacement").text(), " ");
+    assert_eq!(change.field("precision").text(), "exact");
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("integrity-clean-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// The suggested command is runnable: run as given, it previews a cleaning the policy accepts.
+#[test]
+fn a_refusal_suggests_a_clean_command_that_runs() {
+    let path = scratch("pdf.txt");
+    std::fs::write(&path, PDF).unwrap();
+    let output = command()
+        .args(["--policy", "prose@1"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let line = text(&output)
+        .lines()
+        .find_map(|line| line.strip_prefix("  to preview a cleaning: text-inspect "))
+        .unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "clean --policy prose@1 --remove U+0003+U+000C {}",
+            path.display()
+        )
+    );
+    let args: Vec<&str> = line.split(' ').collect();
+    let preview = command().args(&args).output().unwrap();
+    assert_eq!(preview.status.code(), Some(0), "{}", text(&preview));
+    assert!(text(&preview).contains(": prose@1: accepted after cleaning"));
+
+    // The README's incident and the RLO name each get the selector that removes them.
+    for (input, wanted) in [
+        ("echo hi\u{0003} && rm -rf foo\n", "--remove U+0003 -"),
+        ("Invoice_\u{202E}fdp.exe", "--remove direction-controls -"),
+        ("a\u{2028}b", "--replace U+2028=LF -"),
+    ] {
+        let output = pipe(&["--policy", "prose@1", "-"], input.as_bytes());
+        assert!(
+            text(&output).contains(&format!(
+                "to preview a cleaning: text-inspect clean --policy prose@1 {wanted}"
+            )),
+            "{}",
+            text(&output)
+        );
+    }
+    // A refusal no selector fixes suggests nothing.
+    let output = pipe(
+        &["--policy", "label@1", "--allow", "latin-text@1", "-"],
+        "\u{0436}".as_bytes(),
+    );
+    assert!(
+        !text(&output).contains("to preview a cleaning"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
+    let source = scratch("word.txt");
+    let written = scratch("word-clean.txt");
+    std::fs::write(&source, WORD).unwrap();
+    let _ = std::fs::remove_file(&written);
+    let output = command()
+        .args([
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace",
+            "U+2028=LF",
+            "-o",
+        ])
+        .arg(&written)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let cleaned = std::fs::read_to_string(&written).unwrap();
+    assert!(!cleaned.contains('\u{2028}') && !cleaned.contains('\r'));
+    let output = command()
+        .args([
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace",
+            "U+2028=LF",
+            "--in-place",
+        ])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), cleaned);
+    let again = command()
+        .args(["--policy", "prose@1"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        text(&again).contains("requirements met"),
+        "{}",
+        text(&again)
+    );
+
+    // Malformed input is refused at decoding, before any transform, never replaced.
+    let output = pipe(
+        &["clean", "--policy", "prose@1", "--remove", "controls", "-"],
+        b"a\xFFb",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output).contains("refused at ingress"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn compare_classifies_each_difference_with_both_locations() {
+    let before = scratch("before.txt");
+    let after = scratch("after.txt");
+    std::fs::write(&before, "Free\u{200B} gift\u{00A0}card\r\nok\n").unwrap();
+    std::fs::write(&after, "Free gift card\nok\n").unwrap();
+    let output = command()
+        .arg("compare")
+        .arg(&before)
+        .arg(&after)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output),
+        "compare: bytes differ at byte 4 | 3 differences: 2 removals, 1 replacement\n  \
+         before 1:5, after 1:5: removed U+200B ZERO WIDTH SPACE\n  \
+         before 1:11, after 1:10: replaced U+00A0 NO-BREAK SPACE with U+0020 SPACE\n  \
+         before 1:16, after 1:15: removed U+000D CARRIAGE RETURN (CR)\n"
+    );
+    // Equality is still byte equality: canonically equivalent texts differ.
+    std::fs::write(&before, "e\u{0301}").unwrap();
+    std::fs::write(&after, "\u{00E9}").unwrap();
+    let output = command()
+        .arg("compare")
+        .arg(&before)
+        .arg(&after)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    // A large reordering past the alignment bound is one coarse region.
+    let a: String = (0..3000)
+        .map(|i| if i % 2 == 0 { 'a' } else { 'b' })
+        .collect();
+    let b: String = (0..3000)
+        .map(|i| if i % 3 == 0 { 'a' } else { 'c' })
+        .collect();
+    std::fs::write(&before, a).unwrap();
+    std::fs::write(&after, b).unwrap();
+    let output = command()
+        .args(["compare", "--format", "json"])
+        .arg(&before)
+        .arg(&after)
+        .output()
+        .unwrap();
+    let report = Json::parse(&output.stdout);
+    let differences = report.field("differences");
+    assert_eq!(differences.field("total").num(), 1);
+    assert!(matches!(differences.field("coarse"), Json::Bool(true)));
+}
+
+/// The exact size of a file over the input cap is in its not-evaluated line; standard input
+/// has no size to give.
+#[test]
+fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
+    let path = scratch("big.txt");
+    std::fs::write(&path, "x".repeat(40)).unwrap();
+    let output = command()
+        .args(["--policy", "prose@1", "--input-bytes", "16"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        text(&output).contains(
+            "not evaluated: 40 bytes, longer than the 16-byte input cap; to \
+                                check it, raise --input-bytes to at least 40"
+        ),
+        "{}",
+        text(&output)
+    );
+    let output = pipe(
+        &["--policy", "prose@1", "--input-bytes", "16", "-"],
+        &[b'x'; 40],
+    );
+    assert!(
+        text(&output).contains(
+            "not evaluated: longer than the 16-byte input cap; to check it, \
+                                raise --input-bytes\n"
+        ),
+        "{}",
+        text(&output)
+    );
+}

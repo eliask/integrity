@@ -7,11 +7,12 @@
  * earlier minor version, throws STATUS_UNSUPPORTED before any other call.
  *
  * `inspect` counts what a text contains under one edition, `review` classifies what in it
- * deserves attention with `review@1`, and a refusal's `findings` group its violations by
- * location. All three are experimental: the binding checks that the module implements
- * experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
- * `INSPECTION_FORMAT`); `inspect` and `review` throw STATUS_UNSUPPORTED otherwise, without
- * calling the module, and a refusal's `findings` is then null.
+ * deserves attention with `review@1`, a refusal's `findings` group its violations by location,
+ * and `transform` and `policy.clean` run a recipe of transforms the caller chose. All are
+ * experimental: the binding checks that the module implements experimental ABI
+ * `EXPERIMENTAL_ABI_VERSION` (and for inspection the format `INSPECTION_FORMAT`); `inspect`,
+ * `review`, `transform` and `clean` throw STATUS_UNSUPPORTED otherwise, without calling the
+ * module, and a refusal's `findings` is then null.
  *
  * `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
  * keyed by IDs that stay when the words change.
@@ -29,7 +30,7 @@ export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
 export const ABI_VERSION_MINOR = 0;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
-export const EXPERIMENTAL_ABI_VERSION = 3;
+export const EXPERIMENTAL_ABI_VERSION = 4;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -56,6 +57,10 @@ export const REVIEW_INVALID = 0;
 export const REVIEW_CLEAR = 1;
 export const REVIEW_ATTENTION = 2;
 export const REVIEW_INVALID_ENCODING = 3;
+
+export const CLEANING_INVALID = 0;
+export const CLEANING_COMPLETE = 1;
+export const CLEANING_INVALID_ENCODING = 2;
 
 export const ENCODING_UTF8 = 1;
 export const ENCODING_UTF16_NATIVE = 2;
@@ -265,6 +270,7 @@ const INSPECT_MEMBERS = [
   "scalars",
 ];
 const REVIEW_MEMBERS = ["encoding", "medium", "shown"];
+const CLEAN_MEMBERS = ["encoding"];
 const BOUND_MEMBERS = ["min", "max"];
 /** `TP_MEDIUM_*`: where a reviewed text came from. */
 const MEDIUMS = { file: 1, string: 2 };
@@ -438,14 +444,59 @@ function checkCapacity(status, options) {
  * Rewrite in place each repair's `surviving`, which the library counts in UTF-8 bytes of the
  * accepted text `utf8`, as UTF-16 code units of the string it decodes to: the indices `slice`
  * takes. `before` counts UTF-8 bytes of a repair pass's input, which the caller never holds, and
- * stays as it is. One pass over the bytes, up to the last offset.
+ * stays as it is.
  */
 function survivingInUtf16Units(repairs, utf8) {
-  const slots = [];
-  for (const { surviving } of repairs) {
-    if (surviving !== null) {
-      slots.push([surviving[0], surviving, 0], [surviving[1], surviving, 1]);
+  inUtf16Units(
+    repairs.map(({ surviving }) => surviving).filter((surviving) => surviving !== null),
+    utf8,
+  );
+}
+
+/** Every range of an admission record into the admitted text: locations, repair sources, a consumed signature. */
+function admittedSpans(record) {
+  const spans = [];
+  const add = (location) => {
+    if (location.span !== undefined) {
+      spans.push(location.span);
     }
+    spans.push(...(location.spans ?? []));
+  };
+  if (record.ingress?.consumed_signature) {
+    spans.push(record.ingress.consumed_signature);
+  }
+  for (const repair of record.repairs ?? []) {
+    add(repair.source);
+  }
+  for (const violation of record.violations?.items ?? []) {
+    add(violation.location);
+  }
+  return spans;
+}
+
+/** Every range of a refusal's findings into the admitted text: each location and edited character. */
+function findingSpans(findings) {
+  const spans = [];
+  for (const item of findings.items) {
+    for (const location of [item.location, item.edited?.location ?? {}]) {
+      if (location.span !== undefined) {
+        spans.push(location.span);
+      }
+      spans.push(...(location.spans ?? []));
+    }
+  }
+  return spans;
+}
+
+/**
+ * Rewrite in place every offset of `spans`, which count UTF-8 bytes of `utf8`, as UTF-16 code
+ * units of the string it decodes to: the indices `slice` takes. One pass over the bytes, up to
+ * the last offset.
+ */
+function inUtf16Units(spans, utf8) {
+  const slots = [];
+  for (const span of spans) {
+    slots.push([span[0], span, 0], [span[1], span, 1]);
   }
   slots.sort((a, b) => a[0] - b[0]);
   let byte = 0;
@@ -457,7 +508,7 @@ function survivingInUtf16Units(repairs, utf8) {
       units += lead < 0xf0 ? 1 : 2;
     }
     if (byte !== offset) {
-      throw new TextPolicyError(STATUS_INTERNAL_ERROR, `surviving offset ${offset} splits a character`);
+      throw new TextPolicyError(STATUS_INTERNAL_ERROR, `offset ${offset} splits a character`);
     }
     span[i] = units;
   }
@@ -487,11 +538,8 @@ class WasmRuntime {
     return this.exports.tp_experimental_abi_version() >>> 0 === EXPERIMENTAL_ABI_VERSION;
   }
 
-  /**
-   * Throw STATUS_UNSUPPORTED unless the module takes the inspection request this binding writes
-   * and writes the format it reads.
-   */
-  checkInspection() {
+  /** Throw STATUS_UNSUPPORTED unless the module's experimental calls are the ones this binding uses. */
+  checkExperimental() {
     const version = this.exports.tp_experimental_abi_version() >>> 0;
     if (version !== EXPERIMENTAL_ABI_VERSION) {
       throw new TextPolicyError(
@@ -499,6 +547,14 @@ class WasmRuntime {
         `the module implements experimental ABI ${version}; this binding uses ${EXPERIMENTAL_ABI_VERSION}`,
       );
     }
+  }
+
+  /**
+   * Throw STATUS_UNSUPPORTED unless the module takes the inspection request this binding writes
+   * and writes the format it reads.
+   */
+  checkInspection() {
+    this.checkExperimental();
     const tag = lossyUtf8Decoder.decode(
       this.readBorrowedBytes(
         (outPtr, outLen) => this.exports.tp_inspection_format(outPtr, outLen),
@@ -936,31 +992,136 @@ class WasmRuntime {
       ),
     );
     try {
-      const record = this.readJson(
-        (buf, cap, outLen) => this.exports.tp_admission_json(handle, buf, cap, outLen),
-        "tp_admission_json",
-      );
-      const outcome = this.exports.tp_admission_outcome(handle) >>> 0;
-      if (outcome === OUTCOME_PASS) {
-        const accepted = this.readBorrowedBytes(
-          (outPtr, outLen) => this.exports.tp_admission_accepted_utf8(handle, outPtr, outLen),
-          "tp_admission_accepted_utf8",
-        );
-        survivingInUtf16Units(record.repairs, accepted);
-        return { outcome, text: utf8Decoder.decode(accepted), ...record };
-      }
-      if (outcome === OUTCOME_REFUSE) {
-        const findings = this.experimentalMatches()
-          ? this.readJson(
-              (buf, cap, outLen) => this.exports.tp_admission_findings_json(handle, buf, cap, outLen),
-              "tp_admission_findings_json",
-            )
-          : null;
-        return { outcome, diagnostic: null, ...record, violations: keptList(record.violations), findings };
-      }
-      throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
+      return this.readAdmission(handle, null);
     } finally {
       this.exports.tp_admission_free(handle);
+    }
+  }
+
+  /**
+   * The result the admission `handle` holds. With `admitted`, the UTF-8 bytes of the text it
+   * admitted, its ranges into that text, which the module counts in those bytes, become UTF-16
+   * code units of the string they decode to.
+   */
+  readAdmission(handle, admitted) {
+    const record = this.readJson(
+      (buf, cap, outLen) => this.exports.tp_admission_json(handle, buf, cap, outLen),
+      "tp_admission_json",
+    );
+    if (admitted !== null) {
+      inUtf16Units(admittedSpans(record), admitted);
+      if (record.ingress) {
+        record.ingress.offset_unit = "utf16_units";
+      }
+    }
+    const outcome = this.exports.tp_admission_outcome(handle) >>> 0;
+    if (outcome === OUTCOME_PASS) {
+      const accepted = this.readBorrowedBytes(
+        (outPtr, outLen) => this.exports.tp_admission_accepted_utf8(handle, outPtr, outLen),
+        "tp_admission_accepted_utf8",
+      );
+      survivingInUtf16Units(record.repairs, accepted);
+      return { outcome, text: utf8Decoder.decode(accepted), ...record };
+    }
+    if (outcome === OUTCOME_REFUSE) {
+      const findings = this.experimentalMatches()
+        ? this.readJson(
+            (buf, cap, outLen) => this.exports.tp_admission_findings_json(handle, buf, cap, outLen),
+            "tp_admission_findings_json",
+          )
+        : null;
+      if (findings !== null && admitted !== null) {
+        inUtf16Units(findingSpans(findings), admitted);
+      }
+      return { outcome, diagnostic: null, ...record, violations: keptList(record.violations), findings };
+    }
+    throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
+  }
+
+  /**
+   * Run `recipe` over `input` and, with `policyPtr` nonzero, admit the proposed text under that
+   * policy: `{ outcome: CLEANING_COMPLETE, proposed, changes, history }`, with `admission` for a
+   * cleaning, or `{ outcome: CLEANING_INVALID_ENCODING, error, location }`.
+   */
+  runRecipe(policyPtr, recipe, input, options, args, context) {
+    this.checkExperimental();
+    requireOptions(options, context);
+    checkMembers(plainObject(args, `${context}'s fourth argument`), CLEAN_MEMBERS, `${context}'s fourth argument`);
+    const { encoding } = args;
+    input = asInput(input, "the input");
+    const { units, enc } = inputForm(input, encoding, options);
+    const errCap = 1024;
+    const handle = this.withOptions(options, (optionsPtr) =>
+      this.withId(recipe, "the recipe", (recipePtr, recipeLen) =>
+        this.withInput(input, units, (inPtr, len) =>
+          this.withAlloc(errCap + 4, (errPtr) =>
+            this.makeHandle((slot) => {
+              const tail = [optionsPtr, slot, errPtr + 4, errCap, errPtr];
+              let status;
+              if (policyPtr === 0) {
+                status = units
+                  ? this.exports.tp_transform_utf16(recipePtr, recipeLen, inPtr, len, ...tail)
+                  : this.exports.tp_transform_bytes(recipePtr, recipeLen, enc, inPtr, len, ...tail);
+              } else {
+                status = units
+                  ? this.exports.tp_clean_utf16(policyPtr, recipePtr, recipeLen, inPtr, len, ...tail)
+                  : this.exports.tp_clean_bytes(policyPtr, recipePtr, recipeLen, enc, inPtr, len, ...tail);
+              }
+              status >>>= 0;
+              const named = recipe.split(":", 3);
+              if (
+                status === STATUS_UNSUPPORTED &&
+                named.length === 3 &&
+                !this.editions().some((entry) => entry.id === named[1])
+              ) {
+                throw this.editionError(status, named[1]);
+              }
+              const errLen = this.view().getUint32(errPtr, true);
+              if (errLen > 0) {
+                const shown = new Uint8Array(this.memory.buffer, errPtr + 4, Math.min(errLen, errCap));
+                throw new TextPolicyError(status, lossyUtf8Decoder.decode(shown));
+              }
+              checkCapacity(status, options);
+              return status;
+            }, policyPtr === 0 ? "tp_transform" : "tp_clean"),
+          ),
+        ),
+      ),
+    );
+    try {
+      const record = this.readJson(
+        (buf, cap, outLen) => this.exports.tp_cleaning_json(handle, buf, cap, outLen),
+        "tp_cleaning_json",
+      );
+      const outcome = this.exports.tp_cleaning_outcome(handle) >>> 0;
+      if (outcome === CLEANING_INVALID_ENCODING) {
+        return { outcome, ...record };
+      }
+      if (outcome !== CLEANING_COMPLETE) {
+        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_cleaning_outcome returned ${outcome}`);
+      }
+      const proposed = this.readBorrowedBytes(
+        (outPtr, outLen) => this.exports.tp_cleaning_proposed_utf8(handle, outPtr, outLen),
+        "tp_cleaning_proposed_utf8",
+      );
+      const { changes, history } = record;
+      if (policyPtr === 0) {
+        inUtf16Units(
+          changes.map((change) => change.output),
+          proposed,
+        );
+        return { outcome, proposed: utf8Decoder.decode(proposed), changes, history };
+      }
+      const admission = this.readAdmission(this.exports.tp_cleaning_admission(handle) >>> 0, proposed);
+      if (changes !== null) {
+        inUtf16Units(
+          changes.map((change) => change.output),
+          utf8Encoder.encode(admission.text),
+        );
+      }
+      return { outcome, proposed: utf8Decoder.decode(proposed), admission, changes, history };
+    } finally {
+      this.exports.tp_cleaning_free(handle);
     }
   }
 
@@ -1171,6 +1332,26 @@ class WasmPolicy {
   }
 
   /**
+   * Experimental: run `recipe`, a recipe's text form such as
+   * "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003", over `input`, then admit the
+   * whole proposed text under this policy: `clean(recipe, input, options, { encoding })`.
+   * Returns `{ outcome: CLEANING_COMPLETE, proposed, admission, changes, history }`, where
+   * `admission` is a pass or refusal as `admit` gives them, with ranges in UTF-16 code units of
+   * `proposed`. Only a pass's `text` is accepted text; show `proposed` only labelled as proposed.
+   * `changes` lists what changed from the input to the accepted text, null when the policy refused
+   * the proposed text: each `original` range counts the input as `admit` does, each `output` code
+   * units of the accepted text. `history` gives each operation's edits in UTF-8 bytes. A
+   * malformed input gives `{ outcome: CLEANING_INVALID_ENCODING, error, location }`: no recipe
+   * ran. Throws STATUS_POLICY_ERROR for a recipe that does not parse, STATUS_UNSUPPORTED for a
+   * recipe edition the module does not install (with `requestedEdition` and `installedEditions`)
+   * or an operation it cannot run, and STATUS_INVALID_ARGUMENT for a recipe under another edition
+   * than the policy's; the input and the caps throw as in `admit`.
+   */
+  clean(recipe, input, options, args = {}) {
+    return this.#rt.runRecipe(this.#requirePtr(), recipe, input, options, args, "clean");
+  }
+
+  /**
    * The caps for admitting inputs of up to `maxInputBytes` bytes under this policy, two per
    * UTF-16 code unit: `Options.forMaxInput`'s, with a lower output cap for a policy that repairs
    * nothing. Size it from what the field takes, never from the input at hand.
@@ -1284,6 +1465,9 @@ export async function loadTextPolicy(wasmSource) {
     INSPECTION_INVALID,
     INSPECTION_COMPLETE,
     INSPECTION_INVALID_ENCODING,
+    CLEANING_INVALID,
+    CLEANING_COMPLETE,
+    CLEANING_INVALID_ENCODING,
     REVIEW_INVALID,
     REVIEW_CLEAR,
     REVIEW_ATTENTION,
@@ -1386,6 +1570,17 @@ export async function loadTextPolicy(wasmSource) {
      */
     review(edition, input, options, request = {}) {
       return rt.review(edition, input, options, request);
+    },
+    /**
+     * Experimental: run `recipe`, a recipe's text form, over `input` with no policy:
+     * `transform(recipe, input, options, { encoding })`. Returns `{ outcome: CLEANING_COMPLETE,
+     * proposed, changes, history }`, as `policy.clean` without `admission`; `proposed` is no
+     * accepted text, so admit it, or use `policy.clean`, before storing it. Each change's
+     * `output` counts code units of `proposed`. A malformed input gives `{ outcome:
+     * CLEANING_INVALID_ENCODING, error, location }`. Throws as `policy.clean` does.
+     */
+    transform(recipe, input, options, args = {}) {
+      return rt.runRecipe(0, recipe, input, options, args, "transform");
     },
     wasm: {
       memory: rt.memory,

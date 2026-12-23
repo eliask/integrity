@@ -8,7 +8,7 @@ use text_policy::inspection::review::{self, Medium, ReviewRequest};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
-use text_policy::{Accepted, Admission, Edition, Input, OperationError, Options, Policy};
+use text_policy::{Accepted, Admission, Checks, Edition, Input, OperationError, Options, Policy};
 
 use crate::json::JcsValue;
 use crate::records::{self, Style};
@@ -17,6 +17,7 @@ use crate::anatomy_bridge::{
     SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_inspect_range_frame_json,
 };
 use crate::catalogue::{ProviderConfig, write_capabilities_json};
+use crate::clean_bridge::{CleanRequest, clean_reply};
 use crate::codec::{
     ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
     ParsedAnalysisKey, ParsedCoreOptions, ParsedDebugBudget, ParsedInterpretation, ParsedRequest,
@@ -254,6 +255,13 @@ impl DemoEngine {
                 core_options,
                 shown,
             } => self.op_review(req, key, edition, *medium, *core_options, *shown),
+            RequestOp::Clean {
+                key,
+                policy,
+                recipe,
+                core_options,
+                shown,
+            } => self.op_clean(req, key, policy, recipe, *core_options, *shown),
         }
     }
 
@@ -616,18 +624,18 @@ impl DemoEngine {
         let admission = policy
             .admit(input, options)
             .and_then(Admission::try_into_owned)
-            .map_err(|err| operation_error(req, err))?;
+            .map_err(|err| operation_error(req, err, input))?;
         // The characters the page marks: what the original contains under the policy's edition,
         // whatever the policy decides. Counting properties runs no rule's matcher.
         // The debugger is built with the anatomy tables every inspection needs.
         let request = InspectionRequest::new(policy.edition())
-            .map_err(|_| operation_error(req, OperationError::Internal))?
+            .map_err(|_| operation_error(req, OperationError::Internal, input))?
             .features(FeatureSelection::PROPERTIES)
             .detail(detail);
         let inspection = match inspect(input, &request, options) {
             Ok(InspectionOutcome::Complete(inspection)) => Some(inspection),
             Ok(InspectionOutcome::InvalidEncoding(_)) => None,
-            Err(err) => return Err(operation_error(req, err)),
+            Err(err) => return Err(operation_error(req, err, input)),
         };
 
         let run_id = key.analysis.run.clone();
@@ -645,11 +653,17 @@ impl DemoEngine {
             admission,
         };
 
+        // What a refusal left unchecked, which only the policy that refused can say.
+        let checks_not_run = match &retained.admission {
+            Admission::Refuse(refused) => refused.checks_not_run(policy),
+            Admission::Pass(_) => Checks::default(),
+        };
         let mut out_buffers: Vec<OutboundBuffer> = Vec::new();
         let mut frame_buf = FallibleString::new();
         let frame_res = write_eval_frame(
             key,
             &retained,
+            checks_not_run,
             inspection.as_ref(),
             &mut out_buffers,
             &mut frame_buf,
@@ -726,12 +740,12 @@ impl DemoEngine {
                 ),
             )
         })?;
-        // The debugger is built with every table and matcher a review needs.
-        let request = ReviewRequest::new(edition, medium)
-            .map_err(|_| operation_error(req, OperationError::Internal))?
-            .shown(shown);
         let mut temp_utf8 = String::new();
         let input = specimen_input(req, &specimen.payload, key.interpretation, &mut temp_utf8)?;
+        // The debugger is built with every table and matcher a review needs.
+        let request = ReviewRequest::new(edition, medium)
+            .map_err(|_| operation_error(req, OperationError::Internal, input))?
+            .shown(shown);
         let result = review::review(input, &request, &options_from_core(core_options));
 
         let mut out = FallibleString::new();
@@ -763,6 +777,45 @@ impl DemoEngine {
                 "allocation failed serializing review response",
             )
         })
+    }
+
+    /// A recipe over a registered specimen, then admission of the whole proposed text under the
+    /// pinned policy: the accepted or proposed text, its changes and, for a refusal, why. Nothing
+    /// is retained.
+    fn op_clean(
+        &mut self,
+        req: &ParsedRequest,
+        key: &ParsedAnalysisKey,
+        policy: &str,
+        recipe: &str,
+        core_options: ParsedCoreOptions,
+        shown: usize,
+    ) -> Result<EngineReply, RequestError> {
+        let spec_key = (key.specimen.id.clone(), key.specimen.revision.clone());
+        let specimen = self.specimens.get(&spec_key).cloned().ok_or_else(|| {
+            RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::InvalidValue,
+                format!(
+                    "specimen {}@{} is not registered",
+                    key.specimen.id, key.specimen.revision
+                ),
+            )
+        })?;
+        let policy = self.resolve_policy_for_run(req, policy)?;
+        let mut temp_utf8 = String::new();
+        let input = specimen_input(req, &specimen.payload, key.interpretation, &mut temp_utf8)?;
+        let options = options_from_core(core_options);
+        let clean = CleanRequest {
+            key,
+            policy: &policy,
+            recipe,
+            options: &options,
+            shown,
+        };
+        clean_reply(req, &clean, input)
     }
 
     /// The anatomy of a range of a registered specimen. Nothing is retained: the frame carries
@@ -1175,17 +1228,65 @@ pub(crate) const fn options_from_core(core: ParsedCoreOptions) -> Options {
         .with_storage_bytes(core.storage_bytes)
 }
 
-/// The error for an evaluation that gave no result, naming the cap it needed more than.
-fn operation_error(req: &ParsedRequest, err: OperationError) -> RequestError {
+/// `["rules","limits",...]`: the checks a refusal left unrun, in the order admission runs them,
+/// spelled as the findings record spells them.
+pub(crate) fn write_checks_not_run(out: &mut FallibleString, checks: Checks) -> fmt::Result {
+    out.write_char('[')?;
+    for (i, check) in checks.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write_str(out, check.id())?;
+    }
+    out.write_char(']')
+}
+
+/// `n` with a comma between each group of three digits, as the page writes counts.
+pub(crate) fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The error for an operation on `input` that gave no result, naming the cap it needed more
+/// than. The input cap counts bytes; for text the page holds as UTF-16 units, two bytes each, it
+/// is said in those units, as the page's own cap counts them.
+pub(crate) fn operation_error(
+    req: &ParsedRequest,
+    err: OperationError,
+    input: Input<'_>,
+) -> RequestError {
     let (code, message) = match err {
-        OperationError::InputTooLarge { limit } => (
-            RpcErrorCode::ResourceLimit,
-            format!("Not checked: this text is longer than the {limit}-byte input cap."),
-        ),
+        OperationError::InputTooLarge { limit, size } => {
+            let (unit, per_unit) = match input {
+                Input::Utf16Units(_) => ("UTF-16 units", 2),
+                _ => ("bytes", 1),
+            };
+            let limit = grouped(limit / per_unit);
+            (
+                RpcErrorCode::ResourceLimit,
+                match size {
+                    Some(size) => format!(
+                        "Not checked: this text is {} {unit} long; the debugger checks at most {limit}.",
+                        grouped(size / per_unit)
+                    ),
+                    None => format!(
+                        "Not checked: this text is longer than the debugger's limit of {limit} {unit}."
+                    ),
+                },
+            )
+        }
         OperationError::Capacity { resource, limit } => (
             RpcErrorCode::ResourceLimit,
             format!(
-                "Not checked: this text needs more {resource} than the {limit}-byte {resource} cap."
+                "Not checked: this text needs more {resource} than the {}-byte {resource} cap.",
+                grouped(limit)
             ),
         ),
         OperationError::AllocationFailed => (
@@ -1287,10 +1388,12 @@ fn ledger_page_json(ev: &RetainedEval, accepted: &Accepted<'_>) -> Result<String
 /// pass's repairs, the original's characters from inspection (`metadata.inspection`, null when the
 /// original is not valid in its encoding) and the values the run holds; the accepted value names
 /// the buffer its text travels in when it fits one page. A pass's accepted text up
-/// to one page travels with the reply in `out_buffers`; longer text is read by value.
+/// to one page travels with the reply in `out_buffers`; longer text is read by value. A refusal
+/// lists `checks_not_run`, the checks of the policy it stopped before.
 fn write_eval_frame(
     key: &ParsedRunKey,
     ev: &RetainedEval,
+    checks_not_run: Checks,
     inspection: Option<&Inspection>,
     out_buffers: &mut Vec<OutboundBuffer>,
     out: &mut FallibleString,
@@ -1343,7 +1446,9 @@ fn write_eval_frame(
                 out.write_str(",\"kind\":\"pass\"}")?;
             }
             Admission::Refuse(refused) => {
-                out.write_str("{\"ingress\":")?;
+                out.write_str("{\"checks_not_run\":")?;
+                write_checks_not_run(out, checks_not_run)?;
+                out.write_str(",\"ingress\":")?;
                 records::ingress(out, refused.ingress())?;
                 out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;
                 records::refusal(out, style, refused)?;

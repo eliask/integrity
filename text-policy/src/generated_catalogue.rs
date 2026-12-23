@@ -625,7 +625,7 @@ pub(crate) static CHECKS: [CheckText; 4] = [
     CheckText {
         id: "normalization",
         title: "Normalization",
-        explanation: "Accented letters were not normalized, so the final text was not checked.",
+        explanation: "The final text, after normalization, was not checked.",
     },
     CheckText {
         id: "limits",

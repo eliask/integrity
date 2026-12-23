@@ -16,7 +16,7 @@ export function createStubProviderIdentity(buildId = ZERO_SHA256, artifactSha256
 
 function createStubCapabilities(provider) {
   return {
-    catalogue: { packs: [], presets: [], rules: [] },
+    catalogue: { checks: [], packs: [], presets: [], rules: [] },
     core_options: { input_bytes: "1048576", output_bytes: "4194304", storage_bytes: "75563008" },
     provider,
   };

@@ -7,23 +7,26 @@ use std::fmt::{self, Write};
 use std::io;
 use std::ops::Range;
 
+use text_policy::changes::Changes;
 use text_policy::inspection::Inspection;
 use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
     write_json,
 };
+use text_policy::transform::{Recipe, Transformed};
 use text_policy::{
     Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
-    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
+    Refused, Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
 };
 
 use super::diagnostic::{self, Locator, Position};
+use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
 use super::policy_label::{Detail, policy_label as shared_label};
 use super::records::{self, Style};
 use super::terminal::Check;
-use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, names};
+use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, change_list, names};
 
 /// The label a policy check names its policy by: everything it checks, since the headline is
 /// the only place the inspector describes the policy.
@@ -72,7 +75,7 @@ impl Stop {
     /// The resource that ran out, its configured amount and the option that sets it.
     const fn cap(self) -> Option<(&'static str, u64, &'static str)> {
         match self {
-            Self::Op(OperationError::InputTooLarge { limit }) => {
+            Self::Op(OperationError::InputTooLarge { limit, .. }) => {
                 Some(("input", limit, "--input-bytes"))
             }
             Self::Op(OperationError::Capacity {
@@ -91,7 +94,15 @@ impl Stop {
     /// What happened, in words that name the resource, its amount and the option.
     fn words(self, out: &mut (impl Write + ?Sized)) -> fmt::Result {
         match self {
-            Self::Op(OperationError::InputTooLarge { limit }) => write!(
+            Self::Op(OperationError::InputTooLarge {
+                limit,
+                size: Some(size),
+            }) => write!(
+                out,
+                "{size} bytes, longer than the {limit}-byte input cap; to check it, raise \
+                 --input-bytes to at least {size}"
+            ),
+            Self::Op(OperationError::InputTooLarge { limit, size: None }) => write!(
                 out,
                 "longer than the {limit}-byte input cap; to check it, raise --input-bytes"
             ),
@@ -440,8 +451,9 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
     }
 }
 
-/// `{"kind":"input_too_large","limit":N,"message":"...","option":"--input-bytes","resource":
-/// "input"}`: why an operation stopped.
+/// `{"kind":"input_too_large","limit":N,"option":"--input-bytes","resource":"input",
+/// "message":"...","size":N}`: why an operation stopped. `size`, an input's measured length, is
+/// present when it is known.
 fn stop_error(out: &mut (impl Write + ?Sized), stop: Stop) -> fmt::Result {
     write!(out, "{{\"kind\":\"{}\"", stop.kind())?;
     if let Some((resource, limit, option)) = stop.cap() {
@@ -454,6 +466,12 @@ fn stop_error(out: &mut (impl Write + ?Sized), stop: Stop) -> fmt::Result {
     stop.words(&mut message)?;
     out.write_str(",\"message\":")?;
     records::string(out, &message, true)?;
+    if let Stop::Op(OperationError::InputTooLarge {
+        size: Some(size), ..
+    }) = stop
+    {
+        write!(out, ",\"size\":{size}")?;
+    }
     out.write_char('}')
 }
 
@@ -497,7 +515,7 @@ fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
     let explain = head.operation == "explain";
     let word = match head.status {
         // A policy check says how it passed after the head: requirements met, or repaired.
-        Status::Pass if head.operation == "admit" => return Ok(()),
+        Status::Pass if matches!(head.operation, "admit" | "clean") => return Ok(()),
         Status::Clear => "no inspection warnings",
         Status::Changed => "refused by --require-unchanged",
         Status::Attention if head.operation == "inspect" => "review recommended",
@@ -903,19 +921,6 @@ fn location_range(location: &Location<'_>) -> Option<Range<usize>> {
     }
 }
 
-/// Where a repair's original source is.
-fn human_attribution(
-    out: &mut impl Write,
-    unit: OffsetUnit,
-    source: &Attribution<'_>,
-) -> fmt::Result {
-    match source {
-        Attribution::Exact(span) => human_location(out, unit, &Location::Exact(span.clone())),
-        Attribution::Covering(span) => human_location(out, unit, &Location::Covering(span.clone())),
-        Attribution::Disjoint(spans) => human_location(out, unit, &Location::Disjoint(*spans)),
-    }
-}
-
 /// The stage of admission, as a reader names it.
 pub(super) fn stage_words(out: &mut impl Write, at: CheckPoint) -> fmt::Result {
     match at {
@@ -1066,21 +1071,6 @@ pub(super) fn human_diagnostic(out: &mut impl Write, refused: &Refused) -> fmt::
         writeln!(out, "  {}", escape(diagnostic.text().as_bytes()))?;
     }
     Ok(())
-}
-
-fn human_repair(out: &mut impl Write, unit: OffsetUnit, record: Repair<'_>) -> fmt::Result {
-    out.write_str("  ")?;
-    human_attribution(out, unit, &record.source())?;
-    write!(
-        out,
-        "  {} -> \"{}\"",
-        record.rule().as_str(),
-        escape(record.replacement().as_bytes()),
-    )?;
-    if let Some(impact) = record.rule().repair_impact() {
-        write!(out, " ({})", records::impact_id(impact))?;
-    }
-    out.write_char('\n')
 }
 
 /// `,"line":L,"column":C` for the start of `range`.
@@ -1243,6 +1233,80 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) admission: &'a Admission<'a>,
     pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
     pub(super) written: Written<'a>,
+    /// A cleaning's recipe, which ran before the policy.
+    pub(super) recipe: Option<&'a Recipe>,
+    /// A cleaning's proposed text and history.
+    pub(super) proposed: Option<&'a Transformed<'a>>,
+    /// The decoded text the changes start from.
+    pub(super) original: Option<&'a str>,
+    /// The bytes of the input before `original`: a byte-order mark ingress consumed.
+    pub(super) signature: usize,
+    /// The net changes: from the original to the accepted text, or for a refused cleaning to the
+    /// proposed text.
+    pub(super) changes: Option<&'a Changes<'a>>,
+}
+
+impl AdmissionReport<'_> {
+    /// Where byte `offset` of the original is in the input, which locations count.
+    fn input_offset(&self, args: &Args, offset: usize) -> usize {
+        match self.original {
+            Some(original) => {
+                change_list::input_offset(args.encoding, self.signature, original, offset)
+            }
+            None => offset,
+        }
+    }
+
+    /// A range of the original as a range of the input.
+    fn input_range(&self, args: &Args, range: Range<usize>) -> Range<usize> {
+        self.input_offset(args, range.start)..self.input_offset(args, range.end)
+    }
+
+    /// One `PATH:LINE:COL: change[WHO]: WHAT` line per change kept, and how many were left out.
+    fn change_lines(
+        &self,
+        out: &mut impl Write,
+        args: &Args,
+        cut: Cut,
+        locator: &mut Locator<'_>,
+    ) -> fmt::Result {
+        let Some(changes) = self.changes else {
+            return writeln!(out, "  the change list could not be made within the caps");
+        };
+        let edition = self.policy.edition();
+        let kept = cut.keep(changes.len(), args.findings_cap, 0);
+        for change in changes.iter().take(kept) {
+            let range = self.input_range(args, change.original_range());
+            finding(
+                out,
+                args,
+                locator,
+                &self.source.display,
+                "change",
+                Some(&range),
+                &change_list::makers(&change, self.recipe),
+                &change_list::describe(edition, change.removed(), change.replacement()),
+            )?;
+        }
+        further(
+            out,
+            kept,
+            u64::try_from(changes.len()).unwrap_or(u64::MAX),
+            "change",
+        )
+    }
+
+    /// Where a refused cleaning's location, in the proposed text, came from in the input.
+    fn proposed_to_input(&self, args: &Args, range: Range<usize>) -> Range<usize> {
+        match (self.proposed, self.changes) {
+            (Some(_), Some(changes)) => self.input_range(
+                args,
+                change_list::to_original(changes, range.start)
+                    ..change_list::to_original(changes, range.end),
+            ),
+            _ => range,
+        }
+    }
 }
 
 /// A violation line, one per location: the rules that matched there, by first appearance, and
@@ -1386,6 +1450,9 @@ pub(super) fn admission(
         admission,
         checks,
         written,
+        recipe,
+        proposed,
+        ..
     } = *report_of;
     let file_finding = checks.is_some_and(|(_, found)| found.is_some());
     let head = head.with_file_finding(file_finding);
@@ -1395,6 +1462,7 @@ pub(super) fn admission(
         let mut locator = Locator::new(args.encoding, input);
         if args.format.json() {
             json_admission(out, args, cut, policy, admission, input, args.detail)?;
+            json_cleaning(out, args, cut, edition, report_of)?;
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if writes {
                 out.write_str(",\"written\":")?;
@@ -1414,10 +1482,16 @@ pub(super) fn admission(
         }
         match admission {
             Admission::Pass(accepted) => {
-                human_pass(out, args, cut, edition, head, accepted)?;
+                human_pass(out, args, edition, head, accepted, proposed.is_some())?;
+                if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
+                    report_of.change_lines(out, args, cut, &mut locator)?;
+                }
             }
             Admission::Refuse(refused) => {
                 if text(args) {
+                    if proposed.is_some() {
+                        out.write_str(" after cleaning")?;
+                    }
                     out.write_str(" at ")?;
                     human_refusal_counts(out, refused)?;
                     // The checks the refusal never reached, so the reader does not take the text
@@ -1428,16 +1502,23 @@ pub(super) fn admission(
                     }
                     writeln!(out, " | edition {}", edition.id())?;
                 }
+                if proposed.is_some() && text(args) {
+                    report_of.change_lines(out, args, cut, &mut locator)?;
+                }
                 let violations = refused.violations();
                 let kept = cut.keep(violations.len(), args.findings_cap, 1);
                 for group in grouped_violations(edition, refused, kept) {
+                    let range = group
+                        .range
+                        .clone()
+                        .map(|range| report_of.proposed_to_input(args, range));
                     finding(
                         out,
                         args,
                         &mut locator,
                         &source.display,
                         "warning",
-                        group.range.as_ref(),
+                        range.as_ref(),
                         &group.ids.join(", "),
                         &group.message,
                     )?;
@@ -1449,6 +1530,9 @@ pub(super) fn admission(
                     further_violations(out, kept, refused, args.findings_cap)?;
                     if refused.at() == CheckPoint::Ingress {
                         utf16_hint(out, input)?;
+                    }
+                    if let Some(command) = clean_command(policy, refused, recipe, source) {
+                        writeln!(out, "  to preview a cleaning: {command}")?;
                     }
                 }
             }
@@ -1468,6 +1552,16 @@ pub(super) fn admission(
             }
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
             Written::Nothing if writes => out.write_str("  nothing written\n")?,
+            Written::Nothing if recipe.is_some() && args.writing == Writing::None => {
+                if let Admission::Pass(_) = admission {
+                    out.write_str(
+                        "  preview only: nothing written; add -o PATH or --in-place to write the \
+                         accepted text\n",
+                    )?;
+                } else {
+                    out.write_str("  nothing written: the policy refuses the cleaned text\n")?;
+                }
+            }
             Written::Nothing => {}
         }
         if args.full_source && cut.detail() {
@@ -1491,16 +1585,18 @@ pub(super) fn admission(
 fn human_pass(
     out: &mut Output,
     args: &Args,
-    cut: Cut,
     edition: Edition,
     head: Head<'_>,
     accepted: &Accepted<'_>,
+    cleaned: bool,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
     }
     let repairs = accepted.repairs();
-    if head.status == Status::Changed {
+    if cleaned {
+        out.write_str("accepted after cleaning")?;
+    } else if head.status == Status::Changed {
         write!(
             out,
             ": the policy repairs {} place{}",
@@ -1512,18 +1608,70 @@ fn human_pass(
     }
     out.write_str(" | output ")?;
     human_counts(out, accepted.counts())?;
-    writeln!(out, " | edition {}", edition.id())?;
-    let unit = accepted.ingress().offset_unit();
-    let kept = cut.keep(repairs.len(), args.findings_cap, 0);
-    for record in repairs.iter().take(kept) {
-        human_repair(out, unit, record)?;
+    writeln!(out, " | edition {}", edition.id())
+}
+
+/// `text-inspect clean …` with the operations that would remove or replace what a plain policy
+/// check refused, as a runnable preview, or `None` when none would.
+fn clean_command(
+    policy: &Policy,
+    refused: &Refused,
+    recipe: Option<&Recipe>,
+    source: &Source<'_>,
+) -> Option<String> {
+    if recipe.is_some() {
+        return None;
     }
-    further(
-        out,
-        kept,
-        u64::try_from(repairs.len()).unwrap_or(u64::MAX),
-        "repair",
-    )
+    let operations = change_list::suggested_operations(refused)?;
+    let mut words = vec!["text-inspect".to_owned(), "clean".to_owned()];
+    words.extend(change_list::policy_args(policy));
+    words.extend(operations);
+    words.push(if source.stdin {
+        "-".to_owned()
+    } else {
+        source.path.to_string_lossy().into_owned()
+    });
+    Some(change_list::shell_line(&words))
+}
+
+/// A cleaning's JSON: `recipe`, the net `changes`, and with `--detail` the `proposed` text and
+/// the transform `history`. A policy check without a recipe gives its net `changes` when it
+/// passed.
+fn json_cleaning(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    edition: Edition,
+    report: &AdmissionReport<'_>,
+) -> fmt::Result {
+    let style = Style {
+        edition,
+        ascii: true,
+    };
+    if let Some(recipe) = report.recipe {
+        out.write_str(",\"recipe\":")?;
+        records::string(out, &recipe.to_string(), true)?;
+    }
+    if report.recipe.is_some() || matches!(report.admission, Admission::Pass(_)) {
+        out.write_str(",\"changes\":")?;
+        match report.changes {
+            Some(changes) => {
+                let kept = cut.keep(changes.len(), args.findings_cap, 0);
+                records::changes_kept(out, style, changes, kept)?;
+            }
+            None => out.write_str("null")?,
+        }
+    }
+    if let Some(proposed) = report.proposed
+        && args.detail
+        && cut.detail()
+    {
+        out.write_str(",\"history\":")?;
+        records::transform_history(out, style, proposed.history())?;
+        out.write_str(",\"proposed\":")?;
+        records::string(out, proposed.as_str(), true)?;
+    }
+    Ok(())
 }
 
 /// The report of `measure`: the input's counts, or its encoding failure.
@@ -2035,6 +2183,149 @@ fn around(bytes: &[u8], offset: usize) -> (usize, &[u8]) {
     (start, bytes.get(start..end).unwrap_or_default())
 }
 
+/// What one difference took out of BEFORE and put into AFTER, in the words of a change list,
+/// or as byte counts for malformed input.
+fn difference_words(aligned: &Diff, hunk: &Hunk, a: &[u8], b: &[u8]) -> String {
+    let removed = a.get(hunk.before.clone()).unwrap_or_default();
+    let added = b.get(hunk.after.clone()).unwrap_or_default();
+    match (std::str::from_utf8(removed), std::str::from_utf8(added)) {
+        (Ok(removed), Ok(added)) if aligned.scalars => {
+            let edition = text_policy::Edition::newest();
+            match edition {
+                Some(edition) => change_list::describe(edition, removed, added),
+                None => format!("{} {}", hunk.kind(), escape(removed.as_bytes())),
+            }
+        }
+        _ => match (removed.is_empty(), added.is_empty()) {
+            (false, true) => format!(
+                "removed {} byte{} \"{}\"",
+                removed.len(),
+                s(removed.len()),
+                escape(removed)
+            ),
+            (true, false) => format!(
+                "added {} byte{} \"{}\"",
+                added.len(),
+                s(added.len()),
+                escape(added)
+            ),
+            _ => format!(
+                "replaced {} byte{} \"{}\" with {} byte{} \"{}\"",
+                removed.len(),
+                s(removed.len()),
+                escape(removed),
+                added.len(),
+                s(added.len()),
+                escape(added)
+            ),
+        },
+    }
+}
+
+/// ` | N differences: A removals, B additions` and one line per difference kept, with its place
+/// in each input.
+#[allow(clippy::too_many_arguments)]
+fn human_differences(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    aligned: &Diff,
+    a: &[u8],
+    b: &[u8],
+    before_at: &mut Locator<'_>,
+    after_at: &mut Locator<'_>,
+) -> fmt::Result {
+    let total = aligned.hunks.len();
+    write!(out, " | {total} difference{}", s(total))?;
+    let mut sep = ": ";
+    for kind in ["removal", "addition", "replacement"] {
+        let count = aligned
+            .hunks
+            .iter()
+            .filter(|hunk| hunk.kind() == kind)
+            .count();
+        if count > 0 {
+            write!(out, "{sep}{count} {kind}{}", s(count))?;
+            sep = ", ";
+        }
+    }
+    out.write_char('\n')?;
+    if aligned.coarse {
+        writeln!(
+            out,
+            "  too many differences to align within {} edits: one region from the first \
+             difference to the last",
+            super::diff::MAX_EDITS
+        )?;
+    }
+    let kept = cut.keep(total, args.findings_cap, 0);
+    for hunk in aligned.hunks.iter().take(kept) {
+        let Position { line, column } = before_at.at(hunk.before.start);
+        let Position {
+            line: after_line,
+            column: after_column,
+        } = after_at.at(hunk.after.start);
+        writeln!(
+            out,
+            "  before {line}:{column}, after {after_line}:{after_column}: {}",
+            difference_words(aligned, hunk, a, b)
+        )?;
+    }
+    further(
+        out,
+        kept,
+        u64::try_from(total).unwrap_or(u64::MAX),
+        "difference",
+    )
+}
+
+/// `,"differences":{"coarse":false,"items":[{"after":{"column":C,"line":L,"span":[S,E]},
+/// "before":{...},"kind":"removal","text":"..."},...],"total":N,"truncated":false,
+/// "unit":"scalars"}`.
+#[allow(clippy::too_many_arguments)]
+fn json_differences<'t>(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    aligned: &Diff,
+    a: &[u8],
+    b: &[u8],
+    before_at: &mut Locator<'t>,
+    after_at: &mut Locator<'t>,
+) -> fmt::Result {
+    let total = aligned.hunks.len();
+    let kept = cut.keep(total, args.findings_cap, 0);
+    write!(
+        out,
+        ",\"differences\":{{\"coarse\":{},\"items\":[",
+        aligned.coarse
+    )?;
+    for (i, hunk) in aligned.hunks.iter().take(kept).enumerate() {
+        comma(out, i)?;
+        out.write_char('{')?;
+        for (key, locator, range) in [
+            ("after", &mut *after_at, &hunk.after),
+            ("before", &mut *before_at, &hunk.before),
+        ] {
+            let Position { line, column } = locator.at(range.start);
+            write!(
+                out,
+                "\"{key}\":{{\"column\":{column},\"line\":{line},\"span\":[{},{}]}},",
+                range.start, range.end
+            )?;
+        }
+        write!(out, "\"kind\":\"{}\",\"text\":", hunk.kind())?;
+        records::string(out, &difference_words(aligned, hunk, a, b), true)?;
+        out.write_char('}')?;
+    }
+    write!(
+        out,
+        "],\"total\":{total},\"truncated\":{},\"unit\":\"{}\"}}",
+        kept < total,
+        if aligned.scalars { "scalars" } else { "bytes" }
+    )
+}
+
 /// The report of `compare`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compare(
@@ -2046,9 +2337,12 @@ pub(super) fn compare(
     a: &[u8],
     b: &[u8],
     difference: Option<usize>,
+    aligned: Option<&Diff>,
 ) -> Result<Status, (u8, String)> {
     let paths = [("before", before), ("after", after)];
     report(out, args, head, &paths, |out, cut| {
+        let mut before_at = Locator::new(super::InputEncoding::Utf8, a);
+        let mut after_at = Locator::new(super::InputEncoding::Utf8, b);
         // Where one input is a prefix of the other, the shorter one ended there.
         let ended = match difference {
             Some(offset) if offset == a.len().min(b.len()) && a.len() != b.len() => {
@@ -2067,6 +2361,9 @@ pub(super) fn compare(
             if let Some((shorter, _, _)) = ended {
                 write!(out, ",\"ended\":\"{shorter}\"")?;
             }
+            if let Some(aligned) = aligned {
+                json_differences(out, args, cut, aligned, a, b, &mut before_at, &mut after_at)?;
+            }
             if args.full_source && cut.detail() {
                 json_source(out, "before_source", a)?;
                 json_source(out, "after_source", b)?;
@@ -2083,7 +2380,11 @@ pub(super) fn compare(
                 s(length)
             )?;
         }
-        out.write_char('\n')?;
+        if let Some(aligned) = aligned {
+            human_differences(out, args, cut, aligned, a, b, &mut before_at, &mut after_at)?;
+        } else {
+            out.write_char('\n')?;
+        }
         if let (true, Some(offset)) = (args.detail, difference) {
             for (word, bytes) in [("Before", a), ("After ", b)] {
                 let (start, excerpt) = around(bytes, offset);
