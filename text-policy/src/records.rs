@@ -712,3 +712,90 @@ pub(crate) fn inspection_kept(
     }
     out.write_str("]}")
 }
+
+/// `{"operations":[N,...],"original":[S,E],"output":[S,E],"precision":"exact","removed":"...",
+/// "replacement":"...","rules":["cr@1",...]}`: one net change. Ranges are UTF-8 bytes of the
+/// original and of the result; `operations` are positions in the recipe.
+pub(crate) fn change(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    change: &text_policy::changes::Change<'_>,
+) -> fmt::Result {
+    out.write_str("{\"operations\":[")?;
+    for (i, index) in change.operations().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "{index}")?;
+    }
+    out.write_str("],\"original\":")?;
+    span_pair(out, change.original_range())?;
+    out.write_str(",\"output\":")?;
+    span_pair(out, change.output_range())?;
+    write!(
+        out,
+        ",\"precision\":\"{}\",\"removed\":",
+        change.precision().id()
+    )?;
+    string(out, change.removed(), style.ascii)?;
+    out.write_str(",\"replacement\":")?;
+    string(out, change.replacement(), style.ascii)?;
+    out.write_str(",\"rules\":[")?;
+    for (i, rule) in change.rules().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "\"{}\"", rule.as_str())?;
+    }
+    out.write_str("]}")
+}
+
+/// `{"items":[...],"total":N,"truncated":false}`: the first `kept` net changes, in position order.
+pub(crate) fn changes_kept(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    changes: &text_policy::changes::Changes<'_>,
+    kept: usize,
+) -> fmt::Result {
+    let items: Vec<_> = changes.iter().take(kept).collect();
+    let total = u64::try_from(changes.len()).unwrap_or(u64::MAX);
+    let truncated = items.len() < changes.len();
+    detail(out, &items, total, truncated, |out, item| {
+        change(out, style, item)
+    })
+}
+
+/// `{"recipe":"tx-experimental-1:...","steps":[{"edits":[{"after":[S,E],"before":[S,E],
+/// "replacement":"..."},...],"index":N,"operation":"remove=U+0003"},...]}`: what each operation
+/// changed, in the order they ran, with ranges in the text each operation was given and made.
+pub(crate) fn transform_history(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    history: &text_policy::transform::TransformHistory,
+) -> fmt::Result {
+    out.write_str("{\"recipe\":")?;
+    string(out, &history.recipe().to_string(), style.ascii)?;
+    out.write_str(",\"steps\":[")?;
+    for (i, step) in history.steps().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"edits\":[")?;
+        for (j, edit) in step.edits().enumerate() {
+            if j > 0 {
+                out.write_char(',')?;
+            }
+            out.write_str("{\"after\":")?;
+            span_pair(out, edit.after())?;
+            out.write_str(",\"before\":")?;
+            span_pair(out, edit.before())?;
+            out.write_str(",\"replacement\":")?;
+            string(out, edit.replacement(), style.ascii)?;
+            out.write_char('}')?;
+        }
+        write!(out, "],\"index\":{},\"operation\":", step.index())?;
+        string(out, &step.operation().to_string(), style.ascii)?;
+        out.write_char('}')?;
+    }
+    out.write_str("]}")
+}
