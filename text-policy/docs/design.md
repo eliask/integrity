@@ -149,7 +149,7 @@ The diagnostic looks like a cleaned-up draft, but it is text the policy refused.
 
 ### Tell the person what to do
 
-To show a refusal to the person who typed the text, group it with `refused.findings(&policy)`, which is experimental: one `Finding` per location, where the record can list several violations for one character. A zero width space in a name that rejects `paste-debris@1` is one finding with three reasons, not three problems. Each finding gives its location in the input's units, its primary reason (the first in catalogue order) and the others, the character with its Unicode name, and `explanation()`, a sentence on what was found and one on what to do from the shared catalogue. `findings.checks_not_run()` names the checks the refusal never reached, because admission stops at the first stage that fails, so a form can say that length was not checked yet instead of implying the text meets it:
+To show a refusal to the person who typed the text, group it with `refused.findings(policy.edition())`, which is experimental: one `Finding` per location, where the record can list several violations for one character. A zero width space in a name that rejects `paste-debris@1` is one finding with three reasons, not three problems. Each finding gives its location in the input's units, its primary reason (the first in catalogue order) and the others, the character with its Unicode name, and `explanation()`, a sentence on what was found and one on what to do from the shared catalogue. `refused.checks_not_run(&policy)` names the checks of the policy that the refusal never reached, because admission stops at the first stage that fails, so a form can say that length was not checked yet instead of implying the text meets it:
 
 ```rust
 use text_policy::{Admission, Check, Edition, LimitBounds, Options, PolicyBuilder, PresetId, Unit, catalogue};
@@ -162,13 +162,13 @@ let typed = "Al\u{202E}ice and a long tail of text"; // a direction override, an
 let Admission::Refuse(refused) = name.admit(typed, &name.options_for_input(1024))? else {
     unreachable!("label@1 refuses U+202E");
 };
-let findings = refused.findings(&name);
+let findings = refused.findings(name.edition());
 assert_eq!(findings.len(), 1); // bidi-controls@1 and invisibles@1 at bytes 2..5
 let finding = findings.get(0).expect("one finding");
 let explanation = finding.explanation().expect("a reason");
 println!("{} at {:?}: {}", finding.name().unwrap_or_default(), finding.location(), explanation.explanation);
 println!("{}", explanation.next_step); // Remove the direction control. ...
-assert!(findings.checks_not_run().contains(Check::Limits));
+assert!(refused.checks_not_run(&name).contains(Check::Limits));
 println!("{}", catalogue::check(Check::Limits).explanation); // The text was not checked against ...
 ```
 

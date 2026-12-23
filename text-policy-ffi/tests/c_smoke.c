@@ -13,14 +13,16 @@
 #define SMOKE_HAS_MMAP 1
 #endif
 
-/* The layout the header gives the request of inspection ABI 1: the version first. */
+/* The layout the header gives the request of experimental ABI 3: the version first. */
 _Static_assert(offsetof(tp_inspection_request_t, version) == 0, "version first");
 _Static_assert(offsetof(tp_inspection_request_t, scalars) == 16, "scalars");
 _Static_assert(offsetof(tp_inspection_request_t, rules) == 24, "rules after the counts and flags");
 _Static_assert(sizeof(tp_inspection_request_t) == 24 + 2 * sizeof(void *), "request size");
-_Static_assert(sizeof(tp_options_t) == 24, "options size");
-_Static_assert(sizeof(tp_policy_error_t) == 40, "policy error size");
-_Static_assert(offsetof(tp_violation_t, rule) == 24, "violation rule after the range");
+/* Every caller-visible struct starts with its size. text-policy-ffi/abi/layout.txt has the rest. */
+_Static_assert(offsetof(tp_options_t, size) == 0, "options size first");
+_Static_assert(offsetof(tp_policy_error_t, size) == 0, "policy error size first");
+_Static_assert(offsetof(tp_violation_t, size) == 0, "violation size first");
+_Static_assert(offsetof(tp_finding_t, size) == 0, "finding size first");
 
 static void check(int cond, const char *msg) {
     if (!cond) {
@@ -74,14 +76,19 @@ static char *review_json(const TpReview *review) {
 }
 
 int main(void) {
-    check(tp_abi_version() == TP_ABI_VERSION, "abi version");
-    check(TP_ABI_VERSION == 5, "abi version 5");
+    check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
+    check(TP_ABI_VERSION == ((1u << 16) | 0u), "abi version 1.0");
+    /* A library of the same major and a later minor serves a caller; another major or an older
+       minor does not. */
+    check(tp_abi_compatible(UINT32_C(0x00010003), 1, 2), "a later minor is compatible");
+    check(!tp_abi_compatible(UINT32_C(0x00010001), 1, 2), "an older minor is not");
+    check(!tp_abi_compatible(UINT32_C(0x00020000), 1, 0), "another major is not");
     check(strcmp(tp_status_name(TP_STATUS_INPUT_TOO_LARGE), "TP_STATUS_INPUT_TOO_LARGE") == 0, "status name");
     check(strcmp(tp_status_name(99), "unknown status") == 0, "unknown status name");
 
-    /* Negotiate inspection before any inspection: the request layout and the result format. */
+    /* Negotiate the experimental calls before any of them: the layouts and the result format. */
     const char *format = "inspection-experimental-3";
-    check(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection abi version");
+    check(tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION, "inspection abi version");
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
     check(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
@@ -103,7 +110,7 @@ int main(void) {
     /* 2. The strict reader refuses a short form with its kind, its bytes and a diagnostic. */
     const char *short_policy = "prose@1:any";
     TpPolicy *bad_policy = NULL;
-    tp_policy_error_t error;
+    tp_policy_error_t error = TP_POLICY_ERROR_INIT;
     uint8_t err_buf[128];
     size_t err_len = 0;
     tp_status_t bad_st = tp_policy_parse(
@@ -172,10 +179,19 @@ int main(void) {
     tp_policy_builder_free(builder);
 
     /* 4. Admit UTF-8 bytes with a signature and a decomposed letter. */
-    tp_options_t options;
-    memset(&options, 0, sizeof(options));
+    tp_options_t options = TP_OPTIONS_INIT;
     check(tp_options_for_max_input(1024, &options) == TP_STATUS_OK, "options init");
     check(options.input_bytes == 1024 && options.output_bytes == 4096, "default caps");
+    check(options.size == sizeof(tp_options_t), "the library keeps the caller's size");
+    /* A policy that repairs sizes its own caps; one that repairs nothing needs less output. */
+    tp_options_t sized = TP_OPTIONS_INIT;
+    check(tp_policy_options_for_input(policy, 1024, &sized) == TP_STATUS_OK, "policy options");
+    check(sized.input_bytes == 1024 && sized.output_bytes == 4096, "a repairing policy's caps");
+    /* A struct from an older or broken caller, smaller than ABI 1.0's, is refused untouched. */
+    tp_options_t tiny = TP_OPTIONS_INIT;
+    tiny.size = 8;
+    check(tp_options_for_max_input(1024, &tiny) == TP_STATUS_INVALID_ARGUMENT, "a size below 1.0");
+    check(tiny.input_bytes == 0, "nothing written to a struct that is too small");
 
     const uint8_t utf8_in[] = {0xEF, 0xBB, 0xBF, 'e', 0xCC, 0x81, ' ', 'a'};
     TpAdmission *passed = NULL;
@@ -225,13 +241,41 @@ int main(void) {
             && acc_ptr == NULL && acc_len == 0,
         "no accepted text on a refusal"
     );
-    tp_violation_t violation;
+    tp_violation_t violation = TP_VIOLATION_INIT;
     check(tp_admission_violation(refused, 0, &violation) == TP_STATUS_OK, "first violation");
     check(
         violation.location == TP_LOCATION_EXACT && violation.reason == TP_REASON_INVALID_ENCODING
-            && violation.start == 1 && violation.end == 2 && violation.rule == NULL && violation.rule_len == 0,
+            && violation.start == 1 && violation.end == 2 && violation.rule == NULL && violation.rule_len == 0
+            && violation.scalar == TP_SCALAR_NONE,
         "the first violation without JSON"
     );
+    const char *unpaired = "invalid_encoding:unpaired_low_surrogate";
+    check(
+        violation.reason_id_len == strlen(unpaired) && memcmp(violation.reason_id, unpaired, strlen(unpaired)) == 0,
+        "the violation's catalogue ID"
+    );
+    const uint8_t *explanation = NULL;
+    const uint8_t *next_step = NULL;
+    size_t explanation_len = 0;
+    size_t next_step_len = 0;
+    check(
+        tp_explain(violation.reason_id, violation.reason_id_len, &explanation, &explanation_len, &next_step,
+                   &next_step_len) == TP_STATUS_OK
+            && explanation_len > 0 && next_step_len > 0,
+        "the catalogue explains the reason"
+    );
+    check(
+        tp_explain(TP_STR("cr@2"), &explanation, &explanation_len, &next_step, &next_step_len)
+                == TP_STATUS_UNSUPPORTED
+            && explanation == NULL && explanation_len == 0,
+        "an ID the catalogue does not know"
+    );
+    check(tp_admission_checks_not_run(refused) == (TP_CHECK_REPAIRS | TP_CHECK_RULES | TP_CHECK_NORMALIZATION),
+          "an ingress refusal leaves the policy's later checks unrun");
+    tp_finding_t finding = TP_FINDING_INIT;
+    check(tp_admission_finding(refused, 0, &finding) == TP_STATUS_OK, "first finding");
+    check(finding.location == TP_LOCATION_EXACT && finding.start == 1 && finding.reasons == 1, "the finding");
+    check(tp_admission_finding(refused, 1, &finding) == TP_STATUS_INVALID_ARGUMENT, "past the last finding");
     check(tp_admission_violation(refused, 1, &violation) == TP_STATUS_INVALID_ARGUMENT, "past the last");
     char *refusal = admission_json(refused, NULL);
     check(strstr(refusal, "{\"at\":{\"stage\":\"ingress\"}") == refusal, "refused at ingress");
@@ -243,20 +287,25 @@ int main(void) {
     free(refusal);
     tp_admission_free(refused);
 
-    /* 6. Zeroed caps fail closed: a non-empty input is not read. */
-    tp_options_t zero_options;
-    memset(&zero_options, 0, sizeof(zero_options));
+    /* 6. Zero caps fail closed: a non-empty input is not read. A struct with no size is refused. */
+    tp_options_t zero_options = TP_OPTIONS_INIT;
     TpAdmission *none = NULL;
     check(
         tp_admit_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_options, 0, &none)
             == TP_STATUS_INPUT_TOO_LARGE && none == NULL,
-        "admit with zero options"
+        "admit with zero caps"
+    );
+    memset(&zero_options, 0, sizeof(zero_options));
+    check(
+        tp_admit_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_options, 0, &none)
+            == TP_STATUS_INVALID_ARGUMENT && none == NULL,
+        "admit with a zeroed struct"
     );
 
     /* One byte over the input cap is not read, malformed from its first byte or not. */
     tp_inspection_request_t request;
     memset(&request, 0, sizeof(request));
-    request.version = TP_INSPECTION_ABI_VERSION;
+    request.version = TP_EXPERIMENTAL_ABI_VERSION;
     TpInspection *not_inspected = NULL;
     const uint8_t malformed[] = {0xFF, 'a', 'b'};
     tp_options_t two = options;
@@ -431,7 +480,7 @@ int main(void) {
 
     /* A request of another version is refused without being read further. */
     tp_inspection_request_t other = request;
-    other.version = TP_INSPECTION_ABI_VERSION + 1;
+    other.version = TP_EXPERIMENTAL_ABI_VERSION + 1;
     check(
         tp_inspect_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,

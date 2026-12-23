@@ -51,7 +51,7 @@ fn one_character_found_by_three_reasons_is_one_finding() {
     let policy = username();
     let refused = refuse(&policy, "Al\u{200B}ice");
     assert_eq!(refused.total(), 3);
-    let findings = refused.findings(&policy);
+    let findings = refused.findings(policy.edition());
     assert_eq!(findings.len(), 1);
     let finding = findings.get(0).unwrap();
     assert_eq!(finding.location(), Location::Exact(2..5));
@@ -83,7 +83,7 @@ fn a_candidate_refusal_says_the_length_limits_were_not_checked() {
     // An output refusal ran everything.
     let refused = refuse(&policy, "ab");
     assert!(refused.checks_not_run(&policy).is_empty());
-    let finding = refused.findings(&policy).get(0).unwrap();
+    let finding = refused.findings(policy.edition()).get(0).unwrap();
     assert_eq!(finding.location(), Location::WholeField);
     assert_eq!(finding.scalar(), None);
     assert_eq!(finding.explanation().unwrap().id, "limit:min");
@@ -101,7 +101,7 @@ fn an_ingress_refusal_leaves_every_check_of_the_policy_unrun() {
     };
     let not_run: Vec<_> = refused.checks_not_run(&policy).iter().collect();
     assert_eq!(not_run, Check::ALL);
-    let finding = refused.findings(&policy).get(0).unwrap();
+    let finding = refused.findings(policy.edition()).get(0).unwrap();
     assert_eq!(
         finding.explanation().unwrap().id,
         "invalid_encoding:invalid_utf8"
@@ -127,7 +127,7 @@ fn locations_shared_by_two_rules_count_once() {
     let refused = refuse(&policy, &"\u{202E}".repeat(500));
     assert_eq!(refused.total(), 1000);
     assert!(refused.is_truncated());
-    let findings = refused.findings(&policy);
+    let findings = refused.findings(policy.edition());
     // 64 kept violations, two per override.
     assert_eq!(findings.len(), 32);
     assert!(findings.is_truncated());
@@ -146,7 +146,7 @@ fn a_grapheme_conflict_names_the_character_whose_removal_causes_it() {
         .build()
         .unwrap();
     let refused = refuse(&policy, "e\u{200B}\u{0301}");
-    let findings = refused.findings(&policy);
+    let findings = refused.findings(policy.edition());
     assert_eq!(findings.len(), 1);
     let finding = findings.get(0).unwrap();
     assert!(matches!(
@@ -258,7 +258,7 @@ fn the_design_guide_example_runs() {
     else {
         panic!("label@1 refuses U+202E");
     };
-    let findings = refused.findings(&name);
+    let findings = refused.findings(name.edition());
     assert_eq!(findings.len(), 1);
     let finding = findings.get(0).unwrap();
     assert_eq!(finding.location(), Location::Exact(2..5));
@@ -269,10 +269,56 @@ fn the_design_guide_example_runs() {
             .next_step
             .starts_with("Remove the direction control.")
     );
-    assert!(findings.checks_not_run().contains(Check::Limits));
+    assert!(refused.checks_not_run(&name).contains(Check::Limits));
     assert!(
         catalogue::check(Check::Limits)
             .explanation
             .starts_with("The text was not checked against")
     );
+}
+
+#[test]
+fn an_index_past_the_findings_is_none() {
+    let policy = username();
+    let refused = refuse(&policy, "Al\u{200B}ice");
+    let findings = refused.findings(policy.edition());
+    assert!(findings.get(1).is_none());
+    assert!(findings.get(64).is_none());
+    assert!(findings.get(usize::MAX).is_none());
+    assert_eq!(findings.iter().count(), 1);
+}
+
+/// The Rust workflow in text-policy-ffi/README.md, "Use it from Rust".
+#[test]
+fn the_ffi_guide_rust_workflow_runs() -> Result<(), Box<dyn std::error::Error>> {
+    use text_policy::Policy;
+    let pinned = username().as_str().to_owned();
+    let mut stored = Vec::new();
+    let mut store = |text: &str| stored.push(text.to_owned());
+    for value in ["alice", "Al\u{200B}ice", &"x".repeat(5000)] {
+        let policy = Policy::parse(pinned.as_bytes())?; // the stored `tp1:` string
+        let options = policy.options_for_input(4096); // the longest input the field takes, in bytes
+        match policy.admit(value, &options) {
+            Ok(Admission::Pass(accepted)) => store(accepted.as_str()),
+            Ok(Admission::Refuse(refused)) => {
+                // Experimental: one finding per location, explained by the shared catalogue.
+                for finding in refused.findings(policy.edition()).iter() {
+                    let explanation = finding.explanation().expect("a finding has a reason");
+                    println!(
+                        "{:?} {:?}: {}",
+                        finding.location(),
+                        finding.name(),
+                        explanation.next_step
+                    );
+                }
+                for check in refused.checks_not_run(&policy).iter() {
+                    println!("{}", catalogue::check(check).explanation);
+                }
+            }
+            // No decision: store nothing. A cap names its resource and maximum.
+            Err(error) => println!("not checked: {error} ({:?})", error.resource_failure()),
+        }
+    }
+    assert_eq!(stored, ["alice"]);
+    Ok(())
 }

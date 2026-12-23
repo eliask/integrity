@@ -72,6 +72,19 @@ RECORDS = [
     "KeptScalars",
     "Bounds",
     "PolicySettings",
+    "FindingReason",
+    "EditedCharacter",
+    "Finding",
+    "Findings",
+    "CatalogueCheck",
+    "CatalogueEdition",
+    "CataloguePack",
+    "CataloguePreset",
+    "CatalogueReason",
+    "CatalogueReviewReason",
+    "CatalogueRule",
+    "CatalogueUnit",
+    "Catalogue",
 ]
 
 
@@ -237,6 +250,7 @@ SHAPES: dict[str, type] = {
             "at": tp.Stage,
             "counts": list[tp.SubjectCount],
             "diagnostic": typing.NotRequired[tp.Diagnostic | None],
+            "findings": typing.NotRequired[tp.Findings | None],
             "violations": kept(tp.Violation),
         },
     ),
@@ -258,6 +272,8 @@ SHAPES: dict[str, type] = {
         {"error": tp.InvalidEncodingReason.__annotations__["error"], "format": str, "location": tp.ExactLocation},
     ),
     "settings": tp.PolicySettings,
+    "findings": tp.Findings,
+    "catalogue": tp.Catalogue,
 }
 
 

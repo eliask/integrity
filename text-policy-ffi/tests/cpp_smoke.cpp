@@ -106,10 +106,10 @@ std::string admission_json(const TpAdmission* admission) {
 }  // namespace
 
 int main() {
-    require(tp_abi_version() == TP_ABI_VERSION, "ABI version mismatch");
-    // Negotiate inspection: the request layout and the result format.
+    require(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "ABI version mismatch");
+    // Negotiate the experimental calls: the layouts and the result format.
     const std::string format = "inspection-experimental-3";
-    require(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection ABI version mismatch");
+    require(tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION, "experimental ABI version mismatch");
     const uint8_t* tag = nullptr;
     size_t tag_len = 0;
     require(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
@@ -119,7 +119,7 @@ int main() {
         [](uint8_t* buf, size_t cap, size_t* len) { return tp_editions_json(buf, cap, len); });
     require(editions.find(kEdition) != std::string::npos, "compiled edition");
 
-    tp_options_t options{};
+    tp_options_t options = TP_OPTIONS_INIT;
     require(tp_options_for_max_input(4096, &options) == TP_STATUS_OK, "options init");
 
     const PolicyPtr label = preset_policy("label@1");
@@ -184,7 +184,7 @@ int main() {
     // Inspection locates a zero width space in UTF-16 code units.
     const std::u16string zwsp = {u'a', static_cast<char16_t>(0x200B), u'b'};
     tp_inspection_request_t request{};
-    request.version = TP_INSPECTION_ABI_VERSION;
+    request.version = TP_EXPERIMENTAL_ABI_VERSION;
     request.every_rule = 1;
     request.packs = 1;
     request.occurrences = 8;

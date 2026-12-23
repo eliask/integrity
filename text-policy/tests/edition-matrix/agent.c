@@ -14,7 +14,7 @@
 #define MAX_LINE 65536
 #define MAX_FIELDS 8
 
-static tp_options_t options;
+static tp_options_t options = TP_OPTIONS_INIT;
 static uint8_t json[1 << 20];
 
 static const char *const KINDS[] = {
@@ -177,7 +177,7 @@ static void admit(const char *pin, const char *input_hex) {
         return;
     }
     TpPolicy *policy = NULL;
-    tp_policy_error_t error;
+    tp_policy_error_t error = TP_POLICY_ERROR_INIT;
     tp_status_t status =
         tp_policy_parse(id(pin), strlen(pin), &policy, &error, NULL, 0, NULL);
     if (status == TP_STATUS_POLICY_ERROR) {
@@ -231,7 +231,7 @@ static void inspect(const char *edition, const char *input_hex) {
         return;
     }
     tp_inspection_request_t request = {
-        .version = TP_INSPECTION_ABI_VERSION,
+        .version = TP_EXPERIMENTAL_ABI_VERSION,
         .occurrences = 32,
         .occurrences_per_feature = 8,
         .characters = 32,
@@ -258,7 +258,8 @@ static void inspect(const char *edition, const char *input_hex) {
 }
 
 int main(void) {
-    if (tp_abi_version() != TP_ABI_VERSION || tp_inspection_abi_version() != TP_INSPECTION_ABI_VERSION ||
+    if (!tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR) ||
+        tp_experimental_abi_version() != TP_EXPERIMENTAL_ABI_VERSION ||
         tp_options_for_max_input(65536, &options) != TP_STATUS_OK) {
         fputs("ABI mismatch\n", stderr);
         return 1;

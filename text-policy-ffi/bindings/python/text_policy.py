@@ -1,14 +1,17 @@
 """Zero-dependency Python ctypes bindings for the text-policy C library.
 
 `Policy.admit` says whether a policy accepts a text and returns `Accepted` or `Refused`: the
-stable admission ABI, version `ABI_VERSION`. Loading a library of another ABI version raises
-`TextPolicyError` with `Status.UNSUPPORTED` before any other call.
+stable admission ABI, version `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a library of
+another major version, or of an earlier minor version, raises `TextPolicyError` with
+`Status.UNSUPPORTED` before any other call.
 
-`inspect` counts what a text contains under one edition and returns `Inspection` or
-`InvalidEncoding`. It is experimental: before each inspection the binding checks that the library
-implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the format
-`INSPECTION_FORMAT`, and raises `TextPolicyError` with `Status.UNSUPPORTED` otherwise, without
-calling the library's inspection.
+A refusal's `findings`, `inspect` and the review are experimental: the binding checks that the
+library implements experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
+`INSPECTION_FORMAT`). `inspect` raises `TextPolicyError` with `Status.UNSUPPORTED` otherwise,
+without calling the library's inspection, and a refusal's `findings` is then None.
+
+`catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
+keyed by IDs that stay when the words change.
 
 The records inside the results (counts, repairs, violations, occurrences, characters, scalars)
 are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies, typed
@@ -32,10 +35,12 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
-ABI_VERSION = 5
-"""The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
-INSPECTION_ABI_VERSION = 2
-"""The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
+ABI_VERSION_MAJOR = 1
+"""The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
+ABI_VERSION_MINOR = 0
+"""The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
+EXPERIMENTAL_ABI_VERSION = 3
+"""The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
 
@@ -139,6 +144,12 @@ class TextPolicyError(Exception):
     An error about an edition, the one a refused pin names or one that `Policy.build`,
     `Policy.with_edition` or `inspect` was given but the library does not install, gives it as
     `requested_edition` and the installed edition IDs as `installed_editions`.
+
+    A cap that stopped a call (`INPUT_TOO_LARGE`, `OUTPUT_CAPACITY`, `STORAGE_CAPACITY`) gives
+    `resource` (`"input"`, `"output"` or `"storage"`), `limit`, the configured maximum, `actual`,
+    the size the call needed, exact when `actual_exact` and otherwise a lower bound, and `unit`,
+    `"bytes"` or, for options from `Policy.options_for_text`, `"code_points"`: enough to say "too
+    large to check, maximum 64 KiB" without inventing a length violation. All are None otherwise.
     """
 
     def __init__(
@@ -151,12 +162,22 @@ class TextPolicyError(Exception):
         unavailable: bool = False,
         requested_edition: str | None = None,
         installed_editions: list[str] | None = None,
+        resource: Literal["input", "output", "storage"] | None = None,
+        limit: int | None = None,
+        actual: int | None = None,
+        actual_exact: bool | None = None,
+        unit: Literal["bytes", "code_points"] | None = None,
     ) -> None:
         self.status = Status(status) if status in Status._value2member_map_ else status
         self.kind = kind
         self.span = span
         self.requested_edition = requested_edition
         self.installed_editions = installed_editions
+        self.resource = resource
+        self.limit = limit
+        self.actual = actual
+        self.actual_exact = actual_exact
+        self.unit = unit
         self._unavailable = unavailable
         super().__init__(message)
 
@@ -472,6 +493,129 @@ class KeptList(Generic[_T]):
         return self.items[index]
 
 
+class FindingReason(TypedDict):
+    """One reason of a finding: its catalogue ID, which `explain` takes, and the record's reason."""
+
+    id: str
+    reason: Reason
+
+
+class EditedCharacter(TypedDict):
+    """The character a repair would remove or replace, where that would change how the characters
+    around it combine."""
+
+    location: Location
+    name: str
+    scalar: int
+
+
+class Finding(TypedDict):
+    """Experimental: everything a refusal found at one location. `reasons` lists the primary, in
+    catalogue order, first; `scalar` and `name` give the character, or `name` what the primary
+    reason matched; `edited` names the character a repair would edit, while `location` gives the
+    neighbors it affects."""
+
+    edited: EditedCharacter | None
+    location: Location
+    name: str | None
+    reasons: list[FindingReason]
+    scalar: int | None
+
+
+class Findings(TypedDict):
+    """Experimental: a refusal's kept violations, one finding per location (`items`), and the
+    checks of the policy the refusal left unrun (`checks_not_run`: `"repairs"`, `"rules"`,
+    `"normalization"`, `"limits"`). `total` and `truncated` are the refusal's violations."""
+
+    at: Stage
+    checks_not_run: list[str]
+    items: list[Finding]
+    total: int
+    truncated: bool
+
+
+class CatalogueCheck(TypedDict):
+    """A check a refusal can leave unrun."""
+
+    explanation: str
+    id: str
+    title: str
+
+
+class CatalogueEdition(TypedDict):
+    digest: str
+    id: str
+
+
+class CataloguePack(TypedDict):
+    description: str
+    id: str
+    short_label: str
+    summary: str
+    title: str
+
+
+class CataloguePreset(TypedDict):
+    """A preset and the action it sets for each rule."""
+
+    description: str
+    id: str
+    rules: dict[str, Literal["reject", "repair"]]
+    summary: str
+    title: str
+
+
+class CatalogueReason(TypedDict):
+    """A reason that is not a rule, keyed `kind:member`, such as `limit:max`."""
+
+    explanation: str
+    id: str
+    next_step: str
+
+
+CatalogueReviewReason = TypedDict(
+    "CatalogueReviewReason",
+    {"class": int, "explanation": str, "id": str, "label": str, "next_step": str},
+)
+"""A `review@1` reason, with its class and short label."""
+
+
+class _CatalogueRuleText(TypedDict):
+    can_repair: bool
+    description: str
+    id: str
+    next_step: str
+    summary: str
+    title: str
+
+
+class CatalogueRule(_CatalogueRuleText, total=False):
+    """A rule: `summary` is its one-line explanation, `next_step` what to do about a finding."""
+
+    content_label: str
+    repair_effect: str
+
+
+class CatalogueUnit(TypedDict):
+    explanation: str
+    id: str
+    title: str
+
+
+class Catalogue(TypedDict):
+    """The shared catalogue, as `catalogue()` returns it. The English text can change in any
+    release; key translations by the IDs."""
+
+    checks: list[CatalogueCheck]
+    editions: list[CatalogueEdition]
+    packs: list[CataloguePack]
+    presets: list[CataloguePreset]
+    reasons: list[CatalogueReason]
+    review_reasons: list[CatalogueReviewReason]
+    rules: list[CatalogueRule]
+    units: list[CatalogueUnit]
+
+
 def _kept(record: dict[str, Any]) -> KeptList[Any]:
     return KeptList(record["items"], record["total"], record["truncated"])
 
@@ -490,14 +634,17 @@ class Accepted:
 @dataclass(frozen=True)
 class Refused:
     """A refusal: the stage that failed (`at`), the exact number of violations of each subject
-    (`counts`), the first violations in order (`violations`, with `total` and `truncated`), and
-    the refused text at the failing stage when asked for and kept (`diagnostic`)."""
+    (`counts`), the first violations in order (`violations`, with `total` and `truncated`), the
+    refused text at the failing stage when asked for and kept (`diagnostic`), and, experimental,
+    the violations grouped by location with the checks left unrun (`findings`; None when the
+    library's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`)."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
     at: Stage
     counts: list[SubjectCount]
     violations: KeptList[Violation]
     diagnostic: Diagnostic | None
+    findings: Findings | None
 
 
 @dataclass(frozen=True)
@@ -575,32 +722,37 @@ class Options(ctypes.Structure):
     The input cap counts the bytes passed, 2 per UTF-16 code unit. Zero caps refuse every
     non-empty input. A cap that is not an `int` raises `TypeError`, and one outside 0 to
     2**64 - 1 `TextPolicyError` with `STATUS_INVALID_ARGUMENT`; setting any other attribute
-    raises `AttributeError`.
+    raises `AttributeError`. `max_code_points` is set only by `Policy.options_for_text`: the
+    longest `str` the field takes, checked before the input is copied.
     """
 
     _fields_ = [
+        ("size", ctypes.c_uint32),
         ("input_bytes", ctypes.c_uint64),
         ("output_bytes", ctypes.c_uint64),
         ("storage_bytes", ctypes.c_uint64),
     ]
+    _CAPS = ("input_bytes", "output_bytes", "storage_bytes")
 
     def __init__(self, *, input_bytes: int = 0, output_bytes: int = 0, storage_bytes: int = 0) -> None:
         super().__init__()
+        ctypes.Structure.__setattr__(self, "size", ctypes.sizeof(Options))
+        ctypes.Structure.__setattr__(self, "max_code_points", None)
         self.input_bytes = input_bytes
         self.output_bytes = output_bytes
         self.storage_bytes = storage_bytes
 
     def __setattr__(self, name: str, value: object) -> None:
         # ctypes would keep an unknown name as a plain attribute the library never reads, and
-        # wrap a negative or oversized cap.
-        members = [field for field, _ in self._fields_]
-        if name not in members:
-            raise AttributeError(f"Options has no attribute {name!r}; its attributes are {', '.join(members)}")
+        # wrap a negative or oversized cap. `size` is the binding's to set.
+        if name not in self._CAPS:
+            raise AttributeError(f"Options has no attribute {name!r}; its attributes are {', '.join(self._CAPS)}")
         super().__setattr__(name, _check_u64(value, name))  # type: ignore[arg-type]
 
     def __repr__(self) -> str:
-        caps = ", ".join(f"{name}={getattr(self, name)}" for name, _ in self._fields_)
-        return f"Options({caps})"
+        caps = ", ".join(f"{name}={getattr(self, name)}" for name in self._CAPS)
+        limit = "" if self.max_code_points is None else f", max_code_points={self.max_code_points}"
+        return f"Options({caps}{limit})"
 
     @classmethod
     def for_max_input(
@@ -623,6 +775,7 @@ class Options(ctypes.Structure):
 
 class _tp_policy_error_t(ctypes.Structure):
     _fields_ = [
+        ("size", ctypes.c_uint32),
         ("kind", ctypes.c_uint32),
         ("start", ctypes.c_uint64),
         ("end", ctypes.c_uint64),
@@ -632,7 +785,7 @@ class _tp_policy_error_t(ctypes.Structure):
 
 
 class _tp_inspection_request_t(ctypes.Structure):
-    """`tp_inspection_request_t` of inspection ABI `INSPECTION_ABI_VERSION`: `version` first."""
+    """`tp_inspection_request_t` of experimental ABI `EXPERIMENTAL_ABI_VERSION`: `version` first."""
 
     _fields_ = [
         ("version", ctypes.c_uint32),
@@ -744,16 +897,24 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         fn.argtypes = list(argtypes)
         fn.restype = restype
 
-    # A library of another ABI version may lack or change any other function: check first.
+    # A library of another major version, or of an earlier minor version, may lack or change
+    # any other function: check first.
     declare("tp_abi_version", u32)
     version = cdll.tp_abi_version()
-    if version != ABI_VERSION:
+    major, minor = version >> 16, version & 0xFFFF
+    if major != ABI_VERSION_MAJOR or minor < ABI_VERSION_MINOR:
         raise TextPolicyError(
             STATUS_UNSUPPORTED,
-            f"the library implements text-policy ABI {version}; this binding needs ABI {ABI_VERSION}",
+            f"the library implements text-policy ABI {major}.{minor}; this binding needs ABI "
+            f"{ABI_VERSION_MAJOR}.{ABI_VERSION_MINOR} or a later {ABI_VERSION_MAJOR}.x",
         )
     declare("tp_editions_json", u32, u8_ptr, size, size_ptr)
     declare("tp_options_for_max_input", u32, ctypes.c_uint64, options_ptr)
+    declare("tp_policy_options_for_input", u32, _TpPolicyPtr, ctypes.c_uint64, options_ptr)
+    declare("tp_catalogue_json", u32, u8_ptr, size, size_ptr)
+    declare(
+        "tp_explain", u32, u8_ptr, size, ctypes.POINTER(u8_ptr), size_ptr, ctypes.POINTER(u8_ptr), size_ptr
+    )
 
     declare(
         "tp_policy_parse",
@@ -811,7 +972,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
     declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
-    declare("tp_inspection_abi_version", u32)
+    declare("tp_experimental_abi_version", u32)
+    declare("tp_admission_findings_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
     declare("tp_inspection_format", u32, ctypes.POINTER(u8_ptr), size_ptr)
     out_inspection = ctypes.POINTER(_TpInspectionPtr)
     declare(
@@ -960,7 +1122,7 @@ def _make_policy(
 ) -> _TpPolicyPtr:
     """Run a call that makes a policy, raising its full diagnostic on a policy error. For the
     refused pin `pinned`, the error has the kind, the span and the edition the pin names."""
-    error = _tp_policy_error_t()
+    error = _tp_policy_error_t(size=ctypes.sizeof(_tp_policy_error_t))
     if pinned is not None:
         run = call
         call = lambda out, buf, cap, out_len: run(out, ctypes.byref(error), buf, cap, out_len)  # noqa: E731
@@ -1217,6 +1379,30 @@ class Policy:
                 raise _edition_error(lib, error.status, edition) from None
             raise
 
+    def options_for_input(self, max_input_bytes: int) -> Options:
+        """The caps for admitting inputs of up to `max_input_bytes` bytes under this policy, two
+        per UTF-16 code unit: `Options.for_max_input`'s, with a lower output cap for a policy
+        that repairs nothing. Size it from what the field takes, never from the input at hand;
+        a longer input raises `INPUT_TOO_LARGE` with `resource`, `limit` and `actual`."""
+        _check_u64(max_input_bytes, "max_input_bytes")
+        out = Options()
+        status = self._lib.tp_policy_options_for_input(
+            self._require_ptr(), ctypes.c_uint64(max_input_bytes), ctypes.byref(out)
+        )
+        _check_status(status, "tp_policy_options_for_input")
+        return out
+
+    def options_for_text(self, max_code_points: int) -> Options:
+        """The caps for admitting a `str` of up to `max_code_points` code points, `len(value)`:
+        the length a form field allows, counted as Python counts it. A longer `str` raises
+        `INPUT_TOO_LARGE` with `unit` `"code_points"`, `limit` `max_code_points` and `actual`
+        `len(value)`, before it is copied. Bytes input is capped at four bytes per code point."""
+        _check_u64(max_code_points, "max_code_points")
+        # A code point passes as one or two UTF-16 code units, two bytes each.
+        out = self.options_for_input(min(4 * max_code_points, _U64_MAX))
+        ctypes.Structure.__setattr__(out, "max_code_points", max_code_points)
+        return out
+
     def admit(
         self,
         input_data: str | bytes | bytearray | memoryview,
@@ -1243,13 +1429,14 @@ class Policy:
         ptr = self._require_ptr()
         _check_options(options)
         lib = self._lib
-        units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+        units, enc, buf, length = _input_buffer(input_data, encoding, options)
         keep = int(bool(diagnostic))
         out = _TpAdmissionPtr()
         if units:
             status = lib.tp_admit_utf16(ptr, buf, length, ctypes.byref(options), keep, ctypes.byref(out))
         else:
             status = lib.tp_admit_bytes(ptr, int(enc), buf, length, ctypes.byref(options), keep, ctypes.byref(out))
+        _check_capacity(status, options)
         _check_status(status, "tp_admit")
         try:
             record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
@@ -1263,11 +1450,19 @@ class Policy:
                 _locate_surviving_in_code_points(record["repairs"], accepted)
                 return Accepted(text=accepted, **record)
             if outcome == OUTCOME_REFUSE:
+                findings = None
+                if lib.tp_experimental_abi_version() == EXPERIMENTAL_ABI_VERSION:
+                    findings = _read_json(
+                        lambda b, c, n: lib.tp_admission_findings_json(out, b, c, n), "tp_admission_findings_json"
+                    )
+                    if isinstance(input_data, str):
+                        _to_code_points(_finding_spans(findings), input_data, _SUPPLEMENTARY, _utf16_width)
                 return Refused(
                     at=record["at"],
                     counts=record["counts"],
                     violations=_kept(record["violations"]),
                     diagnostic=record.get("diagnostic"),
+                    findings=findings,
                 )
             raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
         finally:
@@ -1312,10 +1507,10 @@ def inspect(
     _check_options(options)
     if rules is not None and (isinstance(rules, str) or not all(isinstance(rule, str) for rule in rules)):
         raise TypeError("rules must be a sequence of rule ID strings or None")
-    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+    units, enc, buf, length = _input_buffer(input_data, encoding, options)
     rule_buf, rule_len = _bytes_arg(",".join(rules or ()).encode("utf-8", "surrogatepass"))
     request = _tp_inspection_request_t(
-        version=INSPECTION_ABI_VERSION,
+        version=EXPERIMENTAL_ABI_VERSION,
         occurrences=_check_u32(occurrences, "occurrences"),
         occurrences_per_feature=_check_u32(occurrences_per_feature, "occurrences_per_feature"),
         characters=_check_u32(characters, "characters"),
@@ -1347,6 +1542,7 @@ def inspect(
         if edition not in (entry["id"] for entry in _editions(lib)):
             raise _edition_error(lib, status, edition)
         raise TextPolicyError(status, f"this library does not know a rule in {list(rules or ())!r}")
+    _check_capacity(status, options)
     _check_status(status, "tp_inspect")
     try:
         record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
@@ -1365,11 +1561,11 @@ def inspect(
 def _check_inspection(lib: ctypes.CDLL) -> None:
     """Raise unless `lib` takes the inspection request this binding writes and writes the format
     it reads."""
-    version = lib.tp_inspection_abi_version()
-    if version != INSPECTION_ABI_VERSION:
+    version = lib.tp_experimental_abi_version()
+    if version != EXPERIMENTAL_ABI_VERSION:
         raise TextPolicyError(
             STATUS_UNSUPPORTED,
-            f"the library implements inspection ABI {version}; this binding writes {INSPECTION_ABI_VERSION}",
+            f"the library implements experimental ABI {version}; this binding uses {EXPERIMENTAL_ABI_VERSION}",
         )
     tag = _read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format").decode("utf-8", "replace")
     if tag != INSPECTION_FORMAT:
@@ -1460,6 +1656,70 @@ def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: st
     _to_code_points(surviving, accepted, _NON_ASCII, _utf8_width)
 
 
+def _finding_spans(findings: dict[str, Any]) -> list[list[int]]:
+    """Every range of findings into the input: each finding's location and edited character."""
+    spans: list[list[int]] = []
+    for item in findings["items"]:
+        for location in (item["location"], (item["edited"] or {}).get("location", {})):
+            if "span" in location:
+                spans.append(location["span"])
+            spans.extend(location.get("spans", ()))
+    return spans
+
+
+def _check_capacity(status: int, options: Options) -> None:
+    """Raise a library's output or storage cap failure with its resource and maximum."""
+    resource = {STATUS_OUTPUT_CAPACITY: "output", STATUS_STORAGE_CAPACITY: "storage"}.get(status)
+    if resource is None:
+        return
+    limit = options.output_bytes if resource == "output" else options.storage_bytes
+    raise TextPolicyError(
+        status,
+        f"no decision: the call needs more {resource} than its {limit}-byte cap",
+        resource=resource,  # type: ignore[arg-type]
+        limit=limit,
+        actual=limit + 1,
+        actual_exact=False,
+        unit="bytes",
+    )
+
+
+def catalogue(lib_path: str | os.PathLike[str] | None = None) -> Catalogue:
+    """The shared catalogue: installed editions, presets, packs, rules with whether each can
+    repair, units, the checks a refusal can leave unrun, and for each rule and reason a
+    one-line English explanation and a suggested next step. The words can change in any
+    release; key your own translations by the IDs."""
+    lib = _get_library(lib_path)
+    result: Catalogue = _read_json(lambda b, c, n: lib.tp_catalogue_json(b, c, n), "tp_catalogue_json")
+    return result
+
+
+def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> tuple[str, str] | None:
+    """`(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a
+    `review@1` reason: what was found and what the person who entered the text can do. None for
+    an ID this library does not know, such as one from a later release: show the ID as it is."""
+    if not isinstance(reason_id, str):
+        raise TypeError(f"reason_id must be a str, got {type(reason_id).__name__}")
+    lib = _get_library(lib_path)
+    data = reason_id.encode("utf-8")
+    explanation, explanation_len = ctypes.POINTER(ctypes.c_uint8)(), ctypes.c_size_t()
+    next_step, next_step_len = ctypes.POINTER(ctypes.c_uint8)(), ctypes.c_size_t()
+    status = lib.tp_explain(
+        *_bytes_arg(data),
+        ctypes.byref(explanation),
+        ctypes.byref(explanation_len),
+        ctypes.byref(next_step),
+        ctypes.byref(next_step_len),
+    )
+    if status == STATUS_UNSUPPORTED:
+        return None
+    _check_status(status, "tp_explain")
+    return (
+        ctypes.string_at(explanation, explanation_len.value).decode("utf-8"),
+        ctypes.string_at(next_step, next_step_len.value).decode("utf-8"),
+    )
+
+
 def _check_options(options: Any) -> None:
     if not isinstance(options, Options):
         raise TypeError(
@@ -1502,13 +1762,14 @@ def _copy_input(raw: bytes | memoryview, units: bool) -> Any:
 
 
 def _input_buffer(
-    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None, input_cap: int
+    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None, options: Options
 ) -> tuple[bool, Encoding, Any, int]:
     """`(units, encoding, buffer, length)`: native UTF-16 code units when `units`, else encoded bytes.
 
     A `str` passes as native UTF-16 code units, and a surrogate code point in it is refused as
-    unpaired (see `_encode_utf16`). An input longer than `input_cap` bytes, or than 4294967295 bytes whatever the cap,
-    raises `STATUS_INPUT_TOO_LARGE` before it is encoded or copied.
+    unpaired (see `_encode_utf16`). A `str` longer than `options.max_code_points`, or an input
+    longer than the input cap, or than 4294967295 bytes whatever the cap, raises
+    `STATUS_INPUT_TOO_LARGE` with its resource, maximum and size before it is encoded or copied.
     """
     data: str | memoryview
     if isinstance(input_data, str):
@@ -1526,11 +1787,28 @@ def _input_buffer(
         raise TypeError(
             f"input_data must be str, bytes, bytearray, or memoryview, got {type(input_data).__name__}"
         )
-    cap = min(input_cap, _CAP_CEILING)
-    if _input_size(data) > cap:
+    limit = options.max_code_points
+    if isinstance(data, str) and limit is not None and len(data) > limit:
         raise TextPolicyError(
             STATUS_INPUT_TOO_LARGE,
-            f"input not read: longer than the {cap}-byte input cap",
+            f"input not read: {len(data)} code points, more than the {limit} the field takes",
+            resource="input",
+            limit=limit,
+            actual=len(data),
+            actual_exact=True,
+            unit="code_points",
+        )
+    cap = min(options.input_bytes, _CAP_CEILING)
+    size = _input_size(data)
+    if size > cap:
+        raise TextPolicyError(
+            STATUS_INPUT_TOO_LARGE,
+            f"input not read: {size} bytes, longer than the {cap}-byte input cap",
+            resource="input",
+            limit=cap,
+            actual=size,
+            actual_exact=True,
+            unit="bytes",
         )
     raw = _encode_utf16(data) if isinstance(data, str) else data
     if enc == Encoding.UTF16_NATIVE:
@@ -1544,12 +1822,13 @@ def _input_buffer(
 
 
 __all__ = [
-    "ABI_VERSION",
+    "ABI_VERSION_MAJOR",
+    "ABI_VERSION_MINOR",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
-    "INSPECTION_ABI_VERSION",
+    "EXPERIMENTAL_ABI_VERSION",
     "INSPECTION_COMPLETE",
     "INSPECTION_FORMAT",
     "INSPECTION_INVALID",
@@ -1569,16 +1848,29 @@ __all__ = [
     "STATUS_UNSUPPORTED",
     "Accepted",
     "Bounds",
+    "Catalogue",
+    "CatalogueCheck",
+    "CatalogueEdition",
+    "CataloguePack",
+    "CataloguePreset",
+    "CatalogueReason",
+    "CatalogueReviewReason",
+    "CatalogueRule",
+    "CatalogueUnit",
     "Character",
     "CheckStage",
     "Counts",
     "CoveringLocation",
     "Diagnostic",
     "DisjointLocation",
+    "EditedCharacter",
     "Encoding",
     "EncodingSubject",
     "ExactLocation",
     "Feature",
+    "Finding",
+    "FindingReason",
+    "Findings",
     "Ingress",
     "Inspection",
     "InspectionOutcome",
@@ -1619,6 +1911,8 @@ __all__ = [
     "Unit",
     "Violation",
     "WholeFieldLocation",
+    "catalogue",
     "editions",
+    "explain",
     "inspect",
 ]

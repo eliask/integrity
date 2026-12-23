@@ -116,6 +116,7 @@ fn parse(text: &str) -> (TpStatus, *mut TpPolicy, String, tp_policy_error_t) {
         end: 99,
         edition_start: 99,
         edition_end: 99,
+        ..tp_policy_error_t::default()
     };
     let mut err_buf = [0u8; 512];
     let mut err_len = 999usize;
@@ -278,7 +279,7 @@ fn admit_text(policy: *const TpPolicy, text: &str, diagnostic: bool) -> (TpOutco
 
 /// Every feature, keeping up to 16 occurrences of each, 16 characters and 16 distinct scalars.
 const DETAILED: tp_inspection_request_t = tp_inspection_request_t {
-    version: TP_INSPECTION_ABI_VERSION,
+    version: TP_EXPERIMENTAL_ABI_VERSION,
     occurrences: 64,
     occurrences_per_feature: 16,
     characters: 16,
@@ -393,10 +394,12 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (5, 5));
+    // ABI 1.0: the major version in the high 16 bits, the minor in the low.
+    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0000, 0x1_0000));
+    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 0));
     assert_eq!(
-        (tp_inspection_abi_version(), TP_INSPECTION_ABI_VERSION),
-        (2, 2)
+        (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
+        (3, 3)
     );
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
@@ -1573,6 +1576,7 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
                 end: 99,
                 rule: ptr::dangling(),
                 rule_len: 99,
+                ..tp_violation_t::default()
             };
             // SAFETY: `admission` is live and `violation` is a valid stack slot.
             let status = unsafe { tp_admission_violation(admission, index, &raw mut violation) };
@@ -1618,12 +1622,9 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
     // A length limit is the whole field and names no rule; a pass has no violations.
     let (_, short) = admit_bytes(policy, TP_ENCODING_UTF8, b"ab", &options, false);
     let mut violation = tp_violation_t {
-        location: 0,
-        reason: 0,
         start: 9,
         end: 9,
-        rule: ptr::null(),
-        rule_len: 0,
+        ..tp_violation_t::default()
     };
     // SAFETY: `short` is live and `violation` is a valid stack slot.
     unsafe {
@@ -1690,6 +1691,7 @@ fn a_changed_checksum_is_refused_at_its_bytes() {
             // The checksum is checked before the edition is read.
             edition_start: 0,
             edition_end: 0,
+            ..tp_policy_error_t::default()
         }
     );
     assert_eq!(
@@ -2233,6 +2235,7 @@ fn an_input_over_the_ceiling_is_refused_unread_whatever_the_cap() {
         input_bytes: u64::MAX,
         output_bytes: u64::MAX,
         storage_bytes: u64::MAX,
+        ..tp_options_t::default()
     };
     for encoding in ENCODINGS {
         assert_eq!(
@@ -2302,7 +2305,7 @@ fn a_request_of_another_version_is_refused_before_its_other_members_are_read() {
     );
     // Aligned for its `uint32_t` version, and on 64-bit targets not for the whole request.
     let version_only = pages.start.cast::<u8>().wrapping_add(page - 4);
-    for version in [0, TP_INSPECTION_ABI_VERSION + 1, u32::MAX] {
+    for version in [0, TP_EXPERIMENTAL_ABI_VERSION + 1, u32::MAX] {
         // SAFETY: `version_only` is writable for 4 bytes and aligned for a `u32`.
         unsafe { version_only.cast::<u32>().write(version) };
         for encoding in [Some(TP_ENCODING_UTF8), Some(TP_ENCODING_UTF16_LE), None] {
@@ -2318,7 +2321,11 @@ fn a_request_of_another_version_is_refused_before_its_other_members_are_read() {
     #[cfg(target_pointer_width = "64")]
     {
         // SAFETY: As above.
-        unsafe { version_only.cast::<u32>().write(TP_INSPECTION_ABI_VERSION) };
+        unsafe {
+            version_only
+                .cast::<u32>()
+                .write(TP_EXPERIMENTAL_ABI_VERSION)
+        };
         assert_eq!(
             inspect_raw(Some(TP_ENCODING_UTF8), b"ab", version_only.cast()),
             (TP_STATUS_INVALID_ARGUMENT, false)
@@ -2326,7 +2333,7 @@ fn a_request_of_another_version_is_refused_before_its_other_members_are_read() {
     }
     // A whole request of another version, with a rule list that faults when read.
     let poisoned = tp_inspection_request_t {
-        version: TP_INSPECTION_ABI_VERSION + 1,
+        version: TP_EXPERIMENTAL_ABI_VERSION + 1,
         every_rule: 0,
         rules: pages.as_ptr().wrapping_add(page),
         rules_len: page,
@@ -2540,8 +2547,17 @@ type Declared = (String, Vec<(String, String)>, String);
 
 /// The header's statements without comments or preprocessor lines, split at top-level `;`.
 fn header_statements(header: &str) -> Vec<String> {
-    let mut code = String::new();
+    // An inline helper, such as `tp_abi_compatible`, is not an export: drop it through the `}`
+    // that ends its body.
+    let mut kept = String::new();
     let mut rest = header;
+    while let Some((before, after)) = rest.split_once("static inline ") {
+        kept.push_str(before);
+        rest = after.split_once("\n}\n").map_or("", |(_, tail)| tail);
+    }
+    kept.push_str(rest);
+    let mut code = String::new();
+    let mut rest = kept.as_str();
     while let Some((before, after)) = rest.split_once("/*") {
         code.push_str(before);
         rest = after.split_once("*/").map_or("", |(_, tail)| tail);
@@ -2692,19 +2708,46 @@ fn rust_declarations() -> (Vec<Declared>, Vec<Declared>) {
 #[test]
 fn the_header_declares_what_the_library_exports() {
     let header = include_str!("../include/text_policy.h");
+    let number = |value: &str| match value.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => value.parse().ok(),
+    };
     let mut defined: Vec<(String, u64)> = header
         .lines()
         .filter_map(|line| {
             let (name, value) = line.strip_prefix("#define ")?.split_once(' ')?;
             let value = value.trim().strip_prefix("UINT32_C(")?.strip_suffix(')')?;
-            Some((name.to_owned(), value.parse().ok()?))
+            Some((name.to_owned(), number(value)?))
         })
         .collect();
-    // Every object-like `TP_` macro is a constant; `TP_STR(s)` is the one function-like macro.
+    // Every object-like `TP_` macro is a constant, but for the struct initializers and
+    // `TP_ABI_VERSION`, which packs the major and minor versions; `TP_STR(s)` is the one
+    // function-like macro.
+    assert!(
+        header.contains(
+            "#define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)"
+        )
+    );
     let defines = header
         .lines()
-        .filter(|line| line.starts_with("#define TP_") && !line.starts_with("#define TP_STR("))
+        .filter(|line| {
+            line.starts_with("#define TP_")
+                && !line.starts_with("#define TP_STR(")
+                && !line.starts_with("#define TP_ABI_VERSION ")
+                && !line
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|name| name.ends_with("_INIT"))
+        })
         .count();
+    // Each growable struct has its initializer, which sets its size.
+    for name in ["options", "policy_error", "violation", "finding"] {
+        let init = format!(
+            "#define TP_{}_INIT {{sizeof(tp_{name}_t), ",
+            name.to_ascii_uppercase()
+        );
+        assert!(header.contains(&init), "{init}");
+    }
     assert_eq!(
         defined.len(),
         defines,
@@ -2720,19 +2763,23 @@ fn the_header_declares_what_the_library_exports() {
         })
         .collect();
     assert_eq!(
-        exported.len(),
+        exported.len() + 1,
         source
             .lines()
             .filter(|line| line.starts_with("pub const TP_"))
-            .count()
+            .count(),
+        "every Rust constant but TP_ABI_VERSION is a literal"
     );
     defined.sort();
     exported.sort();
     assert_eq!(defined, exported);
-    assert!(defined.contains(&("TP_ABI_VERSION".to_owned(), u64::from(TP_ABI_VERSION))));
     assert!(defined.contains(&(
-        "TP_INSPECTION_ABI_VERSION".to_owned(),
-        u64::from(TP_INSPECTION_ABI_VERSION)
+        "TP_ABI_VERSION_MINOR".to_owned(),
+        u64::from(TP_ABI_VERSION_MINOR)
+    )));
+    assert!(defined.contains(&(
+        "TP_EXPERIMENTAL_ABI_VERSION".to_owned(),
+        u64::from(TP_EXPERIMENTAL_ABI_VERSION)
     )));
 
     let (aliases, mut c_structs, mut c_functions) = header_declarations();
@@ -2968,4 +3015,274 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
     assert_eq!(unsafe { tp_review_outcome(ptr::null()) }, TP_REVIEW_INVALID);
     // SAFETY: A null handle is a no-op.
     unsafe { tp_review_free(ptr::null_mut()) };
+}
+
+/// A growable struct is read and written within the `size` its caller set: one from an older or
+/// broken caller below the 1.0 size is refused, a newer caller's longer one works, and a nonzero
+/// member past what this library knows is refused because the library cannot honor it.
+#[test]
+fn growable_structs_are_read_and_written_within_their_size() {
+    /// A caller compiled against a later minor version, whose options have one more member.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct LaterOptions {
+        options: tp_options_t,
+        later: u64,
+    }
+    let later = |later: u64| LaterOptions {
+        options: tp_options_t {
+            size: u32::try_from(std::mem::size_of::<LaterOptions>()).unwrap_or(0),
+            ..options_for(64)
+        },
+        later,
+    };
+    let policy = build(PROSE_STRIP);
+    let text = b"plain text";
+    let zero_tail = later(0);
+    let (status, admission) =
+        admit_bytes(policy, TP_ENCODING_UTF8, text, &zero_tail.options, false);
+    assert_eq!(status, TP_STATUS_OK);
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(admission) };
+    let asks_more = later(1);
+    let (status, admission) =
+        admit_bytes(policy, TP_ENCODING_UTF8, text, &asks_more.options, false);
+    assert_eq!(
+        (status, admission),
+        (TP_STATUS_UNSUPPORTED, ptr::null_mut())
+    );
+    let short = tp_options_t {
+        size: 8,
+        ..options_for(64)
+    };
+    let (status, admission) = admit_bytes(policy, TP_ENCODING_UTF8, text, &short, false);
+    assert_eq!(
+        (status, admission),
+        (TP_STATUS_INVALID_ARGUMENT, ptr::null_mut())
+    );
+
+    // Written: the library keeps the caller's size and a later member it does not know.
+    let mut out = later(7);
+    // SAFETY: `out` is a valid stack slot as long as its size says.
+    let status = unsafe { tp_options_for_max_input(100, &raw mut out.options) };
+    assert_eq!(status, TP_STATUS_OK);
+    assert_eq!(out.options.input_bytes, 100);
+    assert_eq!(out.later, 7);
+    assert_eq!(
+        out.options.size as usize,
+        std::mem::size_of::<LaterOptions>()
+    );
+    let mut too_small = tp_options_t {
+        size: 4,
+        ..tp_options_t::default()
+    };
+    // SAFETY: As above.
+    let status = unsafe { tp_options_for_max_input(100, &raw mut too_small) };
+    assert_eq!(
+        (status, too_small.input_bytes),
+        (TP_STATUS_INVALID_ARGUMENT, 0)
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// The experimental findings, the checks left unrun and the catalogue, without reading JSON.
+#[test]
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
+fn findings_checks_and_explanations_need_no_json() {
+    let policy = build(&[
+        Set::Preset("label@1"),
+        Set::Pack("latin-text@1"),
+        Set::Action("paste-debris@1", TP_ACTION_REJECT),
+        Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(20)),
+    ]);
+    let options = options_for(1024);
+    let (status, admission) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF8,
+        "Al\u{200B}ice".as_bytes(),
+        &options,
+        false,
+    );
+    assert_eq!(status, TP_STATUS_OK);
+    // SAFETY: `admission` is live until freed below, and every out slot is on the stack.
+    unsafe {
+        assert_eq!(
+            tp_admission_checks_not_run(admission),
+            TP_CHECK_NORMALIZATION | TP_CHECK_LIMITS
+        );
+        let mut finding = tp_finding_t::default();
+        assert_eq!(
+            tp_admission_finding(admission, 0, &raw mut finding),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            (
+                finding.location,
+                finding.start,
+                finding.end,
+                finding.scalar,
+                finding.reasons
+            ),
+            (TP_LOCATION_EXACT, 2, 5, 0x200B, 3)
+        );
+        assert_eq!(finding.edited_location, 0);
+        assert_eq!(
+            tp_admission_finding(admission, 1, &raw mut finding),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        let ids: Vec<String> = (0..3)
+            .map(|reason| {
+                let mut violation = tp_violation_t::default();
+                assert_eq!(
+                    tp_admission_finding_reason(admission, 0, reason, &raw mut violation),
+                    TP_STATUS_OK
+                );
+                assert_eq!((violation.start, violation.end), (2, 5));
+                String::from_utf8_lossy(std::slice::from_raw_parts(
+                    violation.reason_id,
+                    violation.reason_id_len,
+                ))
+                .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "invisibles@1",
+                "paste-debris@1",
+                "repertoire:outside_repertoire"
+            ]
+        );
+        let mut name = [0u8; 64];
+        let mut len = 0usize;
+        assert_eq!(
+            tp_admission_finding_name(admission, 0, name.as_mut_ptr(), name.len(), &raw mut len),
+            TP_STATUS_OK
+        );
+        assert_eq!(name.get(..len), Some(&b"ZERO WIDTH SPACE"[..]));
+        let findings = read_sized_json(|b, c, l| tp_admission_findings_json(admission, b, c, l))
+            .unwrap_or_else(|e| e);
+        assert!(parse_json(&findings).is_ok(), "{findings}");
+        assert!(
+            findings.starts_with(
+                "{\"at\":{\"stage\":\"candidate\"},\"checks_not_run\":[\"normalization\",\"limits\"],\"items\":[{\"edited\":null,\"location\":{\"kind\":\"exact\",\"span\":[2,5]},\"name\":\"ZERO WIDTH SPACE\",\"reasons\":[{\"id\":\"invisibles@1\""
+            ),
+            "{findings}"
+        );
+        tp_admission_free(admission);
+
+        let (explanation, next_step) =
+            explain("limit:max").expect("a reason the catalogue explains");
+        assert_eq!(
+            explanation,
+            text_policy::catalogue::explain("limit:max")
+                .map(|e| e.explanation)
+                .unwrap_or_default()
+        );
+        assert!(!next_step.is_empty());
+        assert_eq!(explain("cr@2"), None);
+        let catalogue = read_sized_json(|b, c, l| tp_catalogue_json(b, c, l)).unwrap_or_else(|e| e);
+        assert!(parse_json(&catalogue).is_ok());
+        assert!(catalogue.contains("\"id\":\"repertoire:unsupported_spelling\""));
+
+        let mut sized = tp_options_t::default();
+        assert_eq!(
+            tp_policy_options_for_input(policy, 4096, &raw mut sized),
+            TP_STATUS_OK
+        );
+        assert_eq!((sized.input_bytes, sized.output_bytes), (4096, 16384));
+        tp_policy_free(policy);
+    }
+    let rejecting = build(&[Set::Action("bidi-controls@1", TP_ACTION_REJECT)]);
+    let mut sized = tp_options_t::default();
+    // SAFETY: `rejecting` is live and `sized` a valid stack slot.
+    unsafe {
+        assert_eq!(
+            tp_policy_options_for_input(rejecting, 4096, &raw mut sized),
+            TP_STATUS_OK
+        );
+        tp_policy_free(rejecting);
+    }
+    assert_eq!((sized.input_bytes, sized.output_bytes), (4096, 6144));
+}
+
+/// The catalogue's explanation and next step of `id`, or `None` for one it does not know.
+fn explain(id: &str) -> Option<(String, String)> {
+    let (mut explanation, mut explanation_len) = (ptr::dangling::<u8>(), 99usize);
+    let (mut next_step, mut next_step_len) = (ptr::dangling::<u8>(), 99usize);
+    // SAFETY: `id` outlives the call and the out slots are on the stack; the library borrows
+    // static strings.
+    unsafe {
+        let status = tp_explain(
+            id.as_ptr(),
+            id.len(),
+            &raw mut explanation,
+            &raw mut explanation_len,
+            &raw mut next_step,
+            &raw mut next_step_len,
+        );
+        if status != TP_STATUS_OK {
+            assert_eq!(status, TP_STATUS_UNSUPPORTED);
+            assert!(explanation.is_null() && next_step.is_null());
+            return None;
+        }
+        let text =
+            |ptr, len| String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned();
+        Some((
+            text(explanation, explanation_len),
+            text(next_step, next_step_len),
+        ))
+    }
+}
+
+/// A policy handle is shared by several threads admitting at once, as the threading table says,
+/// and each gets the decision it would get alone; calls that take no handle are shared too.
+#[test]
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
+fn one_policy_serves_many_threads_at_once() {
+    struct Shared(*const TpPolicy);
+    // SAFETY: `TpPolicy` is immutable and `Send + Sync`; the pointer is freed after every thread
+    // has joined.
+    unsafe impl Send for Shared {}
+    // SAFETY: As above.
+    unsafe impl Sync for Shared {}
+    let policy = build(PROSE_STRIP);
+    let shared = Shared(policy);
+    let inputs: [&[u8]; 4] = [b"plain", b"a\xE2\x80\xAEb", b"x\r\ny", b"\xFF"];
+    let alone: Vec<String> = inputs
+        .iter()
+        .map(|input| {
+            let (status, admission) =
+                admit_bytes(policy, TP_ENCODING_UTF8, input, &options_for(64), false);
+            assert_eq!(status, TP_STATUS_OK);
+            let json = admission_json(admission);
+            // SAFETY: Freed once.
+            unsafe { tp_admission_free(admission) };
+            json
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let (shared, alone) = (&shared, &alone);
+            scope.spawn(move || {
+                let options = options_for(64);
+                for round in 0..200 {
+                    let index = (worker + round) % inputs.len();
+                    let (status, admission) =
+                        admit_bytes(shared.0, TP_ENCODING_UTF8, inputs[index], &options, false);
+                    assert_eq!(status, TP_STATUS_OK);
+                    assert_eq!(admission_json(admission), alone[index]);
+                    // SAFETY: This thread owns `admission` and frees it once.
+                    unsafe { tp_admission_free(admission) };
+                    assert!(explain("bidi-controls@1").is_some());
+                    // SAFETY: The name is a static NUL-terminated string.
+                    let name = unsafe { std::ffi::CStr::from_ptr(tp_status_name(TP_STATUS_OK)) };
+                    assert_eq!(name.to_bytes(), b"TP_STATUS_OK");
+                }
+            });
+        }
+    });
+    // SAFETY: Every thread has joined.
+    unsafe { tp_policy_free(policy) };
 }

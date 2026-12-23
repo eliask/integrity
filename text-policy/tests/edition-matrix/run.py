@@ -164,6 +164,10 @@ def build(name: str) -> dict[str, Path]:
     library = target / "debug/libtext_policy_ffi.so"
     if (target / "debug/libtext_policy_ffi.dylib").is_file():
         library = target / "debug/libtext_policy_ffi.dylib"
+    # A program linked against the Linux library needs it by its SONAME, the major-version name.
+    soname = library.with_name("libtext_policy_ffi.so.1")
+    if library.suffix == ".so" and not soname.exists():
+        soname.symlink_to(library.name)
     run([
         "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'text-policy-ffi/include'}",
         str(HERE / "agent.c"), str(library), f"-Wl,-rpath,{library.parent}", "-o", str(out / "agent-c"),

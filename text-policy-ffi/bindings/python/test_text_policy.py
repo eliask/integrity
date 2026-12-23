@@ -109,9 +109,13 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
-            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (5, 2, "inspection-experimental-3")
+            (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
+            (1, 0, 3, "inspection-experimental-3"),
         )
-        self.assertEqual(ctypes.sizeof(tp.Options), 24)
+        # The growable structs start with their size, which the binding sets.
+        self.assertEqual(ctypes.sizeof(tp.Options), 32)
+        self.assertEqual(tp.Options().size, 32)
+        self.assertEqual(ctypes.sizeof(tp._tp_policy_error_t), 40)
         pointer = ctypes.sizeof(ctypes.c_void_p)
         request = tp._tp_inspection_request_t
         self.assertEqual(ctypes.sizeof(request), 24 + 2 * pointer)
@@ -131,8 +135,8 @@ class TestTextPolicyBindings(unittest.TestCase):
             ],
         )
         lib = tp._get_library()
-        self.assertEqual(lib.tp_abi_version(), tp.ABI_VERSION)
-        self.assertEqual(lib.tp_inspection_abi_version(), tp.INSPECTION_ABI_VERSION)
+        self.assertEqual(lib.tp_abi_version(), tp.ABI_VERSION_MAJOR << 16 | tp.ABI_VERSION_MINOR)
+        self.assertEqual(lib.tp_experimental_abi_version(), tp.EXPERIMENTAL_ABI_VERSION)
         format_tag = tp._read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format")
         self.assertEqual(format_tag.decode("ascii"), tp.INSPECTION_FORMAT)
 
@@ -205,6 +209,79 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(refused.diagnostic, {"at": {"stage": "candidate"}, "text": text})
         self.assertIsNone(plain.diagnostic)
         self.assertEqual(plain.violations, refused.violations)
+
+    def test_a_refusal_groups_its_findings_and_says_what_it_did_not_check(self) -> None:
+        username = dict(
+            edition=EDITION_ID,
+            preset="label@1",
+            repertoire=["latin-text@1"],
+            actions={"paste-debris@1": "reject"},
+            limits={"graphemes": {"min": 3, "max": 20}},
+        )
+        with tp.Policy.build(**username) as policy:
+            # Three violations name one character: one finding, at code points [2, 3).
+            refused = policy.admit("Al\u200bice", policy.options_for_text(40))
+            assert isinstance(refused, tp.Refused) and refused.findings is not None
+            self.assertEqual(refused.violations.total, 3)
+            (finding,) = refused.findings["items"]
+            self.assertEqual(finding["location"], {"kind": "exact", "span": [2, 3]})
+            self.assertEqual((finding["scalar"], finding["name"]), (0x200B, "ZERO WIDTH SPACE"))
+            self.assertEqual(
+                [reason["id"] for reason in finding["reasons"]],
+                ["invisibles@1", "paste-debris@1", "repertoire:outside_repertoire"],
+            )
+            # The candidate check failed, so normalization and the length limits never ran.
+            self.assertEqual(refused.findings["checks_not_run"], ["normalization", "limits"])
+            explanation, next_step = tp.explain(finding["reasons"][0]["id"]) or ("", "")
+            self.assertTrue(explanation and next_step.startswith("Remove"))
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as prose:
+            # A grapheme conflict names the character whose removal causes it, in code points.
+            refused = prose.admit("\U0001F600e\u200b\u0301", prose.options_for_text(40))
+            assert isinstance(refused, tp.Refused) and refused.findings is not None
+            (finding,) = refused.findings["items"]
+            self.assertEqual(
+                finding["edited"],
+                {"location": {"kind": "exact", "span": [2, 3]}, "name": "ZERO WIDTH SPACE", "scalar": 0x200B},
+            )
+            self.assertEqual(finding["reasons"][0]["id"], "repair_conflict:changes_grapheme_segmentation")
+        self.assertIsNone(tp.explain("cr@2"))
+        catalogue = tp.catalogue()
+        self.assertEqual([check["id"] for check in catalogue["checks"]], ["repairs", "rules", "normalization", "limits"])
+        self.assertTrue(all(rule["next_step"] for rule in catalogue["rules"]))
+
+    def test_too_large_to_check_names_the_resource_its_maximum_and_the_size(self) -> None:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"scalars": {"max": 4000}}) as policy:
+            options = policy.options_for_text(4000)
+            self.assertEqual((options.max_code_points, options.input_bytes), (4000, 16000))
+            # 4000 code points above U+FFFF fit, though each takes two UTF-16 units.
+            self.assertIsInstance(policy.admit("\U0001F600" * 4000, options), tp.Accepted)
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.admit("x" * 4001, options)
+            error = ctx.exception
+            self.assertEqual(error.status, tp.STATUS_INPUT_TOO_LARGE)
+            self.assertEqual(
+                (error.resource, error.limit, error.actual, error.actual_exact, error.unit),
+                ("input", 4000, 4001, True, "code_points"),
+            )
+            # Bytes count against the byte cap, located in bytes.
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.admit(b"x" * 16001, options)
+            self.assertEqual(
+                (ctx.exception.resource, ctx.exception.limit, ctx.exception.actual, ctx.exception.unit),
+                ("input", 16000, 16001, "bytes"),
+            )
+            # A cap the library hits gives its resource and a lower bound.
+            tight = policy.options_for_input(64)
+            tight.storage_bytes = 1
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.admit("e\u0301" * 10, tight)
+            self.assertEqual(
+                (ctx.exception.status, ctx.exception.resource, ctx.exception.limit, ctx.exception.actual_exact),
+                (tp.STATUS_STORAGE_CAPACITY, "storage", 1, False),
+            )
+        with tp.Policy.build(edition=EDITION_ID, actions={"bidi-controls@1": "reject"}) as rejecting:
+            # A policy that repairs nothing produces only the decoded input.
+            self.assertEqual(rejecting.options_for_input(4096).output_bytes, 6144)
 
     def test_inspect_counts_each_script_extensions_value(self) -> None:
         options = tp.Options.for_max_input(4096)
@@ -1005,6 +1082,14 @@ class TestRecordTypes(unittest.TestCase):
                 add("pass" if "repairs" in c else "refusal", c)
         for data in ("Caf\u00e9 \u0430\u200b\U0001F600", b"a\xff"):
             add(*python_record(tp.inspect(EDITION_ID, data, options, occurrences=8, characters=8, scalars=8)))
+        # Findings from a refusal at each stage, the edited character of a grapheme conflict
+        # included, and the catalogue.
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"bytes": {"max": 4}}) as policy:
+            for data in ("e\u200b\u0301", "a\u202eb", "plain text", "a\ud800"):
+                refused = policy.admit(data, options)
+                assert isinstance(refused, tp.Refused) and refused.findings is not None
+                add("findings", refused.findings)
+        add("catalogue", tp.catalogue())
         self.assertEqual({entry["shape"] for entry in entries}, set(record_types.SHAPES))
         self.assertEqual(record_types.check_records(entries), [])
 
@@ -1047,12 +1132,14 @@ class TestCompatibility(unittest.TestCase):
     make safely."""
 
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
-        for version in (4, 6, 0):
+        # Another major version, older or newer, or the ABI numbers before major and minor.
+        for version, shown in ((0x2_0000, "2.0"), (0x2_0005, "2.5"), (5, "0.5"), (0, "0.0")):
             with self.subTest(version=version), self.assertRaises(tp.TextPolicyError) as ctx:
                 tp._configure_library(_OtherAbiLibrary(version))  # type: ignore[arg-type]
             self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
             self.assertEqual(
-                str(ctx.exception), f"the library implements text-policy ABI {version}; this binding needs ABI 5"
+                str(ctx.exception),
+                f"the library implements text-policy ABI {shown}; this binding needs ABI 1.0 or a later 1.x",
             )
         # Loading goes through the same check, and caches nothing it refused.
         stand_in = Path(__file__)
@@ -1067,7 +1154,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
         cases = [
-            ({"tp_inspection_abi_version": lambda: 3}, "the library implements inspection ABI 3; this binding writes 2"),
+            ({"tp_experimental_abi_version": lambda: 4}, "the library implements experimental ABI 4; this binding uses 3"),
             (
                 {"tp_inspection_format": _lending(b"inspection-experimental-4")},
                 "the library writes inspection format 'inspection-experimental-4'; "

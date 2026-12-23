@@ -125,13 +125,12 @@ impl Refused {
         }
     }
 
-    /// Experimental: the kept violations grouped by location, one [`Finding`] per location, and
-    /// the checks of `policy` left unrun. Pass the policy that refused, whose edition names the
-    /// characters.
+    /// Experimental: the kept violations grouped by location, one [`Finding`] per location. Pass
+    /// the edition of the policy that refused, which names the characters.
     ///
     /// Findings come from the kept violations ([`Refused::violations`]); when the refusal is
     /// truncated, later locations are not among them, and [`Findings::is_truncated`] says so.
-    pub fn findings(&self, policy: &Policy) -> Findings<'_> {
+    pub fn findings(&self, edition: Edition) -> Findings<'_> {
         let violations = self.violations();
         let mut members = [0u8; WITNESSES];
         let mut starts = [0u8; WITNESSES + 1];
@@ -162,11 +161,10 @@ impl Refused {
         }
         Findings {
             refused: self,
-            edition: policy.edition(),
+            edition,
             members,
             starts,
             len,
-            checks_not_run: self.checks_not_run(policy),
         }
     }
 }
@@ -180,7 +178,6 @@ pub struct Findings<'r> {
     members: [u8; WITNESSES],
     starts: [u8; WITNESSES + 1],
     len: usize,
-    checks_not_run: Checks,
 }
 
 impl<'r> Findings<'r> {
@@ -196,13 +193,16 @@ impl<'r> Findings<'r> {
     /// The finding at `index`, in the order of the kept violations: by where each location starts
     /// and ends, whole-field limits last.
     pub fn get(&self, index: usize) -> Option<Finding<'r>> {
+        if index >= self.len {
+            return None;
+        }
         let start = usize::from(*self.starts.get(index)?);
         let end = usize::from(*self.starts.get(index + 1)?);
         let mut members = [0u8; WITNESSES];
         members
-            .get_mut(..end - start)?
+            .get_mut(..end.checked_sub(start)?)?
             .copy_from_slice(self.members.get(start..end)?);
-        (index < self.len).then_some(Finding {
+        Some(Finding {
             violations: self.refused.violations(),
             members,
             len: end - start,
@@ -213,11 +213,6 @@ impl<'r> Findings<'r> {
     /// Every finding, in order.
     pub fn iter(&self) -> impl Iterator<Item = Finding<'r>> + '_ {
         (0..self.len).filter_map(|index| self.get(index))
-    }
-
-    /// The checks the refusal left unrun.
-    pub const fn checks_not_run(&self) -> Checks {
-        self.checks_not_run
     }
 
     /// The stage that failed.
@@ -274,6 +269,13 @@ impl<'a> Finding<'a> {
     pub fn secondary(&self) -> impl Iterator<Item = &'a Reason> + 'a {
         let this = *self;
         (1..self.len).filter_map(move |member| this.violation(member).map(Violation::reason))
+    }
+
+    /// Every violation at this location, the primary first: the same location, each with its own
+    /// reason.
+    pub fn violations(&self) -> impl Iterator<Item = &'a Violation> + 'a {
+        let this = *self;
+        (0..self.len).filter_map(move |member| this.violation(member))
     }
 
     /// Every reason, the primary first.

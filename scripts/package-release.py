@@ -233,7 +233,10 @@ def strip_custom_sections(data: bytes) -> bytes:
 def package_c(shared: Path, static: Path, commit: str) -> Path:
     c = RELEASE / "c"
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
-    write(c / "lib/libtext_policy_ffi.so", stripped(shared), 0o755)
+    # The library under its SONAME, the major-version name programs load, and the name the
+    # linker takes as a link to it.
+    write(c / "lib/libtext_policy_ffi.so.1", stripped(shared), 0o755)
+    (c / "lib/libtext_policy_ffi.so").symlink_to("libtext_policy_ffi.so.1")
     write(c / "lib/libtext_policy_ffi.a", stripped(static))
     write(c / "example.c", example("c")[0])
     write(c / "README.md", released_readme(commit))
