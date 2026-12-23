@@ -139,3 +139,31 @@ fn documented_versions_and_counts_match_their_sources() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Each pinned string in destinations.md is what its short form expands to in this build, and
+/// each checksum its Rust example asserts belongs to one of them, so a changed preset cannot leave
+/// a stale pin there.
+#[test]
+fn the_destination_pins_are_this_builds_expansions() {
+    let text =
+        std::fs::read_to_string(Path::new(ROOT).join("text-policy/docs/destinations.md")).unwrap();
+    let edition = text_policy::Edition::U18_0_2026;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut pins = Vec::new();
+    for pair in lines.windows(2) {
+        let (short, pin) = (pair[0].trim(), pair[1].trim());
+        if pin.starts_with("tp1:") && !short.is_empty() && !short.starts_with("tp1:") {
+            let expanded = text_policy::Policy::parse_or_expand(short, edition).unwrap();
+            assert_eq!(expanded.as_str(), pin, "destinations.md: {short}");
+            pins.push(pin);
+        }
+    }
+    assert_eq!(pins.len(), 6);
+    for (at, _) in text.match_indices(".ends_with(\"") {
+        let suffix = text[at + 12..].split('"').next().unwrap();
+        assert!(
+            pins.iter().any(|pin| pin.ends_with(suffix)),
+            "destinations.md asserts a pin ending {suffix:?} that no listed pin has"
+        );
+    }
+}

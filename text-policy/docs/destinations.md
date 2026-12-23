@@ -61,7 +61,7 @@ let source_file = PolicyBuilder::new(edition)
     .preset(PresetId::SOURCE_V1)
     .build()?;
 assert!(commonmark_body.as_str().ends_with(":73cc84c52aa1f7a1"));
-assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:e6cf5acb1b25a2c6"));
+assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:95137428087050e6"));
 assert!(source_file.as_str().ends_with(":6a0c6c9686b9c318"));
 ```
 
