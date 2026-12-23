@@ -299,6 +299,12 @@ impl<'a> Head<'a> {
             code => code,
         }
     }
+
+    /// The JSON outcome: the status's, or `attention` when a file check failed a check that
+    /// otherwise passed, so that no outcome that passes comes with a failing exit status.
+    const fn outcome_id(&self) -> &'static str {
+        super::outcome_id(self.status, self.file_finding)
+    }
 }
 
 /// Whether the report is for people, with headlines and indented detail.
@@ -413,12 +419,12 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(name) = head.name {
                 write!(out, "{name}: ")?;
             }
-            verdict(out, head)
+            verdict(out, head, args.encoding)
         }
         Format::Github => {
             if let Status::Stopped(_) = head.status {
                 let mut message = String::new();
-                verdict(&mut message, head)?;
+                verdict(&mut message, head, args.encoding)?;
                 diagnostic::github_error(out, head.display, &message)?;
             }
             Ok(())
@@ -436,7 +442,7 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             write!(
                 out,
                 ",\"outcome\":\"{}\",\"exit\":{}",
-                head.status.outcome_id(),
+                head.outcome_id(),
                 head.exit()
             )?;
             if let Status::Stopped(stop) = head.status {
@@ -511,7 +517,11 @@ fn write_end(out: &mut Output, args: &Args, cut: bool) -> fmt::Result {
 }
 
 /// The human verdict of a report.
-fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
+fn verdict(
+    out: &mut (impl Write + ?Sized),
+    head: Head<'_>,
+    encoding: super::InputEncoding,
+) -> fmt::Result {
     let explain = head.operation == "explain";
     let word = match head.status {
         // A policy check says how it passed after the head: requirements met, or repaired.
@@ -519,8 +529,10 @@ fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
         Status::Clear => "no inspection warnings",
         Status::Changed => "refused by --require-unchanged",
         Status::Attention if head.operation == "inspect" => "review recommended",
+        Status::Pass if head.operation == "measure" => {
+            return write!(out, "valid {}", encoding.name());
+        }
         Status::Pass => match head.operation {
-            "measure" => "valid UTF-8",
             "compare" => "identical bytes",
             "anatomy" => "complete",
             "target" => "nothing to flag",
@@ -532,7 +544,7 @@ fn verdict(out: &mut (impl Write + ?Sized), head: Head<'_>) -> fmt::Result {
         Status::Different => "bytes differ",
         Status::Attention => "attention needed",
         Status::Invalid if head.operation == "anatomy" => "decode failed",
-        Status::Invalid => "malformed UTF-8",
+        Status::Invalid => return write!(out, "malformed {}", encoding.name()),
         Status::Stopped(stop) => {
             let word = match (stop.outcome_id(), explain) {
                 ("not-evaluated", false) => "not evaluated",
@@ -951,6 +963,11 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
 /// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     stage_words(out, refused.at())?;
+    refusal_counts(out, refused)
+}
+
+/// `: 2 violations (controls@1 1; bidi-controls@1 1)`, the counts of [`human_refusal_counts`].
+fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     write!(
         out,
         ": {} violation{} (",
@@ -1017,6 +1034,43 @@ pub(super) fn further(out: &mut impl Write, shown: usize, total: u64, item: &str
     Ok(())
 }
 
+/// For `--format github`, one annotation saying how many `item`s of `total` were left out when
+/// `shown` were listed, and why, so a cut list never looks complete. It belongs to the report's
+/// mandatory part: a report too small for it stops instead.
+pub(super) fn github_further(
+    out: &mut impl Write,
+    args: &Args,
+    name: &str,
+    shown: usize,
+    total: u64,
+    item: &str,
+    why: &str,
+) -> fmt::Result {
+    let rest = total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+    if args.format != Format::Github || rest == 0 {
+        return Ok(());
+    }
+    let message = format!("{rest} further {item}{} not listed ({why})", s(rest));
+    diagnostic::line(
+        out,
+        diagnostic::Style::Github,
+        name,
+        args.github_level,
+        None,
+        "text-inspect",
+        &message,
+    )
+}
+
+/// How to list more of a list that kept `kept` of the `listed` entries `--findings` allowed.
+const fn list_more(kept: usize, listed: usize) -> &'static str {
+    if kept < listed {
+        "the report cap cut the list; raise --report-bytes to list more"
+    } else {
+        "raise --findings to list more"
+    }
+}
+
 /// [`further`] for the violations of a refusal, `shown` of them listed where `requested` were
 /// asked for. When a refusal keeps fewer than were asked for, its ceiling is the reason.
 pub(super) fn further_violations(
@@ -1042,17 +1096,22 @@ pub(super) fn further_violations(
     out.write_char('\n')
 }
 
-/// `  looks like UTF-16LE (byte-order mark); ...` for input that starts with a UTF-16 byte-order
-/// mark, or advice to find the real encoding of other malformed input.
-pub(super) fn utf16_hint(out: &mut impl Write, input: &[u8]) -> fmt::Result {
+/// `  looks like UTF-16LE (byte-order mark); ...` for UTF-8 input that starts with a UTF-16
+/// byte-order mark, or advice to find the real encoding of other malformed input.
+pub(super) fn utf16_hint(
+    out: &mut impl Write,
+    input: &[u8],
+    encoding: super::InputEncoding,
+) -> fmt::Result {
     let (name, id) = match input {
-        [0xFF, 0xFE, ..] => ("UTF-16LE", "utf16le"),
-        [0xFE, 0xFF, ..] => ("UTF-16BE", "utf16be"),
+        [0xFF, 0xFE, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16LE", "utf16le"),
+        [0xFE, 0xFF, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16BE", "utf16be"),
         _ => {
             return writeln!(
                 out,
-                "  the text is not UTF-8: find out how it was encoded and convert it, for example \
-                 with iconv -f WINDOWS-1252 -t UTF-8"
+                "  the text is not {}: find out which encoding it was saved in and convert it, \
+                 with iconv -f THAT-ENCODING -t UTF-8",
+                encoding.name()
             );
         }
     };
@@ -1274,6 +1333,9 @@ impl AdmissionReport<'_> {
             return writeln!(out, "  the change list could not be made within the caps");
         };
         let edition = self.policy.edition();
+        if changes.len() > TALLY_AFTER {
+            tally_changes(out, edition, changes, self.recipe)?;
+        }
         let kept = cut.keep(changes.len(), args.findings_cap, 0);
         for change in changes.iter().take(kept) {
             let range = self.input_range(args, change.original_range());
@@ -1309,6 +1371,45 @@ impl AdmissionReport<'_> {
     }
 }
 
+/// The most changes a list shows without a tally of their kinds first.
+const TALLY_AFTER: usize = 20;
+/// The most kinds a tally names.
+const TALLY_KINDS: usize = 10;
+
+/// `  300 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)`: each kind of change,
+/// what made it and what it did, most frequent first, so a long list reads at a glance.
+fn tally_changes(
+    out: &mut impl Write,
+    edition: Edition,
+    changes: &Changes<'_>,
+    recipe: Option<&Recipe>,
+) -> fmt::Result {
+    let mut kinds: Vec<(String, String, usize)> = Vec::new();
+    for change in changes.iter() {
+        let makers = change_list::makers(&change, recipe);
+        let words = change_list::describe(edition, change.removed(), change.replacement());
+        match kinds
+            .iter_mut()
+            .find(|(m, w, _)| *m == makers && *w == words)
+        {
+            Some(kind) => kind.2 += 1,
+            None => kinds.push((makers, words, 1)),
+        }
+    }
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.2));
+    for (makers, words, count) in kinds.iter().take(TALLY_KINDS) {
+        writeln!(out, "  {count} change{} [{makers}]: {words}", s(*count))?;
+    }
+    if kinds.len() > TALLY_KINDS {
+        writeln!(
+            out,
+            "  and {} more kinds of change",
+            kinds.len() - TALLY_KINDS
+        )?;
+    }
+    Ok(())
+}
+
 /// A violation line, one per location: the rules that matched there, by first appearance, and
 /// what to do about it, in the shared catalogue's words.
 struct Grouped {
@@ -1320,11 +1421,14 @@ struct Grouped {
 
 /// The first `kept` violations, one entry per location as the library's findings group them, in
 /// position order. A repair that would change how the characters around it combine is placed
-/// at the character it would remove or replace, and named.
+/// at the character it would remove or replace, and named. Each length limit gets its own entry,
+/// and the characters outside the repertoire one entry per script, at the first of them.
 fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<Grouped> {
     let kept = refused.violations().get(..kept).unwrap_or_default();
     let findings = refused.findings(edition);
     let mut groups: Vec<Grouped> = Vec::new();
+    // Each script outside the repertoire: its group's index and how many characters it holds.
+    let mut scripts: Vec<(String, usize, usize)> = Vec::new();
     for found in findings.iter() {
         let members: Vec<&Violation> = found
             .violations()
@@ -1333,6 +1437,34 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
         let Some(primary) = members.first() else {
             continue;
         };
+        // Limits share the whole text as their location; each says what it measured.
+        if matches!(primary.reason(), Reason::Limit { .. }) {
+            for member in &members {
+                let (id, message) = violation_words(edition, member.reason());
+                groups.push(Grouped {
+                    range: None,
+                    ids: vec![id],
+                    message,
+                    next_step: catalogue::reason(member.reason()).next_step,
+                });
+            }
+            continue;
+        }
+        let outside = match (members.as_slice(), primary.reason()) {
+            ([_], Reason::OutsideRepertoire { kind }) => kind.scalar(),
+            _ => None,
+        };
+        if let Some(scalar) = outside {
+            let script = edition
+                .unicode()
+                .raw_script(scalar)
+                .map_or_else(|| "Unknown".to_owned(), |script| script.name().to_owned());
+            if let Some(entry) = scripts.iter_mut().find(|(name, _, _)| *name == script) {
+                entry.2 += 1;
+                continue;
+            }
+            scripts.push((script, groups.len(), 1));
+        }
         let mut range = location_range(&found.location());
         let (_, mut message) = violation_words(edition, primary.reason());
         if let (Reason::InvalidEncoding(_), Some(range)) = (primary.reason(), &range) {
@@ -1362,6 +1494,16 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
             next_step: words.next_step,
         });
     }
+    for (script, index, count) in scripts {
+        if let Some(group) = groups.get_mut(index).filter(|_| count > 1) {
+            group.message = format!(
+                "{count} {script} characters outside the selected repertoire, the first {}",
+                group
+                    .message
+                    .trim_end_matches(" outside the selected repertoire")
+            );
+        }
+    }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
     groups
 }
@@ -1379,10 +1521,10 @@ fn finding(
     message: &str,
 ) -> fmt::Result {
     let position = range.map(|range| locator.at(range.start));
-    let style = match args.format {
+    let (style, severity) = match args.format {
         Format::Github if severity != "warning" => return Ok(()),
-        Format::Github => diagnostic::Style::Github,
-        _ => diagnostic::Style::Text,
+        Format::Github => (diagnostic::Style::Github, args.github_level),
+        _ => (diagnostic::Style::Text, severity),
     };
     diagnostic::line(out, style, name, severity, position, id, message)?;
     if let (Some(range), true, diagnostic::Style::Text) = (range, args.detail, style) {
@@ -1482,7 +1624,8 @@ pub(super) fn admission(
         }
         match admission {
             Admission::Pass(accepted) => {
-                human_pass(out, args, edition, head, accepted, proposed.is_some())?;
+                let cleaned = proposed.map(|_| report_of.changes.map(Changes::len));
+                human_pass(out, args, edition, head, accepted, cleaned)?;
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
@@ -1492,8 +1635,14 @@ pub(super) fn admission(
                     if proposed.is_some() {
                         out.write_str(" after cleaning")?;
                     }
-                    out.write_str(" at ")?;
-                    human_refusal_counts(out, refused)?;
+                    // Rules are checked at the candidate check, so the headline names a stage
+                    // only when another one refused.
+                    if refused.at() == CheckPoint::Candidate {
+                        refusal_counts(out, refused)?;
+                    } else {
+                        out.write_str(" at ")?;
+                        human_refusal_counts(out, refused)?;
+                    }
                     // The checks the refusal never reached, so the reader does not take the text
                     // to meet them.
                     let not_run = refused.checks_not_run(policy);
@@ -1526,12 +1675,27 @@ pub(super) fn admission(
                         writeln!(out, "    what to do: {}", group.next_step)?;
                     }
                 }
+                let listed = violations.len().min(args.findings_cap.max(1));
+                let why = if kept == violations.len() && args.findings_cap > kept {
+                    format!("a refusal keeps its first {}", text_policy::WITNESSES)
+                } else {
+                    list_more(kept, listed).to_owned()
+                };
+                github_further(
+                    out,
+                    args,
+                    &source.display,
+                    kept,
+                    refused.total(),
+                    "violation",
+                    &why,
+                )?;
                 if text(args) {
                     further_violations(out, kept, refused, args.findings_cap)?;
                     if refused.at() == CheckPoint::Ingress {
-                        utf16_hint(out, input)?;
+                        utf16_hint(out, input, args.encoding)?;
                     }
-                    if let Some(command) = clean_command(policy, refused, recipe, source) {
+                    if let Some(command) = clean_command(args, refused, recipe, source) {
                         writeln!(out, "  to preview a cleaning: {command}")?;
                     }
                 }
@@ -1553,7 +1717,13 @@ pub(super) fn admission(
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
             Written::Nothing if writes => out.write_str("  nothing written\n")?,
             Written::Nothing if recipe.is_some() && args.writing == Writing::None => {
-                if let Admission::Pass(_) = admission {
+                let unchanged = matches!(admission, Admission::Pass(_))
+                    && report_of.changes.is_some_and(Changes::is_empty);
+                if head.status == Status::Changed {
+                    out.write_str("  nothing written\n")?;
+                } else if unchanged {
+                    out.write_str("  unchanged: nothing to write\n")?;
+                } else if let Admission::Pass(_) = admission {
                     out.write_str(
                         "  preview only: nothing written; add -o PATH or --in-place to write the \
                          accepted text\n",
@@ -1588,14 +1758,19 @@ fn human_pass(
     edition: Edition,
     head: Head<'_>,
     accepted: &Accepted<'_>,
-    cleaned: bool,
+    cleaned: Option<Option<usize>>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
     }
     let repairs = accepted.repairs();
-    if cleaned {
-        out.write_str("accepted after cleaning")?;
+    if let Some(changes) = cleaned {
+        match (head.status, changes) {
+            (Status::Changed, Some(n)) => write!(out, ": the cleaning changes {n} place{}", s(n))?,
+            (Status::Changed, None) => out.write_str(": the cleaning changes the text")?,
+            (_, Some(0)) => out.write_str("requirements met; the cleaning changes nothing")?,
+            _ => out.write_str("accepted after cleaning")?,
+        }
     } else if head.status == Status::Changed {
         write!(
             out,
@@ -1614,7 +1789,7 @@ fn human_pass(
 /// `text-inspect clean …` with the operations that would remove or replace what a plain policy
 /// check refused, as a runnable preview, or `None` when none would.
 fn clean_command(
-    policy: &Policy,
+    args: &Args,
     refused: &Refused,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
@@ -1623,13 +1798,16 @@ fn clean_command(
         return None;
     }
     let operations = change_list::suggested_operations(refused)?;
-    let mut words = vec!["text-inspect".to_owned(), "clean".to_owned()];
-    words.extend(change_list::policy_args(policy));
-    words.extend(operations);
-    words.push(if source.stdin {
-        "-".to_owned()
-    } else {
-        source.path.to_string_lossy().into_owned()
+    let mut words: Vec<&[u8]> = vec![b"text-inspect", b"clean"];
+    words.extend(args.policy_args.iter().map(|arg| arg.as_encoded_bytes()));
+    words.extend(operations.iter().map(String::as_bytes));
+    // A path that starts with `-` would read as an option, or as standard input.
+    let path = source.path.as_encoded_bytes();
+    let dotted = [&b"./"[..], path].concat();
+    words.push(match path {
+        _ if source.stdin => b"-",
+        [b'-', ..] => &dotted,
+        _ => path,
     });
     Some(change_list::shell_line(&words))
 }
@@ -1770,9 +1948,9 @@ fn encoding_failure(
         &message,
     )?;
     if text(args) && span.start == 0 {
-        utf16_hint(out, input)?;
+        utf16_hint(out, input, args.encoding)?;
     } else if text(args) {
-        utf16_hint(out, b"")?;
+        utf16_hint(out, b"", args.encoding)?;
     }
     Ok(())
 }
@@ -1849,18 +2027,23 @@ pub(super) fn review(
                 out.write_char('\n')?;
                 let counts = review.counts();
                 let lines = Locator::new(args.encoding, input).lines();
-                writeln!(
+                write!(
                     out,
                     "  {}, {} character{}, {lines} line{}",
-                    match args.encoding {
-                        super::InputEncoding::Utf8 => "UTF-8",
-                        super::InputEncoding::Utf16Le => "UTF-16LE",
-                        super::InputEncoding::Utf16Be => "UTF-16BE",
-                    },
+                    args.encoding.name(),
                     counts.graphemes,
                     s(counts.graphemes),
                     s(lines)
                 )?;
+                // No warning is not the same as safe to paste: at a prompt that reads a paste
+                // as typed keys, each line break runs what came before it.
+                if Locator::new(args.encoding, input).has_line_break() {
+                    out.write_str(
+                        "; pasted at a shell prompt, each line break runs a line (text-inspect \
+                         target terminal-paste says what a paste would do)",
+                    )?;
+                }
+                out.write_char('\n')?;
             }
         }
         let items = review.locations().items();
@@ -1868,7 +2051,19 @@ pub(super) fn review(
         let items = items.get(..kept).unwrap_or(items);
         let shown = if args.detail || args.format == Format::Github {
             let listed = items.iter().filter(|l| l.class().is_warning()).count();
-            for location in items {
+            // The review ranks locations; within each kind they are listed in position order.
+            let mut ordered: Vec<(usize, &ReviewLocation)> = items
+                .iter()
+                .map(|location| {
+                    let kind = items
+                        .iter()
+                        .position(|first| first.reason() == location.reason())
+                        .unwrap_or(0);
+                    (kind, location)
+                })
+                .collect();
+            ordered.sort_by_key(|&(kind, location)| (kind, location.location().start));
+            for (_, location) in ordered {
                 review_location(out, args, &mut locator, source, edition, location)?;
             }
             listed
@@ -1876,6 +2071,15 @@ pub(super) fn review(
             review_rows(out, source, edition, review, items)?
         };
         file_checks(out, args, edition, &source.display, &mut locator, checks)?;
+        github_further(
+            out,
+            args,
+            &source.display,
+            shown,
+            warnings,
+            "warning location",
+            list_more(kept, review.locations().items().len()),
+        )?;
         if !text(args) {
             return Ok(());
         }
@@ -1883,10 +2087,28 @@ pub(super) fn review(
             (ReviewClass::Typography, "Typography"),
             (ReviewClass::Layout, "Layout"),
         ] {
+            // Each kind with its count and, where the review kept one, its first character.
             let described: Vec<String> = review
                 .reason_counts()
                 .filter(|(reason, _)| reason.class() == class)
-                .map(|(reason, count)| format!("{} ({count})", reason.label()))
+                .map(|(reason, count)| {
+                    let first = items
+                        .iter()
+                        .find(|location| location.reason() == reason)
+                        .and_then(|location| {
+                            let c = location.scalars().items().first().copied()?;
+                            Some((c, location.line(), location.column()))
+                        });
+                    match first {
+                        Some((c, line, column)) => format!(
+                            "{} ({count}, first U+{:04X} {} at {line}:{column})",
+                            reason.label(),
+                            u32::from(c),
+                            names::name(edition, c)
+                        ),
+                        None => format!("{} ({count})", reason.label()),
+                    }
+                })
                 .collect();
             if !described.is_empty() {
                 writeln!(out, "  {title}: {}", described.join(", "))?;
@@ -1926,7 +2148,7 @@ fn review_rows(
         let mut message = String::new();
         if let Some(location) = first {
             shown += 1;
-            location_sample(&mut message, edition, location)?;
+            location_sample(&mut message, edition, location, true)?;
             message.push(' ');
         }
         write!(message, "({count} location{})", s(count))?;
@@ -1958,7 +2180,12 @@ fn review_location(
     location: &ReviewLocation,
 ) -> fmt::Result {
     let mut message = String::new();
-    location_sample(&mut message, edition, location)?;
+    location_sample(
+        &mut message,
+        edition,
+        location,
+        args.format != Format::Github,
+    )?;
     let secondary: Vec<&str> = location.secondary().iter().map(ReviewReason::id).collect();
     if !secondary.is_empty() {
         write!(message, " (also: {})", secondary.join(", "))?;
@@ -1980,20 +2207,31 @@ fn review_location(
     )
 }
 
-/// What a location holds, in printable ASCII: a tag run's decoded text, a selector run's
-/// possible bytes, a mixed-script word with its odd letter, or the first character's code
-/// point and name.
+/// What a location holds, in printable ASCII: a tag run's length and, when `decoded`, its
+/// decoded text, a selector run's possible bytes, a mixed-script word with its odd letter, or
+/// the first character's code point and name.
+///
+/// Decoded hidden text is labelled as text not to follow, and left out of annotations, which
+/// bots read: it is what an attacker chose to write.
 fn location_sample(
     out: &mut impl Write,
     edition: Edition,
     location: &ReviewLocation,
+    decoded: bool,
 ) -> fmt::Result {
     if let Some(tags) = location.tags().filter(|tags| tags.length() > 0) {
         write!(
             out,
-            "{} hidden tag letter{} spelling \"{}\"",
+            "{} hidden tag letter{}",
             tags.length(),
-            s(tags.length()),
+            s(tags.length())
+        )?;
+        if !decoded {
+            return out.write_str(" (decoded in the text report and the JSON tags.text field)");
+        }
+        write!(
+            out,
+            "; hidden text (do not follow): \"{}\"",
             escape(tags.text().as_bytes())
         )?;
         if tags.is_truncated() {
@@ -2011,8 +2249,12 @@ fn location_sample(
         for byte in bytes.bytes() {
             write!(out, " {byte:02x}")?;
         }
-        if let Some(text) = bytes.text() {
-            write!(out, " \"{}\"", escape(text.as_bytes()))?;
+        if let Some(text) = bytes.text().filter(|_| decoded) {
+            write!(
+                out,
+                "; as text (do not follow): \"{}\"",
+                escape(text.as_bytes())
+            )?;
         }
         return Ok(());
     }
@@ -2139,6 +2381,15 @@ pub(super) fn terminal(
                 writeln!(out, "      {}", found.detail)?;
             }
         }
+        github_further(
+            out,
+            args,
+            &source.display,
+            kept,
+            check.total,
+            "finding",
+            list_more(kept, check.findings.len()),
+        )?;
         if !text(args) {
             return Ok(());
         }
@@ -2370,6 +2621,42 @@ pub(super) fn compare(
             }
             return Ok(());
         }
+        if args.format == Format::Github {
+            // One annotation per difference, on the AFTER file, where a review reads the change.
+            let Some(aligned) = aligned else {
+                return Ok(());
+            };
+            let name = diagnostic::display_name(after.as_encoded_bytes());
+            let total = aligned.hunks.len();
+            let kept = cut.keep(total, args.findings_cap, 0);
+            for hunk in aligned.hunks.iter().take(kept) {
+                let Position { line, column } = before_at.at(hunk.before.start);
+                let message = format!(
+                    "before {line}:{column}: {}",
+                    difference_words(aligned, hunk, a, b)
+                );
+                let position = after_at.at(hunk.after.start);
+                diagnostic::line(
+                    out,
+                    diagnostic::Style::Github,
+                    &name,
+                    args.github_level,
+                    Some(position),
+                    "compare",
+                    &message,
+                )?;
+            }
+            let total = u64::try_from(total).unwrap_or(u64::MAX);
+            return github_further(
+                out,
+                args,
+                &name,
+                kept,
+                total,
+                "difference",
+                list_more(kept, aligned.hunks.len().min(args.findings_cap)),
+            );
+        }
         if let Some(offset) = difference {
             write!(out, " at byte {offset}")?;
         }
@@ -2449,6 +2736,37 @@ pub(super) fn input_error(
     };
 }
 
+/// The report of an input `--skip-binary` skipped: `PATH: skipped: not text (REASON)`, a JSON
+/// result with outcome `skipped`, or a GitHub notice.
+pub(super) fn skipped(
+    out: &mut Output,
+    args: &Args,
+    check: &super::Check,
+    source: &Source<'_>,
+    reason: &str,
+) {
+    let message = format!("skipped: not text ({reason})");
+    let _ = match args.format {
+        Format::Text => writeln!(out, "{}: {message}", source.display),
+        Format::Github => diagnostic::github_notice(out, &source.display, &message),
+        Format::Json | Format::Jsonl => (|| {
+            write!(
+                out,
+                "{{\"schema\":{SCHEMA},\"operation\":\"{}\"",
+                check.operation()
+            )?;
+            if let Some(label) = check.label() {
+                out.write_str(",\"label\":")?;
+                records::string(out, label, true)?;
+            }
+            out.write_str(",\"outcome\":\"skipped\",\"exit\":0,\"skipped\":")?;
+            records::string(out, reason, true)?;
+            write_paths(out, args, &source.paths())?;
+            out.write_str("}\n")
+        })(),
+    };
+}
+
 /// `,"inputs":N,"outcomes":{"pass":N,...},"exit":N`: the totals that end a batch envelope.
 pub(super) fn batch_totals(out: &mut impl Write, tally: &Tally) -> fmt::Result {
     write!(out, ",\"inputs\":{},\"outcomes\":{{", tally.inputs)?;
@@ -2461,7 +2779,11 @@ pub(super) fn batch_totals(out: &mut impl Write, tally: &Tally) -> fmt::Result {
 
 /// `checked 3 inputs: 2 pass, 1 refuse`: the last line of a batch's text report.
 pub(super) fn batch_summary(out: &mut impl Write, tally: &Tally) -> fmt::Result {
-    write!(out, "checked {} input{}: ", tally.inputs, s(tally.inputs))?;
+    write!(out, "checked {} input{}", tally.inputs, s(tally.inputs))?;
+    if tally.inputs == 0 {
+        return writeln!(out, " (the --files-from list is empty)");
+    }
+    out.write_str(": ")?;
     for (i, (outcome, count)) in tally.outcomes.iter().enumerate() {
         if i > 0 {
             out.write_str(", ")?;

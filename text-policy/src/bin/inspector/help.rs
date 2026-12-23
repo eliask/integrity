@@ -51,19 +51,31 @@ impl Topic {
 }
 
 pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
-    match topic {
-        Topic::Reference => reference(out),
-        Topic::Inspect => out.write_all(INSPECT.as_bytes()),
-        Topic::Measure => out.write_all(MEASURE.as_bytes()),
-        Topic::Anatomy => out.write_all(ANATOMY.as_bytes()),
-        Topic::Policy => out.write_all(POLICY.as_bytes()),
-        Topic::Clean => out.write_all(CLEAN.as_bytes()),
-        Topic::Explain => out.write_all(EXPLAIN.as_bytes()),
-        Topic::Compare => out.write_all(COMPARE.as_bytes()),
-        Topic::Target => out.write_all(TARGET.as_bytes()),
-        Topic::Facts => out.write_all(facts::HELP.as_bytes()),
+    let (page, batch) = match topic {
+        Topic::Reference => return reference(out),
+        Topic::Inspect => (INSPECT, true),
+        Topic::Measure => (MEASURE, true),
+        Topic::Anatomy => (ANATOMY, false),
+        Topic::Policy => (POLICY, true),
+        Topic::Clean => (CLEAN, true),
+        Topic::Explain => (EXPLAIN, false),
+        Topic::Compare => (COMPARE, false),
+        Topic::Target => (TARGET, true),
+        Topic::Facts => (facts::HELP, false),
+    };
+    out.write_all(page.as_bytes())?;
+    if batch {
+        out.write_all(BATCH.as_bytes())?;
     }
+    Ok(())
 }
+
+/// The options of every operation that takes several inputs.
+const BATCH: &str = "\
+Inputs and caps: --files-from PATH (one path per line, or NUL-ended with --null),
+--stdin-filename NAME, --skip-binary, --quiet, --input-bytes N, --findings N and
+--report-bytes N. text-inspect --help describes every option.
+";
 
 const INSPECT: &str = "\
 Usage: text-inspect [inspect] [--detail] [--format FORMAT] [--final-newline[=MODE]] [FILE...]
@@ -142,8 +154,9 @@ cannot tell an identifier from a string or a comment; it refuses direction contr
 characters, tag text and terminal controls and changes nothing. Each file gets a headline that
 names the policy by what it checks (a preset, \"prose@1, modified (...)\", \"Selected checks
 (...)\", \"Writing systems only (...)\", \"Length only (...)\" or \"No field restrictions\") and
-says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused at\" the
-check that failed with the exact count per rule. A repaired text gets one line per change, in
+says \"requirements met\", \"accepted with N repairs (the output differs)\" or \"refused\" with the
+exact count per rule, and the check that failed when it came before or after the rules, such
+as \"refused at ingress\" for malformed text. A repaired text gets one line per change, in
 position order: PATH:LINE:COL: change[RULE]: removed U+200B ZERO WIDTH SPACE. A refusal gets
 one line per violation kept, PATH:LINE:COL: warning[RULE]: U+XXXX NAME, and where a cleaning
 would remove or replace what it names, a runnable text-inspect clean line to preview it.
@@ -164,8 +177,8 @@ text-inspect --help lists the rule, preset and pack IDs.
 ";
 
 const CLEAN: &str = "\
-Usage: text-inspect clean POLICY TRANSFORM... [-o PATH [--overwrite] | --in-place | --write]
-                          [--detail] [--format FORMAT] [FILE...]
+Usage: text-inspect clean POLICY [TRANSFORM...] [-o PATH [--overwrite] | --in-place | --write]
+                          [--require-unchanged] [--detail] [--format FORMAT] [FILE...]
 TRANSFORM, run in the order given, each once over the text the previous one left:
   --remove SELECTOR            delete what SELECTOR matches
   --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars) in place of each match
@@ -186,11 +199,14 @@ Transform each file as you choose, then check the whole result against POLICY (t
 help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
 --write nothing is written: the report is a preview, one line per change in position order,
 PATH:LINE:COL: change[WHO]: what changed, naming the transform or the policy's repair that made
-it. A text the policy still refuses gets its violations and nothing is written. Malformed
-input is refused before any transform.
+it. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
+refuses gets its violations and nothing is written. --require-unchanged makes a preview that
+would change the text fail (outcome changed, exit 1), for CI checks. Malformed input is
+refused before any transform.
 
 Examples:
   text-inspect clean --policy prose@1 --remove U+0003 draft.txt
+  text-inspect clean --policy prose@1 draft.txt
   text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
   text-inspect clean --policy label@1 --collapse-spaces --in-place names.txt
   text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings \\
@@ -261,7 +277,7 @@ Usage:
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
   text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
-  text-inspect clean POLICY TRANSFORM... [FILE...]
+  text-inspect clean POLICY [TRANSFORM...] [FILE...]
                                              transform the text, then check it: a preview,
                                              or written with -o, --in-place or --write
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
@@ -276,19 +292,24 @@ POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --
 
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line, or ended by
 NUL with --null; - is standard input, also when there is no FILE. A list entry is a literal
-path. --stdin-filename NAME names standard input in reports. Put -- before a FILE that starts
-with -. Each input is checked on its own, with its own caps; one that cannot be read is
+path. --stdin-filename NAME names standard input in reports. --skip-binary skips and lists
+each input with a NUL byte or bytes that are not UTF-8 (outcome skipped, exit 0). Put --
+before a FILE that starts with -. Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
+Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
+what a reader sees as one character, such as a letter with its accent or a flag; an edition,
+such as u18.0.0-e18.0-cldr49-r1, names the Unicode data a check used.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line) or github (workflow annotations);
-JSON reports have schema {SCHEMA} and every error is a JSON document too. --quiet prints
-nothing but errors: the exit status is the answer. --detail adds an excerpt of the line around
-each finding and lists more; --full-source adds the whole input escaped.
+\"results\"), jsonl (one document per input, per line) or github (workflow annotations,
+::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
+error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
+the exit status is the answer. --detail adds an excerpt of the line around each finding and
+lists more; --full-source adds the whole input escaped.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.
@@ -305,8 +326,9 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
            lines that start with #. A value that names a preset is the preset; write ./prose@1
            for a file of that name.
 --policy-string STRING takes a pinned tp1: string exactly, or a short form such as label@1:any
-           or prose@1:any:line-end-whitespace@1=reject, whose packs and settings may come in any
-           order and which uses --edition or this build's newest edition.
+           or prose@1:any:line-end-whitespace@1=reject, which uses --edition or this build's
+           newest edition. A short form is PRESET:REPERTOIRE:SETTINGS in that order, each part
+           optional: packs joined by + and settings joined by commas, each in any order.
 --edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
            inspect, measure, anatomy and target. It defaults to the newest edition this build
            installs. A pinned policy names its own edition.
@@ -322,16 +344,18 @@ candidate before NFC and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag
+  skipped        0  --skip-binary: the input holds a NUL byte or is not UTF-8
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
-  changed        1  --require-unchanged and the policy would repair the input
+  changed        1  --require-unchanged and the policy would repair or a cleaning change it
   invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte
   not-evaluated  3  an input is longer than --input-bytes
   stopped        3  the check needs more storage, output or report than its cap
   error          2  usage, a malformed policy, an input that cannot be read, or an internal
                     failure; 4 for an edition this build does not install
-A file check that finds something exits 1 even when the outcome passed. Several inputs exit
+A file check that finds something in a file that otherwise passed makes its outcome
+attention, exit 1. Several inputs exit
 with the first status present in the order 2, 4, 3, 1, 0, and each keeps its own outcome.
 When the reader of standard output stops early, as head does, a report ends quietly with its
 outcome's exit status, and --write exits 2 quietly, since the accepted bytes were not all

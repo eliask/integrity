@@ -103,6 +103,15 @@ impl InputEncoding {
         }
     }
 
+    /// The encoding as a reader names it: `UTF-8`, `UTF-16LE` or `UTF-16BE`.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf16Le => "UTF-16LE",
+            Self::Utf16Be => "UTF-16BE",
+        }
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::Utf8 => "utf-8",
@@ -234,13 +243,15 @@ enum Failure {
     Fatal(CliError),
     /// This input could not be read; the others are still checked.
     Input(String),
+    /// `--skip-binary` skipped this input, which is not text, for the reason given.
+    Skipped(String),
 }
 
 impl Failure {
     /// The failure as one that ends the run: for an operation on a single input.
     fn fatal(self) -> Self {
         match self {
-            Self::Input(message) => Self::Fatal(CliError::io(message)),
+            Self::Input(message) | Self::Skipped(message) => Self::Fatal(CliError::io(message)),
             fatal @ Self::Fatal(_) => fatal,
         }
     }
@@ -282,6 +293,12 @@ struct Args {
     require_unchanged: bool,
     /// The name standard input is reported under.
     stdin_name: Option<OsString>,
+    /// The options that selected the policy, as given, for a command a report suggests.
+    policy_args: Vec<OsString>,
+    /// The command `--format github` annotates findings with: `warning` or `error`.
+    github_level: &'static str,
+    /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
+    skip_binary: bool,
 }
 
 /// What each input is checked by.
@@ -455,6 +472,7 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
 /// Every long option, and whether it takes a value. `--final-newline` takes one only after `=`.
 const OPTIONS: &[(&str, bool)] = &[
     ("--format", true),
+    ("--github-level", true),
     ("--detail", false),
     ("--full-source", false),
     ("--quiet", false),
@@ -469,6 +487,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--final-newline", false),
     ("--files-from", true),
     ("--null", false),
+    ("--skip-binary", false),
     ("--stdin-filename", true),
     ("--range", true),
     ("--encoding", true),
@@ -605,6 +624,7 @@ fn unknown_option(arg: &OsStr) -> String {
 fn missing_value(option: &str) -> String {
     let what = match option {
         "--format" => "text, json, jsonl or github",
+        "--github-level" => "warning or error",
         "--output" => "a path",
         "--files-from" => "a path, or - for standard input",
         "--stdin-filename" => "a name",
@@ -872,6 +892,36 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 span.start, span.end
             )
         }
+        PolicyStringErrorKind::UnknownId => {
+            let ids = PresetId::ALL
+                .iter()
+                .map(PresetId::as_str)
+                .chain(RuleId::ALL.iter().map(RuleId::as_str))
+                .chain(PackId::ALL.iter().map(PackId::as_str));
+            let suggestion = did_you_mean(&String::from_utf8_lossy(token), ids);
+            format!(
+                "invalid {what}: {} {}{suggestion}",
+                PolicyStringErrorKind::UnknownId,
+                at(token)
+            )
+        }
+        // Sections out of order, or settings joined by colons as `any:a@1=reject:b@1=reject`.
+        kind @ PolicyStringErrorKind::InvalidSyntax { .. }
+            if !text.starts_with(b"tp")
+                && (token.contains(&b'=')
+                    || text
+                        .split(|&b| b == b':')
+                        .filter(|s| s.contains(&b'='))
+                        .count()
+                        > 1) =>
+        {
+            format!(
+                "invalid {what}: {kind} {}; a short form is PRESET:REPERTOIRE:SETTINGS in that \
+                 order, with packs joined by + and settings by commas, as in \
+                 prose@1:latin-text@1:emoji@1=reject,bidi-controls@1=reject",
+                at(token)
+            )
+        }
         kind => format!("invalid {what}: {kind} {}", at(token)),
     };
     CliError::policy(message)
@@ -915,6 +965,39 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
         found = Some((number, line));
     }
     found.ok_or_else(|| "it holds no policy string".to_owned())
+}
+
+/// Why `--policy TEXT`, which names no file, was more likely meant as a preset or a policy
+/// string than as a path: a policy string or short form, a versioned ID such as `prose@2`, or a
+/// bare word such as `prose`. `None` for what looks like a path.
+fn not_a_policy_file(text: &str) -> Option<String> {
+    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+    let first = text.split(':').next().unwrap_or_default();
+    if text.contains(':') && (first.starts_with("tp") || first == "any" || looks_like_id(first)) {
+        return Some(
+            "a policy string, not a preset or a file; give it with --policy-string".to_owned(),
+        );
+    }
+    let word = text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !looks_like_id(text) && !word {
+        return None;
+    }
+    let names = ids.iter().map(|id| id.split('@').next().unwrap_or(id));
+    let suggestion = match did_you_mean(text, ids.iter().copied()) {
+        found if !found.is_empty() => found,
+        _ => closest(text, names).map_or_else(String::new, |name| {
+            let id = ids
+                .iter()
+                .find(|id| id.starts_with(&format!("{name}@")))
+                .unwrap_or(&name);
+            format!("; did you mean {id}?")
+        }),
+    };
+    Some(format!(
+        "not a preset{suggestion} (presets: {}) and no file of that name",
+        list_or(&ids)
+    ))
 }
 
 /// Whether `text` looks like a versioned ID, such as `prose@2`, rather than a path.
@@ -1058,6 +1141,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         writing: Writing::None,
         require_unchanged: false,
         stdin_name: None,
+        policy_args: Vec::new(),
+        github_level: "warning",
+        skip_binary: false,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1067,11 +1153,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut print_policy_string = false;
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
-    let mut input_bytes = DEFAULT_INPUT_BYTES;
+    let mut input_bytes: Option<u64> = None;
     let mut output_bytes: Option<u64> = None;
     let mut storage_bytes: Option<u64> = None;
     let mut report_bytes: Option<u64> = None;
+    let mut findings: Option<u64> = None;
     let mut format: Option<Format> = None;
+    let mut github_level: Option<&'static str> = None;
     let mut write = false;
     let mut output: Option<OsString> = None;
     let (mut overwrite, mut in_place, mut null) = (false, false, false);
@@ -1081,7 +1169,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut positional = false;
     let mut transforms: Vec<transform::Operation> = Vec::new();
     let mut words = Vec::new();
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         if positional || arg == "-" || !arg.as_encoded_bytes().starts_with(b"-") {
             words.push((arg, positional));
@@ -1128,6 +1216,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         if POLICY_OPTIONS.contains(&option) {
             policy_option.get_or_insert(option);
         }
+        if POLICY_OPTIONS.contains(&option) || option == "--edition" {
+            options
+                .policy_args
+                .extend([OsString::from(option), value.clone()]);
+        }
         if CLEAN_OPTIONS.contains(&option) {
             let text = value
                 .to_str()
@@ -1152,6 +1245,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     invalid_value(option, &value, "expected text, json, jsonl or github")
                 })?);
             }
+            "--github-level" => {
+                once(github_level.is_some())?;
+                github_level = Some(match value.to_str() {
+                    Some("warning") => "warning",
+                    Some("error") => "error",
+                    _ => {
+                        return Err(
+                            invalid_value(option, &value, "expected warning or error").into()
+                        );
+                    }
+                });
+            }
             "--detail" => options.detail = true,
             "--full-source" => options.full_source = true,
             "--quiet" => options.quiet = true,
@@ -1166,6 +1271,17 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             "--print-policy-string" => print_policy_string = true,
             "--final-newline" => {
                 once(options.final_newline.is_some())?;
+                // A mode after a space reads as a file; it was meant as the mode.
+                if let Some(mode) = args.peek().and_then(|next| next.to_str())
+                    && final_newline::Mode::parse(mode).is_some()
+                    && !Path::new(mode).exists()
+                {
+                    return Err(format!(
+                        "--final-newline takes its mode after =, as --final-newline={mode}; \
+                         alone it means --final-newline=optional"
+                    )
+                    .into());
+                }
                 options.final_newline = Some(final_newline::Mode::Optional);
             }
             "--files-from" => {
@@ -1173,6 +1289,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 files_from = Some(value);
             }
             "--null" => null = true,
+            "--skip-binary" => options.skip_binary = true,
             "--stdin-filename" => {
                 once(options.stdin_name.is_some())?;
                 options.stdin_name = Some(value);
@@ -1205,21 +1322,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 } else if let Some(preset) = value.to_str().and_then(PresetId::from_id) {
                     Base::Preset(preset)
                 } else {
-                    if let Some(text) = value.to_str()
-                        && looks_like_id(text)
-                        && !Path::new(&value).exists()
+                    if let Some(why) = value
+                        .to_str()
+                        .filter(|_| !Path::new(&value).exists())
+                        .and_then(not_a_policy_file)
                     {
-                        let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
-                        let suggestion = did_you_mean(text, ids.iter().copied());
-                        return Err(invalid_value(
-                            option,
-                            &value,
-                            format!(
-                                "not a preset{suggestion} (presets: {}) and no file of that name",
-                                list_or(&ids)
-                            ),
-                        )
-                        .into());
+                        return Err(invalid_value(option, &value, why).into());
                     }
                     Base::File(value)
                 });
@@ -1281,17 +1389,39 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     None => selectors.actions.push((rule, action)),
                 }
             }
-            "--input-bytes" => input_bytes = parse_count(option, &value)?,
-            "--output-bytes" => output_bytes = Some(parse_count(option, &value)?),
-            "--storage-bytes" => storage_bytes = Some(parse_count(option, &value)?),
-            "--report-bytes" => report_bytes = Some(parse_count(option, &value)?),
+            "--input-bytes" => {
+                once(input_bytes.is_some())?;
+                input_bytes = Some(parse_count(option, &value)?);
+            }
+            "--output-bytes" => {
+                once(output_bytes.is_some())?;
+                output_bytes = Some(parse_count(option, &value)?);
+            }
+            "--storage-bytes" => {
+                once(storage_bytes.is_some())?;
+                storage_bytes = Some(parse_count(option, &value)?);
+            }
+            "--report-bytes" => {
+                once(report_bytes.is_some())?;
+                report_bytes = Some(parse_count(option, &value)?);
+            }
             _ => {
-                let count = parse_count(option, &value)?;
-                options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
+                once(findings.is_some())?;
+                findings = Some(parse_count(option, &value)?);
             }
         }
     }
     options.format = format.unwrap_or(Format::Text);
+    let input_bytes = input_bytes.unwrap_or(DEFAULT_INPUT_BYTES);
+    if let Some(count) = findings {
+        options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
+    }
+    if let Some(level) = github_level {
+        if options.format != Format::Github {
+            return Err("--github-level sets the annotation command of --format github".into());
+        }
+        options.github_level = level;
+    }
     options.writing = match (write, output, in_place) {
         (false, None, false) => Writing::None,
         (true, None, false) => Writing::Stdout,
@@ -1377,13 +1507,6 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     };
     let mut paths: Vec<OsString> = paths.iter().map(|(path, _)| path.clone()).collect();
     let takes_policy = matches!(operation, "" | "explain" | "clean");
-    if operation == "clean" && transforms.is_empty() {
-        return Err(
-            "clean needs at least one transform: --remove, --replace, --collapse-spaces, \
-             --fold-width, --nfkc or --ascii-punctuation (text-inspect help clean)"
-                .into(),
-        );
-    }
     if operation != "clean" && !transforms.is_empty() {
         return Err(
             "--remove, --replace, --collapse-spaces, --fold-width, --nfkc and --ascii-punctuation \
@@ -1416,6 +1539,23 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         )
         .into());
     }
+    if options.skip_binary {
+        let refused = if !batch {
+            Some(format!("{operation} takes its own input"))
+        } else if options.writing != Writing::None {
+            Some("--write, -o and --in-place write one input, which is chosen".to_owned())
+        } else if encoding.is_some_and(|encoding| encoding != InputEncoding::Utf8) {
+            Some("UTF-16 text holds NUL bytes".to_owned())
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            return Err(format!(
+                "--skip-binary skips inputs of a batch that are not UTF-8 text, but {why}"
+            )
+            .into());
+        }
+    }
     if encoding.is_some() && matches!(operation, "compare" | "target") {
         return Err(format!(
             "--encoding does not apply to {operation}, which reads bytes as they are"
@@ -1423,6 +1563,20 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
+    // Accepted text is UTF-8; writing it over a UTF-16 file, or beside it, would change its
+    // encoding without a word.
+    if options.encoding != InputEncoding::Utf8
+        && matches!(options.writing, Writing::File { .. } | Writing::InPlace)
+    {
+        return Err(format!(
+            "-o and --in-place write UTF-8, but --encoding {} reads another encoding; convert \
+             the file first, as with iconv -f {} -t UTF-8, or use --write, which puts the \
+             accepted text on standard output as UTF-8",
+            options.encoding.id().replace('-', ""),
+            options.encoding.name()
+        )
+        .into());
+    }
     if writes && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(if operation.is_empty() {
             requires_policy("--write, -o and --in-place each")
@@ -1431,15 +1585,19 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
         .into());
     }
-    if options.require_unchanged && !(operation.is_empty() && has_policy) {
-        if operation == "clean" {
-            return Err("--require-unchanged checks a text as it is; clean changes it".into());
-        }
+    if options.require_unchanged && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(requires_policy("--require-unchanged").into());
     }
     if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
         return Err(format!(
             "--final-newline applies to inspect and policy checks, not {operation}"
+        )
+        .into());
+    }
+    if options.format == Format::Github && matches!(operation, "anatomy" | "explain") {
+        return Err(format!(
+            "{operation} shows one input in detail and writes no annotations; use --format text, \
+             json or jsonl"
         )
         .into());
     }
@@ -1614,7 +1772,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 return Err("--write, -o and --in-place write the result for one input".into());
             }
             Writing::File { path, overwrite } => {
-                write::check_destination(path, *overwrite, input)?;
+                write::check_destination(
+                    "-o",
+                    path,
+                    *overwrite,
+                    input,
+                    "is the input file; to replace the input, use --in-place",
+                )?;
             }
             Writing::InPlace if input == "-" => {
                 return Err(
@@ -1685,6 +1849,15 @@ impl Status {
             Self::Invalid => "invalid",
             Self::Stopped(stop) => stop.outcome_id(),
         }
+    }
+}
+
+/// The outcome of a report with `status`: `attention` when a file check found something in a
+/// file whose check otherwise passed.
+const fn outcome_id(status: Status, file_finding: bool) -> &'static str {
+    match status.exit() {
+        0 if file_finding => "attention",
+        _ => status.outcome_id(),
     }
 }
 
@@ -1878,12 +2051,19 @@ pub(crate) struct Source<'a> {
     name: &'a OsStr,
     /// The path in the human report and annotations.
     display: String,
+    /// Whether an input that is not text is skipped: `--skip-binary`.
+    skip_binary: bool,
 }
 
 impl<'a> Source<'a> {
     /// An input given as `path`; `listed` when a `--files-from` list named it, so that `-` is a
     /// file of that name.
-    fn new(path: &'a OsStr, listed: bool, stdin_name: Option<&'a OsStr>) -> Self {
+    fn new(
+        path: &'a OsStr,
+        listed: bool,
+        stdin_name: Option<&'a OsStr>,
+        skip_binary: bool,
+    ) -> Self {
         let stdin = !listed && path == "-";
         let name = match stdin_name {
             Some(stdin_name) if stdin => stdin_name,
@@ -1899,17 +2079,34 @@ impl<'a> Source<'a> {
             stdin,
             name,
             display,
+            skip_binary,
         }
     }
 
-    /// The input's bytes, at most `limit + 1` of them.
+    /// The input's bytes, at most `limit + 1` of them, or with `--skip-binary` why it was
+    /// skipped: a NUL byte, or bytes that are not UTF-8.
     fn read(&self, limit: usize) -> Result<Vec<u8>, Failure> {
         let path: &OsStr = if !self.stdin && self.path == "-" {
             OsStr::new("./-")
         } else {
             self.path
         };
-        read(path, limit)
+        let bytes = read(path, limit)?;
+        if self.skip_binary {
+            if let Some(at) = bytes.iter().position(|&b| b == 0) {
+                return Err(Failure::Skipped(format!("a NUL byte at byte {at}")));
+            }
+            // A sequence cut by the input cap is not a sign of binary data.
+            if let Err(error) = std::str::from_utf8(&bytes)
+                && (error.error_len().is_some() || bytes.len() <= limit)
+            {
+                return Err(Failure::Skipped(format!(
+                    "not UTF-8 at byte {}",
+                    error.valid_up_to()
+                )));
+            }
+        }
+        Ok(bytes)
     }
 
     /// `error` with this input's real length, when it is a regular file.
@@ -2044,10 +2241,14 @@ fn run_admission(
         }
         _ => None,
     };
+    // Whether the accepted text differs from the input: by a repair, or for a cleaning by any
+    // change, a removed byte-order mark included.
+    let differs = |accepted: &text_policy::Accepted<'_>| match cleaned {
+        Some(_) => signature > 0 || original.is_none_or(|original| original != accepted.as_str()),
+        None => !accepted.repairs().is_empty(),
+    };
     let status = match admission {
-        Admission::Pass(accepted) if args.require_unchanged && !accepted.repairs().is_empty() => {
-            Status::Changed
-        }
+        Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_) => Status::Refuse,
     };
@@ -2376,7 +2577,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     let mut tally = Tally::default();
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) => CliError::io(message),
+        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
     if envelope {
         stdout
@@ -2392,14 +2593,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 break;
             }
         };
-        let source = Source::new(&path, listed, args.stdin_name.as_deref());
+        let source = Source::new(&path, listed, args.stdin_name.as_deref(), args.skip_binary);
         let mut out = render::Output::new(args.report_bytes);
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => (
-                checked.status.outcome_id(),
+                outcome_id(checked.status, checked.file_finding),
                 checked.exit(),
                 checked.file_finding,
             ),
+            Err(Failure::Skipped(reason)) => {
+                out = render::Output::new(usize::MAX);
+                render::skipped(&mut out, args, check, &source, &reason);
+                ("skipped", 0, false)
+            }
             Err(Failure::Input(message)) => {
                 out = render::Output::new(usize::MAX);
                 render::input_error(&mut out, args, check, &source, &message);
@@ -2470,7 +2676,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) => CliError::io(message),
+        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
     let mut out = render::Output::new(args.report_bytes);
     let status = match &args.operation {
@@ -2578,16 +2784,20 @@ fn run_compare(
 }
 
 /// Report `error` the way the requested format reports errors: a JSON document under a JSON
-/// format, a line on standard error otherwise.
+/// format, a GitHub `::error` command under `github`, a line on standard error otherwise.
 fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
     if error.message.is_empty() {
         return;
     }
-    if format.json()
+    if format != Format::Text
         && let Some(stdout) = stdout
     {
         let mut doc = String::new();
-        let _ = render::error_document(&mut doc, error);
+        let _ = if format.json() {
+            render::error_document(&mut doc, error)
+        } else {
+            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {}", error.message))
+        };
         if stdout.send(doc.as_bytes()).is_ok() {
             return;
         }

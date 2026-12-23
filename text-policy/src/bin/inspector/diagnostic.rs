@@ -127,6 +127,12 @@ impl<'a> Locator<'a> {
         feeds + usize::from(open)
     }
 
+    /// Whether the input holds a line break, LF or CR.
+    pub(super) fn has_line_break(&self) -> bool {
+        self.scalars(0)
+            .any(|item| matches!(item.scalar, Some('\n' | '\r')))
+    }
+
     /// The position of byte `offset`.
     pub(super) fn at(&mut self, offset: usize) -> Position {
         if offset < self.at {
@@ -151,8 +157,9 @@ impl<'a> Locator<'a> {
     }
 
     /// Two lines: the escaped text of the line `span` starts on, at most [`EXCERPT_SIDE`] bytes
-    /// of it on each side of the span and [`EXCERPT_SPAN`] of the span, and carets under the
-    /// span. Each starts with `indent`. An excerpt cut short says so with `...`.
+    /// of it on each side of the span and [`EXCERPT_SPAN`] of the span, and a caret under each
+    /// character of the span, at the start of its escape. Each starts with `indent`. An excerpt
+    /// cut short says so with `...`.
     pub(super) fn excerpt(
         &mut self,
         out: &mut impl Write,
@@ -163,6 +170,7 @@ impl<'a> Locator<'a> {
         let mut before: VecDeque<String> = VecDeque::new();
         let (mut before_len, mut before_cut) = (0, false);
         let (mut inside, mut inside_cut) = (String::new(), false);
+        let mut carets = String::new();
         let (mut after, mut after_cut) = (String::new(), false);
         for item in self.scalars(self.line_start) {
             if item.scalar == Some('\n') && item.range.start >= span.start {
@@ -181,6 +189,8 @@ impl<'a> Locator<'a> {
                     inside_cut = true;
                 } else {
                     inside.push_str(&piece);
+                    carets.push('^');
+                    carets.extend(std::iter::repeat_n(' ', piece.len().saturating_sub(1)));
                 }
             } else if after.len() + piece.len() <= EXCERPT_SIDE {
                 after.push_str(&piece);
@@ -191,7 +201,6 @@ impl<'a> Locator<'a> {
         }
         let ellipsis = |cut: bool| if cut { "..." } else { "" };
         let pad = ellipsis(before_cut).len() + before_len;
-        let marked = inside.len() + ellipsis(inside_cut).len();
         writeln!(
             out,
             "{indent}{}{}{inside}{}{after}{}",
@@ -200,7 +209,10 @@ impl<'a> Locator<'a> {
             ellipsis(inside_cut),
             ellipsis(after_cut)
         )?;
-        writeln!(out, "{indent}{:pad$}{}", "", "^".repeat(marked.max(1)))
+        if carets.is_empty() {
+            carets.push('^');
+        }
+        writeln!(out, "{indent}{:pad$}{}", "", carets.trim_end())
     }
 
     /// `item` in the escaped notation.
@@ -299,6 +311,15 @@ pub(super) fn github_error(out: &mut impl Write, name: Option<&str>, message: &s
     out.write_char('\n')
 }
 
+/// A GitHub `::notice` line about an input, such as one `--skip-binary` skipped.
+pub(super) fn github_notice(out: &mut impl Write, name: &str, message: &str) -> fmt::Result {
+    out.write_str("::notice file=")?;
+    github_property(out, name)?;
+    out.write_str("::")?;
+    github_data(out, message)?;
+    out.write_char('\n')
+}
+
 /// The message of a workflow command, with the characters GitHub decodes percent-encoded.
 fn github_data(out: &mut impl Write, text: &str) -> fmt::Result {
     for c in text.chars() {
@@ -353,7 +374,7 @@ mod tests {
         assert_eq!(at.at(2), Position { line: 1, column: 3 });
         let mut out = String::new();
         at.excerpt(&mut out, "", &(1..2)).unwrap();
-        assert_eq!(out, "\\xFF\\xFFa\\xE2\\x80\n    ^^^^\n");
+        assert_eq!(out, "\\xFF\\xFFa\\xE2\\x80\n    ^\n");
     }
 
     #[test]
@@ -373,10 +394,7 @@ mod tests {
         Locator::new(InputEncoding::Utf8, input)
             .excerpt(&mut out, "  ", &(12..15))
             .unwrap();
-        assert_eq!(
-            out,
-            "  let s = \"abc\\u{202E}def\";\n              ^^^^^^^^\n"
-        );
+        assert_eq!(out, "  let s = \"abc\\u{202E}def\";\n              ^\n");
         let long = format!("{}\u{200B}{}", "a".repeat(100), "b".repeat(100));
         let mut out = String::new();
         Locator::new(InputEncoding::Utf8, long.as_bytes())
@@ -387,10 +405,7 @@ mod tests {
             first,
             format!("...{}\\u{{200B}}{}...", "a".repeat(60), "b".repeat(60))
         );
-        assert_eq!(
-            out.lines().nth(1).unwrap(),
-            format!("{}^^^^^^^^", " ".repeat(63))
-        );
+        assert_eq!(out.lines().nth(1).unwrap(), format!("{}^", " ".repeat(63)));
     }
 
     #[test]

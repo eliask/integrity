@@ -214,7 +214,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: refused after cleaning at the candidate check: 1 violation \
+        "pdf.txt: prose@1: refused after cleaning: 1 violation \
          (controls-except-lf@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
          pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT\n\
          pdf.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
@@ -302,6 +302,8 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         ("echo hi\u{0003} && rm -rf foo\n", "--remove U+0003 -"),
         ("Invoice_\u{202E}fdp.exe", "--remove direction-controls -"),
         ("a\u{2028}b", "--replace U+2028=LF -"),
+        // A cell mark separates words, so the hint replaces it rather than joining them.
+        ("Cell A\u{0007}Cell B\n", "--replace U+0007=SPACE -"),
     ] {
         let output = pipe(&["--policy", "prose@1", "-"], input.as_bytes());
         assert!(
@@ -382,6 +384,79 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
         "{}",
         text(&output)
     );
+}
+
+/// `clean` with a policy and no transform previews the policy's own repairs, and
+/// `--require-unchanged` makes a preview that would change the text fail.
+#[test]
+fn clean_without_a_transform_previews_the_policys_repairs() {
+    let crlf = b"line1\r\nline2\r\n";
+    let output = pipe(&["clean", "--policy", "prose@1", "-"], crlf);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        text(&output),
+        "<stdin>: prose@1: accepted after cleaning | output 12 bytes, 12 scalars, 12 UTF-16 \
+         units, 12 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
+         <stdin>:1:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n\
+         <stdin>:2:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n  \
+         preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
+    );
+    let output = pipe(
+        &["clean", "--policy", "prose@1", "--require-unchanged", "-"],
+        crlf,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        first_line(text(&output))
+            .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places |"),
+        "{}",
+        text(&output)
+    );
+    let report = Json::parse(
+        &pipe(
+            &[
+                "clean",
+                "--policy",
+                "prose@1",
+                "--require-unchanged",
+                "--format",
+                "json",
+                "-",
+            ],
+            crlf,
+        )
+        .stdout,
+    );
+    assert_eq!(report.field("outcome").text(), "changed");
+    // A transform that changes the text counts, as a repair does.
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "U+0041",
+            "--require-unchanged",
+            "-",
+        ],
+        b"xAy\n",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    for args in [
+        &["clean", "--policy", "prose@1", "-"][..],
+        &["clean", "--policy", "prose@1", "--require-unchanged", "-"][..],
+    ] {
+        let output = pipe(args, b"ok\n");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(
+            text(&output).contains(
+                ": prose@1: requirements met; the cleaning changes nothing | output 3 bytes"
+            ),
+            "{}",
+            text(&output)
+        );
+        assert!(text(&output).ends_with("  unchanged: nothing to write\n"));
+    }
 }
 
 #[test]

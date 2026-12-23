@@ -615,9 +615,15 @@ fn human_anatomy(
     if let Some(ref f) = report.failure {
         write!(out, " ({} at bytes {}..{})", f.reason, f.start, f.end)?;
     }
+    // A failed decode counts what it decoded before the failure, not the whole input.
+    let counted = if report.failure.is_some() {
+        format!("input {} bytes; decoded before the failure", input.len())
+    } else {
+        "input".to_owned()
+    };
     writeln!(
         out,
-        " | input {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
+        " | {counted} {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
         report.valid_prefix_end,
         s(report.valid_prefix_end),
         report.total_scalars,
