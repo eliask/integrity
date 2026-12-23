@@ -291,7 +291,7 @@ policy = tp.Policy.build(
 )
 refused = policy.admit("Al\u200bice", policy.options_for_text(40))
 for finding, words in zip(refused.findings["items"], refused.descriptions):
-    explanation, next_step = tp.explain(finding["reasons"][0]["id"])
+    _, next_step = tp.explain(finding["reasons"][0]["id"])
     print(f"Your name {words}. {next_step}", finding["location"]["span"])
 if "limits" in refused.findings["checks_not_run"]:
     print("The length was not checked yet.")
@@ -302,7 +302,7 @@ Your name contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Al'.
 The length was not checked yet.
 ```
 
-- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's name and code point when the finding has one, and where it is: the text before it on its line, at most 12 graphemes cut between graphemes so no letter, emoji or flag is split, with the line number after the first line; `at the start`; or a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`. The words quote the input as passed, so a form value is quoted as the browser submitted it ([Where ranges point](#where-ranges-point)).
+- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's name and code point when the finding has one, and where it is: the text before it on its line, at most 12 graphemes cut between graphemes so no letter, emoji or flag is split, with the line number after the first line; `at the start`; or a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`.
 - **What was not checked.** Admission stops at the first stage that fails, so a refusal at the candidate check says nothing about length: `checks_not_run` lists the checks of the policy it never reached, among `repairs`, `rules`, `normalization` and `limits`. Say they are unchecked; never imply the text meets them. To check them anyway, admit the value again once the person has fixed it.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
 - **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules, the packs, the rules with whether each can repair, the units, the checks and every explanation.
