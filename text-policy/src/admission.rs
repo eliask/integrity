@@ -333,7 +333,17 @@ impl fmt::Display for DescribedReason<'_> {
         match *self.reason {
             Reason::InvalidEncoding(kind) => write!(out, "{kind}"),
             Reason::Rule { id, kind } => matched(out, id.as_str(), kind),
-            Reason::OutsideRepertoire { kind } => matched(out, "repertoire@1", kind),
+            // The character, by code point and name: the kind's label alone names none.
+            Reason::OutsideRepertoire { kind } => match kind.scalar() {
+                Some(scalar) => {
+                    write!(out, "repertoire@1 matched U+{:04X}", u32::from(scalar))?;
+                    if let Some(name) = self.edition.unicode().scalar_display_name(scalar) {
+                        write!(out, " {name}")?;
+                    }
+                    out.write_str(" outside the selected repertoire")
+                }
+                None => matched(out, "repertoire@1", kind),
+            },
             Reason::RepairConflict { id, cause } => {
                 let msg = match cause {
                     ConflictCause::StillMatches => "still matches after repair",

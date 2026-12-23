@@ -16,8 +16,9 @@ use text_policy::inspection::review::{
 use text_policy::transform::{Recipe, Transformed};
 use text_policy::{
     Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
-    EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
-    Refused, Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
+    EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
+    Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire, Resource, RuleId,
+    Subject, Unit, Violation, catalogue, escape,
 };
 
 use super::diagnostic::{self, Locator, Position};
@@ -667,6 +668,15 @@ pub(super) fn json_edition(out: &mut impl Write, edition: Edition, cut: Cut) -> 
     Ok(())
 }
 
+/// ` | edition ID`, which a human report shows only with `--detail`: JSON always names the
+/// edition, and a reader of the default report has no use for it.
+pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition) -> fmt::Result {
+    if args.detail {
+        write!(out, " | edition {}", edition.id())?;
+    }
+    Ok(())
+}
+
 /// How a policy check passed: `requirements met`, `valid UTF-8` for a policy that checks
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
 pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: usize) -> fmt::Result {
@@ -753,10 +763,12 @@ fn policy_limits(policy: &Policy) -> impl Iterator<Item = (Unit, LimitBounds)> +
 /// BOM handling.
 pub(super) fn write_policy_human(
     out: &mut impl Write,
+    args: &Args,
     policy: &Policy,
     label: &str,
 ) -> fmt::Result {
-    write!(out, " | {label} | {}", policy.edition().id())?;
+    write!(out, " | {label}")?;
+    human_edition(out, args, policy.edition())?;
     if policy.bom() == BomMode::StripEncodedSignature {
         out.write_str(" | strips a byte-order mark")?;
     }
@@ -770,6 +782,9 @@ struct MatchText {
     kind: MatchKind,
     edition: Edition,
     invisibles: bool,
+    /// Whether to spell out the context a joiner needs, which only `--detail` and `explain`
+    /// show.
+    conditions: bool,
 }
 
 impl fmt::Display for MatchText {
@@ -778,6 +793,7 @@ impl fmt::Display for MatchText {
             kind,
             edition,
             invisibles,
+            conditions,
         } = *self;
         if kind == MatchKind::TagPayload {
             return out.write_str(if invisibles {
@@ -805,7 +821,7 @@ impl fmt::Display for MatchText {
             MatchKind::Scalar {
                 scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                 ..
-            } if invisibles => {
+            } if invisibles && conditions => {
                 out.write_str(concat!(
                     " (requires a listed emoji spelling covering the whole grapheme cluster",
                     " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
@@ -844,13 +860,15 @@ impl fmt::Display for ReasonText<'_> {
             kind,
             edition: self.1,
             invisibles: rule == Some(RuleId::INVISIBLES_V1),
+            conditions: true,
         };
         write!(out, "{name} matched {text}")
     }
 }
 
-/// The ID a diagnostic line names a violation by, and what it says.
-fn violation_words(edition: Edition, reason: &Reason) -> (String, String) {
+/// The ID a diagnostic line names a violation by, and what it says; `conditions` as for
+/// [`MatchText`].
+fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (String, String) {
     match *reason {
         Reason::Rule { id, kind } => (
             id.as_str().to_owned(),
@@ -858,6 +876,7 @@ fn violation_words(edition: Edition, reason: &Reason) -> (String, String) {
                 kind,
                 edition,
                 invisibles: id == RuleId::INVISIBLES_V1,
+                conditions,
             }
             .to_string(),
         ),
@@ -867,6 +886,7 @@ fn violation_words(edition: Edition, reason: &Reason) -> (String, String) {
                 kind,
                 edition,
                 invisibles: false,
+                conditions,
             }
             .to_string(),
         ),
@@ -1012,6 +1032,104 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
         }
     }
     out.write_char(')')
+}
+
+/// `: 5 places (rule matches: bidi-controls@1 1; line-breaks@1 3)`: how many places a refusal
+/// lists, the number a reader counts in the lines below, then what each rule matched, worded so
+/// it does not read as the same count. A length limit gives the measured length and the bound,
+/// `graphemes: 31, maximum 20`. A tally that only repeats the place count under one rule is left
+/// out, since the line names the rule. A refusal that kept only its first violations counts at
+/// least the places among them, or the matches of its most frequent rule, which matches once per
+/// place.
+fn refusal_places(out: &mut impl Write, refused: &Refused, groups: &[Grouped]) -> fmt::Result {
+    let mut places: usize = groups.iter().map(|group| group.places).sum();
+    let at_least = if refused.is_truncated() {
+        let most = refused
+            .counts()
+            .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
+            .map(|(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
+            .max()
+            .unwrap_or(0);
+        places = places.max(most);
+        "at least "
+    } else {
+        ""
+    };
+    write!(out, ": {at_least}{places} place{}", s(places))?;
+    let mut matched: Vec<String> = Vec::new();
+    let mut limits: Vec<String> = Vec::new();
+    for (subject, count) in refused.counts() {
+        let Subject::Limit { unit, direction } = subject else {
+            let mut words = String::new();
+            subject_words(&mut words, subject)?;
+            matched.push(format!("{words} {count}"));
+            continue;
+        };
+        let bound = match direction {
+            Direction::Min => "minimum",
+            _ => "maximum",
+        };
+        let measured =
+            refused
+                .violations()
+                .iter()
+                .find_map(|violation| match *violation.reason() {
+                    Reason::Limit {
+                        unit: found,
+                        direction: way,
+                        bound,
+                        actual,
+                    } if found == unit && way == direction => Some((actual, bound)),
+                    _ => None,
+                });
+        limits.push(match measured {
+            Some((actual, limit)) => format!("{}: {actual}, {bound} {limit}", unit.id()),
+            None => format!("{}: outside the {bound}", unit.id()),
+        });
+    }
+    let only_repeats = matched.len() == 1
+        && refused.counts().next().is_some_and(|(subject, count)| {
+            !matches!(subject, Subject::Limit { .. })
+                && u64::try_from(places).is_ok_and(|places| places == count)
+        });
+    let mut parts: Vec<String> = Vec::new();
+    if !matched.is_empty() && !only_repeats {
+        parts.push(format!("rule matches: {}", matched.join("; ")));
+    }
+    parts.extend(limits);
+    if !parts.is_empty() {
+        write!(out, " ({})", parts.join("; "))?;
+    }
+    Ok(())
+}
+
+/// What a refusal's place lines left out, each as a line: places beyond `--findings` or the
+/// report cap, and the rule matches a refusal did not keep, since it keeps its first 64.
+fn places_left_out(
+    refused: &Refused,
+    groups: &[Grouped],
+    kept: usize,
+    findings: usize,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let rest: usize = groups.iter().skip(kept).map(|group| group.places).sum();
+    if rest > 0 {
+        lines.push(format!(
+            "{rest} further place{} not listed; {}",
+            s(rest),
+            list_more(kept, groups.len().min(findings.max(1)))
+        ));
+    }
+    let kept_matches = u64::try_from(refused.violations().len()).unwrap_or(u64::MAX);
+    let unkept = refused.total().saturating_sub(kept_matches);
+    if unkept > 0 {
+        lines.push(format!(
+            "{unkept} further rule match{} not listed (a refusal keeps its first {})",
+            if unkept == 1 { "" } else { "es" },
+            text_policy::WITNESSES
+        ));
+    }
+    lines
 }
 
 /// ` (REASON at LOCATION)`: the first violation, for a headline.
@@ -1424,21 +1542,258 @@ fn tally_changes(
 /// what to do about it, in the shared catalogue's words.
 struct Grouped {
     range: Option<Range<usize>>,
+    /// The places it stands for: one, or each character of a script outside the repertoire.
+    places: usize,
     ids: Vec<String>,
     message: String,
     next_step: &'static str,
 }
 
+/// What a refusal's lines need to name the characters at each place.
+#[derive(Clone, Copy)]
+struct Naming<'a> {
+    edition: Edition,
+    /// The text the violations locate: the input, or a refused cleaning's proposed text.
+    text: Input<'a>,
+    /// `--detail`, which spells out the context a joiner needs.
+    detail: bool,
+    /// For GitHub annotations, which bots read: decoded hidden text is left out.
+    annotation: bool,
+}
+
+impl Naming<'_> {
+    /// The characters of the text in `range`, in its units.
+    fn chars(&self, range: Range<usize>) -> Vec<char> {
+        let utf16 = |units: &mut dyn Iterator<Item = u16>| {
+            char::decode_utf16(units)
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect()
+        };
+        match self.text {
+            Input::Str(text) => text
+                .get(range)
+                .map_or_else(Vec::new, |t| t.chars().collect()),
+            Input::Utf8Bytes(raw) => raw
+                .get(range)
+                .map_or_else(Vec::new, |b| String::from_utf8_lossy(b).chars().collect()),
+            Input::Utf16LeBytes(raw) => raw.get(range).map_or_else(Vec::new, |b| {
+                utf16(&mut b.chunks_exact(2).map(|p| match *p {
+                    [low, high] => u16::from_le_bytes([low, high]),
+                    _ => 0,
+                }))
+            }),
+            Input::Utf16BeBytes(raw) => raw.get(range).map_or_else(Vec::new, |b| {
+                utf16(&mut b.chunks_exact(2).map(|p| match *p {
+                    [high, low] => u16::from_be_bytes([high, low]),
+                    _ => 0,
+                }))
+            }),
+            Input::Utf16Units(units) => units
+                .get(range)
+                .map_or_else(Vec::new, |u| utf16(&mut u.iter().copied())),
+            _ => Vec::new(),
+        }
+    }
+
+    /// What is at one place, naming its characters: a character's code point and name, a
+    /// mixed-script word's odd letter and scripts, a sequence and its NFC form, hidden tag text,
+    /// or what matched and the characters it covers.
+    fn words(&self, found: &Finding<'_>, reason: &Reason, range: Option<Range<usize>>) -> String {
+        let edition = self.edition;
+        let chars = range
+            .clone()
+            .map(|range| self.chars(range))
+            .unwrap_or_default();
+        let kind = reason.kind();
+        if kind == Some(MatchKind::MixedScriptWord)
+            && let Ok(Some(letters)) = found.word_letters(edition, self.text)
+            && let Some(odd) = letters.odd().items().first()
+        {
+            return odd_letter_words(edition, odd.scalar(), odd.scripts(), letters.majority());
+        }
+        if kind == Some(MatchKind::TagPayload) {
+            return tag_words(edition, &chars, !self.annotation);
+        }
+        if kind == Some(MatchKind::NonNfc) {
+            return nfc_words(edition, &chars);
+        }
+        let (_, mut message) = violation_words(edition, reason, self.detail);
+        match reason {
+            Reason::InvalidEncoding(_) => {
+                if let Some(range) = range {
+                    let bytes = match self.text {
+                        Input::Utf8Bytes(raw)
+                        | Input::Utf16LeBytes(raw)
+                        | Input::Utf16BeBytes(raw) => raw.get(range.clone()).unwrap_or_default(),
+                        _ => &[],
+                    };
+                    let _ = write!(message, " at byte {} (\"{}\")", range.start, escape(bytes));
+                }
+            }
+            _ if kind.and_then(MatchKind::scalar).is_some() => {}
+            _ if !chars.is_empty() => {
+                let _ = write!(message, ": {}", sequence_words(edition, &chars));
+            }
+            _ if range.is_some_and(|range| range.is_empty()) => {
+                message.push_str(": the text is empty")
+            }
+            _ => {}
+        }
+        message
+    }
+}
+
+/// `U+0065 U+0301`: a few characters by code point, one by code point and name, and more as the
+/// first and how many follow, as the review names a location.
+pub(super) fn sequence_words(edition: Edition, chars: &[char]) -> String {
+    match chars {
+        [] => String::new(),
+        [c] => format!("U+{:04X} {}", u32::from(*c), names::name(edition, *c)),
+        _ if chars.len() <= 4 => chars
+            .iter()
+            .map(|c| format!("U+{:04X}", u32::from(*c)))
+            .collect::<Vec<_>>()
+            .join(" "),
+        [first, rest @ ..] => format!(
+            "U+{:04X} {} and {} more",
+            u32::from(*first),
+            names::name(edition, *first),
+            rest.len()
+        ),
+    }
+}
+
+/// `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`: a mixed-script word's odd
+/// letter, its scripts and the script of the word.
+fn odd_letter_words(
+    edition: Edition,
+    scalar: char,
+    scripts: bounded_unicode::ScriptExtensions,
+    majority: Option<bounded_unicode::RawScript>,
+) -> String {
+    let scripts: Vec<&str> = scripts.iter().map(|script| script.name()).collect();
+    let mut words = format!(
+        "U+{:04X} {} ({})",
+        u32::from(scalar),
+        names::name(edition, scalar),
+        scripts.join(", ")
+    );
+    if let Some(majority) = majority {
+        let _ = write!(words, " in a {} word", majority.name());
+    }
+    words
+}
+
+/// The most hidden tag text a line quotes.
+const TAG_TEXT_CHARS: usize = 80;
+
+/// `49 hidden tag letters (U+E0049 TAG LATIN CAPITAL LETTER I and 48 more); hidden text (do not
+/// follow): "..."`, with the decoded text only when `decoded`: annotations, which bots read,
+/// leave it out.
+fn tag_words(edition: Edition, chars: &[char], decoded: bool) -> String {
+    let tags: Vec<char> = chars
+        .iter()
+        .copied()
+        .filter(|c| ('\u{E0000}'..='\u{E007F}').contains(c))
+        .collect();
+    let mut words = format!(
+        "{} hidden tag letter{} ({})",
+        tags.len(),
+        s(tags.len()),
+        sequence_words(edition, chars)
+    );
+    if !decoded {
+        words.push_str(" (decoded in the text report)");
+        return words;
+    }
+    let text: String = tags
+        .iter()
+        .filter_map(|&c| char::from_u32(u32::from(c) - 0xE0000))
+        .filter(|c| (' '..='~').contains(c))
+        .take(TAG_TEXT_CHARS)
+        .collect();
+    let _ = write!(
+        words,
+        "; hidden text (do not follow): \"{}\"",
+        escape(text.as_bytes())
+    );
+    if tags.len() > TAG_TEXT_CHARS {
+        words.push_str("...");
+    }
+    words
+}
+
+/// A meter that never refuses, for normalizing a few characters a report names.
+struct Unmetered;
+
+impl bounded_unicode::Meter for Unmetered {
+    type Error = bounded_unicode::NormalizationError;
+}
+
+/// `U+0065 U+0308, NFC U+00EB LATIN SMALL LETTER E WITH DIAERESIS`: a sequence that is not in
+/// NFC and its NFC form, in the edition's data.
+pub(super) fn nfc_words(edition: Edition, chars: &[char]) -> String {
+    sequence_words(edition, chars) + &nfc_form(edition, chars)
+}
+
+/// `, NFC U+00EB LATIN SMALL LETTER E WITH DIAERESIS`: the NFC form of `chars`.
+fn nfc_form(edition: Edition, chars: &[char]) -> String {
+    let text: String = chars.iter().collect();
+    edition
+        .unicode()
+        .nfc_scalars(&text, &mut Unmetered)
+        .map_or_else(
+            |_| String::new(),
+            |nfc| format!(", NFC {}", sequence_words(edition, &nfc)),
+        )
+}
+
+/// `; --allow cyrillic-text@1 adds it`, or that no pack covers it: how a field could take a
+/// character outside its repertoire.
+fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
+    let mut text = [0u8; 4];
+    let text: &str = scalar.encode_utf8(&mut text);
+    let covering: Vec<&str> = PackId::ALL
+        .iter()
+        .filter(|&&pack| {
+            PolicyBuilder::new(edition)
+                .repertoire(Repertoire::packs(PackSet::single(pack)))
+                .build()
+                .ok()
+                .and_then(|policy| {
+                    policy
+                        .admit(Input::str(text), &Options::for_max_input(4))
+                        .ok()
+                })
+                .is_some_and(|admission| matches!(admission, Admission::Pass(_)))
+        })
+        .map(PackId::as_str)
+        .collect();
+    match covering.as_slice() {
+        [] => format!(
+            "; no pack covers {script}, so only a field that accepts any writing system takes it"
+        ),
+        packs => format!(
+            "; --allow {} adds {script}, or accept any writing system",
+            packs.join(" or --allow ")
+        ),
+    }
+}
+
 /// The first `kept` violations, one entry per location as the library's findings group them, in
-/// position order. A repair that would change how the characters around it combine is placed
-/// at the character it would remove or replace, and named. Each length limit gets its own entry,
-/// and the characters outside the repertoire one entry per script, at the first of them.
-fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<Grouped> {
+/// position order, each naming its characters. A repair that would change how the characters
+/// around it combine is placed at the character it would remove or replace, and named. Each
+/// length limit gets its own entry, and the characters outside the repertoire one entry per
+/// script, at the first of them; a refusal that kept only its first violations counts a script's
+/// characters among those.
+fn grouped_violations(naming: Naming<'_>, refused: &Refused, kept: usize) -> Vec<Grouped> {
+    let edition = naming.edition;
     let kept = refused.violations().get(..kept).unwrap_or_default();
     let findings = refused.findings(edition);
     let mut groups: Vec<Grouped> = Vec::new();
-    // Each script outside the repertoire: its group's index and how many characters it holds.
-    let mut scripts: Vec<(String, usize, usize)> = Vec::new();
+    // Each script outside the repertoire: its name, its group's index, how many characters it
+    // holds, and its first character.
+    let mut scripts: Vec<(String, usize, usize, char)> = Vec::new();
     for found in findings.iter() {
         let members: Vec<&Violation> = found
             .violations()
@@ -1450,9 +1805,10 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
         // Limits share the whole text as their location; each says what it measured.
         if matches!(primary.reason(), Reason::Limit { .. }) {
             for member in &members {
-                let (id, message) = violation_words(edition, member.reason());
+                let (id, message) = violation_words(edition, member.reason(), naming.detail);
                 groups.push(Grouped {
                     range: None,
+                    places: 1,
                     ids: vec![id],
                     message,
                     next_step: catalogue::reason(member.reason()).next_step,
@@ -1469,17 +1825,14 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
                 .unicode()
                 .raw_script(scalar)
                 .map_or_else(|| "Unknown".to_owned(), |script| script.name().to_owned());
-            if let Some(entry) = scripts.iter_mut().find(|(name, _, _)| *name == script) {
+            if let Some(entry) = scripts.iter_mut().find(|(name, ..)| *name == script) {
                 entry.2 += 1;
                 continue;
             }
-            scripts.push((script, groups.len(), 1));
+            scripts.push((script, groups.len(), 1, scalar));
         }
         let mut range = location_range(&found.location());
-        let (_, mut message) = violation_words(edition, primary.reason());
-        if let (Reason::InvalidEncoding(_), Some(range)) = (primary.reason(), &range) {
-            let _ = write!(message, " at byte {}", range.start);
-        }
+        let mut message = naming.words(&found, primary.reason(), range.clone());
         // The finding's own explanation, which for a byte-order mark at the start says to strip
         // it as the encoding signature.
         let words = found
@@ -1496,27 +1849,41 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
         }
         let mut ids: Vec<String> = Vec::new();
         for member in &members {
-            let (id, _) = violation_words(edition, member.reason());
+            let (id, _) = violation_words(edition, member.reason(), false);
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
         groups.push(Grouped {
             range,
+            places: 1,
             ids,
             message,
             next_step: words.next_step,
         });
     }
-    for (script, index, count) in scripts {
-        if let Some(group) = groups.get_mut(index).filter(|_| count > 1) {
+    let kept_all = !refused.is_truncated();
+    for (script, index, count, first) in scripts {
+        let Some(group) = groups.get_mut(index) else {
+            continue;
+        };
+        group.places = count;
+        if count > 1 {
+            let among = if kept_all {
+                String::new()
+            } else {
+                format!(" among the first {} rule matches", text_policy::WITNESSES)
+            };
             group.message = format!(
-                "{count} {script} characters outside the selected repertoire, the first {}",
+                "{count} {script} characters outside the selected repertoire{among}, the first {}",
                 group
                     .message
                     .trim_end_matches(" outside the selected repertoire")
             );
         }
+        group
+            .message
+            .push_str(&repertoire_remedy(edition, first, &script));
     }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
     groups
@@ -1536,7 +1903,7 @@ fn finding(
 ) -> fmt::Result {
     let position = range.map(|range| locator.at(range.start));
     let (style, severity) = match args.format {
-        Format::Github if severity != "warning" => return Ok(()),
+        Format::Github if !matches!(severity, "warning" | "error") => return Ok(()),
         Format::Github => (diagnostic::Style::Github, args.github_level),
         _ => (diagnostic::Style::Text, severity),
     };
@@ -1639,38 +2006,53 @@ pub(super) fn admission(
         match admission {
             Admission::Pass(accepted) => {
                 let cleaned = proposed.map(|_| report_of.changes.map(Changes::len));
-                human_pass(out, args, edition, head, accepted, cleaned)?;
+                human_pass(out, args, policy, head, accepted, cleaned)?;
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
             }
             Admission::Refuse(refused) => {
+                let violations = refused.violations();
+                let located = match proposed {
+                    Some(proposed) => Input::str(proposed.as_str()),
+                    None => args.encoding.to_input(input),
+                };
+                let naming = Naming {
+                    edition,
+                    text: located,
+                    detail: args.detail,
+                    annotation: args.format == Format::Github,
+                };
+                let groups = grouped_violations(naming, refused, violations.len());
                 if text(args) {
                     if proposed.is_some() {
                         out.write_str(" after cleaning")?;
                     }
                     // Rules are checked at the candidate check, so the headline names a stage
-                    // only when another one refused.
-                    if refused.at() == CheckPoint::Candidate {
-                        refusal_counts(out, refused)?;
-                    } else {
+                    // only when another one refused; a length limit, which only the output can
+                    // meet, says what it measured.
+                    let limits_only = violations
+                        .iter()
+                        .all(|violation| matches!(violation.reason(), Reason::Limit { .. }));
+                    if refused.at() != CheckPoint::Candidate && !limits_only {
                         out.write_str(" at ")?;
-                        human_refusal_counts(out, refused)?;
+                        stage_words(out, refused.at())?;
                     }
+                    refusal_places(out, refused, &groups)?;
                     // The checks the refusal never reached, so the reader does not take the text
                     // to meet them.
                     let not_run = refused.checks_not_run(policy);
                     if not_run.contains(text_policy::Check::Limits) {
                         out.write_str("; length limits not checked")?;
                     }
-                    writeln!(out, " | edition {}", edition.id())?;
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
                 }
                 if proposed.is_some() && text(args) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
-                let violations = refused.violations();
-                let kept = cut.keep(violations.len(), args.findings_cap, 1);
-                for group in grouped_violations(edition, refused, kept) {
+                let kept = cut.keep(groups.len(), args.findings_cap, 1);
+                for group in groups.iter().take(kept) {
                     let range = group
                         .range
                         .clone()
@@ -1680,32 +2062,36 @@ pub(super) fn admission(
                         args,
                         &mut locator,
                         &source.display,
-                        "warning",
+                        "error",
                         range.as_ref(),
-                        &group.ids.join(", "),
+                        // A GitHub title would percent-encode a comma.
+                        &group.ids.join(if args.format == Format::Github {
+                            " "
+                        } else {
+                            ", "
+                        }),
                         &group.message,
                     )?;
                     if args.detail && text(args) {
                         writeln!(out, "    what to do: {}", group.next_step)?;
                     }
                 }
-                let listed = violations.len().min(args.findings_cap.max(1));
-                let why = if kept == violations.len() && args.findings_cap > kept {
-                    format!("a refusal keeps its first {}", text_policy::WITNESSES)
-                } else {
-                    list_more(kept, listed).to_owned()
-                };
-                github_further(
-                    out,
-                    args,
-                    &source.display,
-                    kept,
-                    refused.total(),
-                    "violation",
-                    &why,
-                )?;
+                for message in places_left_out(refused, &groups, kept, args.findings_cap) {
+                    if text(args) {
+                        writeln!(out, "  {message}")?;
+                    } else if args.format == Format::Github {
+                        diagnostic::line(
+                            out,
+                            diagnostic::Style::Github,
+                            &source.display,
+                            args.github_level,
+                            None,
+                            "text-inspect",
+                            &message,
+                        )?;
+                    }
+                }
                 if text(args) {
-                    further_violations(out, kept, refused, args.findings_cap)?;
                     if refused.at() == CheckPoint::Ingress {
                         utf16_hint(out, input, args.encoding)?;
                     }
@@ -1769,7 +2155,7 @@ pub(super) fn admission(
 fn human_pass(
     out: &mut Output,
     args: &Args,
-    edition: Edition,
+    policy: &Policy,
     head: Head<'_>,
     accepted: &Accepted<'_>,
     cleaned: Option<Option<usize>>,
@@ -1795,9 +2181,33 @@ fn human_pass(
     } else {
         pass_words(out, head.label.unwrap_or_default(), repairs.len())?;
     }
-    out.write_str(" | output ")?;
-    human_counts(out, accepted.counts())?;
-    writeln!(out, " | edition {}", edition.id())
+    if args.detail {
+        out.write_str(" | output ")?;
+        human_counts(out, accepted.counts())?;
+    } else {
+        limited_counts(out, policy, accepted.counts())?;
+    }
+    human_edition(out, args, policy.edition())?;
+    out.write_char('\n')
+}
+
+/// ` | 12 of 64 graphemes`: the accepted output's length in each unit the policy's limits bound,
+/// the only sizes a reader of a pass needs; `--detail` gives all four.
+fn limited_counts(out: &mut impl Write, policy: &Policy, counts: &Counts) -> fmt::Result {
+    for (unit, bounds) in policy_limits(policy) {
+        let (actual, word) = match unit {
+            Unit::Bytes => (counts.bytes, "byte"),
+            Unit::Scalars => (counts.scalars, "scalar"),
+            Unit::Utf16Units => (counts.utf16_units, "UTF-16 unit"),
+            _ => (counts.graphemes, "grapheme"),
+        };
+        match (bounds.min, bounds.max) {
+            (_, Some(max)) => write!(out, " | {actual} of {max} {word}{}", s(max))?,
+            (Some(_), None) => write!(out, " | {actual} {word}{}", s(actual))?,
+            (None, None) => {}
+        }
+    }
+    Ok(())
 }
 
 /// `text-inspect clean …` with the operations that would remove or replace what a plain policy
@@ -1911,7 +2321,8 @@ pub(super) fn measure(
                 if text(args) {
                     out.write_str(" | input ")?;
                     human_counts(out, inspection.counts())?;
-                    writeln!(out, " | edition {}", edition.id())?;
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
                 }
             }
             Err(failure) => encoding_failure(out, args, edition, source, input, failure)?,
@@ -1940,14 +2351,15 @@ fn encoding_failure(
 ) -> fmt::Result {
     let span = failure.location();
     if text(args) {
-        writeln!(
+        write!(
             out,
-            " ({} at bytes {}..{}) | edition {}",
+            " ({} at bytes {}..{})",
             failure.kind(),
             span.start,
-            span.end,
-            edition.id()
+            span.end
         )?;
+        human_edition(out, args, edition)?;
+        out.write_char('\n')?;
     }
     let message = format!("{} at byte {}", failure.kind(), span.start);
     let mut locator = Locator::new(args.encoding, input);
@@ -2004,9 +2416,13 @@ pub(super) fn review(
         if args.format.json() {
             out.write_str(",\"review\":")?;
             let record = match result {
+                // The review keeps its best-ranked locations; the report lists them in position
+                // order.
                 Ok(review) => {
                     let kept = cut.keep(review.locations().items().len(), usize::MAX, 0);
-                    Ok(ReviewOutcome::Complete(review.truncated(kept)))
+                    Ok(ReviewOutcome::Complete(
+                        review.truncated(kept).in_position_order(),
+                    ))
                 }
                 Err(failure) => Ok(ReviewOutcome::InvalidEncoding(*failure)),
             };
@@ -2050,8 +2466,13 @@ pub(super) fn review(
                     s(lines)
                 )?;
                 // No warning is not the same as safe to paste: at a prompt that reads a paste
-                // as typed keys, each line break runs what came before it.
-                if Locator::new(args.encoding, input).has_line_break() {
+                // as typed keys, each line break runs what came before it. Said for the
+                // clipboard case alone, one text read from standard input, since in a list of
+                // files it would repeat on every clear one.
+                if source.stdin
+                    && !args.inputs.is_batch()
+                    && Locator::new(args.encoding, input).has_line_break()
+                {
                     out.write_str(
                         "; pasted at a shell prompt, each line break runs a line (text-inspect \
                          target terminal-paste says what a paste would do)",
@@ -2065,19 +2486,13 @@ pub(super) fn review(
         let items = items.get(..kept).unwrap_or(items);
         let shown = if args.detail || args.format == Format::Github {
             let listed = items.iter().filter(|l| l.class().is_warning()).count();
-            // The review ranks locations; within each kind they are listed in position order.
-            let mut ordered: Vec<(usize, &ReviewLocation)> = items
-                .iter()
-                .map(|location| {
-                    let kind = items
-                        .iter()
-                        .position(|first| first.reason() == location.reason())
-                        .unwrap_or(0);
-                    (kind, location)
-                })
-                .collect();
-            ordered.sort_by_key(|&(kind, location)| (kind, location.location().start));
-            for (_, location) in ordered {
+            // The review keeps its best-ranked locations; they are listed in position order.
+            let mut ordered: Vec<&ReviewLocation> = items.iter().collect();
+            ordered.sort_by_key(|location| {
+                let range = location.location();
+                (range.start, range.end)
+            });
+            for location in ordered {
                 review_location(out, args, &mut locator, source, edition, location)?;
             }
             listed
@@ -2108,17 +2523,32 @@ pub(super) fn review(
                 .map(|(reason, count)| {
                     let first = items
                         .iter()
-                        .find(|location| location.reason() == reason)
+                        .filter(|location| location.reason() == reason)
+                        .min_by_key(|location| location.location().start)
                         .and_then(|location| {
-                            let c = location.scalars().items().first().copied()?;
-                            Some((c, location.line(), location.column()))
+                            let scalars = location.scalars();
+                            let c = scalars.items().first().copied()?;
+                            // A sequence not in NFC is named whole, with its NFC form, since its
+                            // first character alone is usually an ordinary letter.
+                            let (what, after) = if reason == ReviewReason::NotNfc
+                                && !scalars.is_truncated()
+                            {
+                                (
+                                    sequence_words(edition, scalars.items()),
+                                    nfc_form(edition, scalars.items()),
+                                )
+                            } else {
+                                (
+                                    format!("U+{:04X} {}", u32::from(c), names::name(edition, c)),
+                                    String::new(),
+                                )
+                            };
+                            Some((what, location.line(), location.column(), after))
                         });
                     match first {
-                        Some((c, line, column)) => format!(
-                            "{} ({count}, first U+{:04X} {} at {line}:{column})",
-                            reason.label(),
-                            u32::from(c),
-                            names::name(edition, c)
+                        Some((what, line, column, after)) => format!(
+                            "{} ({count}, first {what} at {line}:{column}{after})",
+                            reason.label()
                         ),
                         None => format!("{} ({count})", reason.label()),
                     }
@@ -2128,9 +2558,16 @@ pub(super) fn review(
                 writeln!(out, "  {title}: {}", described.join(", "))?;
             }
         }
-        let shown = u64::try_from(shown).unwrap_or(u64::MAX);
-        if shown < warnings {
-            writeln!(out, "  {shown} of {warnings} warning locations shown")?;
+        // The kind lines count every location, so only a list of locations says what it left
+        // out.
+        let rest = warnings.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+        if args.detail && rest > 0 {
+            writeln!(
+                out,
+                "  {rest} further warning location{} not listed; {}",
+                s(rest),
+                list_more(kept, review.locations().items().len())
+            )?;
         }
         if args.full_source && cut.detail() {
             writeln!(
@@ -2154,11 +2591,23 @@ fn review_rows(
     items: &[ReviewLocation],
 ) -> Result<usize, fmt::Error> {
     let mut shown = 0;
-    for (reason, count) in review
+    // Each kind at its first location, in position order; a kind whose first location the review
+    // did not keep comes last.
+    let mut rows: Vec<(ReviewReason, u64, Option<&ReviewLocation>)> = review
         .reason_counts()
         .filter(|(reason, _)| reason.class().is_warning())
-    {
-        let first = items.iter().find(|location| location.reason() == reason);
+        .map(|(reason, count)| {
+            let first = items
+                .iter()
+                .filter(|location| location.reason() == reason)
+                .min_by_key(|location| location.location().start);
+            (reason, count, first)
+        })
+        .collect();
+    rows.sort_by_key(|(_, _, first)| {
+        first.map_or(usize::MAX, |location| location.location().start)
+    });
+    for (reason, count, first) in rows {
         let mut message = String::new();
         if let Some(location) = first {
             shown += 1;
@@ -2289,6 +2738,9 @@ fn location_sample(
         return Ok(());
     }
     let scalars = location.scalars();
+    if location.reason() == ReviewReason::NotNfc && !scalars.is_truncated() {
+        return out.write_str(&nfc_words(edition, scalars.items()));
+    }
     if let Some(&first) = scalars.items().first() {
         write!(
             out,
@@ -2366,7 +2818,8 @@ pub(super) fn terminal(
                 }
                 out.write_char(')')?;
             }
-            writeln!(out, " | edition {}", edition.id())?;
+            human_edition(out, args, edition)?;
+            out.write_char('\n')?;
         }
         let worst = check.worst.as_ref().and_then(|(kind, span)| {
             check

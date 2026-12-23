@@ -139,10 +139,9 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "<stdin>: Writing systems only (latin-text@1): refused: 1 violation \
-             (repertoire@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-             <stdin>:1:2: warning[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
-             repertoire\n"
+            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n\
+             <stdin>:1:2: error[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
+             repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system\n"
         ),
         "{}",
         text(&human)
@@ -483,8 +482,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     let human = pipe(&["--repair", "non-nfc@1"], input);
     assert_eq!(
         text(&human),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 5 bytes, \
-         4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n<stdin>:1:4: change[non-nfc@1]: \
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
          replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
 
@@ -652,14 +650,14 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["--reject", "controls@1"][..],
             &b"a\x01"[..],
             "refuse",
-            "<stdin>: Selected checks (rejects controls@1): refused: 1 violation",
+            "<stdin>: Selected checks (rejects controls@1): refused: 1 place\n",
         ),
         // A policy refuses malformed input at ingress: still a refusal.
         (
             &["--reject", "controls@1"][..],
             b"a\xFF",
             "refuse",
-            "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 violation (encoding 1)",
+            "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 place\n",
         ),
         (
             &["compare", a, b][..],
@@ -768,11 +766,7 @@ fn reports_name_the_operation_and_the_label_once() {
         }
     }
     let human = pipe(&["--policy", "label@1"], b"Hello");
-    assert_eq!(
-        text(&human),
-        "<stdin>: label@1: requirements met | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme \
-         clusters | edition u18.0.0-e18.0-cldr49-r1\n"
-    );
+    assert_eq!(text(&human), "<stdin>: label@1: requirements met\n");
 }
 
 #[test]
@@ -802,20 +796,20 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(review.field("medium").text(), "file");
     assert_eq!(review.field("counts").field("scalars").num(), 6);
     assert_eq!(review.field("warnings").num(), 2);
-    // Ranked by class and severity: the override before the escape that precedes it.
+    // In position order, whatever their rank: the escape before the override that follows it.
     let items = review.field("locations").field("items").list();
     let reasons: Vec<&str> = items.iter().map(|l| l.field("reason").text()).collect();
-    assert_eq!(reasons, ["direction-override", "escape"]);
-    assert_eq!(items[0].field("span").span(), 5..8);
-    assert_eq!(items[1].field("span").span(), 4..5);
-    assert_eq!(items[1].field("line").num(), 2);
+    assert_eq!(reasons, ["escape", "direction-override"]);
+    assert_eq!(items[0].field("span").span(), 4..5);
+    assert_eq!(items[0].field("line").num(), 2);
+    assert_eq!(items[1].field("span").span(), 5..8);
 
     let human = pipe(&[], bytes);
     assert_eq!(
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
-         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
-         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n"
+         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
+         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
@@ -1250,13 +1244,12 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     let stdout = text(&cut);
     assert!(
         stdout.starts_with(
-            "<stdin>: Selected checks (rejects controls@1): refused: 5 \
-             violations (controls@1 5) | edition"
+            "<stdin>: Selected checks (rejects controls@1): refused: 5 places | edition"
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("<stdin>:1:1: warning[controls@1]: U+0001 START OF HEADING\n"),
+        stdout.contains("<stdin>:1:1: error[controls@1]: U+0001 START OF HEADING\n"),
         "{stdout}"
     );
     assert!(
@@ -1387,7 +1380,7 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("  1 further violation not listed\n"),
+        text(&output).contains("  1 further place not listed; raise --findings to list more\n"),
         "{}",
         text(&output)
     );
@@ -1410,10 +1403,11 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
     assert_eq!(locations.field("items").list().len(), 1);
     assert_eq!(locations.field("total").num(), 2);
     assert_eq!(locations.field("truncated"), &Json::Bool(true));
-    // The human report says how many warning locations it showed.
+    // The human report says how many warning locations it left out, and why.
     let human = pipe(&["--findings", "1", "--detail"], b"\x01\x02");
     assert!(
-        text(&human).contains("  1 of 2 warning locations shown\n"),
+        text(&human)
+            .contains("  1 further warning location not listed; raise --findings to list more\n"),
         "{}",
         text(&human)
     );
@@ -2065,7 +2059,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"abc",
     );
     assert!(
-        text(&output).contains("1 violation (graphemes: 3, maximum 2) | "),
+        text(&output).contains(": refused: 1 place (graphemes: 3, maximum 2)\n"),
         "{}",
         text(&output)
     );
@@ -2074,16 +2068,39 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"ab",
     );
     assert!(
-        text(&output).contains("2 violations (scalars: 2, maximum 1; utf16: 2, maximum 1) | "),
+        text(&output)
+            .contains(": refused: 2 places (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
         "{}",
         text(&output)
     );
 
-    // The pass headline counts the output; inspect and anatomy count the input.
+    // A pass gives the output's length in each unit a limit bounds, and with --detail in every
+    // unit; inspect and anatomy count the input.
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes,"));
+    assert_eq!(
+        text(&output),
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+    );
+    let output = pipe(
+        &[
+            "--repair",
+            "non-nfc@1",
+            "--limit",
+            "graphemes=..64",
+            "--limit",
+            "bytes=1..",
+            "-",
+        ],
+        "e\u{0301}".as_bytes(),
+    );
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1, at most 64 graphemes, at least 1 byte): accepted with 1 repair (the output differs) | 2 bytes | 1 of 64 graphemes\n"), "{}", text(&output));
+    let output = pipe(
+        &["--repair", "non-nfc@1", "--detail", "-"],
+        "e\u{0301}".as_bytes(),
+    );
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster | edition "));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 LATIN SMALL LETTER E at 1:1)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -2100,7 +2117,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     );
     assert!(
         text(&output)
-            .contains("\n  36 further violations not listed (a refusal keeps its first 64)\n"),
+            .contains("\n  36 further rule matches not listed (a refusal keeps its first 64)\n"),
         "{}",
         text(&output)
     );
@@ -2115,7 +2132,10 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         ],
         many.as_bytes(),
     );
-    assert!(text(&output).contains("\n  90 further violations not listed\n"));
+    assert!(text(&output).contains(
+        "\n  54 further places not listed; raise --findings to list more\n  36 further rule \
+         matches not listed (a refusal keeps its first 64)\n"
+    ));
 
     // anatomy explains its columns, and marks a range that starts inside a scalar.
     let output = pipe(
@@ -2790,7 +2810,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(
         text(&human),
-        "explain: PASS | Selected checks (repairs non-nfc@1) | u18.0.0-e18.0-cldr49-r1\n\
+        "explain: PASS | Selected checks (repairs non-nfc@1)\n\
          \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
@@ -2859,8 +2879,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(
         text(&ref_out),
         "explain: REFUSE (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
-         controls@1) \
-         | u18.0.0-e18.0-cldr49-r1\n\
+         controls@1)\n\
          \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
          \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
@@ -3156,10 +3175,11 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("explain: REFUSE"), "{stdout}");
     assert!(
-        stdout.lines().next().unwrap().ends_with(
-            "| label@1 (at most 3 graphemes) | u18.0.0-e18.0-cldr49-r1 \
-                 | strips a byte-order mark"
-        ),
+        stdout
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("| label@1 (at most 3 graphemes) | strips a byte-order mark"),
         "{stdout}"
     );
     assert!(output.stderr.is_empty());
@@ -3349,11 +3369,9 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "ok.rs: source@1: requirements met | output 13 bytes, 13 scalars, 13 UTF-16 units, 13 \
-         grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs: source@1: refused: 2 violations (bidi-controls@1 1; \
-         invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
+        "ok.rs: source@1: requirements met\n\
+         bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+         bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
          checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
@@ -3454,7 +3472,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("src/lib.rs:1:2: warning[invisibles@1]: U+200B ZERO WIDTH SPACE\n"),
+        text(&output).contains("src/lib.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n"),
         "{}",
         text(&output)
     );
@@ -3506,7 +3524,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1%2C invisibles@1::U+202E \
+        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
          ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
          checked 3 inputs: 1 refuse, 1 pass, 1 error\n"
@@ -3564,7 +3582,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert!(
         out.ends_with(
-            "::warning file=many.rs,title=text-inspect::936 further violations not listed (a \
+            "::warning file=many.rs,title=text-inspect::936 further rule matches not listed (a \
              refusal keeps its first 64)\n"
         ),
         "{out}"
@@ -3601,7 +3619,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert_eq!(
         out,
-        "::error file=new.rs,line=1,col=2,title=bidi-controls@1%2C invisibles@1::U+202E \
+        "::error file=new.rs,line=1,col=2,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n"
     );
     let (code, out) = run(&["compare", "old.rs", "new.rs"]);
@@ -3870,7 +3888,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     let report = text(&detail);
     assert!(
         report.contains(&format!(
-            "<stdin>:1:301: warning[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
+            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
             "a".repeat(60),
             "b".repeat(60)
         )),
@@ -4205,8 +4223,8 @@ fn reports_group_what_repeats_and_list_every_limit() {
     );
     assert!(
         text(&limits).ends_with(
-            "<stdin>: warning[limit]: scalars: 10, maximum 5\n\
-             <stdin>: warning[limit]: graphemes: 10, maximum 2\n"
+            "<stdin>: error[limit]: scalars: 10, maximum 5\n\
+             <stdin>: error[limit]: graphemes: 10, maximum 2\n"
         ),
         "{}",
         text(&limits)
@@ -4219,10 +4237,12 @@ fn reports_group_what_repeats_and_list_every_limit() {
     assert_eq!(
         lines,
         [
-            "<stdin>:1:5: warning[repertoire@1]: 4 Cyrillic characters outside the selected \
-             repertoire, the first U+041F CYRILLIC CAPITAL LETTER PE",
-            "<stdin>:1:9: warning[repertoire@1]: 2 Greek characters outside the selected \
-             repertoire, the first U+03B1 GREEK SMALL LETTER ALPHA",
+            "<stdin>:1:5: error[repertoire@1]: 4 Cyrillic characters outside the selected \
+             repertoire, the first U+041F CYRILLIC CAPITAL LETTER PE; --allow cyrillic-text@1 \
+             adds Cyrillic, or accept any writing system",
+            "<stdin>:1:9: error[repertoire@1]: 2 Greek characters outside the selected \
+             repertoire, the first U+03B1 GREEK SMALL LETTER ALPHA; --allow greek-text@1 adds \
+             Greek, or accept any writing system",
         ]
     );
     let ordered = pipe(
@@ -4395,7 +4415,7 @@ fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped
     let report = text(&conflict);
     assert!(
         report.contains(concat!(
-            "<stdin>:1:2: warning[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character",
+            "<stdin>:1:2: error[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character",
             " automatically would join or split the letters around it, which would change what was written.\n"
         )),
         "{report}"
@@ -4411,7 +4431,7 @@ fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped
         "Al\u{202E}ice and more".as_bytes(),
     );
     assert!(
-        text(&early).contains("; length limits not checked |"),
+        text(&early).contains("; length limits not checked\n"),
         "{}",
         text(&early)
     );
@@ -4898,4 +4918,122 @@ mod hostile {
         let _ = std::fs::remove_dir_all(dir);
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
+}
+
+/// The text a Rust string literal body spells, as the catalogue writes its witnesses:
+/// `\u{XXXX}`, `\n`, `\r`, `\t`, `\'`, `\"` and `\\`.
+fn unescape_witness(shown: &str) -> String {
+    let mut out = String::new();
+    let mut chars = shown.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('0') => out.push('\0'),
+            Some(c @ ('"' | '\\' | '\'')) => out.push(c),
+            Some('u') => {
+                let rest = chars.as_str();
+                let (hex, after) = rest[1..].split_once('}').unwrap();
+                out.push(char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap());
+                chars = after.chars();
+            }
+            other => panic!("unknown escape {other:?} in {shown:?}"),
+        }
+    }
+    out
+}
+
+/// Each rule of the catalogue with its witness, the input that gives exactly one violation when
+/// the rule alone is rejected, and the repertoire's under `latin-text@1`.
+fn witnesses() -> Vec<(Vec<String>, String)> {
+    let catalogue = include_str!("../catalogue.toml");
+    let mut cases = Vec::new();
+    let mut id: Option<&str> = None;
+    for line in catalogue.lines() {
+        if line.starts_with("[[") || line.starts_with('[') {
+            id = None;
+        }
+        if let Some(value) = line.strip_prefix("id = \"") {
+            id = Some(value.trim_end_matches('"'));
+        }
+        let (Some(rule), Some(witness)) = (id, line.strip_prefix("witness = '")) else {
+            continue;
+        };
+        let witness = unescape_witness(witness.trim_end_matches('\''));
+        let args = if rule == "repertoire@1" {
+            vec!["--allow".to_owned(), "latin-text@1".to_owned()]
+        } else {
+            vec!["--reject".to_owned(), rule.to_owned()]
+        };
+        cases.push((args, witness));
+    }
+    assert!(cases.len() > 25, "found {} witnesses", cases.len());
+    cases
+}
+
+/// Every line of a refusal names what it found: a place by its characters, as `U+XXXX`, or its
+/// malformed bytes, and a measure of the whole text, a length limit or the final line ending, by
+/// what it measured. The same holds for GitHub annotations.
+#[test]
+fn every_violation_line_names_its_characters_or_its_measure() {
+    let mut cases: Vec<(Vec<String>, Vec<u8>)> = witnesses()
+        .into_iter()
+        .map(|(args, input)| (args, input.into_bytes()))
+        .collect();
+    for (args, input) in [
+        (&["--limit", "graphemes=..2"][..], &b"abc"[..]),
+        (&["--limit", "bytes=5.."][..], b"ab"),
+        (&["--policy", "prose@1", "--final-newline=one"][..], b"abc"),
+        (&["--reject", "controls@1"][..], b"a\xFF"),
+    ] {
+        cases.push((
+            args.iter().map(ToString::to_string).collect(),
+            input.to_vec(),
+        ));
+    }
+    let mut faults = Vec::new();
+    for (args, input) in &cases {
+        for format in ["text", "github"] {
+            let mut all: Vec<&str> = args.iter().map(String::as_str).collect();
+            all.extend(["--format", format, "-"]);
+            let output = pipe(&all, input);
+            let report = text(&output);
+            let lines: Vec<&str> = report
+                .lines()
+                .filter(|line| {
+                    line.contains(": error[")
+                        || line.contains("warning[final-newline]")
+                        || line.starts_with("::")
+                })
+                .filter(|line| !line.contains("title=text-inspect"))
+                .collect();
+            if output.status.code() == Some(1) && lines.is_empty() {
+                faults.push(format!(
+                    "{args:?} {format}: no violation line in {report:?}"
+                ));
+            }
+            for line in lines {
+                let measure = [
+                    "graphemes:",
+                    "bytes:",
+                    "scalars:",
+                    "utf16:",
+                    "line ending",
+                    "newline",
+                ]
+                .iter()
+                .any(|name| line.contains(name));
+                // Malformed input has bytes, not characters: `\xFF`.
+                if !line.contains("U+") && !line.contains("\\x") && !measure {
+                    faults.push(format!("{args:?} {format}: {line}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

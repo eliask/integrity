@@ -260,7 +260,7 @@ impl Explained<'_> {
         if let Admission::Refuse(refused) = self.admission {
             human_first_violation(out, edition, refused)?;
         }
-        write_policy_human(out, self.policy, self.label)?;
+        write_policy_human(out, self.args, self.policy, self.label)?;
         out.write_char('\n')?;
         if self.encoding != InputEncoding::Utf8 {
             writeln!(

@@ -621,9 +621,9 @@ fn human_anatomy(
     } else {
         "input".to_owned()
     };
-    writeln!(
+    write!(
         out,
-        " | {counted} {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
+        " | {counted} {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {}",
         report.valid_prefix_end,
         s(report.valid_prefix_end),
         report.total_scalars,
@@ -633,8 +633,11 @@ fn human_anatomy(
         report.total_graphemes,
         s(report.total_graphemes),
         report.encoding.id(),
-        report.edition.id()
     )?;
+    if args.detail {
+        write!(out, " | edition {}", report.edition.id())?;
+    }
+    out.write_char('\n')?;
     if let Some(ref span) = report.range {
         write!(out, "  range    [{}..{})", span.start, span.end)?;
         if let Some(edge) = super::range_inside_scalar(report.encoding, input, span) {

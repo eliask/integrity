@@ -85,11 +85,10 @@ controls and other control characters, hidden content (tag characters, unexplain
 selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
 lookalikes, blank substitutes, direction marks between letters) and other unusual text as
 warnings, and describes typography and layout without warning. Each kind of warning gets one
-line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location; then
-come the described kinds, and \"K of N warning locations shown\" when it showed fewer than it
-counted. Counts are exact. --detail lists every location kept, up to --findings, with what
-else was found there and an excerpt of its line. A leading U+FEFF is read as the file's
-signature.
+line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location, in
+the order of the text; then come the described kinds. Counts are exact. --detail lists every
+location kept, in position order, up to --findings, with what else was found there and an
+excerpt of its line. A leading U+FEFF is read as the file's signature.
 Exit 0 means no warning (clear), 1 a warning (attention) or malformed text (invalid), and 3
 that the file was not read whole or the review could not finish. To decide whether a field
 accepts the text, check it against a policy instead (text-inspect help policy).
@@ -157,11 +156,13 @@ points and control characters other than tab, LF and CRLF; it changes nothing. E
 gets a headline that names the policy by what it checks (a preset, \"prose@1, modified
 (...)\", \"Selected checks (...)\", \"Writing systems only (...)\", \"Length only (...)\" or
 \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
-output differs)\" or \"refused\" with the exact count per rule, and the check that failed
-when it came before or after the rules, such as \"refused at ingress\" for malformed text. A
-repaired text gets one line per change, in position order: PATH:LINE:COL: change[RULE]:
-removed U+200B ZERO WIDTH SPACE. A refusal gets one line per violation kept, PATH:LINE:COL:
-warning[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
+output differs)\" or \"refused\" with the number of places and the matches per rule, and the
+check that failed when it came before or after the rules, such as \"refused at ingress\" for
+malformed text. A pass gives the output's length in each unit a --limit bounds, such as
+\"12 of 64 graphemes\"; --detail gives all four counts and the Unicode edition. A repaired
+text gets one line per change, in position order: PATH:LINE:COL: change[RULE]: removed U+200B
+ZERO WIDTH SPACE. A refusal gets one line per place, in position order, PATH:LINE:COL:
+error[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
 runnable text-inspect clean line to preview it. --require-unchanged refuses a text the
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
 accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
@@ -301,8 +302,7 @@ reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag; an edition,
-such as u18.0.0-e18.0-cldr49-r1, names the Unicode data a check used.
+what a reader sees as one character, such as a letter with its accent or a flag.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
@@ -310,8 +310,8 @@ located by its byte offset too.
 \"results\"), jsonl (one document per input, per line) or github (workflow annotations,
 ::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
 error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
-the exit status is the answer. --detail adds an excerpt of the line around each finding and
-lists more; --full-source adds the whole input escaped.
+the exit status is the answer. --detail adds an excerpt of the line around each finding, lists
+more and names the Unicode edition; --full-source adds the whole input escaped.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.

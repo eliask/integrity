@@ -151,12 +151,19 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
 
     let profile_rep = field(PresetId::PROSE_V1);
     let refused_rep = refuse(&profile_rep, "\u{0430}");
+    // A character outside the repertoire is named by its code point, and its name where the build
+    // has names.
+    let expected = if cfg!(feature = "scalar-names") {
+        "repertoire@1 matched U+0430 CYRILLIC SMALL LETTER A outside the selected repertoire"
+    } else {
+        "repertoire@1 matched U+0430 outside the selected repertoire"
+    };
     assert_eq!(
         refused_rep.violations()[0]
             .reason()
             .describe(Edition::U18_0_2026)
             .to_string(),
-        "repertoire@1 matched character outside the selected repertoire"
+        expected
     );
 }
 

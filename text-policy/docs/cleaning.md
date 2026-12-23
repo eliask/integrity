@@ -8,7 +8,7 @@ text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
 ```
 
 ```text
-draft.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
+draft.txt: prose@1: accepted after cleaning
 draft.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character; consider --replace
 draft.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)
 draft.txt:4:43: change[line-end-whitespace@1]: removed "  "

@@ -20,8 +20,8 @@ exit "$status"
 A refused commit shows the file, line and column:
 
 ```text
-trojan.rs: source@1: refused: 2 violations (bidi-controls@1 1; invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1
-trojan.rs:1:11: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
+trojan.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)
+trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
 ```
 
 `source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
@@ -52,11 +52,11 @@ printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --wr
 `label@1` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
 
 ```text
-<stdin>: label@1 (1 to 64 graphemes): refused: 1 violation (mixed-script-words@1 1) | edition u18.0.0-e18.0-cldr49-r1
-<stdin>:1:1: warning[mixed-script-words@1]: word with incompatible scripts
+<stdin>: label@1 (1 to 64 graphemes): refused: 1 place; length limits not checked
+<stdin>:1:1: error[mixed-script-words@1]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
 ```
 
-To see which letter is out of place, run `text-inspect` without a policy: it names `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`. Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as PRECIS. [Choose a field profile](../README.md#choose-a-field-profile)
+Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as PRECIS. [Choose a field profile](../README.md#choose-a-field-profile)
 
 ## Check a comment body
 
@@ -95,9 +95,9 @@ text-inspect --policy prose@1 draft.txt
 ```
 
 ```text
-draft.txt: prose@1: refused: 2 violations (controls-except-lf@1 2) | edition u18.0.0-e18.0-cldr49-r1
-draft.txt:2:25: warning[controls-except-lf@1]: U+0003 END OF TEXT
-draft.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)
+draft.txt: prose@1: refused: 2 places
+draft.txt:2:25: error[controls-except-lf@1]: U+0003 END OF TEXT
+draft.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)
   to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
 ```
 
