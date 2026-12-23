@@ -23,12 +23,17 @@ const READ_PAGE = `(() => {
   return {
     verdict: text('[data-role="verdict-heading"]'),
     marked: text('.itd-marked-summary-count'),
+    chips: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
     scope: text('[data-role="scope-bar"]'),
     violationsNote: text('[data-role="result-violations-note"]'),
     decisionNote: text('[data-role="result-incomplete-note"]'),
     panelNote: text('[data-role="policy-incomplete-note"]'),
   };
 })()`;
+
+// The markers the chips say are shown, summed: one kind of character can fill several chips.
+const shownTotal = (chips) =>
+  chips.reduce((sum, chip) => sum + Number(/×(\d+) shown$/.exec(chip)?.[1] ?? 0), 0);
 
 const SCOPE = "All of it was checked, but some characters it found may not be marked.";
 
@@ -85,7 +90,9 @@ test("lists cut at the report limits say they are incomplete", async () => {
     // refusal keeps, and 300 special characters, more than the 256 the page asks for. The counts
     // per rule are exact, so the rule list is whole.
     const refused = await check("a\u202E".repeat(300), "Refused", "refused");
-    assert.equal(refused.marked, "64 marked (may be incomplete):");
+    assert.equal(refused.marked, "64 of 300 special characters marked:");
+    // A chip counts the markers drawn, not the characters in the text, so it says "shown".
+    assert.equal(shownTotal(refused.chips), 64, refused.chips.join(" | "));
     assert.equal(refused.scope, SCOPE);
     assert.equal(
       refused.violationsNote,
@@ -101,7 +108,8 @@ test("lists cut at the report limits say they are incomplete", async () => {
     // more repairs than one page of the repair ledger holds. The count is the engine's, not the
     // page's.
     const accepted = await check("\u200Ba".repeat(300), "Accepted with 300 repairs", "accepted");
-    assert.equal(accepted.marked, "64 marked (may be incomplete):");
+    assert.equal(accepted.marked, "64 of 300 special characters marked:");
+    assert.equal(shownTotal(accepted.chips), 64, accepted.chips.join(" | "));
     assert.equal(accepted.scope, SCOPE);
     assert.equal(
       accepted.decisionNote,
