@@ -71,16 +71,16 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let args = [
         "--allow",
         "latin-text@1",
-        "--field",
+        "--policy",
         "prose@1",
         "--allow",
         "latin-text@1",
-        "--json",
+        "--format=json",
     ];
     let output = pipe(&args, "Hyvää päivää!".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 8);
+    assert_eq!(report.field("schema").num(), 9);
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("outcome").text(), "pass");
@@ -119,7 +119,10 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
         "whole_field"
     );
 
-    let output = pipe(&["--allow", "latin-text@1", "--json"], "pаri".as_bytes());
+    let output = pipe(
+        &["--allow", "latin-text@1", "--format=json"],
+        "pаri".as_bytes(),
+    );
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(
@@ -136,8 +139,10 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "Writing systems only (latin-text@1): refused (repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside \
-             the selected repertoire at bytes 1..3)"
+            "<stdin>: Writing systems only (latin-text@1): refused at the candidate check: 1 violation \
+             (repertoire@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
+             <stdin>:1:2: warning[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
+             repertoire\n"
         ),
         "{}",
         text(&human)
@@ -145,13 +150,13 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
 
     let output = pipe(
         &[
-            "--field",
+            "--policy",
             "prose@1",
             "--allow",
             "latin-text@1",
             "--allow",
             "east-asian-text@1",
-            "--json",
+            "--format=json",
         ],
         "Latin\u{3000}text".as_bytes(),
     );
@@ -176,13 +181,13 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     // --reject and --repair change single rules of a preset; the label follows the rules.
     let output = pipe(
         &[
-            "--field",
+            "--policy",
             "prose@1",
             "--allow",
             "latin-text@1",
             "--reject",
             "line-end-whitespace@1",
-            "--json",
+            "--format=json",
         ],
         b"a \n",
     );
@@ -201,21 +206,26 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     );
     let output = pipe(
         &[
-            "--field",
+            "--policy",
             "label@1",
-            "--unrestricted",
             "--repair",
             "non-nfc@1",
-            "--json",
+            "--format=json",
         ],
         b"Hello",
     );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("label").text(), "label@1");
-    // Without --allow the repertoire is unrestricted; --unrestricted only says so.
+    // Without --allow the repertoire is unrestricted.
     let implicit = pipe(
-        &["--field", "label@1", "--repair", "non-nfc@1", "--json"],
+        &[
+            "--policy",
+            "label@1",
+            "--repair",
+            "non-nfc@1",
+            "--format=json",
+        ],
         b"Hello",
     );
     assert_eq!(implicit.stdout, output.stdout);
@@ -253,10 +263,13 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     std::fs::write(&policy_path, pinned.as_str()).unwrap();
     let path_str = policy_path.to_str().unwrap();
 
-    let output = pipe(&["--policy", path_str, "--json"], "a\re\u{0301}".as_bytes());
+    let output = pipe(
+        &["--policy", path_str, "--format=json"],
+        "a\re\u{0301}".as_bytes(),
+    );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 8);
+    assert_eq!(report.field("schema").num(), 9);
     assert_eq!(
         report.field("label").text(),
         "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin-text@1, 2 to 5 graphemes)"
@@ -274,7 +287,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(graphemes.field("max").num(), 5);
 
     // A minimum not met, from a policy file.
-    let output = pipe(&["--policy", path_str, "--json"], b"x");
+    let output = pipe(&["--policy", path_str, "--format=json"], b"x");
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     let reason = first_violation(&report).field("reason");
@@ -289,39 +302,63 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
         .build()
         .unwrap();
     std::fs::write(&policy_path, format!("{label}\n")).unwrap();
-    let output = pipe(&["--policy", path_str, "--json"], b"Hello");
+    let output = pipe(&["--policy", path_str, "--format=json"], b"Hello");
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(report.field("label").text(), "label@1 (latin-text@1)");
 
-    // Conflicting flags and double-stdin are rejected with exit code 2.
+    // Modifiers change a policy file's policy after it is read, whatever their order, and the
+    // label says it was modified.
+    let output = pipe(
+        &[
+            "--reject",
+            "emoji@1",
+            "--policy",
+            path_str,
+            "--limit",
+            "bytes=8",
+            "--format=json",
+        ],
+        b"Hello",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(
+        report.field("label").text(),
+        "label@1, modified (rejects emoji@1, latin-text@1, at most 8 bytes)"
+    );
+    assert!(
+        report
+            .field("policy")
+            .field("policy_string")
+            .text()
+            .contains(",bytes=..8,")
+    );
+
+    // Two bases, contradicting modifiers and double stdin are rejected with exit code 2.
     for (args, expected) in [
         (
-            &["--policy", path_str, "--field", "label@1"][..],
-            "--policy cannot be combined",
+            &["--policy", path_str, "--policy", "label@1"][..],
+            "--policy and --policy both give a base policy",
         ),
         (
-            &["--policy", path_str, "--allow", "latin-text@1"][..],
-            "--policy cannot be combined",
+            &["--policy", path_str, "--reject", "cr@1", "--permit", "cr@1"][..],
+            "--reject cr@1 and --permit cr@1 contradict each other",
         ),
         (
-            &["--policy", path_str, "--reject", "cr@1"][..],
-            "--policy cannot be combined",
+            &["--policy", path_str, "--bom", "text", "--bom", "text"][..],
+            "--bom is given twice",
         ),
         (
-            &["--policy", path_str, "--limit", "bytes=8"][..],
-            "--policy cannot be combined",
+            &["--policy", "-", "-"][..],
+            "standard input can be read once",
         ),
-        (&["--policy", "-", "-"][..], "only one input can be stdin"),
     ] {
         let output = pipe(args, b"");
         assert_eq!(output.status.code(), Some(2));
-        assert!(
-            std::str::from_utf8(&output.stderr)
-                .unwrap()
-                .contains(expected)
-        );
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
 
     let _ = std::fs::remove_file(policy_path);
@@ -329,10 +366,10 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
 
 #[test]
 fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap() {
-    let output = pipe(&["measure", "--json"], "Cafe\u{0301}".as_bytes());
+    let output = pipe(&["measure", "--format=json"], "Cafe\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 8);
+    assert_eq!(report.field("schema").num(), 9);
     assert_eq!(report.field("operation").text(), "measure");
     assert!(report.get("label").is_none());
     assert_eq!(report.field("outcome").text(), "pass");
@@ -342,7 +379,7 @@ fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap()
     assert_eq!(report.field("counts").field("graphemes").num(), 4);
     assert!(report.get("inspection").is_none());
 
-    let output = pipe(&["measure", "--json"], b"ok\xFF");
+    let output = pipe(&["measure", "--format=json"], b"ok\xFF");
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "measure");
@@ -355,11 +392,11 @@ fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap()
         "invalid_utf8"
     );
 
-    let output = pipe(&["measure", "--input-bytes", "3", "--json"], b"abcd");
+    let output = pipe(&["measure", "--input-bytes", "3", "--format=json"], b"abcd");
     assert_eq!(output.status.code(), Some(3));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "not-evaluated");
-    assert_eq!(report.field("limit").num(), 3);
+    assert_eq!(report.field("error").field("limit").num(), 3);
     assert!(report.get("counts").is_none());
 }
 
@@ -395,10 +432,10 @@ fn scalar_refusal_headlines_share_the_violation_names() {
         let input = input.encode_utf8(&mut buf);
         let output = pipe(args, input.as_bytes());
         assert_eq!(output.status.code(), Some(1));
-        let line = text(&output).lines().next().unwrap();
+        let line = text(&output).lines().nth(1).unwrap();
         assert!(line.contains(name), "{line}");
         assert!(line.contains(code), "{line}");
-        let json = pipe(&[args, &["--json"]].concat(), input.as_bytes());
+        let json = pipe(&[args, &["--format=json"]].concat(), input.as_bytes());
         assert_eq!(json.status.code(), Some(1));
         let report = Json::parse(&json.stdout);
         assert_eq!(
@@ -415,7 +452,7 @@ fn scalar_refusal_headlines_share_the_violation_names() {
 #[test]
 fn repaired_pass_reports_counts_and_can_write_output() {
     let input = "Cafe\u{0301}".as_bytes();
-    let json = pipe(&["--repair", "non-nfc@1", "--json"], input);
+    let json = pipe(&["--repair", "non-nfc@1", "--format=json"], input);
     assert_eq!(json.status.code(), Some(0));
     let report = Json::parse(&json.stdout);
     let accepted = report.field("accepted");
@@ -427,7 +464,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
 
     // A zero findings cap lists no repair but keeps their number and the counts.
     let json = pipe(
-        &["--repair", "non-nfc@1", "--findings", "0", "--json"],
+        &["--repair", "non-nfc@1", "--findings", "0", "--format=json"],
         input,
     );
     assert_eq!(json.status.code(), Some(0));
@@ -446,7 +483,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     let human = pipe(&["--repair", "non-nfc@1"], input);
     assert_eq!(
         text(&human),
-        "Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 5 bytes, \
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 5 bytes, \
          4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n  bytes 3..6  non-nfc@1 -> \"\\u{00E9}\" (spelling)\n"
     );
 
@@ -455,7 +492,8 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(output.stdout, "Café".as_bytes());
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     assert!(
-        stderr.starts_with("Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | 5 output bytes | edition"),
+        stderr
+            == "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | wrote 5 bytes to standard output\n",
         "{stderr}"
     );
 }
@@ -463,7 +501,13 @@ fn repaired_pass_reports_counts_and_can_write_output() {
 #[test]
 fn a_refusal_keeps_the_refused_value_at_its_check_only_on_request() {
     let input = b"a\r\nb\x01";
-    let args = ["--field", "prose@1", "--allow", "latin-text@1", "--json"];
+    let args = [
+        "--policy",
+        "prose@1",
+        "--allow",
+        "latin-text@1",
+        "--format=json",
+    ];
     let output = pipe(&[&args[..], &["--detail"]].concat(), input);
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
@@ -479,7 +523,9 @@ fn a_refusal_keeps_the_refused_value_at_its_check_only_on_request() {
     let report = Json::parse(&output.stdout);
     assert!(report.field("refusal").get("diagnostic").is_none());
 
-    let human = pipe(&[&args[..4], &["--detail"]].concat(), input);
+    // The refused value is the whole text at that check, so a human report shows it with
+    // --full-source; --detail shows an excerpt around each violation.
+    let human = pipe(&[&args[..4], &["--full-source"]].concat(), input);
     assert!(
         text(&human).contains("  Refused value at the candidate check  a\\u{000A}b\\u{0001}\n"),
         "{}",
@@ -498,7 +544,7 @@ fn whitespace_rule_details_show_only_matching_ranges() {
             "--repair",
             "outer-whitespace@1",
             "--detail",
-            "--json",
+            "--format=json",
         ],
         " \u{00A0}x \n y ".as_bytes(),
     );
@@ -550,7 +596,7 @@ fn report_headlines_and_json_match_golden_output() {
 
         let mut json_cmd = command();
         json_cmd.current_dir(FIXTURES);
-        json_cmd.args(args).arg("--json").arg(file);
+        json_cmd.args(args).arg("--format=json").arg(file);
         let json = json_cmd.output().unwrap();
         let expected_json = std::fs::read_to_string(format!("{FIXTURES}/{name}.json")).unwrap();
         assert_eq!(
@@ -574,7 +620,7 @@ fn report_headlines_and_json_match_golden_output() {
     compare_json.current_dir(FIXTURES);
     compare_json.args([
         "--detail",
-        "--json",
+        "--format=json",
         "compare",
         "compare-before.input",
         "compare-after.input",
@@ -605,14 +651,14 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["--reject", "controls@1"][..],
             &b"a\x01"[..],
             "refuse",
-            "Selected checks (rejects controls@1): refused (",
+            "<stdin>: Selected checks (rejects controls@1): refused at the candidate check: 1 violation",
         ),
         // A policy refuses malformed input at ingress: still a refusal.
         (
             &["--reject", "controls@1"][..],
             b"a\xFF",
             "refuse",
-            "Selected checks (rejects controls@1): refused (invalid UTF-8 at bytes 1..2)",
+            "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 violation (encoding 1)",
         ),
         (
             &["compare", a, b][..],
@@ -624,38 +670,38 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["--repair", "cr@1", "--require-unchanged"][..],
             b"a\rb",
             "changed",
-            "Selected checks (repairs cr@1): refused by --require-unchanged: the policy repairs 1 \
+            "<stdin>: Selected checks (repairs cr@1): refused by --require-unchanged: the policy repairs 1 \
              place",
         ),
         (
             &["target", "terminal-paste", "-"][..],
             b"a\x03",
             "attention",
-            "terminal-paste: attention needed (interrupt at bytes 1..2)",
+            "<stdin>: terminal-paste: attention needed (interrupt at bytes 1..2)",
         ),
         (
             &["target", "terminal-output", "-"][..],
             b"a\rb",
             "attention",
-            "terminal-output: attention needed (lone-cr at bytes 1..2)",
+            "<stdin>: terminal-output: attention needed (lone-cr at bytes 1..2)",
         ),
         (
             &[][..],
             "a\u{202E}b".as_bytes(),
             "attention",
-            "standard input: review recommended: 1 warning location",
+            "<stdin>: review recommended: 1 warning location",
         ),
         (
             &[][..],
             b"a\xFF",
             "invalid",
-            "standard input: malformed UTF-8 (invalid UTF-8 at bytes 1..2)",
+            "<stdin>: malformed UTF-8 (invalid UTF-8 at bytes 1..2)",
         ),
         (
             &["measure"][..],
             b"a\xFF",
             "invalid",
-            "measure: malformed UTF-8",
+            "<stdin>: measure: malformed UTF-8",
         ),
         (
             &["anatomy"][..],
@@ -671,7 +717,7 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             "{args:?}: {}",
             text(&human)
         );
-        let json = pipe(&[args, &["--json"]].concat(), input);
+        let json = pipe(&[args, &["--format=json"]].concat(), input);
         assert_eq!(json.status.code(), Some(1), "{args:?}");
         let report = Json::parse(&json.stdout);
         assert_eq!(report.field("outcome").text(), outcome, "{args:?}");
@@ -682,11 +728,7 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
 #[test]
 fn reports_name_the_operation_and_the_label_once() {
     for (args, operation, label) in [
-        (
-            &["--field", "label@1", "--unrestricted"][..],
-            "admit",
-            Some("label@1"),
-        ),
+        (&["--policy", "label@1"][..], "admit", Some("label@1")),
         (
             &["--reject", "controls@1"][..],
             "admit",
@@ -703,7 +745,7 @@ fn reports_name_the_operation_and_the_label_once() {
             Some("terminal-paste"),
         ),
         (
-            &["explain", "--field", "label@1", "--unrestricted"][..],
+            &["explain", "--policy", "label@1"][..],
             "explain",
             Some("label@1"),
         ),
@@ -711,9 +753,9 @@ fn reports_name_the_operation_and_the_label_once() {
         (&["measure"][..], "measure", None),
         (&["anatomy"][..], "anatomy", None),
     ] {
-        let json = pipe(&[args, &["--json"]].concat(), b"Hello");
+        let json = pipe(&[args, &["--format=json"]].concat(), b"Hello");
         let report = Json::parse(&json.stdout);
-        assert_eq!(report.field("schema").num(), 8, "{args:?}");
+        assert_eq!(report.field("schema").num(), 9, "{args:?}");
         assert_eq!(report.field("operation").text(), operation, "{args:?}");
         assert_eq!(report.get("label").map(Json::text), label, "{args:?}");
 
@@ -724,10 +766,10 @@ fn reports_name_the_operation_and_the_label_once() {
             assert_eq!(headline.matches(label).count(), 1, "{headline}");
         }
     }
-    let human = pipe(&["--field", "label@1", "--unrestricted"], b"Hello");
+    let human = pipe(&["--policy", "label@1"], b"Hello");
     assert_eq!(
         text(&human),
-        "label@1: requirements met | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme \
+        "<stdin>: label@1: requirements met | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme \
          clusters | edition u18.0.0-e18.0-cldr49-r1\n"
     );
 }
@@ -735,7 +777,7 @@ fn reports_name_the_operation_and_the_label_once() {
 #[test]
 fn malformed_input_to_inspect_keeps_the_escaped_source() {
     let bytes = b"a\xFFb\x1B\xE2\x80\xAE";
-    let output = pipe(&["--detail", "--json"], bytes);
+    let output = pipe(&["--full-source", "--format=json"], bytes);
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "invalid");
@@ -750,7 +792,7 @@ fn malformed_input_to_inspect_keeps_the_escaped_source() {
 #[test]
 fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     let bytes = "a b\n\u{1B}\u{202E}".as_bytes();
-    let output = pipe(&["--json"], bytes);
+    let output = pipe(&["--format=json"], bytes);
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "attention");
@@ -770,15 +812,15 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     let human = pipe(&[], bytes);
     assert_eq!(
         text(&human),
-        "standard input: review recommended: 2 warning locations\n  \
-         Direction override     1  2:2  U+202E RIGHT-TO-LEFT OVERRIDE\n  \
-         Escape character       1  2:1  U+001B ESCAPE\n"
+        "<stdin>: review recommended: 2 warning locations\n\
+         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
+         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
     assert_eq!(
         text(&clear),
-        "standard input: no inspection warnings\n  UTF-8, 11 characters, 1 line\n"
+        "<stdin>: no inspection warnings\n  UTF-8, 11 characters, 1 line\n"
     );
 }
 
@@ -787,7 +829,10 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
 #[test]
 fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates() {
     let balanced = "let s = \"\u{2066}abc\u{2069}\";".as_bytes();
-    let output = pipe(&["--reject", "bidi-controls@1", "-", "--json"], balanced);
+    let output = pipe(
+        &["--reject", "bidi-controls@1", "-", "--format=json"],
+        balanced,
+    );
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
@@ -811,7 +856,10 @@ fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates(
     );
 
     let escaped = br#"let s = "\u{202E}abc";"#;
-    let output = pipe(&["--reject", "bidi-controls@1", "-", "--json"], escaped);
+    let output = pipe(
+        &["--reject", "bidi-controls@1", "-", "--format=json"],
+        escaped,
+    );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "pass");
@@ -829,7 +877,7 @@ fn equal_invalid_files_compare_as_bytes_and_difference_is_precise() {
     let b_s = b.to_str().unwrap();
 
     let output = command()
-        .args(["compare", a_s, b_s, "--json"])
+        .args(["compare", a_s, b_s, "--format=json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
@@ -838,7 +886,7 @@ fn equal_invalid_files_compare_as_bytes_and_difference_is_precise() {
 
     std::fs::write(&b, b"ok\xFF\x81").unwrap();
     let output = command()
-        .args(["compare", a_s, b_s, "--json"])
+        .args(["compare", a_s, b_s, "--format=json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -860,7 +908,7 @@ fn compare_reports_a_length_difference_with_source_detail() {
     let b_s = b.to_str().unwrap();
 
     let output = command()
-        .args(["compare", a_s, b_s, "--detail", "--json"])
+        .args(["compare", a_s, b_s, "--full-source", "--format=json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -868,6 +916,17 @@ fn compare_reports_a_length_difference_with_source_detail() {
     assert_eq!(report.field("first_difference").num(), 4);
     assert_eq!(report.field("before_source").text(), "abcd");
     assert_eq!(report.field("after_source").text(), "abcdef");
+
+    // --detail shows each input around the first difference, not whole.
+    let output = command()
+        .args(["compare", a_s, b_s, "--detail"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        text(&output),
+        "compare: bytes differ at byte 4 (before ends there; after is 6 bytes)\n  Before  abcd\n  \
+         \x20           ^\n  After   abcdef\n              ^\n"
+    );
 
     let _ = std::fs::remove_file(a);
     let _ = std::fs::remove_file(b);
@@ -878,7 +937,7 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
     let file = temp_file("over-cap");
     std::fs::write(&file, b"hello world\n").unwrap();
     let f = file.to_str().unwrap();
-    let cap = ["--input-bytes", "4", "--detail", "--json"];
+    let cap = ["--input-bytes", "4", "--detail", "--format=json"];
 
     for (args, operation, label, name) in [
         (&[f][..], "inspect", None, f),
@@ -891,7 +950,7 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
             "explain",
         ),
         (
-            &["--field", "prose@1", "--allow", "latin-text@1", f][..],
+            &["--policy", "prose@1", "--allow", "latin-text@1", f][..],
             "admit",
             Some("prose@1 (latin-text@1)"),
             "prose@1 (latin-text@1)",
@@ -916,8 +975,11 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
         assert_eq!(report.field("operation").text(), operation);
         assert_eq!(report.get("label").map(Json::text), label);
         assert_eq!(report.field("outcome").text(), "not-evaluated");
-        assert_eq!(report.field("limit").num(), 4);
-        assert!(report.get("error").is_none());
+        let error = report.field("error");
+        assert_eq!(error.field("kind").text(), "input_too_large");
+        assert_eq!(error.field("resource").text(), "input");
+        assert_eq!(error.field("limit").num(), 4);
+        assert_eq!(error.field("option").text(), "--input-bytes");
         for detail in [
             "source",
             "before_source",
@@ -937,19 +999,19 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
             .output()
             .unwrap();
         assert_eq!(human.status.code(), Some(3));
-        // The headline names the input over the cap and the flag that raises it.
+        // The headline names the input over the cap, the cap and the option that raises it.
         let stdout = text(&human);
-        let subject = if name == "compare" {
-            format!("before \"{f}\"")
-        } else {
-            format!("\"{f}\"")
+        let start = match name {
+            "compare" => format!("compare: not evaluated: before \"{f}\" is "),
+            "anatomy" => format!("anatomy: not evaluated: \"{f}\" is "),
+            "explain" => format!("explain: not evaluated: \"{f}\" is "),
+            _ if name == f => format!("{f}: not evaluated: "),
+            _ => format!("{f}: {name}: not evaluated: "),
         };
-        assert!(
-            stdout.to_lowercase().contains(&format!(
-                "{name}: not evaluated ({subject} is longer than the 4-byte input cap; to check \
-                 it, raise the cap with --input-bytes n)"
-            )),
-            "{stdout}"
+        assert_eq!(
+            stdout.to_lowercase(),
+            format!("{start}longer than the 4-byte input cap; to check it, raise --input-bytes\n")
+                .to_lowercase(),
         );
     }
 
@@ -966,7 +1028,7 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
             "Selected checks (repairs cr@1)",
         ),
         (
-            &["--field", "prose@1", "--allow", "latin-text@1"][..],
+            &["--policy", "prose@1", "--allow", "latin-text@1"][..],
             "admit",
             "prose@1 (latin-text@1)",
         ),
@@ -977,7 +1039,7 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
         ),
     ] {
         let json = pipe(
-            &[args, &["--storage-bytes", "0", "--detail", "--json"]].concat(),
+            &[args, &["--storage-bytes", "0", "--detail", "--format=json"]].concat(),
             input,
         );
         assert_eq!(json.status.code(), Some(3), "{args:?}");
@@ -985,8 +1047,11 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
         assert_eq!(report.field("operation").text(), operation);
         assert_eq!(report.field("label").text(), label);
         assert_eq!(report.field("outcome").text(), "stopped");
-        assert_eq!(report.field("error").text(), "storage_capacity");
-        assert_eq!(report.field("limit").num(), 0);
+        assert_eq!(
+            report.field("error").field("kind").text(),
+            "storage_capacity"
+        );
+        assert_eq!(report.field("error").field("limit").num(), 0);
         for detail in ["source", "output", "accepted", "refusal", "policy"] {
             assert!(report.get(detail).is_none(), "{args:?} {detail}");
         }
@@ -997,7 +1062,7 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
         assert!(
             stdout
                 .to_lowercase()
-                .contains("stopped (needs more storage than its 0-byte cap)"),
+                .contains("stopped: needs more working storage than the 0-byte storage cap; raise --storage-bytes"),
             "{stdout}"
         );
 
@@ -1009,14 +1074,23 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
 
 #[test]
 fn completed_checks_show_source_and_output_detail() {
-    let output = pipe(&["--repair", "cr@1", "--detail", "--json"], b"ab\rcd");
+    let output = pipe(
+        &[
+            "--repair",
+            "cr@1",
+            "--detail",
+            "--full-source",
+            "--format=json",
+        ],
+        b"ab\rcd",
+    );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("source").text(), "ab\\u{000D}cd");
     assert_eq!(report.field("output").text(), "ab\ncd");
 
-    let human = pipe(&["--repair", "cr@1", "--detail"], b"ab\rcd");
+    let human = pipe(&["--repair", "cr@1", "--full-source"], b"ab\rcd");
     assert!(
         text(&human).ends_with("  Source \"-\"  ab\\u{000D}cd\n  Output  ab\\u{000A}cd\n"),
         "{}",
@@ -1035,7 +1109,7 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     assert!(
         stderr.starts_with(
-            "Selected checks (repairs cr@1, rejects line-breaks@1): refused (line-breaks@1"
+            "<stdin>: Selected checks (repairs cr@1, rejects line-breaks@1): refused at the candidate check"
         ),
         "{stderr}"
     );
@@ -1051,7 +1125,10 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
         assert!(output.stdout.is_empty());
         let stderr = std::str::from_utf8(&output.stderr).unwrap();
         assert!(
-            stderr.contains("stopped (needs more output than its 3-byte cap)"),
+            stderr.contains(
+                "stopped: the accepted text is longer than the 3-byte output cap; raise \
+                 --output-bytes"
+            ),
             "{stderr}"
         );
     }
@@ -1059,7 +1136,7 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
 
 /// A refusal of five controls, whose full report with `--detail` lists them all.
 const CONTROLS: &[u8] = b"\x01\x02\x03\x04\x05abc";
-const CONTROLS_ARGS: [&str; 4] = ["--reject", "controls@1", "--detail", "--json"];
+const CONTROLS_ARGS: [&str; 4] = ["--reject", "controls@1", "--detail", "--format=json"];
 
 #[test]
 fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
@@ -1071,7 +1148,7 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
 
     let cap = (full.stdout.len() - 1).to_string();
     let cut = pipe(
-        &[&CONTROLS_ARGS[..], &["--output-bytes", &cap]].concat(),
+        &[&CONTROLS_ARGS[..], &["--report-bytes", &cap]].concat(),
         CONTROLS,
     );
     assert_eq!(cut.status.code(), Some(1));
@@ -1098,7 +1175,7 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     // first violation stay.
     let cap = (cut.stdout.len() - 1).to_string();
     let cut = pipe(
-        &[&CONTROLS_ARGS[..], &["--output-bytes", &cap]].concat(),
+        &[&CONTROLS_ARGS[..], &["--report-bytes", &cap]].concat(),
         CONTROLS,
     );
     assert_eq!(cut.status.code(), Some(1));
@@ -1132,10 +1209,10 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
 
     // A pass keeps its counts and the number of repairs.
     let input = b"a\rb\rc\rd\r";
-    let args = ["--repair", "cr@1", "--json"];
+    let args = ["--repair", "cr@1", "--format=json"];
     let full = pipe(&args, input);
     let cap = (full.stdout.len() - 1).to_string();
-    let cut = pipe(&[&args[..], &["--output-bytes", &cap]].concat(), input);
+    let cut = pipe(&[&args[..], &["--report-bytes", &cap]].concat(), input);
     assert_eq!(cut.status.code(), Some(0));
     let report = Json::parse(&cut.stdout);
     assert_eq!(report.field("cut"), &Json::Bool(true));
@@ -1154,23 +1231,24 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     let full = pipe(&human_args, CONTROLS);
     let cap = (full.stdout.len() - 1).to_string();
     let cut = pipe(
-        &[&human_args[..], &["--output-bytes", &cap]].concat(),
+        &[&human_args[..], &["--report-bytes", &cap]].concat(),
         CONTROLS,
     );
     assert_eq!(cut.status.code(), Some(1));
     let stdout = text(&cut);
     assert!(
         stdout.starts_with(
-            "Selected checks (rejects controls@1): refused (controls@1 matched START OF HEADING (U+0001) at bytes 0..1) | edition"
+            "<stdin>: Selected checks (rejects controls@1): refused at the candidate check: 5 \
+             violations (controls@1 5) | edition"
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("  Refused at the candidate check: 5 violations (controls@1 5)\n"),
+        stdout.contains("<stdin>:1:1: warning[controls@1]: U+0001 START OF HEADING\n"),
         "{stdout}"
     );
     assert!(
-        stdout.ends_with(&format!("  (report cut to the {cap}-byte output cap)\n")),
+        stdout.ends_with(&format!("  (report cut to the {cap}-byte report cap)\n")),
         "{stdout}"
     );
     assert!(!stdout.contains("Source"), "{stdout}");
@@ -1179,24 +1257,27 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
 #[test]
 fn a_cap_too_small_for_the_mandatory_parts_stops_with_the_output_capacity_error() {
     let output = pipe(
-        &[&CONTROLS_ARGS[..], &["--output-bytes", "200"]].concat(),
+        &[&CONTROLS_ARGS[..], &["--report-bytes", "200"]].concat(),
         CONTROLS,
     );
     assert_eq!(output.status.code(), Some(3));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "stopped");
-    assert_eq!(report.field("error").text(), "output_capacity");
-    assert_eq!(report.field("limit").num(), 200);
+    assert_eq!(
+        report.field("error").field("kind").text(),
+        "report_capacity"
+    );
+    assert_eq!(report.field("error").field("limit").num(), 200);
     assert_eq!(
         report.field("label").text(),
         "Selected checks (rejects controls@1)"
     );
     assert!(report.get("refusal").is_none());
 
-    // When even that does not fit, JSON is the error alone, past the cap, so a program always
-    // reads a document; a human headline goes to standard error.
+    // When even that does not fit, the report is the error alone, within a small allowance past
+    // the cap, so a program always reads a document and a person a headline.
     let tiny = pipe(
-        &[&CONTROLS_ARGS[..], &["--output-bytes", "30"]].concat(),
+        &[&CONTROLS_ARGS[..], &["--report-bytes", "30"]].concat(),
         CONTROLS,
     );
     assert_eq!(tiny.status.code(), Some(3));
@@ -1205,29 +1286,44 @@ fn a_cap_too_small_for_the_mandatory_parts_stops_with_the_output_capacity_error(
     let human: Vec<&str> = CONTROLS_ARGS
         .iter()
         .copied()
-        .filter(|arg| *arg != "--json")
+        .filter(|arg| *arg != "--format=json")
         .collect();
-    let tiny = pipe(&[&human[..], &["--output-bytes", "30"]].concat(), CONTROLS);
+    let tiny = pipe(&[&human[..], &["--report-bytes", "30"]].concat(), CONTROLS);
     assert_eq!(tiny.status.code(), Some(3));
-    assert!(tiny.stdout.is_empty());
+    assert!(tiny.stderr.is_empty());
     assert_eq!(
-        std::str::from_utf8(&tiny.stderr).unwrap(),
-        "Selected checks (rejects controls@1): stopped (needs more output than its 30-byte cap)\n"
+        text(&tiny),
+        "<stdin>: Selected checks (rejects controls@1): stopped: the report does not fit the \
+         30-byte report cap; raise --report-bytes\n"
     );
 }
 
-/// The output capacity error alone, which a JSON report is when nothing else fits its cap.
+/// The report capacity error, which a JSON report is when nothing else fits its cap: the head
+/// and the input, nothing that grows with the input.
 fn assert_minimal_stop(stdout: &[u8], operation: &str, cap: usize) {
     let report = Json::parse(stdout);
     let Json::Object(fields) = &report else {
         panic!("expected an object")
     };
     let keys: Vec<&str> = fields.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["error", "limit", "operation", "outcome", "schema"]);
+    let fixed = [
+        "error",
+        "exit",
+        "label",
+        "operation",
+        "outcome",
+        "path",
+        "schema",
+    ];
+    assert!(keys.iter().all(|key| fixed.contains(key)), "{keys:?}");
+    assert_eq!(report.field("exit").num(), 3);
     assert_eq!(report.field("operation").text(), operation);
     assert_eq!(report.field("outcome").text(), "stopped");
-    assert_eq!(report.field("error").text(), "output_capacity");
-    assert_eq!(report.field("limit").num(), cap);
+    assert_eq!(
+        report.field("error").field("kind").text(),
+        "report_capacity"
+    );
+    assert_eq!(report.field("error").field("limit").num(), cap);
 }
 
 #[test]
@@ -1242,7 +1338,7 @@ fn every_cap_gives_a_full_report_a_cut_one_or_the_capacity_error() {
         for cap in (0..=full + 1).step_by(7) {
             let cap_arg = cap.to_string();
             let output = pipe(
-                &[&args[..], &["--output-bytes", &cap_arg]].concat(),
+                &[&args[..], &["--report-bytes", &cap_arg]].concat(),
                 CONTROLS,
             );
             if output.stdout.len() > cap {
@@ -1261,7 +1357,10 @@ fn every_cap_gives_a_full_report_a_cut_one_or_the_capacity_error() {
                     assert_eq!(detail.field("total").num(), 5);
                     assert_eq!(detail.field("truncated"), &Json::Bool(listed < 5), "{cap}");
                 }
-                Some(3) => assert_eq!(report.field("error").text(), "output_capacity"),
+                Some(3) => assert_eq!(
+                    report.field("error").field("kind").text(),
+                    "report_capacity"
+                ),
                 other => panic!("exit {other:?} at cap {cap}"),
             }
         }
@@ -1283,7 +1382,7 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
 
     let capped = Json::parse(
         &pipe(
-            &["--reject", "controls@1", "--findings", "1", "--json"],
+            &["--reject", "controls@1", "--findings", "1", "--format=json"],
             b"\x01\x02",
         )
         .stdout,
@@ -1294,7 +1393,7 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
     assert_eq!(listed.field("truncated"), &Json::Bool(true));
     assert!(capped.get("cut").is_none());
 
-    let inspected = Json::parse(&pipe(&["--findings", "1", "--json"], b"\x01\x02").stdout);
+    let inspected = Json::parse(&pipe(&["--findings", "1", "--format=json"], b"\x01\x02").stdout);
     let locations = inspected.field("review").field("locations");
     assert_eq!(locations.field("items").list().len(), 1);
     assert_eq!(locations.field("total").num(), 2);
@@ -1307,7 +1406,7 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
         text(&human)
     );
 
-    let whole = Json::parse(&pipe(&["--findings", "2", "--json"], b"\x01\x02").stdout);
+    let whole = Json::parse(&pipe(&["--findings", "2", "--format=json"], b"\x01\x02").stdout);
     assert_eq!(
         whole.field("review").field("locations").field("truncated"),
         &Json::Bool(false)
@@ -1324,7 +1423,10 @@ fn reports_keep_the_first_violation_at_zero_findings() {
         (&["--reject", "controls@1"][..], b"a\x01b"),
         (&["--limit", "bytes=1"][..], b"ab"),
     ] {
-        let output = pipe(&[args, &["--findings", "0", "--json"]].concat(), input);
+        let output = pipe(
+            &[args, &["--findings", "0", "--format=json"]].concat(),
+            input,
+        );
         assert_eq!(output.status.code(), Some(1));
         let report = Json::parse(&output.stdout);
         assert_eq!(report.field("outcome").text(), "refuse");
@@ -1332,7 +1434,14 @@ fn reports_keep_the_first_violation_at_zero_findings() {
         assert_eq!(report.field("refusal").field("counts").list().len(), 1);
     }
     let output = pipe(
-        &["target", "terminal-paste", "-", "--findings", "0", "--json"],
+        &[
+            "target",
+            "terminal-paste",
+            "-",
+            "--findings",
+            "0",
+            "--format=json",
+        ],
         b"a\x03b",
     );
     assert_eq!(output.status.code(), Some(1));
@@ -1368,7 +1477,7 @@ fn length_limits_report_the_bound_and_the_actual_length() {
             3,
         ),
     ] {
-        let output = pipe(&[args, &["--json"]].concat(), input);
+        let output = pipe(&[args, &["--format=json"]].concat(), input);
         assert_eq!(output.status.code(), Some(1));
         let report = Json::parse(&output.stdout);
         assert_eq!(
@@ -1388,7 +1497,13 @@ fn length_limits_report_the_bound_and_the_actual_length() {
 
     // A refused candidate is never measured: admission stops at the first check that fails.
     let output = pipe(
-        &["--reject", "controls@1", "--limit", "bytes=2", "--json"],
+        &[
+            "--reject",
+            "controls@1",
+            "--limit",
+            "bytes=2",
+            "--format=json",
+        ],
         b"abc\x01",
     );
     assert_eq!(output.status.code(), Some(1));
@@ -1411,7 +1526,7 @@ fn a_repaired_candidate_is_checked_and_the_refusal_keeps_no_repairs() {
             "--reject",
             "line-breaks@1",
             "--detail",
-            "--json",
+            "--format=json",
         ],
         b"a\rb",
     );
@@ -1441,7 +1556,7 @@ fn usage_errors_name_the_real_problem() {
     for (args, expected) in [
         (&["--detial", file][..], "did you mean --detail?"),
         (&["--det", file][..], "did you mean --detail?"),
-        (&["--json=1", file][..], "--json takes no value"),
+        (&["--detail=1", file][..], "--detail takes no value"),
         (
             &["measure", "--policy-string", "prose@1:any", file][..],
             "measure does not take a policy, but --policy-string was given",
@@ -1451,10 +1566,62 @@ fn usage_errors_name_the_real_problem() {
             "target does not take a policy, but --reject was given",
         ),
         (
-            &["--reject", "controls@1", file, file][..],
-            "a policy check takes one input path, but got 2",
+            &["-o", "out.txt", "--reject", "cr@1", file, file][..],
+            "--write, -o and --in-place write the result for one input",
         ),
-        (&[file, file][..], "expected one input path, but got 2"),
+        (
+            &["anatomy", file, file][..],
+            "anatomy reads one input, but got 2",
+        ),
+        (
+            &["--output-bytes", "5", file][..],
+            "--output-bytes bounds the accepted text that --write, -o or --in-place writes",
+        ),
+        (
+            &["--format", "xml", file][..],
+            "expected text, json, jsonl or github",
+        ),
+        (&["--null", file][..], "--null applies only to --files-from"),
+        (
+            &["--quiet", "--format", "github", file][..],
+            "--quiet reports nothing",
+        ),
+        (
+            &["--stdin-filename", "x.txt", file][..],
+            "--stdin-filename names standard input, which is not an input here",
+        ),
+        (
+            &["--in-place", "--reject", "cr@1"][..],
+            "--in-place replaces a file, so it needs a FILE",
+        ),
+        (
+            &["--write", "-o", "out.txt", "--reject", "cr@1", file][..],
+            "give one of --write, -o PATH and --in-place",
+        ),
+        (
+            &["--overwrite", "--reject", "cr@1", file][..],
+            "--overwrite applies only to -o PATH",
+        ),
+        (
+            &["--final-newline=two", file][..],
+            "expected one, optional or none",
+        ),
+        (
+            &["measure", "--final-newline", file][..],
+            "--final-newline applies to inspect and policy checks, not measure",
+        ),
+        (
+            &["--encoding", "utf16le", "target", "terminal-output", file][..],
+            "--encoding does not apply to target",
+        ),
+        (
+            &["--files-from", "-", "-"][..],
+            "standard input can be read once",
+        ),
+        (
+            &["--files-from", "list.txt", "anatomy"][..],
+            "--files-from applies to inspect, measure, target and policy checks",
+        ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
         (
             &["clean", file][..],
@@ -1470,8 +1637,8 @@ fn usage_errors_name_the_real_problem() {
             "text-inspect --help lists the rules",
         ),
         (
-            &["--field", "prose@2", file][..],
-            "expected label@1, prose@1 or source@1",
+            &["--policy", "prose@2", file][..],
+            "not a preset; did you mean prose@1? (presets: label@1, prose@1 or source@1)",
         ),
         (&["--allow", "latin", file][..], "latin-text@1"),
         (
@@ -1510,7 +1677,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["--require-unchanged", file][..],
-            "--require-unchanged requires a policy check",
+            "--require-unchanged requires a policy:",
         ),
         (&["help", "bogus"][..], "no help page for \"bogus\""),
     ] {
@@ -1540,7 +1707,13 @@ fn usage_errors_name_the_real_problem() {
     // An intact pin, its checksum matching, that names an edition this build lacks.
     let later = body.replacen("u18.0.0-e18.0-cldr49-r1", "u99.0.0-e99.0-cldr99-r1", 1);
     let unavailable = format!("{later}:{}", &sha256::sha256_hex(later.as_bytes())[..16]);
-    let stderr = usage_error(&["--policy-string", &unavailable, file]);
+    let output = pipe(&["--policy-string", &unavailable, file], b"");
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "an edition this build lacks exits 4"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         stderr.contains("edition \"u99.0.0-e99.0-cldr99-r1\" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)"),
         "{stderr}"
@@ -1571,7 +1744,7 @@ fn usage_errors_name_the_real_problem() {
 #[test]
 fn options_take_values_after_an_equals_sign_and_limits_take_ranges() {
     let output = pipe(
-        &["--findings=0", "--json", "--input-bytes=8", "-"],
+        &["--findings=0", "--format=json", "--input-bytes=8", "-"],
         b"a\x01",
     );
     assert_eq!(output.status.code(), Some(1));
@@ -1665,7 +1838,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
     let policy = command()
         .args([
             "--print-policy-string",
-            "--field",
+            "--policy",
             "label@1",
             "--allow",
             "latin-text@1",
@@ -1697,7 +1870,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
         ),
         (
             "policy",
-            &[&["help", "policy"][..], &["--field", "prose@1", "-h"]],
+            &[&["help", "policy"][..], &["--policy", "prose@1", "-h"]],
         ),
     ] {
         let page = text(&command().args(asks[0]).output().unwrap()).to_owned();
@@ -1801,7 +1974,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"abc",
     );
     assert!(
-        text(&output).contains("1 violation (graphemes: 3, maximum 2)\n"),
+        text(&output).contains("1 violation (graphemes: 3, maximum 2) | "),
         "{}",
         text(&output)
     );
@@ -1810,16 +1983,16 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"ab",
     );
     assert!(
-        text(&output).contains("2 violations (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
+        text(&output).contains("2 violations (scalars: 2, maximum 1; utf16: 2, maximum 1) | "),
         "{}",
         text(&output)
     );
 
     // The pass headline counts the output; inspect and anatomy count the input.
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes,"));
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes,"));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("standard input: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -1883,7 +2056,7 @@ fn utf16_input_gets_a_hint_and_explain_names_its_units() {
         assert_eq!(output.status.code(), Some(1));
         assert!(
             text(&output).contains(
-                "\n  looks like UTF-16LE (byte-order mark); use anatomy or explain with --encoding utf16le\n"
+                "\n  looks like UTF-16LE (byte-order mark); check it with --encoding utf16le\n"
             ),
             "{args:?}: {}",
             text(&output)
@@ -1937,8 +2110,8 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
     let expected = format!(
-        "compare: not evaluated (after \"{}\" is longer than the 5-byte input cap; to check it, \
-         raise the cap with --input-bytes N)\n",
+        "compare: not evaluated: after \"{}\" is longer than the 5-byte input cap; to check it, \
+         raise --input-bytes\n",
         long.to_str().unwrap()
     );
     assert_eq!(text(&output), expected);
@@ -1955,7 +2128,7 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
         "compare: bytes differ at byte 5 (after ends there; before is 6 bytes)\n"
     );
     let output = command()
-        .args(["compare", "--json"])
+        .args(["compare", "--format=json"])
         .arg(&short)
         .arg(&long)
         .output()
@@ -1981,11 +2154,11 @@ fn the_cli_requires_one_current_operation() {
     }
 
     // Stdin is read to one byte past --input-bytes, without waiting for EOF.
-    let output = run_with_stdin_open(&["--input-bytes", "4", "--json"], b"12345");
+    let output = run_with_stdin_open(&["--input-bytes", "4", "--format=json"], b"12345");
     assert_eq!(output.status.code(), Some(3));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "not-evaluated");
-    assert_eq!(report.field("limit").num(), 4);
+    assert_eq!(report.field("error").field("limit").num(), 4);
 }
 
 #[test]
@@ -1999,7 +2172,7 @@ fn json_reports_custom_actions_with_original_ranges() {
             "--reject",
             "controls-except-tab-lf@1",
             "--detail",
-            "--json",
+            "--format=json",
         ],
         "a\r\ne\u{0301}".as_bytes(),
     );
@@ -2067,7 +2240,7 @@ fn json_paths_are_json_strings_with_exact_bytes_beside_a_name_that_is_not_utf8()
     ] {
         let file = dir.join(std::ffi::OsStr::from_bytes(name));
         std::fs::write(&file, "a").unwrap();
-        let output = command().arg("--json").arg(&file).output().unwrap();
+        let output = command().arg("--format=json").arg(&file).output().unwrap();
         assert_eq!(output.status.code(), Some(0));
         let report = Json::parse(&output.stdout);
         let expected = format!("{}/{path}", dir.to_str().unwrap());
@@ -2148,7 +2321,7 @@ fn text_of(bytes: &[u8]) -> &str {
 
 #[test]
 fn cli_supports_unrestricted_fields_and_flag_validation() {
-    // --field label@1 --unrestricted passes multilingual display names and refuses violations.
+    // --policy label@1 passes multilingual display names and refuses violations.
     for input in [
         "𠮷田",
         "Kalāʻau",
@@ -2156,10 +2329,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         "#\u{FE0F}\u{20E3}",
         "𠮷\u{3000}田",
     ] {
-        let output = pipe(
-            &["--field", "label@1", "--unrestricted", "--json"],
-            input.as_bytes(),
-        );
+        let output = pipe(&["--policy", "label@1", "--format=json"], input.as_bytes());
         assert_eq!(output.status.code(), Some(0), "label@1 on {input:?}");
         let report = Json::parse(&output.stdout);
         assert_eq!(report.field("label").text(), "label@1");
@@ -2181,10 +2351,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         ("!\u{0301}", "detached-marks@1"),
         ("a\u{3000}b", "nonstandard-separators@1"),
     ] {
-        let output = pipe(
-            &["--field", "label@1", "--unrestricted", "--json"],
-            input.as_bytes(),
-        );
+        let output = pipe(&["--policy", "label@1", "--format=json"], input.as_bytes());
         assert_eq!(
             output.status.code(),
             Some(1),
@@ -2195,9 +2362,9 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         assert_eq!(counted_rules(&report), [expected_rule], "{input:?}");
     }
 
-    // --field prose@1 --unrestricted passes multiline prose and refuses "a \u{0301} \n".
+    // --policy prose@1 passes multiline prose and refuses "a \u{0301} \n".
     let prose_pass = pipe(
-        &["--field", "prose@1", "--unrestricted", "--detail", "--json"],
+        &["--policy", "prose@1", "--detail", "--format=json"],
         "𠮷田\nKalāʻau\nสวัสดี\u{200B}ครับ".as_bytes(),
     );
     assert_eq!(prose_pass.status.code(), Some(0));
@@ -2214,16 +2381,22 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     );
 
     let prose_refuse = pipe(
-        &["--field", "prose@1", "--unrestricted", "--json"],
+        &["--policy", "prose@1", "--format=json"],
         "a \u{0301} \n".as_bytes(),
     );
     assert_eq!(prose_refuse.status.code(), Some(1));
     let report = Json::parse(&prose_refuse.stdout);
     assert_eq!(counted_rules(&report), ["detached-marks@1"]);
 
-    // --field prose@1 --allow latin-text@1 accepts Hawaiian ʻokina and reports latin-text@1.
+    // --policy prose@1 --allow latin-text@1 accepts Hawaiian ʻokina and reports latin-text@1.
     let latin_v1 = pipe(
-        &["--field", "prose@1", "--allow", "latin-text@1", "--json"],
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--format=json",
+        ],
         "Kalāʻau\r\n".as_bytes(),
     );
     assert_eq!(latin_v1.status.code(), Some(0));
@@ -2255,30 +2428,11 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     std::fs::write(&policy_path, label.as_str()).unwrap();
     let policy_str = policy_path.to_str().unwrap();
 
-    for (args, expected_err) in [
-        (
-            &[
-                "--field",
-                "label@1",
-                "--unrestricted",
-                "--allow",
-                "latin-text@1",
-            ][..],
-            "--unrestricted cannot be combined with --allow",
-        ),
-        (
-            &["--policy", policy_str, "--unrestricted"][..],
-            "--policy cannot be combined",
-        ),
-    ] {
-        let output = pipe(args, b"");
-        assert_eq!(output.status.code(), Some(2), "args {args:?}");
-        let stderr = std::str::from_utf8(&output.stderr).unwrap();
-        assert!(
-            stderr.contains(expected_err),
-            "expected `{expected_err}` in stderr `{stderr}` for args {args:?}"
-        );
-    }
+    let stderr = usage_error(&["--policy", policy_str, "--policy-string", "label@1"]);
+    assert!(
+        stderr.contains("--policy and --policy-string both give a base policy"),
+        "{stderr}"
+    );
     let _ = std::fs::remove_file(policy_path);
 }
 
@@ -2298,10 +2452,10 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
     assert!(stdout.contains("COMBINING ACUTE ACCENT"), "{stdout}");
     assert!(stdout.contains("grapheme #0  [0..3) u16[0..2)"), "{stdout}");
 
-    let json_out = pipe(&["anatomy", "--json"], input);
+    let json_out = pipe(&["anatomy", "--format=json"], input);
     assert_eq!(json_out.status.code(), Some(0));
     let report = Json::parse(&json_out.stdout);
-    assert_eq!(report.field("schema").num(), 8);
+    assert_eq!(report.field("schema").num(), 9);
     assert_eq!(report.field("operation").text(), "anatomy");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("decode_status").text(), "complete");
@@ -2356,7 +2510,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
 
     // Arabic ("سلام")
     let arabic = std::fs::read(format!("{FIXTURES}/arabic.input")).unwrap();
-    let ar_json = pipe(&["anatomy", "--json"], &arabic);
+    let ar_json = pipe(&["anatomy", "--format=json"], &arabic);
     assert_eq!(ar_json.status.code(), Some(0));
     let ar = Json::parse(&ar_json.stdout);
     assert_eq!(ar.field("counts").field("graphemes").num(), 4);
@@ -2374,7 +2528,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
 
     // Emoji ZWJ sequence ("👩‍🔬") -> 3 scalars, 5 UTF-16 units, 1 grapheme cluster
     let zwj = "\u{1F469}\u{200D}\u{1F52C}".as_bytes();
-    let zwj_json = pipe(&["anatomy", "--json"], zwj);
+    let zwj_json = pipe(&["anatomy", "--format=json"], zwj);
     assert_eq!(zwj_json.status.code(), Some(0));
     let zwj_r = Json::parse(&zwj_json.stdout);
     assert_eq!(zwj_r.field("counts").field("bytes").num(), 11);
@@ -2409,7 +2563,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
 fn anatomy_stops_cleanly_at_malformed_utf8_and_utf16le_lone_surrogate() {
     // Malformed UTF-8: valid prefix 'a' [0..1), invalid [1..3)
     let bad_utf8 = b"a\xE2\x82b";
-    let out = pipe(&["anatomy", "--json"], bad_utf8);
+    let out = pipe(&["anatomy", "--format=json"], bad_utf8);
     assert_eq!(out.status.code(), Some(1));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("outcome").text(), "invalid");
@@ -2440,7 +2594,10 @@ fn anatomy_stops_cleanly_at_malformed_utf8_and_utf16le_lone_surrogate() {
 
     // UTF-16LE with valid 'A' [0..2) followed by unpaired high surrogate [2..4)
     let bad_u16le = [0x41, 0x00, 0x00, 0xD8, 0x42, 0x00];
-    let out = pipe(&["anatomy", "--encoding", "utf16le", "--json"], &bad_u16le);
+    let out = pipe(
+        &["anatomy", "--encoding", "utf16le", "--format=json"],
+        &bad_u16le,
+    );
     assert_eq!(out.status.code(), Some(1));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "failed");
@@ -2465,7 +2622,10 @@ fn anatomy_stops_cleanly_at_malformed_utf8_and_utf16le_lone_surrogate() {
 
     // UTF-16BE valid supplementary emoji '😀'
     let ok_u16be = [0xD8, 0x3D, 0xDE, 0x00];
-    let out = pipe(&["anatomy", "--encoding", "utf16be", "--json"], &ok_u16be);
+    let out = pipe(
+        &["anatomy", "--encoding", "utf16be", "--format=json"],
+        &ok_u16be,
+    );
     assert_eq!(out.status.code(), Some(0));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "complete");
@@ -2481,7 +2641,7 @@ fn anatomy_validates_and_preserves_original_coordinates_with_range_and_input_cap
     // --range 1..3 on "ae\u{0301}z" (bytes: a=[0..1), e=[1..2), \u{0301}=[2..4), z=[4..5))
     // Straddling byte 2 selects e [1..2) and \u{0301} [2..4) with original coordinates preserved.
     let input = "ae\u{0301}z".as_bytes();
-    let out = pipe(&["anatomy", "--range", "1..3", "--json"], input);
+    let out = pipe(&["anatomy", "--range", "1..3", "--format=json"], input);
     assert_eq!(out.status.code(), Some(0));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("range").span(), 1..3);
@@ -2503,11 +2663,14 @@ fn anatomy_validates_and_preserves_original_coordinates_with_range_and_input_cap
     }
 
     // An input over --input-bytes is not decoded: exit 3
-    let out = pipe(&["anatomy", "--input-bytes", "3", "--json"], b"abcdef");
+    let out = pipe(
+        &["anatomy", "--input-bytes", "3", "--format=json"],
+        b"abcdef",
+    );
     assert_eq!(out.status.code(), Some(3));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("outcome").text(), "not-evaluated");
-    assert_eq!(report.field("limit").num(), 3);
+    assert_eq!(report.field("error").field("limit").num(), 3);
     assert!(report.get("decode_status").is_none());
 }
 
@@ -2526,10 +2689,10 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
          \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
     );
 
-    let json = pipe(&["explain", "--repair", "non-nfc@1", "--json"], nfd);
+    let json = pipe(&["explain", "--repair", "non-nfc@1", "--format=json"], nfd);
     assert_eq!(json.status.code(), Some(0));
     let report = Json::parse(&json.stdout);
-    assert_eq!(report.field("schema").num(), 8);
+    assert_eq!(report.field("schema").num(), 9);
     assert_eq!(report.field("operation").text(), "explain");
     assert_eq!(
         report.field("label").text(),
@@ -2554,7 +2717,10 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(ws_stdout.contains("no-single-interval"), "{ws_stdout}");
     assert!(!ws_stdout.contains("deleted"), "{ws_stdout}");
 
-    let ws_json = pipe(&["explain", "--repair", "outer-whitespace@1", "--json"], ws);
+    let ws_json = pipe(
+        &["explain", "--repair", "outer-whitespace@1", "--format=json"],
+        ws,
+    );
     assert_eq!(ws_json.status.code(), Some(0));
     let ws_r = Json::parse(&ws_json.stdout);
     let ws_repairs = ws_r.field("accepted").field("repairs").list();
@@ -2572,7 +2738,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
             "bidi-controls@1",
             "--range",
             "2..5",
-            "--detail",
+            "--full-source",
         ],
         hostile,
     );
@@ -2584,12 +2750,12 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(!ref_out.stdout.contains(&0x07));
     assert_eq!(
         text(&ref_out),
-        "explain: REFUSE (controls@1 matched BELL (U+0007) at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
+        "explain: REFUSE (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
          controls@1) \
          | u18.0.0-e18.0-cldr49-r1\n\
          \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
-         \x20 violation [2..5)  bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) [in range]\n\
+         \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
          \x20          original hex: E2 80 AE\n\
          \x20 1 violation outside --range\n\
          \x20 Refused value at the candidate check  a\\u{0007}\\u{202E}b\n\
@@ -2603,7 +2769,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
             "controls@1",
             "--reject",
             "bidi-controls@1",
-            "--json",
+            "--format=json",
         ],
         hostile,
     );
@@ -2642,7 +2808,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     // 4. Too little storage -> STOPPED exit 3, with no result
     let stop_args = [
         "explain",
-        "--field",
+        "--policy",
         "prose@1",
         "--allow",
         "latin-text@1",
@@ -2653,18 +2819,22 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(stop_out.status.code(), Some(3));
     assert_eq!(
         text(&stop_out),
-        "explain: STOPPED (needs more storage than its 0-byte cap)\n"
+        "explain: STOPPED: needs more working storage than the 0-byte storage cap; raise \
+         --storage-bytes\n"
     );
 
     let stop_json = pipe(
-        &[&stop_args[..], &["--detail", "--json"]].concat(),
+        &[&stop_args[..], &["--detail", "--format=json"]].concat(),
         b"hello\r\nworld",
     );
     assert_eq!(stop_json.status.code(), Some(3));
     let stop_r = Json::parse(&stop_json.stdout);
     assert_eq!(stop_r.field("outcome").text(), "stopped");
-    assert_eq!(stop_r.field("error").text(), "storage_capacity");
-    assert_eq!(stop_r.field("limit").num(), 0);
+    assert_eq!(
+        stop_r.field("error").field("kind").text(),
+        "storage_capacity"
+    );
+    assert_eq!(stop_r.field("error").field("limit").num(), 0);
     assert!(stop_r.get("accepted").is_none());
     assert!(stop_r.get("source").is_none());
 
@@ -2694,8 +2864,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let ib_stdout = text(&ib_out);
     assert!(
         ib_stdout.contains(
-            "explain: NOT EVALUATED (standard input is longer than the 2-byte input cap; to \
-             check it, raise the cap with --input-bytes N)"
+            "explain: NOT EVALUATED: standard input is longer than the 2-byte input cap; to \
+             check it, raise --input-bytes"
         ),
         "{ib_stdout}"
     );
@@ -2703,7 +2873,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     // 7. UTF-16LE explain with non-nfc@1 repair keeps original UTF-16LE byte ranges and hex
     let u16le_nfd = [0x65, 0x00, 0x01, 0x03]; // "e\u{0301}" in UTF-16LE
     let u16_args = ["explain", "--encoding", "utf16le", "--repair", "non-nfc@1"];
-    let u16_json = pipe(&[&u16_args[..], &["--json"]].concat(), &u16le_nfd);
+    let u16_json = pipe(&[&u16_args[..], &["--format=json"]].concat(), &u16le_nfd);
     assert_eq!(u16_json.status.code(), Some(0));
     let u16_r = Json::parse(&u16_json.stdout);
     assert_eq!(u16_r.field("encoding").text(), "utf-16le");
@@ -2735,7 +2905,14 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
 fn explain_gives_the_refused_value_only_with_detail() {
     let medium = b"abcdefgh\x01ijklmnop";
     let full = pipe(
-        &["explain", "--reject", "controls@1", "--detail", "--json"],
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--detail",
+            "--full-source",
+            "--format=json",
+        ],
         medium,
     );
     assert_eq!(full.status.code(), Some(1));
@@ -2745,7 +2922,10 @@ fn explain_gives_the_refused_value_only_with_detail() {
     assert_eq!(diagnostic.field("at").field("stage").text(), "candidate");
     assert_eq!(diagnostic.field("text").text(), "abcdefgh\u{1}ijklmnop");
 
-    let plain = pipe(&["explain", "--reject", "controls@1", "--json"], medium);
+    let plain = pipe(
+        &["explain", "--reject", "controls@1", "--format=json"],
+        medium,
+    );
     assert_eq!(plain.status.code(), Some(1));
     let plain_r = Json::parse(&plain.stdout);
     assert!(plain_r.field("refusal").get("diagnostic").is_none());
@@ -2757,23 +2937,23 @@ fn explain_gives_the_refused_value_only_with_detail() {
             "explain",
             "--reject",
             "controls@1",
-            "--output-bytes",
+            "--report-bytes",
             "16",
-            "--json",
+            "--format=json",
         ],
         medium,
     );
     assert_eq!(capped.status.code(), Some(3));
     assert_minimal_stop(&capped.stdout, "explain", 16);
     let capped = pipe(
-        &["explain", "--reject", "controls@1", "--output-bytes", "16"],
+        &["explain", "--reject", "controls@1", "--report-bytes", "16"],
         medium,
     );
     assert_eq!(capped.status.code(), Some(3));
-    assert!(capped.stdout.is_empty());
+    assert!(capped.stderr.is_empty());
     assert_eq!(
-        std::str::from_utf8(&capped.stderr).unwrap(),
-        "explain: STOPPED (needs more output than its 16-byte cap)\n"
+        text(&capped),
+        "explain: STOPPED: the report does not fit the 16-byte report cap; raise --report-bytes\n"
     );
 }
 
@@ -2783,7 +2963,7 @@ fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
     for _ in 0..80 {
         cluster.push('\u{0301}');
     }
-    let out = pipe(&["anatomy", "--json"], cluster.as_bytes());
+    let out = pipe(&["anatomy", "--format=json"], cluster.as_bytes());
     assert_eq!(out.status.code(), Some(0));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("counts").field("graphemes").num(), 1);
@@ -2795,7 +2975,7 @@ fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
 
     // --findings 0 omits all scalars and graphemes cleanly without failing.
     let zero = pipe(
-        &["anatomy", "--findings", "0", "--json"],
+        &["anatomy", "--findings", "0", "--format=json"],
         cluster.as_bytes(),
     );
     assert_eq!(zero.status.code(), Some(0));
@@ -2821,7 +3001,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     let pinned = prose_latin.as_str();
 
     // A pinned string is used as given, with nothing extra on stderr.
-    let output = pipe(&["--policy-string", pinned, "--json"], b"Hello");
+    let output = pipe(&["--policy-string", pinned, "--format=json"], b"Hello");
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let report = Json::parse(&output.stdout);
@@ -2829,13 +3009,13 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(report.field("policy").field("policy_string").text(), pinned);
 
     // A short form expands under the newest installed edition to the same pinned string, which
-    // stderr records once.
+    // the JSON report gives; nothing goes to stderr.
     let output = pipe(
-        &["--policy-string", "prose@1:latin-text@1", "--json"],
+        &["--policy-string", "prose@1:latin-text@1", "--format=json"],
         b"Hello",
     );
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stderr, format!("policy: {pinned}\n").into_bytes());
+    assert!(output.stderr.is_empty());
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("policy").field("policy_string").text(), pinned);
     assert_eq!(
@@ -2874,10 +3054,16 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         ),
         "{stdout}"
     );
-    assert_eq!(
-        output.stderr,
-        format!("policy: {}\n", label_3.as_str()).into_bytes()
-    );
+    assert!(output.stderr.is_empty());
+    let printed = command()
+        .args([
+            "--print-policy-string",
+            "--policy-string",
+            "label@1:any:bom=strip,graphemes=..3",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(printed.stdout, format!("{label_3}\n").into_bytes());
 
     let repair_nfc = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
@@ -2891,19 +3077,26 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, "\u{e9}".as_bytes());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.starts_with(&format!(
-            "policy: {}\nSelected checks (repairs non-nfc@1): accepted with 1 repair",
-            repair_nfc.as_str()
-        )),
-        "{stderr}"
+    assert_eq!(
+        stderr,
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
+         | wrote 2 bytes to standard output\n"
     );
+    let printed = command()
+        .args([
+            "--print-policy-string",
+            "--policy-string",
+            "any:non-nfc@1=repair",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(printed.stdout, format!("{repair_nfc}\n").into_bytes());
 
     // --print-policy-string writes the pinned string for any policy selector.
     for args in [
         &[
             "--print-policy-string",
-            "--field",
+            "--policy",
             "prose@1",
             "--allow",
             "latin-text@1",
@@ -2963,12 +3156,12 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             "expected tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK",
         ),
         (
-            &["--policy-string", "prose@1:any", "--field", "prose@1"][..],
-            "--policy-string cannot be combined",
+            &["--policy-string", "prose@1:any", "--policy", "prose@1"][..],
+            "--policy-string and --policy both give a base policy",
         ),
         (
             &["--policy-string", "prose@1:any", "--policy", "policy.tp1"][..],
-            "--policy-string cannot be combined",
+            "--policy-string and --policy both give a base policy",
         ),
         (
             &[
@@ -2977,30 +3170,18 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
                 "--policy-string",
                 "label@1:any",
             ][..],
-            "--policy-string is given twice",
+            "--policy-string and --policy-string both give a base policy",
         ),
         (
             &["--print-policy-string"][..],
             "--print-policy-string requires",
         ),
         (
-            &[
-                "--print-policy-string",
-                "--field",
-                "prose@1",
-                "--unrestricted",
-                "--json",
-            ][..],
+            &["--print-policy-string", "--policy", "prose@1", "--detail"][..],
             "--print-policy-string cannot be combined",
         ),
         (
-            &[
-                "--print-policy-string",
-                "--field",
-                "prose@1",
-                "--unrestricted",
-                "in.txt",
-            ][..],
+            &["--print-policy-string", "--policy", "prose@1", "in.txt"][..],
             "--print-policy-string takes no input path",
         ),
         (
@@ -3014,4 +3195,682 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
+}
+
+/// A fresh directory for one test, with `files` written into it.
+fn scratch(name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
+    let dir = temp_file(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, bytes) in files {
+        std::fs::write(dir.join(file), bytes).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
+    let dir = scratch(
+        "batch",
+        &[
+            ("ok.rs", b"fn main() {}\n"),
+            ("bidi.rs", "let s = \"\u{202E}\";\n".as_bytes()),
+            ("big.rs", b"0123456789\n"),
+            ("-", b"a file named -\n"),
+        ],
+    );
+    let run = |args: &[&str], stdin: &[u8]| {
+        let mut child = command()
+            .current_dir(&dir)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // Each path in order, each with its own result; a missing file does not stop the others,
+    // and the batch exits with the first status present in the order 2, 4, 3, 1, 0.
+    let output = run(
+        &["--policy", "source@1", "ok.rs", "missing.rs", "bidi.rs"],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output),
+        "ok.rs: source@1: requirements met | output 13 bytes, 13 scalars, 13 UTF-16 units, 13 \
+         grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
+         bidi.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; \
+         invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
+         bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
+         checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
+    );
+    assert_eq!(
+        std::str::from_utf8(&output.stderr).unwrap(),
+        "text-inspect: cannot read \"missing.rs\" (No such file or directory (os error 2))\n"
+    );
+    let output = run(
+        &[
+            "--policy",
+            "source@1",
+            "--input-bytes",
+            "10",
+            "ok.rs",
+            "big.rs",
+            "bidi.rs",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        text(&output).contains(
+            "big.rs: source@1: not evaluated: longer than the 10-byte input cap; to check it, \
+             raise --input-bytes\n"
+        ),
+        "{}",
+        text(&output)
+    );
+
+    // A list names literal paths, one per line or ended by NUL: `-` is the file of that name.
+    for (list, null) in [
+        (&b"ok.rs\n-\nbidi.rs\n"[..], false),
+        (b"ok.rs\0-\0bidi.rs", true),
+    ] {
+        let mut args = vec!["--policy", "source@1", "--files-from", "-", "--format=json"];
+        if null {
+            args.push("--null");
+        }
+        let output = run(&args, list);
+        assert_eq!(output.status.code(), Some(1));
+        let envelope = Json::parse(&output.stdout);
+        assert_eq!(envelope.field("schema").num(), 9);
+        assert_eq!(envelope.field("inputs").num(), 3);
+        assert_eq!(envelope.field("exit").num(), 1);
+        assert_eq!(envelope.field("outcomes").field("pass").num(), 2);
+        assert_eq!(envelope.field("outcomes").field("refuse").num(), 1);
+        let results = envelope.field("results").list();
+        let paths: Vec<&str> = results.iter().map(|r| r.field("path").text()).collect();
+        assert_eq!(paths, ["ok.rs", "-", "bidi.rs"]);
+        assert_eq!(
+            results[1]
+                .field("accepted")
+                .field("counts")
+                .field("bytes")
+                .num(),
+            15
+        );
+        let violation = first_violation(&results[2]);
+        assert_eq!(violation.field("line").num(), 1);
+        assert_eq!(violation.field("column").num(), 10);
+    }
+
+    // JSON Lines: one complete document per input, an unreadable one included.
+    let output = run(
+        &[
+            "--policy",
+            "source@1",
+            "--format=jsonl",
+            "ok.rs",
+            "missing.rs",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let lines: Vec<Json> = text(&output)
+        .lines()
+        .map(|line| Json::parse(line.as_bytes()))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].field("outcome").text(), "pass");
+    assert_eq!(lines[1].field("outcome").text(), "error");
+    assert_eq!(lines[1].field("exit").num(), 2);
+    assert_eq!(lines[1].field("error").field("kind").text(), "io");
+    assert_eq!(lines[1].field("path").text(), "missing.rs");
+    assert!(output.stderr.is_empty());
+
+    // Standard input takes the name --stdin-filename gives it.
+    let output = run(
+        &[
+            "--policy",
+            "source@1",
+            "--stdin-filename",
+            "src/lib.rs",
+            "-",
+        ],
+        "x\u{200B}".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output).contains("src/lib.rs:1:2: warning[invisibles@1]: U+200B ZERO WIDTH SPACE\n"),
+        "{}",
+        text(&output)
+    );
+    let output = run(
+        &[
+            "--policy",
+            "source@1",
+            "--stdin-filename",
+            "src/lib.rs",
+            "--format=json",
+            "-",
+        ],
+        b"x",
+    );
+    assert_eq!(
+        Json::parse(&output.stdout).field("path").text(),
+        "src/lib.rs"
+    );
+
+    // An invalid shared policy stops the run before any file is read.
+    let output = run(&["--policy", "nope@1", "ok.rs", "bidi.rs"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
+    let dir = scratch(
+        "github",
+        &[
+            ("a,b:c%.rs", "x\n\u{202E}\n".as_bytes()),
+            ("ok.rs", b"ok\n"),
+        ],
+    );
+    let output = command()
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            "source@1",
+            "--format",
+            "github",
+            "a,b:c%.rs",
+            "ok.rs",
+            "missing.rs",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output),
+        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1%2C invisibles@1::U+202E \
+         RIGHT-TO-LEFT OVERRIDE\n\
+         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
+         checked 3 inputs: 1 refuse, 1 pass, 1 error\n"
+    );
+    // A name with a control character is escaped, so it cannot act on a terminal or a log.
+    let output = pipe(
+        &[
+            "--format",
+            "github",
+            "--reject",
+            "controls@1",
+            "--stdin-filename",
+            "evil\u{1B}[31m\n::error::x",
+            "-",
+        ],
+        b"\x01",
+    );
+    assert_eq!(
+        text(&output),
+        "::warning file=evil\\u{001B}[31m\\u{000A}%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
+         START OF HEADING\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn every_error_is_a_json_document_under_json_formats() {
+    for (args, exit, kind) in [
+        (&["--format=json", "--reject", "nosuch@1"][..], 2, "usage"),
+        (&["--format", "jsonl", "--bogus"][..], 2, "usage"),
+        (
+            &["--format=json", "--policy-string", "prose@1:latin-tex@1"][..],
+            2,
+            "policy",
+        ),
+        (
+            &["--format=json", "--policy", "/nonexistent/policy.tp1"][..],
+            2,
+            "io",
+        ),
+        (
+            &["--format=json", "--edition", "u99.0.0-e99.0-cldr99-r1"][..],
+            4,
+            "edition_unavailable",
+        ),
+    ] {
+        let output = pipe(args, b"text");
+        assert_eq!(output.status.code(), Some(exit), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        let report = Json::parse(&output.stdout);
+        assert_eq!(report.field("schema").num(), 9);
+        assert_eq!(report.field("outcome").text(), "error", "{args:?}");
+        assert_eq!(
+            Some(report.field("exit").num()),
+            usize::try_from(exit).ok(),
+            "{args:?}"
+        );
+        let error = report.field("error");
+        assert_eq!(error.field("kind").text(), kind, "{args:?}");
+        assert!(!error.field("message").text().is_empty());
+        if kind == "edition_unavailable" {
+            assert_eq!(
+                error.field("requested_edition").text(),
+                "u99.0.0-e99.0-cldr99-r1"
+            );
+            let installed = error.field("installed_editions").list();
+            assert!(
+                installed
+                    .iter()
+                    .map(Json::text)
+                    .eq(["u18.0.0-e18.0-cldr49-r1"])
+            );
+        }
+    }
+    // The text format says the same on standard error, and an unavailable edition exits 4.
+    let output = pipe(&["--edition", "u99.0.0-e99.0-cldr99-r1"], b"text");
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    // A message quoting a huge value is cut, so the document stays small.
+    let huge = "x".repeat(100_000);
+    let output = pipe(&["--format=json", "--reject", &huge], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.len() < 4096, "{}", output.stdout.len());
+    Json::parse(&output.stdout);
+}
+
+#[test]
+fn a_policy_is_a_base_changed_by_modifiers_in_a_fixed_order() {
+    // --permit removes a preset's rule; the order of the options does not matter.
+    for args in [
+        &[
+            "--permit",
+            "mixed-script-words@1",
+            "--policy",
+            "label@1",
+            "--format=json",
+        ][..],
+        &[
+            "--policy",
+            "label@1",
+            "--permit",
+            "mixed-script-words@1",
+            "--format=json",
+        ],
+    ] {
+        let output = pipe(args, "p\u{0430}ssword".as_bytes());
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        let report = Json::parse(&output.stdout);
+        assert_eq!(
+            report.field("label").text(),
+            "label@1, modified (permits mixed-script-words@1)"
+        );
+    }
+    // A short form combines with modifiers and names the result modified, and nothing routine
+    // goes to standard error.
+    let output = pipe(
+        &[
+            "--policy-string",
+            "prose@1:any",
+            "--reject",
+            "emoji@1",
+            "--limit",
+            "graphemes=..40",
+            "--format=json",
+        ],
+        b"Hello",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let report = Json::parse(&output.stdout);
+    assert_eq!(
+        report.field("label").text(),
+        "prose@1, modified (rejects emoji@1, at most 40 graphemes)"
+    );
+    // A short form's entries in any order, under --edition.
+    let output = command()
+        .args([
+            "--print-policy-string",
+            "--edition",
+            "u18.0.0-e18.0-cldr49-r1",
+            "--policy-string",
+            "label@1:graphemes=1..40,emoji@1=reject",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output).starts_with("tp1:u18.0.0-e18.0-cldr49-r1:any:"));
+    // --bom sets the BOM handling of the base.
+    let output = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--bom",
+            "strip-encoded-signature",
+            "--format=json",
+        ],
+        "\u{FEFF}Ada".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        Json::parse(&output.stdout)
+            .field("policy")
+            .field("bom")
+            .text(),
+        "strip-encoded-signature"
+    );
+    // A pinned base names its edition, so --edition with it is an error.
+    let pinned = text(
+        &command()
+            .args(["--print-policy-string", "--policy", "prose@1"])
+            .output()
+            .unwrap(),
+    )
+    .trim_end()
+    .to_owned();
+    let stderr = usage_error(&[
+        "--policy-string",
+        &pinned,
+        "--edition",
+        "u18.0.0-e18.0-cldr49-r1",
+    ]);
+    assert!(
+        stderr.contains("--edition cannot be combined with a pinned policy"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn caps_each_mean_one_thing_and_a_check_is_not_charged_for_a_copy() {
+    // A check that writes nothing is not bounded by the accepted copy: a clean input larger
+    // than any output cap passes with only its input cap raised.
+    let big = "plain ascii text\n".repeat(200_000);
+    let output = pipe(
+        &[
+            "--reject",
+            "invisibles@1",
+            "--input-bytes",
+            "4000000",
+            "--format=json",
+        ],
+        big.as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(Json::parse(&output.stdout).field("outcome").text(), "pass");
+    // --output-bytes bounds only written text, --report-bytes the report.
+    let output = pipe(
+        &[
+            "--repair",
+            "cr@1",
+            "--output-bytes",
+            "2",
+            "--write",
+            "--format=json",
+        ],
+        b"a\rb",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let output = pipe(
+        &[
+            "--repair",
+            "cr@1",
+            "--output-bytes",
+            "2",
+            "-o",
+            "/dev/null/x",
+            "-",
+        ],
+        b"a\rb",
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        text(&output).contains("stopped: the accepted text is longer than the 2-byte output cap"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
+    let line = format!("{}\u{202E}{}\n", "a".repeat(300), "b".repeat(300));
+    let detail = pipe(
+        &["--reject", "bidi-controls@1", "--detail"],
+        line.as_bytes(),
+    );
+    let report = text(&detail);
+    assert!(
+        report.contains(&format!(
+            "<stdin>:1:301: warning[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        )),
+        "{report}"
+    );
+    assert!(report.len() < 400, "{report}");
+    let full = pipe(
+        &["--reject", "bidi-controls@1", "--full-source"],
+        line.as_bytes(),
+    );
+    assert!(text(&full).contains(&format!("  Source \"-\"  {}", "a".repeat(300))));
+}
+
+#[test]
+fn quiet_prints_nothing_but_errors() {
+    let output = pipe(&["--quiet", "--reject", "controls@1"], b"a\x01");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    let output = pipe(&["-q"], b"plain");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    // --write keeps the accepted bytes and drops only its summary.
+    let output = pipe(&["-q", "--repair", "cr@1", "--write"], b"a\rb");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"a\nb");
+    assert!(output.stderr.is_empty());
+    // An error is still said.
+    let output = pipe(&["-q", "/nonexistent/input.txt"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        std::str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("cannot read \"/nonexistent/input.txt\"")
+    );
+}
+
+#[test]
+fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
+    let dir = scratch(
+        "final-newline",
+        &[
+            ("one.txt", b"a\n"),
+            ("crlf.txt", b"a\r\n"),
+            ("none.txt", b"a"),
+            ("extra.txt", b"a\n\n\n"),
+            ("cr.txt", b"a\r"),
+            ("empty.txt", b""),
+        ],
+    );
+    let check = |mode: &str, file: &str| {
+        let option = if mode.is_empty() {
+            "--final-newline".to_owned()
+        } else {
+            format!("--final-newline={mode}")
+        };
+        command()
+            .current_dir(&dir)
+            .args([
+                option.as_str(),
+                "--policy",
+                "source@1",
+                "--format=json",
+                file,
+            ])
+            .output()
+            .unwrap()
+    };
+    for (mode, file, exit, finding) in [
+        ("one", "one.txt", 0, None),
+        ("one", "crlf.txt", 0, None),
+        ("one", "empty.txt", 0, None),
+        ("one", "none.txt", 1, Some("missing")),
+        ("", "none.txt", 0, None),
+        ("optional", "extra.txt", 1, Some("extra")),
+        ("one", "cr.txt", 1, Some("unusual")),
+        ("none", "one.txt", 1, Some("extra")),
+        ("none", "none.txt", 0, None),
+    ] {
+        let output = check(mode, file);
+        assert_eq!(output.status.code(), Some(exit), "{mode} {file}");
+        let report = Json::parse(&output.stdout);
+        // The policy's own outcome is kept; the file check adds to the exit status.
+        assert_eq!(report.field("outcome").text(), "pass", "{mode} {file}");
+        assert_eq!(
+            Some(report.field("exit").num()),
+            usize::try_from(exit).ok(),
+            "{mode} {file}"
+        );
+        let found = report.field("final_newline").field("finding");
+        match finding {
+            None => assert_eq!(found, &Json::Null, "{mode} {file}"),
+            Some(kind) => assert_eq!(found.text(), kind, "{mode} {file}"),
+        }
+    }
+    let output = command()
+        .current_dir(&dir)
+        .args(["--final-newline=one", "extra.txt", "none.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report = text(&output);
+    assert!(
+        report.contains(
+            "extra.txt:2:1: warning[final-newline]: 2 extra line endings at the end of the file \
+             (blank lines)\n"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "none.txt:1:2: warning[final-newline]: missing final newline: the last line has no LF \
+             or CRLF\n"
+        ),
+        "{report}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn writing_to_a_file_never_loses_text() {
+    let dir = scratch(
+        "write",
+        &[
+            ("draft.txt", b"one \r\ntwo\r\n"),
+            ("bad.txt", b"x\x01\n"),
+            ("taken.txt", b"keep me\n"),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+
+    // -o writes the accepted text to a new file and reports beside it.
+    let output = run(&["--policy", "prose@1", "-o", "clean.txt", "draft.txt"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(read("clean.txt"), b"one\ntwo\n");
+    assert!(text(&output).ends_with("  wrote 8 bytes to \"clean.txt\"\n"));
+    // An existing destination needs --overwrite, and is never the input under another name.
+    let output = run(&["--policy", "prose@1", "-o", "taken.txt", "draft.txt"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(read("taken.txt"), b"keep me\n");
+    let output = run(&[
+        "--policy",
+        "prose@1",
+        "-o",
+        "taken.txt",
+        "--overwrite",
+        "draft.txt",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(read("taken.txt"), b"one\ntwo\n");
+    std::fs::hard_link(dir.join("draft.txt"), dir.join("alias.txt")).unwrap();
+    let output = run(&[
+        "--policy",
+        "prose@1",
+        "-o",
+        "./alias.txt",
+        "--overwrite",
+        "draft.txt",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        std::str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("is the input file; to replace the input, use --in-place")
+    );
+    // A refusal writes nothing.
+    let output = run(&["--policy", "prose@1", "-o", "refused.txt", "bad.txt"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!dir.join("refused.txt").exists());
+    assert!(text(&output).ends_with("  nothing written\n"));
+
+    // --in-place refuses a file with two names, then replaces it atomically, keeping its
+    // permissions, and leaves an unchanged file alone.
+    let output = run(&["--policy", "prose@1", "--in-place", "draft.txt"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        std::str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("which has 2 hard links")
+    );
+    std::fs::remove_file(dir.join("alias.txt")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            dir.join("draft.txt"),
+            std::fs::Permissions::from_mode(0o754),
+        )
+        .unwrap();
+    }
+    let output = run(&["--policy", "prose@1", "--in-place", "draft.txt"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(read("draft.txt"), b"one\ntwo\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("draft.txt"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o754);
+    }
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.to_string_lossy().contains("text-inspect")),
+        "a temporary file was left: {names:?}"
+    );
+    let output = run(&["--policy", "prose@1", "--in-place", "draft.txt"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output).ends_with("  unchanged: nothing to write\n"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("draft.txt", dir.join("link.txt")).unwrap();
+        let output = run(&["--policy", "prose@1", "--in-place", "link.txt"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            std::str::from_utf8(&output.stderr)
+                .unwrap()
+                .contains("does not follow the symbolic link")
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

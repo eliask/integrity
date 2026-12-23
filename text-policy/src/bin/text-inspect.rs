@@ -3,7 +3,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
@@ -14,20 +14,24 @@ use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
 use text_policy::{
-    Action, Admission, Edition, Input, LimitBounds, OperationError, Options, PackId, PackSet,
-    Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
-    Resource, RuleId, Unit,
+    Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
+    PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
+    RuleId, Unit,
 };
 
 use help::Topic;
-use render::Head;
+use render::{Head, Stop};
 
 #[path = "inspector/anatomy.rs"]
 mod anatomy;
+#[path = "inspector/diagnostic.rs"]
+mod diagnostic;
 #[path = "inspector/explain.rs"]
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+#[path = "inspector/final_newline.rs"]
+mod final_newline;
 #[path = "inspector/help.rs"]
 mod help;
 #[path = "inspector/inventory.rs"]
@@ -52,8 +56,13 @@ mod render;
 mod sha256;
 #[path = "inspector/terminal.rs"]
 mod terminal;
+#[path = "inspector/write.rs"]
+mod write;
 
 type ByteSpan = Range<usize>;
+
+/// The version of the JSON report format.
+const SCHEMA: u32 = 9;
 
 const DEFAULT_FINDINGS: usize = 100;
 
@@ -61,8 +70,15 @@ const DEFAULT_FINDINGS: usize = 100;
 const POLICY_FILE_BYTES: usize = 65_536;
 
 const DEFAULT_INPUT_BYTES: u64 = 131_072;
-/// The default output cap per byte of the input cap: 2 MiB at the default input cap.
-const OUTPUT_BYTES_PER_INPUT_BYTE: u64 = 16;
+/// The default report cap per byte of the input cap: 2 MiB at the default input cap.
+const REPORT_BYTES_PER_INPUT_BYTE: u64 = 16;
+
+/// The longest entry a `--files-from` list may hold, far beyond any path a system accepts.
+const LIST_ENTRY_BYTES: usize = 65_536;
+
+/// The longest message an error document carries, so an error always fits a small fixed
+/// allowance whatever the values it quotes.
+const ERROR_MESSAGE_BYTES: usize = 2_048;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputEncoding {
@@ -106,45 +122,222 @@ impl InputEncoding {
     }
 }
 
+/// How reports are written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    /// For people: a headline per input and `PATH:LINE:COL: warning[ID]: ...` lines.
+    Text,
+    /// One JSON document: a report, or for several inputs an envelope holding one per input.
+    Json,
+    /// One JSON report per line, one per input.
+    Jsonl,
+    /// GitHub workflow commands that annotate each finding.
+    Github,
+}
+
+impl Format {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "text" => Some(Self::Text),
+            "json" => Some(Self::Json),
+            "jsonl" => Some(Self::Jsonl),
+            "github" => Some(Self::Github),
+            _ => None,
+        }
+    }
+
+    const fn json(self) -> bool {
+        matches!(self, Self::Json | Self::Jsonl)
+    }
+}
+
+/// Where accepted text goes, for a policy check that writes.
+#[derive(Clone, PartialEq, Eq)]
+enum Writing {
+    None,
+    /// `--write`: the accepted bytes on standard output.
+    Stdout,
+    /// `-o PATH`: a new file, or with `--overwrite` a replaced one.
+    File {
+        path: OsString,
+        overwrite: bool,
+    },
+    /// `--in-place`: the input file, replaced atomically.
+    InPlace,
+}
+
+/// An error that ends the run, with its exit status and its JSON `kind`.
+#[derive(Debug)]
+struct CliError {
+    exit: u8,
+    kind: &'static str,
+    message: String,
+    /// The edition asked for, when it is not installed.
+    requested_edition: Option<String>,
+}
+
+impl CliError {
+    fn usage(message: impl Into<String>) -> Self {
+        Self {
+            exit: 2,
+            kind: "usage",
+            message: message.into(),
+            requested_edition: None,
+        }
+    }
+
+    fn policy(message: impl Into<String>) -> Self {
+        Self {
+            kind: "policy",
+            ..Self::usage(message)
+        }
+    }
+
+    fn io(message: impl Into<String>) -> Self {
+        Self {
+            kind: "io",
+            ..Self::usage(message)
+        }
+    }
+
+    fn edition(requested: &str, message: impl Into<String>) -> Self {
+        Self {
+            exit: 4,
+            kind: "edition_unavailable",
+            message: message.into(),
+            requested_edition: Some(requested.to_owned()),
+        }
+    }
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self::usage(message)
+    }
+}
+
+impl From<&str> for CliError {
+    fn from(message: &str) -> Self {
+        Self::usage(message)
+    }
+}
+
+/// Why an operation on one input gave no report.
+enum Failure {
+    /// The run stops: a usage error found late, or output that cannot be written.
+    Fatal(CliError),
+    /// This input could not be read; the others are still checked.
+    Input(String),
+}
+
+impl Failure {
+    /// The failure as one that ends the run: for an operation on a single input.
+    fn fatal(self) -> Self {
+        match self {
+            Self::Input(message) => Self::Fatal(CliError::io(message)),
+            fatal @ Self::Fatal(_) => fatal,
+        }
+    }
+}
+
+impl From<(u8, String)> for Failure {
+    fn from((exit, message): (u8, String)) -> Self {
+        Self::Fatal(CliError {
+            exit,
+            kind: "internal",
+            message,
+            requested_edition: None,
+        })
+    }
+}
+
+impl From<CliError> for Failure {
+    fn from(error: CliError) -> Self {
+        Self::Fatal(error)
+    }
+}
+
 struct Args {
     operation: Operation,
+    /// The inputs of a batch operation.
+    inputs: Inputs,
     caps: Options,
+    /// The cap on each report.
+    report_bytes: usize,
     findings_cap: usize,
-    json: bool,
+    format: Format,
     detail: bool,
-    write: bool,
+    full_source: bool,
+    quiet: bool,
+    final_newline: Option<final_newline::Mode>,
+    encoding: InputEncoding,
+    writing: Writing,
     /// A policy check that repairs the input fails.
     require_unchanged: bool,
-    /// The pinned `tp1:` string that a short `--policy-string` expanded to.
-    announce: Option<String>,
+    /// The name standard input is reported under.
+    stdin_name: Option<OsString>,
+}
+
+/// What each input is checked by.
+enum Check {
+    Inspect(Edition),
+    Measure(Edition),
+    Policy { policy: Box<Policy>, label: String },
+    Target(terminal::Direction, Edition),
+}
+
+impl Check {
+    const fn operation(&self) -> &'static str {
+        match self {
+            Self::Inspect(_) => "inspect",
+            Self::Measure(_) => "measure",
+            Self::Policy { .. } => "admit",
+            Self::Target(..) => "target",
+        }
+    }
+
+    /// The JSON `label`: the policy's or the target's.
+    fn label(&self) -> Option<&str> {
+        match self {
+            Self::Policy { label, .. } => Some(label),
+            Self::Target(direction, _) => Some(direction.id()),
+            _ => None,
+        }
+    }
 }
 
 enum Operation {
-    Inspect(OsString, Edition),
-    Measure(OsString, Edition),
+    Batch(Check),
     Anatomy {
         path: OsString,
         edition: Edition,
         range: Option<ByteSpan>,
-        encoding: InputEncoding,
     },
     Explain {
         policy: Box<Policy>,
         label: String,
         path: OsString,
         range: Option<ByteSpan>,
-        encoding: InputEncoding,
-    },
-    Policy {
-        policy: Box<Policy>,
-        label: String,
-        path: OsString,
     },
     Compare(OsString, OsString),
-    Target(terminal::Direction, OsString, Edition),
     PrintPolicyString(String),
     Help(Topic),
     Version,
+}
+
+/// The inputs of a batch: paths given as arguments, then those a list names.
+#[derive(Default)]
+struct Inputs {
+    paths: Vec<OsString>,
+    /// `--files-from PATH`, and whether its entries end in NUL rather than LF.
+    list: Option<(OsString, bool)>,
+}
+
+impl Inputs {
+    /// Whether the report is a batch: a list, or more than one path.
+    fn is_batch(&self) -> bool {
+        self.list.is_some() || self.paths.len() > 1
+    }
 }
 
 fn quote(s: &OsStr) -> String {
@@ -224,58 +417,83 @@ fn parse_range(raw: &OsStr) -> Result<ByteSpan, String> {
     Ok(start..end)
 }
 
-/// The edition named by `--edition`, or the newest edition this build installs. An edition the
-/// build does not install is an error, never replaced by another.
-fn select_edition(id: Option<&OsStr>) -> Result<Edition, String> {
-    let Some(raw) = id else {
-        return Edition::newest().ok_or_else(|| "this build installs no Unicode edition".into());
-    };
-    raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
-        let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
-        format!(
-            "edition {} is not installed in this build (installed: {})",
-            quote(raw),
-            installed.join(", ")
-        )
-    })
+/// `edition "ID" is not installed in this build (installed: ...)`.
+fn not_installed(id: &str) -> String {
+    let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
+    format!(
+        "edition \"{}\" is not installed in this build (installed: {})",
+        text_policy::escape(id.as_bytes()),
+        installed.join(", ")
+    )
 }
 
-/// Every option, and whether it takes a value.
+/// The edition named by `--edition`, or the newest edition this build installs. An edition the
+/// build does not install is an error, never replaced by another.
+fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
+    let Some(raw) = id else {
+        return Edition::newest()
+            .ok_or_else(|| CliError::edition("", "this build installs no Unicode edition"));
+    };
+    let text = raw.to_string_lossy();
+    raw.to_str()
+        .and_then(Edition::from_id)
+        .ok_or_else(|| CliError::edition(&text, not_installed(&text)))
+}
+
+/// Every long option, and whether it takes a value. `--final-newline` takes one only after `=`.
 const OPTIONS: &[(&str, bool)] = &[
-    ("--json", false),
+    ("--format", true),
     ("--detail", false),
+    ("--full-source", false),
+    ("--quiet", false),
     ("--write", false),
+    ("--output", true),
+    ("--overwrite", false),
+    ("--in-place", false),
     ("--require-unchanged", false),
-    ("--unrestricted", false),
     ("--print-policy-string", false),
     ("--help", false),
     ("--version", false),
+    ("--final-newline", false),
+    ("--files-from", true),
+    ("--null", false),
+    ("--stdin-filename", true),
     ("--range", true),
     ("--encoding", true),
     ("--policy", true),
     ("--policy-string", true),
     ("--edition", true),
-    ("--field", true),
     ("--allow", true),
     ("--reject", true),
     ("--repair", true),
+    ("--permit", true),
     ("--limit", true),
+    ("--bom", true),
     ("--input-bytes", true),
-    ("--output-bytes", true),
     ("--storage-bytes", true),
+    ("--output-bytes", true),
+    ("--report-bytes", true),
     ("--findings", true),
 ];
 
-/// The options that select a policy.
+/// The short options and the long option each stands for.
+const SHORT: &[(&str, &str)] = &[
+    ("-h", "--help"),
+    ("-V", "--version"),
+    ("-q", "--quiet"),
+    ("-o", "--output"),
+];
+
+/// The options that select or change a policy.
 const POLICY_OPTIONS: &[&str] = &[
     "--policy",
     "--policy-string",
-    "--field",
     "--allow",
-    "--unrestricted",
     "--reject",
     "--repair",
+    "--permit",
     "--limit",
+    "--bom",
 ];
 
 /// The operations a first word can name.
@@ -283,7 +501,16 @@ const OPERATIONS: &[&str] = &[
     "inspect", "measure", "anatomy", "explain", "compare", "target", "facts", "help",
 ];
 
+/// The long name of `arg` when it is a short option.
+fn long_name(arg: &str) -> &str {
+    SHORT
+        .iter()
+        .find(|&&(short, _)| short == arg)
+        .map_or(arg, |&(_, long)| long)
+}
+
 fn takes_value(name: &str) -> bool {
+    let name = long_name(name);
     OPTIONS
         .iter()
         .any(|&(option, value)| value && option == name)
@@ -349,15 +576,19 @@ fn unknown_option(arg: &OsStr) -> String {
 /// What a value-taking `option` is missing.
 fn missing_value(option: &str) -> String {
     let what = match option {
+        "--format" => "text, json, jsonl or github",
+        "--output" => "a path",
+        "--files-from" => "a path, or - for standard input",
+        "--stdin-filename" => "a name",
         "--range" => "START..END",
         "--encoding" => "utf8, utf16le or utf16be",
-        "--policy" => "a path",
+        "--policy" => "a preset ID or a policy file",
         "--policy-string" => "a policy string",
         "--edition" => "an edition ID",
-        "--field" => "a preset ID",
         "--allow" => "a pack ID",
-        "--reject" | "--repair" => "a rule ID",
+        "--reject" | "--repair" | "--permit" => "a rule ID",
         "--limit" => "UNIT=BOUND",
+        "--bom" => "text or strip-encoded-signature",
         _ => "a number",
     };
     format!("{option} requires {what}")
@@ -387,16 +618,6 @@ fn parse_rule(option: &str, value: &OsStr) -> Result<RuleId, String> {
             format!("not a rule ID{suggestion} (text-inspect --help lists the rules)"),
         )
     })
-}
-
-fn parse_preset(value: &OsStr) -> Result<PresetId, String> {
-    value
-        .to_str()
-        .and_then(|id| id.parse::<PresetId>().ok())
-        .ok_or_else(|| {
-            let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
-            invalid_value("--field", value, format!("expected {}", list_or(&ids)))
-        })
 }
 
 fn parse_pack(value: &OsStr) -> Result<PackId, String> {
@@ -451,6 +672,31 @@ fn parse_limit(value: &OsStr) -> Result<(Unit, LimitBounds), String> {
     Ok((unit, bounds))
 }
 
+/// The `--format` the arguments ask for, read before anything else so that an error in the
+/// other arguments is reported in it. An invalid value is reported as text.
+fn requested_format(args: &[OsString]) -> Format {
+    let mut format = Format::Text;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(text) = arg.to_str() else { continue };
+        if text == "--" {
+            break;
+        }
+        let value = match text.strip_prefix("--format") {
+            Some("") => args.next().and_then(|value| value.to_str()),
+            Some(rest) => rest.strip_prefix('='),
+            None => {
+                if takes_value(text) {
+                    args.next();
+                }
+                continue;
+            }
+        };
+        format = value.and_then(Format::parse).unwrap_or(Format::Text);
+    }
+    format
+}
+
 /// The help or version page the arguments ask for: `-h`, `--help`, `-V` or `--version` anywhere
 /// before `--`, or a first word `help`. A help page is about the operation the first word names,
 /// or a policy check when a policy option is given.
@@ -459,10 +705,10 @@ fn requested_page(args: &[OsString]) -> Result<Option<Operation>, String> {
     let mut words: Vec<&OsStr> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        match arg.to_str() {
+        match arg.to_str().map(long_name) {
             Some("--") => break,
-            Some("-h" | "--help") => help = true,
-            Some("-V" | "--version") => version = true,
+            Some("--help") => help = true,
+            Some("--version") => version = true,
             Some(name) if name.starts_with('-') && name != "-" => {
                 policy |= POLICY_OPTIONS.contains(&name);
                 if takes_value(name) {
@@ -497,29 +743,36 @@ fn requested_page(args: &[OsString]) -> Result<Option<Operation>, String> {
     Ok(version.then_some(Operation::Version))
 }
 
-/// The policy selected on the command line, before it is built or read.
+/// The one base a policy starts from.
+enum Base {
+    Preset(PresetId),
+    /// `--policy-string`: a short form, or a pinned `tp1:` string.
+    String(OsString),
+    /// `--policy FILE`.
+    File(OsString),
+}
+
+/// The policy selected on the command line, before it is built or read: an edition, one base,
+/// and the modifiers applied to it in a fixed order whatever the order of the options.
+#[derive(Default)]
 struct PolicySelectors {
-    policy_file: Option<OsString>,
-    policy_string: Option<OsString>,
+    base: Option<Base>,
     actions: Vec<(RuleId, Action)>,
-    field: Option<PresetId>,
     packs: Option<PackSet>,
-    unrestricted: bool,
     limits: Vec<(Unit, LimitBounds)>,
+    bom: Option<BomMode>,
     edition: Option<OsString>,
 }
 
-/// A policy, the label a reader sees for it and, for a short policy string, the pinned string
-/// to report.
+/// A policy and the label a reader sees for it.
 struct Selected {
     policy: Box<Policy>,
     label: String,
-    announce: Option<String>,
 }
 
 /// A refused policy string, naming the bytes at fault and, where the parser's words leave it
 /// unclear, the cause.
-fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> String {
+fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> CliError {
     let span = error.span();
     let token = text.get(span.clone()).unwrap_or_default();
     let at = |token: &[u8]| {
@@ -535,21 +788,30 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> St
         }
     };
     let hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
-    match error.kind() {
+    let message = match error.kind() {
         _ if text.is_empty() => format!(
             "invalid {what}: it is empty; expected a pinned tp1: string or a short form such as \
              prose@1:any"
         ),
         PolicyStringErrorKind::UnsupportedEdition => {
-            let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
-            format!(
-                "invalid {what}: edition \"{}\" is not installed in this build (installed: {}) \
-                 (bytes {}..{})",
-                text_policy::escape(token),
-                installed.join(", "),
-                span.start,
-                span.end
-            )
+            let id = String::from_utf8_lossy(token);
+            return CliError::edition(
+                &id,
+                format!(
+                    "invalid {what}: {} (bytes {}..{})",
+                    not_installed(&id),
+                    span.start,
+                    span.end
+                ),
+            );
+        }
+        kind @ PolicyStringErrorKind::FeatureDisabled { feature, .. }
+            if feature.starts_with("edition-") =>
+        {
+            return CliError::edition(
+                &String::from_utf8_lossy(token),
+                format!("invalid {what}: {kind} {}", at(token)),
+            );
         }
         PolicyStringErrorKind::InvalidSyntax { expected }
             if expected.contains("checksum") && !token.iter().all(hex) =>
@@ -583,7 +845,8 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> St
             )
         }
         kind => format!("invalid {what}: {kind} {}", at(token)),
-    }
+    };
+    CliError::policy(message)
 }
 
 /// The policy line of a policy file and its line number. The file holds one pinned `tp1:`
@@ -626,100 +889,56 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
     found.ok_or_else(|| "it holds no policy string".to_owned())
 }
 
+/// Whether `text` looks like a versioned ID, such as `prose@2`, rather than a path.
+fn looks_like_id(text: &str) -> bool {
+    text.split_once('@').is_some_and(|(name, version)| {
+        !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !version.is_empty()
+            && version.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 impl PolicySelectors {
     fn any(&self) -> bool {
-        self.policy_file.is_some() || self.policy_string.is_some() || self.builder_flags()
-    }
-
-    fn builder_flags(&self) -> bool {
-        !self.actions.is_empty()
-            || self.field.is_some()
+        self.base.is_some()
+            || !self.actions.is_empty()
             || self.packs.is_some()
-            || self.unrestricted
             || !self.limits.is_empty()
+            || self.bom.is_some()
     }
 
-    /// Build or read the selected policy. `input` is the path the policy will check, if any.
-    fn build(self, input: Option<&OsStr>) -> Result<Selected, String> {
-        let builder_flags = self.builder_flags();
-        if self.edition.is_some() && (self.policy_string.is_some() || self.policy_file.is_some()) {
-            return Err(
-                "--edition cannot be combined with --policy or --policy-string, which name their edition"
-                    .into(),
-            );
+    /// Build the selected policy: the edition, the base, then the modifiers.
+    fn build(self) -> Result<Selected, CliError> {
+        let pinned = match &self.base {
+            Some(Base::File(_)) => true,
+            Some(Base::String(text)) => text.as_encoded_bytes().starts_with(b"tp"),
+            _ => false,
+        };
+        if pinned && self.edition.is_some() {
+            return Err(CliError::usage(
+                "--edition cannot be combined with a pinned policy, which names its edition; \
+                 --edition selects the edition of a preset, a short form or rules given as options",
+            ));
         }
-        if let Some(text) = self.policy_string {
-            if self.policy_file.is_some() || builder_flags {
-                return Err(
-                    "--policy-string cannot be combined with --policy, --field, --allow, --unrestricted, --reject, --repair, or --limit"
-                        .into(),
-                );
+        let edition = || select_edition(self.edition.as_deref());
+        let mut builder = match self.base {
+            None => PolicyBuilder::new(edition()?),
+            Some(Base::Preset(preset)) => PolicyBuilder::new(edition()?).preset(preset),
+            Some(Base::String(text)) => {
+                let edition = if pinned { Edition::newest() } else { None };
+                let edition = match edition {
+                    Some(edition) => edition,
+                    None => select_edition(self.edition.as_deref())?,
+                };
+                Policy::parse_or_expand(text.as_encoded_bytes(), edition)
+                    .map_err(|error| {
+                        policy_string_error("policy string", text.as_encoded_bytes(), &error)
+                    })?
+                    .into_builder()
             }
-            let newest = select_edition(None)?;
-            let policy =
-                Policy::parse_or_expand(text.as_encoded_bytes(), newest).map_err(|error| {
-                    policy_string_error("policy string", text.as_encoded_bytes(), &error)
-                })?;
-            let announce = (policy.as_str().as_bytes() != text.as_encoded_bytes())
-                .then(|| policy.as_str().to_owned());
-            return Ok(Selected {
-                label: render::policy_label(&policy),
-                policy: Box::new(policy),
-                announce,
-            });
-        }
-        if let Some(policy_path) = self.policy_file {
-            if builder_flags {
-                return Err(
-                    "--policy cannot be combined with --field, --allow, --unrestricted, --reject, --repair, or --limit"
-                        .into(),
-                );
-            }
-            if policy_path == "-" && input.is_some_and(|path| path == "-") {
-                return Err("only one input can be stdin".into());
-            }
-            let bytes = read_input(&policy_path, POLICY_FILE_BYTES)
-                .map_err(|error| format!("cannot read {} ({error})", quote(&policy_path)))?;
-            if bytes.len() > POLICY_FILE_BYTES {
-                return Err(format!(
-                    "policy file {} exceeds {POLICY_FILE_BYTES} bytes",
-                    quote(&policy_path)
-                ));
-            }
-            let what = |line: Option<usize>| {
-                let file = quote(&policy_path);
-                line.map_or_else(
-                    || format!("policy file {file}"),
-                    |line| format!("policy file {file}, line {line}"),
-                )
-            };
-            let (number, pinned) = policy_file_line(&bytes)
-                .map_err(|cause| format!("invalid {}: {cause}", what(None)))?;
-            let policy = Policy::parse(pinned).map_err(|error| {
-                let message = policy_string_error(&what(Some(number)), pinned, &error);
-                if pinned.starts_with(b"tp") {
-                    message
-                } else {
-                    format!(
-                        "{message}; a policy file holds a pinned tp1: string, which \
-                         --print-policy-string prints for a short form"
-                    )
-                }
-            })?;
-            return Ok(Selected {
-                label: render::policy_label(&policy),
-                policy: Box::new(policy),
-                announce: None,
-            });
-        }
-        if self.unrestricted && self.packs.is_some() {
-            return Err("--unrestricted cannot be combined with --allow".into());
-        }
-        let edition = select_edition(self.edition.as_deref())?;
-        let mut builder = PolicyBuilder::new(edition);
-        if let Some(preset) = self.field {
-            builder = builder.preset(preset);
-        }
+            Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
+        };
         if let Some(packs) = self.packs {
             builder = builder.repertoire(Repertoire::packs(packs));
         }
@@ -729,20 +948,50 @@ impl PolicySelectors {
         for (unit, bounds) in self.limits {
             builder = builder.limit(unit, bounds);
         }
-        let policy = builder.build().map_err(|error| error.to_string())?;
+        if let Some(bom) = self.bom {
+            builder = builder.bom(bom);
+        }
+        let policy = builder
+            .build()
+            .map_err(|error| CliError::policy(error.to_string()))?;
         Ok(Selected {
             label: render::policy_label(&policy),
             policy: Box::new(policy),
-            announce: None,
         })
     }
 }
 
-/// The default output cap: [`OUTPUT_BYTES_PER_INPUT_BYTE`] per byte of the input cap, never less
-/// than at the default input cap, so that raising the input cap raises it too.
-const fn default_output_bytes(input_bytes: u64) -> u64 {
-    let scaled = input_bytes.saturating_mul(OUTPUT_BYTES_PER_INPUT_BYTE);
-    let floor = DEFAULT_INPUT_BYTES * OUTPUT_BYTES_PER_INPUT_BYTE;
+/// The pinned policy of a policy file.
+fn read_policy_file(path: &OsStr) -> Result<Policy, CliError> {
+    let bytes = read_input(path, POLICY_FILE_BYTES)
+        .map_err(|error| CliError::io(format!("cannot read {} ({error})", quote(path))))?;
+    if bytes.len() > POLICY_FILE_BYTES {
+        return Err(CliError::policy(format!(
+            "policy file {} exceeds {POLICY_FILE_BYTES} bytes",
+            quote(path)
+        )));
+    }
+    let file = quote(path);
+    let (number, pinned) = policy_file_line(&bytes)
+        .map_err(|cause| CliError::policy(format!("invalid policy file {file}: {cause}")))?;
+    Policy::parse(pinned).map_err(|error| {
+        let what = format!("policy file {file}, line {number}");
+        let mut error = policy_string_error(&what, pinned, &error);
+        if !pinned.starts_with(b"tp") {
+            error.message.push_str(
+                "; a policy file holds a pinned tp1: string, which --print-policy-string prints \
+                 for a preset or a short form",
+            );
+        }
+        error
+    })
+}
+
+/// The default report cap: [`REPORT_BYTES_PER_INPUT_BYTE`] per byte of the input cap, never
+/// less than at the default input cap.
+const fn default_report_bytes(input_bytes: u64) -> u64 {
+    let scaled = input_bytes.saturating_mul(REPORT_BYTES_PER_INPUT_BYTE);
+    let floor = DEFAULT_INPUT_BYTES * REPORT_BYTES_PER_INPUT_BYTE;
     if scaled > floor { scaled } else { floor }
 }
 
@@ -755,36 +1004,50 @@ fn no_storage(operation: &str, bounded_by: &str) -> String {
     )
 }
 
-fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
-    let args = split_option_values(args, takes_value);
+/// `OPTION requires a policy: ...`, for an option that only a policy check takes.
+fn requires_policy(option: &str) -> String {
+    format!(
+        "{option} requires a policy: --policy PRESET|FILE, --policy-string STRING, or rules from \
+         --reject, --repair, --allow or --limit (text-inspect help policy)"
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
+    let args = split_option_values(args.into_iter(), takes_value);
     let mut options = Args {
         operation: Operation::Help(Topic::Reference),
+        inputs: Inputs::default(),
         caps: Options::for_max_input(DEFAULT_INPUT_BYTES),
+        report_bytes: 0,
         findings_cap: DEFAULT_FINDINGS,
-        json: false,
+        format: Format::Text,
         detail: false,
-        write: false,
+        full_source: false,
+        quiet: false,
+        final_newline: None,
+        encoding: InputEncoding::Utf8,
+        writing: Writing::None,
         require_unchanged: false,
-        announce: None,
+        stdin_name: None,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
         return Ok(options);
     }
-    let mut actions: Vec<(RuleId, Action)> = Vec::new();
-    let mut policy_file: Option<OsString> = None;
-    let mut policy_string: Option<OsString> = None;
+    let mut selectors = PolicySelectors::default();
     let mut print_policy_string = false;
-    let mut field: Option<PresetId> = None;
-    let mut packs: Option<PackSet> = None;
-    let mut unrestricted = false;
-    let mut limits: Vec<(Unit, LimitBounds)> = Vec::new();
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
-    let mut edition: Option<OsString> = None;
     let mut input_bytes = DEFAULT_INPUT_BYTES;
     let mut output_bytes: Option<u64> = None;
     let mut storage_bytes: Option<u64> = None;
+    let mut report_bytes: Option<u64> = None;
+    let mut format: Option<Format> = None;
+    let mut write = false;
+    let mut output: Option<OsString> = None;
+    let (mut overwrite, mut in_place, mut null) = (false, false, false);
+    let mut files_from: Option<OsString> = None;
     // The first policy option given, which an operation that takes no policy names.
     let mut policy_option: Option<&str> = None;
     let mut positional = false;
@@ -799,15 +1062,34 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             positional = true;
             continue;
         }
-        let Some(&(option, needs_value)) = OPTIONS.iter().find(|&&(name, _)| arg == name) else {
+        if let Some(mode) = arg
+            .to_str()
+            .and_then(|text| text.strip_prefix("--final-newline="))
+        {
+            if options.final_newline.is_some() {
+                return Err("--final-newline is given twice; give it once".into());
+            }
+            options.final_newline = Some(final_newline::Mode::parse(mode).ok_or_else(|| {
+                invalid_value(
+                    "--final-newline",
+                    OsStr::new(mode),
+                    "expected one, optional or none",
+                )
+            })?);
+            continue;
+        }
+        let name = arg.to_str().map(long_name);
+        let Some(&(option, needs_value)) =
+            OPTIONS.iter().find(|&&(option, _)| name == Some(option))
+        else {
             if let Some((name, _)) = arg.to_str().and_then(|s| s.split_once('='))
                 && OPTIONS
                     .iter()
                     .any(|&(option, value)| !value && option == name)
             {
-                return Err(format!("{name} takes no value"));
+                return Err(format!("{name} takes no value").into());
             }
-            return Err(unknown_option(&arg));
+            return Err(unknown_option(&arg).into());
         };
         let value = if needs_value {
             args.next().ok_or_else(|| missing_value(option))?
@@ -825,12 +1107,37 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             }
         };
         match option {
-            "--json" => options.json = true,
+            "--format" => {
+                once(format.is_some())?;
+                format = Some(value.to_str().and_then(Format::parse).ok_or_else(|| {
+                    invalid_value(option, &value, "expected text, json, jsonl or github")
+                })?);
+            }
             "--detail" => options.detail = true,
-            "--write" => options.write = true,
+            "--full-source" => options.full_source = true,
+            "--quiet" => options.quiet = true,
+            "--write" => write = true,
+            "--output" => {
+                once(output.is_some())?;
+                output = Some(value);
+            }
+            "--overwrite" => overwrite = true,
+            "--in-place" => in_place = true,
             "--require-unchanged" => options.require_unchanged = true,
-            "--unrestricted" => unrestricted = true,
             "--print-policy-string" => print_policy_string = true,
+            "--final-newline" => {
+                once(options.final_newline.is_some())?;
+                options.final_newline = Some(final_newline::Mode::Optional);
+            }
+            "--files-from" => {
+                once(files_from.is_some())?;
+                files_from = Some(value);
+            }
+            "--null" => null = true,
+            "--stdin-filename" => {
+                once(options.stdin_name.is_some())?;
+                options.stdin_name = Some(value);
+            }
             "--range" => {
                 once(range.is_some())?;
                 range = Some(parse_range(&value)?);
@@ -842,108 +1149,182 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     invalid_value(option, &value, "expected utf8, utf16le or utf16be")
                 })?);
             }
-            "--policy" => {
-                once(policy_file.is_some())?;
-                policy_file = Some(value);
-            }
-            "--policy-string" => {
-                once(policy_string.is_some())?;
-                policy_string = Some(value);
+            "--policy" | "--policy-string" => {
+                if let Some(given) = selectors.base.as_ref() {
+                    let first = match given {
+                        Base::String(_) => "--policy-string",
+                        _ => "--policy",
+                    };
+                    return Err(format!(
+                        "{first} and {option} both give a base policy; give one, and change it \
+                         with --allow, --reject, --repair, --permit, --limit or --bom"
+                    )
+                    .into());
+                }
+                selectors.base = Some(if option == "--policy-string" {
+                    Base::String(value)
+                } else if let Some(preset) = value.to_str().and_then(PresetId::from_id) {
+                    Base::Preset(preset)
+                } else {
+                    if let Some(text) = value.to_str()
+                        && looks_like_id(text)
+                        && !Path::new(&value).exists()
+                    {
+                        let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+                        let suggestion = did_you_mean(text, ids.iter().copied());
+                        return Err(invalid_value(
+                            option,
+                            &value,
+                            format!(
+                                "not a preset{suggestion} (presets: {}) and no file of that name",
+                                list_or(&ids)
+                            ),
+                        )
+                        .into());
+                    }
+                    Base::File(value)
+                });
             }
             "--edition" => {
-                once(edition.is_some())?;
-                edition = Some(value);
-            }
-            "--field" => {
-                once(field.is_some())?;
-                field = Some(parse_preset(&value)?);
+                once(selectors.edition.is_some())?;
+                selectors.edition = Some(value);
             }
             "--allow" => {
                 let pack = parse_pack(&value)?;
-                match &mut packs {
+                match &mut selectors.packs {
                     Some(set) => set.insert(pack),
-                    None => packs = Some(PackSet::single(pack)),
+                    None => selectors.packs = Some(PackSet::single(pack)),
                 }
             }
             "--limit" => {
                 let (unit, bounds) = parse_limit(&value)?;
-                if limits.iter().any(|&(used, _)| used == unit) {
+                if selectors.limits.iter().any(|&(used, _)| used == unit) {
                     return Err(format!(
                         "repeated {} limit; give both bounds in one --limit {}=MIN..MAX",
                         unit.id(),
                         unit.id()
-                    ));
+                    )
+                    .into());
                 }
-                limits.push((unit, bounds));
+                selectors.limits.push((unit, bounds));
             }
-            "--reject" | "--repair" => {
-                let rule = parse_rule(option, &value)?;
-                let action = if option == "--reject" {
-                    Action::Reject
-                } else {
-                    Action::Repair
-                };
-                match actions.iter().find(|&&(used, _)| used == rule) {
-                    Some(&(_, used)) if used == action => {}
-                    Some(_) => {
-                        return Err(format!("{rule} takes either --reject or --repair"));
+            "--bom" => {
+                once(selectors.bom.is_some())?;
+                selectors.bom = Some(match value.to_str() {
+                    Some("text") => BomMode::Text,
+                    Some("strip-encoded-signature") => BomMode::StripEncodedSignature,
+                    _ => {
+                        return Err(invalid_value(
+                            option,
+                            &value,
+                            "expected text or strip-encoded-signature",
+                        )
+                        .into());
                     }
-                    None => actions.push((rule, action)),
+                });
+            }
+            "--reject" | "--repair" | "--permit" => {
+                let rule = parse_rule(option, &value)?;
+                let action = match option {
+                    "--reject" => Action::Reject,
+                    "--repair" => Action::Repair,
+                    _ => Action::Permit,
+                };
+                match selectors.actions.iter().find(|&&(used, _)| used == rule) {
+                    Some(&(_, used)) if used == action => {}
+                    Some(&(_, used)) => {
+                        return Err(format!(
+                            "--{} {rule} and {option} {rule} contradict each other; give one",
+                            used.as_str()
+                        )
+                        .into());
+                    }
+                    None => selectors.actions.push((rule, action)),
                 }
             }
             "--input-bytes" => input_bytes = parse_count(option, &value)?,
             "--output-bytes" => output_bytes = Some(parse_count(option, &value)?),
             "--storage-bytes" => storage_bytes = Some(parse_count(option, &value)?),
+            "--report-bytes" => report_bytes = Some(parse_count(option, &value)?),
             _ => {
                 let count = parse_count(option, &value)?;
                 options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
             }
         }
     }
-    let caps = Options::for_max_input(input_bytes)
-        .with_output_bytes(output_bytes.unwrap_or_else(|| default_output_bytes(input_bytes)));
+    options.format = format.unwrap_or(Format::Text);
+    options.writing = match (write, output, in_place) {
+        (false, None, false) => Writing::None,
+        (true, None, false) => Writing::Stdout,
+        (false, Some(path), false) => Writing::File { path, overwrite },
+        (false, None, true) => Writing::InPlace,
+        _ => return Err("give one of --write, -o PATH and --in-place".into()),
+    };
+    if overwrite && !matches!(options.writing, Writing::File { .. }) {
+        return Err("--overwrite applies only to -o PATH".into());
+    }
+    let writes = options.writing != Writing::None;
+    let caps = Options::for_max_input(input_bytes);
+    // The output cap bounds text the run writes; a check that writes nothing is not bounded by
+    // a copy it never asked for.
+    let caps = match output_bytes {
+        Some(_) if !writes => {
+            return Err(
+                "--output-bytes bounds the accepted text that --write, -o or --in-place writes; \
+                 give one of them, or --report-bytes to bound the report"
+                    .into(),
+            );
+        }
+        Some(bytes) => caps.with_output_bytes(bytes),
+        None => caps,
+    };
     options.caps = match storage_bytes {
         Some(bytes) => caps.with_storage_bytes(bytes),
         None => caps,
     };
-    if options.write {
-        for (given, option) in [(options.json, "--json"), (options.detail, "--detail")] {
-            if given {
-                return Err(format!(
-                    "--write cannot be combined with {option}: --write puts only the accepted \
-                     bytes on standard output"
-                ));
-            }
+    options.report_bytes =
+        usize::try_from(report_bytes.unwrap_or_else(|| default_report_bytes(input_bytes)))
+            .unwrap_or(usize::MAX);
+    if options.quiet && options.format != Format::Text {
+        return Err("--quiet reports nothing, so it cannot be combined with --format".into());
+    }
+    if options.writing == Writing::Stdout {
+        let report = [
+            (options.format.json(), "--format json"),
+            (options.format == Format::Github, "--format github"),
+            (options.detail, "--detail"),
+            (options.full_source, "--full-source"),
+        ];
+        if let Some((_, given)) = report.into_iter().find(|&(given, _)| given) {
+            return Err(format!(
+                "--write cannot be combined with {given}: --write puts only the accepted bytes on \
+                 standard output; to keep a report, write the text with -o PATH instead"
+            )
+            .into());
         }
     }
-    let selectors = PolicySelectors {
-        policy_file,
-        policy_string,
-        actions,
-        field,
-        packs,
-        unrestricted,
-        limits,
-        edition: edition.clone(),
-    };
+    if null && files_from.is_none() {
+        return Err("--null applies only to --files-from".into());
+    }
     if print_policy_string {
         if !words.is_empty() {
             return Err("--print-policy-string takes no input path or operation".into());
         }
-        if options.json || options.detail || options.write || range.is_some() || encoding.is_some()
-        {
-            return Err(
-                "--print-policy-string cannot be combined with --json, --detail, --write, --range, or --encoding"
-                    .into(),
-            );
+        let unrelated = [
+            (options.format != Format::Text, "--format"),
+            (options.detail, "--detail"),
+            (writes, "--write, -o or --in-place"),
+            (range.is_some(), "--range"),
+            (encoding.is_some(), "--encoding"),
+            (files_from.is_some(), "--files-from"),
+        ];
+        if let Some((_, given)) = unrelated.into_iter().find(|&(given, _)| given) {
+            return Err(format!("--print-policy-string cannot be combined with {given}").into());
         }
         if !selectors.any() {
-            return Err(
-                "--print-policy-string requires --policy, --policy-string, --field, --allow, --reject, --repair, or --limit"
-                    .into(),
-            );
+            return Err(requires_policy("--print-policy-string").into());
         }
-        let policy_string = selectors.build(None)?.policy.as_str().to_owned();
+        let policy_string = selectors.build()?.policy.as_str().to_owned();
         options.operation = Operation::PrintPolicyString(policy_string);
         return Ok(options);
     }
@@ -955,116 +1336,141 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
         _ => ("", words.as_slice()),
     };
-    let paths: Vec<&OsString> = paths.iter().map(|(path, _)| path).collect();
-    let one_path = |name: &str| match paths.as_slice() {
-        [] => Ok(OsString::from("-")),
-        [path] => Ok((*path).clone()),
-        more => Err(format!(
-            "{name} takes one input path, but got {}; check one file per run",
-            more.len()
-        )),
-    };
+    let mut paths: Vec<OsString> = paths.iter().map(|(path, _)| path.clone()).collect();
     let takes_policy = matches!(operation, "" | "explain");
     if !takes_policy && let Some(given) = policy_option {
         return Err(format!(
             "{operation} does not take a policy, but {given} was given; to check the input \
              against the policy, leave out \"{operation}\" (text-inspect help policy)"
-        ));
+        )
+        .into());
     }
     if range.is_some() && !matches!(operation, "anatomy" | "explain") {
         return Err("--range is only supported with anatomy or explain".into());
     }
-    if encoding.is_some() && !matches!(operation, "anatomy" | "explain") {
-        return Err(
-            "--encoding is only supported with anatomy or explain; other operations read UTF-8"
-                .into(),
-        );
-    }
-    if options.write && !(operation.is_empty() && policy_option.is_some()) {
-        return Err(if operation.is_empty() {
-            "--write requires a policy: --policy, --policy-string, --field, --allow, --reject, \
-             --repair, or --limit (text-inspect help policy)"
-                .to_owned()
+    let has_policy = policy_option.is_some();
+    let policy_stdin = matches!(&selectors.base, Some(Base::File(path)) if path == "-");
+    let batch = matches!(operation, "" | "inspect" | "measure" | "target");
+    if !batch && (files_from.is_some() || options.stdin_name.is_some()) {
+        let given = if files_from.is_some() {
+            "--files-from"
         } else {
-            format!(
-                "--write cannot be used with {operation}; it writes the output of a policy check"
-            )
-        });
+            "--stdin-filename"
+        };
+        return Err(format!(
+            "{given} applies to inspect, measure, target and policy checks, which take many \
+             inputs; {operation} takes its own"
+        )
+        .into());
     }
-    if options.require_unchanged && !(operation.is_empty() && policy_option.is_some()) {
+    if encoding.is_some() && matches!(operation, "compare" | "target") {
+        return Err(format!(
+            "--encoding does not apply to {operation}, which reads bytes as they are"
+        )
+        .into());
+    }
+    options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
+    if writes && !(operation.is_empty() && has_policy) {
+        return Err(if operation.is_empty() {
+            requires_policy("--write, -o and --in-place each")
+        } else {
+            format!("{operation} does not write text; --write, -o and --in-place write the result of a policy check")
+        }
+        .into());
+    }
+    if options.require_unchanged && !(operation.is_empty() && has_policy) {
+        return Err(requires_policy("--require-unchanged").into());
+    }
+    if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
+        return Err(format!(
+            "--final-newline applies to inspect and policy checks, not {operation}"
+        )
+        .into());
+    }
+    if options.full_source && operation == "facts" {
+        return Err("facts takes its options after it: text-inspect facts --help".into());
+    }
+    // Standard input can be read once, which is checked before the policy file is read.
+    let implicit_stdin = paths.len() <= usize::from(operation == "target") && files_from.is_none();
+    let stdin_uses = paths.iter().filter(|path| *path == "-").count()
+        + usize::from(implicit_stdin && operation != "compare")
+        + usize::from(files_from.as_ref().is_some_and(|path| path == "-"))
+        + usize::from(policy_stdin);
+    if stdin_uses > 1 && operation != "compare" {
         return Err(
-            "--require-unchanged requires a policy check: --policy, --policy-string, --field, \
-             --allow, --reject, --repair, or --limit (text-inspect help policy)"
+            "standard input can be read once: as one input, as the --files-from list or as the \
+             policy file"
                 .into(),
         );
     }
-    let selected_edition = || select_edition(edition.as_deref());
+    let selected_edition = || select_edition(selectors.edition.as_deref());
+    let one_path = |name: &str, paths: &[OsString]| match paths {
+        [] => Ok(OsString::from("-")),
+        [path] => Ok(path.clone()),
+        more => Err(CliError::usage(format!(
+            "{name} reads one input, but got {}; inspect, measure, target and policy checks take \
+             several",
+            more.len()
+        ))),
+    };
     options.operation = match operation {
         "anatomy" => {
             if storage_bytes.is_some() {
-                return Err(no_storage("anatomy", "--input-bytes and --findings bound"));
+                return Err(no_storage("anatomy", "--input-bytes and --findings bound").into());
             }
             Operation::Anatomy {
-                path: one_path("anatomy")?,
+                path: one_path("anatomy", &paths)?,
                 edition: selected_edition()?,
                 range,
-                encoding: encoding.unwrap_or(InputEncoding::Utf8),
             }
         }
         "explain" => {
-            if policy_option.is_none() {
-                return Err(
-                    "explain requires a policy: --policy, --policy-string, --field, --allow, \
-                     --reject, --repair, or --limit (text-inspect help policy)"
-                        .into(),
-                );
+            if !has_policy {
+                return Err(requires_policy("explain").into());
             }
-            let path = one_path("explain")?;
-            let Selected {
-                policy,
-                label,
-                announce,
-            } = selectors.build(Some(&path))?;
-            options.announce = announce;
+            let path = one_path("explain", &paths)?;
+            let Selected { policy, label } = selectors.build()?;
             Operation::Explain {
                 policy,
                 label,
                 path,
                 range,
-                encoding: encoding.unwrap_or(InputEncoding::Utf8),
             }
         }
-        "measure" => Operation::Measure(one_path("measure")?, selected_edition()?),
-        "inspect" => Operation::Inspect(one_path("inspect")?, selected_edition()?),
         "compare" => {
             let [before, after] = paths.as_slice() else {
                 return Err(format!(
                     "compare requires two paths, BEFORE and AFTER, but got {}",
                     paths.len()
-                ));
+                )
+                .into());
             };
-            if edition.is_some() {
+            if selectors.edition.is_some() {
                 return Err("compare compares bytes and takes no --edition".into());
             }
             if storage_bytes.is_some() {
-                return Err(no_storage("compare", "--input-bytes bounds"));
+                return Err(no_storage("compare", "--input-bytes bounds").into());
             }
             if *before == "-" && *after == "-" {
                 return Err("only one comparison input can be stdin".into());
             }
-            Operation::Compare((*before).clone(), (*after).clone())
+            Operation::Compare(before.clone(), after.clone())
+        }
+        "facts" => {
+            return Err("facts takes its options after it: text-inspect facts --help".into());
         }
         "target" => {
-            let (target, file) = match paths.as_slice() {
-                [id, file] if *id == "terminal-output" => (terminal::Direction::Output, file),
-                [id, file] if *id == "terminal-paste" => (terminal::Direction::Paste, file),
-                [id, _] => {
+            let target = match paths.first().and_then(|id| id.to_str()) {
+                Some("terminal-output") => terminal::Direction::Output,
+                Some("terminal-paste") => terminal::Direction::Paste,
+                Some(_) => {
                     return Err(format!(
                         "unknown target {} (targets: terminal-output, terminal-paste)",
-                        quote(id)
-                    ));
+                        quote(paths.first().map_or(OsStr::new(""), OsString::as_os_str))
+                    )
+                    .into());
                 }
-                _ => {
+                None => {
                     return Err(
                         "target requires terminal-output or terminal-paste and a FILE \
                                 (- for standard input)"
@@ -1072,59 +1478,79 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     );
                 }
             };
+            paths.remove(0);
             if storage_bytes.is_some() {
                 return Err(no_storage(
                     &format!("target {}", target.id()),
                     "--input-bytes and --findings bound",
-                ));
+                )
+                .into());
             }
-            Operation::Target(target, (*file).clone(), selected_edition()?)
+            Operation::Batch(Check::Target(target, selected_edition()?))
         }
-        "facts" => {
-            return Err("facts takes its options after it: text-inspect facts --help".into());
+        "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
+        "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
+        _ if has_policy => {
+            let Selected { policy, label } = selectors.build()?;
+            Operation::Batch(Check::Policy { policy, label })
         }
-        _ if policy_option.is_some() => {
-            let path = one_path("a policy check")?;
-            let Selected {
-                policy,
-                label,
-                announce,
-            } = selectors.build(Some(&path))?;
-            options.announce = announce;
-            Operation::Policy {
-                policy,
-                label,
-                path,
-            }
-        }
-        _ => match words.as_slice() {
-            [] | [_] => Operation::Inspect(one_path("inspect")?, selected_edition()?),
-            // A first word that names no file and looks like a word, not a path, was meant as an
-            // operation.
-            [(first, false), ..]
-                if !Path::new(first).exists()
-                    && first
-                        .to_str()
-                        .is_some_and(|word| !word.contains(['.', '/', '\\'])) =>
+        _ => {
+            // A first word that names no file and looks like a word, not a path, was meant as
+            // an operation.
+            if let Some((first, false)) = words.first()
+                && !Path::new(first).exists()
+                && first
+                    .to_str()
+                    .is_some_and(|word| !word.contains(['.', '/', '\\']) && word != "-")
             {
                 let suggestion = did_you_mean(
                     first.to_str().unwrap_or_default(),
                     OPERATIONS.iter().copied(),
                 );
                 return Err(format!(
-                    "unknown operation {}{suggestion} (operations: {})",
+                    "unknown operation {}{suggestion} (operations: {}); a file of that name does \
+                     not exist either",
                     quote(first),
                     OPERATIONS.join(", ")
-                ));
+                )
+                .into());
             }
-            more => {
-                return Err(format!(
-                    "expected one input path, but got {}; text-inspect checks one file per run",
-                    more.len()
-                ));
-            }
-        },
+            Operation::Batch(Check::Inspect(selected_edition()?))
+        }
     };
+    if let Operation::Batch(_) = options.operation {
+        if paths.is_empty() && files_from.is_none() {
+            paths.push(OsString::from("-"));
+        }
+        options.inputs = Inputs {
+            paths,
+            list: files_from.map(|path| (path, null)),
+        };
+        if options.stdin_name.is_some() && !options.inputs.paths.iter().any(|path| path == "-") {
+            return Err("--stdin-filename names standard input, which is not an input here".into());
+        }
+        let single = !options.inputs.is_batch();
+        let input = options
+            .inputs
+            .paths
+            .first()
+            .map_or(OsStr::new("-"), OsString::as_os_str);
+        match &options.writing {
+            Writing::None => {}
+            _ if !single => {
+                return Err("--write, -o and --in-place write the result for one input".into());
+            }
+            Writing::File { path, overwrite } => {
+                write::check_destination(path, *overwrite, input)?;
+            }
+            Writing::InPlace if input == "-" => {
+                return Err(
+                    "--in-place replaces a file, so it needs a FILE, not standard input".into(),
+                );
+            }
+            _ => {}
+        }
+    }
     Ok(options)
 }
 
@@ -1162,8 +1588,8 @@ enum Status {
     /// `inspect`, `measure`, `anatomy` or a terminal check read malformed input.
     Invalid,
     /// The operation gave no result: its input was over the input cap, or it or its report
-    /// needed more output or storage than its cap, or it failed.
-    Stopped(OperationError),
+    /// needed more of a resource than its cap, or it failed.
+    Stopped(Stop),
 }
 
 impl Status {
@@ -1184,7 +1610,7 @@ impl Status {
             Self::Different => "different",
             Self::Attention => "attention",
             Self::Invalid => "invalid",
-            Self::Stopped(error) => render::stop_outcome(error),
+            Self::Stopped(stop) => stop.outcome_id(),
         }
     }
 }
@@ -1205,12 +1631,13 @@ fn input_cap(caps: Options) -> usize {
     usize::try_from(caps.input_bytes()).unwrap_or(usize::MAX)
 }
 
-fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, (u8, String)> {
-    read_input(path, limit).map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
+fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, Failure> {
+    read_input(path, limit)
+        .map_err(|error| Failure::Input(format!("cannot read {} ({error})", quote(path))))
 }
 
-fn output_error(error: io::Error) -> (u8, String) {
-    (2, format!("cannot write output ({error})"))
+fn output_error(error: io::Error) -> Failure {
+    Failure::Fatal(CliError::io(format!("cannot write output ({error})")))
 }
 
 /// Write `line` to standard error. A standard error that cannot be written has no reader to
@@ -1260,6 +1687,13 @@ impl Stdout {
             result => result,
         }
     }
+
+    /// Write `bytes` and flush them.
+    fn send(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.write_all(bytes)
+            .and_then(|()| self.flush())
+            .map_err(output_error)
+    }
 }
 
 impl Write for Stdout {
@@ -1280,21 +1714,27 @@ impl Write for Stdout {
     }
 }
 
-/// Report an operation that gave no result, and return its exit status.
+/// Report an operation that gave no result, and return its status.
 fn stop(
     out: &mut render::Output,
     args: &Args,
     head: Head<'_>,
     paths: &[(&str, &OsStr)],
     error: OperationError,
-) -> Result<u8, (u8, String)> {
-    // An input over its cap is the first path unless the caller named another.
+) -> Result<Status, Failure> {
+    // A report that names no input in its headline names the one over the cap: the first unless
+    // the caller named another.
     let head = match (head.subject, paths.first()) {
-        (None, Some(&first)) => head.with_subject(first),
+        (None, Some(&first)) if !head.has_display() => head.with_subject(first),
         _ => head,
     };
-    let status = render::stopped(out, args, head.with_status(Status::Stopped(error)), paths)?;
-    Ok(status.exit())
+    let status = render::stopped(
+        out,
+        args,
+        head.with_status(Status::Stopped(Stop::Op(error))),
+        paths,
+    )?;
+    Ok(status)
 }
 
 /// Whether byte `offset` of `input` falls inside a scalar in `encoding`, after its first byte.
@@ -1331,20 +1771,107 @@ fn range_inside_scalar(
     }
 }
 
-/// Check `file` against `policy`: write the accepted bytes for `--write`, else report.
+/// One input of a batch: the path it was given as, the name reports give it and the name a
+/// reader sees.
+pub(crate) struct Source<'a> {
+    path: &'a OsStr,
+    /// Whether the input is standard input: `-` given as an argument, never a list entry.
+    stdin: bool,
+    /// The JSON `path`: the path, or for standard input the `--stdin-filename`, if any.
+    name: &'a OsStr,
+    /// The path in the human report and annotations.
+    display: String,
+}
+
+impl<'a> Source<'a> {
+    /// An input given as `path`; `listed` when a `--files-from` list named it, so that `-` is a
+    /// file of that name.
+    fn new(path: &'a OsStr, listed: bool, stdin_name: Option<&'a OsStr>) -> Self {
+        let stdin = !listed && path == "-";
+        let name = match stdin_name {
+            Some(stdin_name) if stdin => stdin_name,
+            _ => path,
+        };
+        let display = if stdin && name == "-" {
+            "<stdin>".to_owned()
+        } else {
+            diagnostic::display_name(name.as_encoded_bytes())
+        };
+        Self {
+            path,
+            stdin,
+            name,
+            display,
+        }
+    }
+
+    /// The input's bytes, at most `limit + 1` of them.
+    fn read(&self, limit: usize) -> Result<Vec<u8>, Failure> {
+        let path: &OsStr = if !self.stdin && self.path == "-" {
+            OsStr::new("./-")
+        } else {
+            self.path
+        };
+        read(path, limit)
+    }
+
+    fn paths(&self) -> [(&'static str, &'a OsStr); 1] {
+        [("path", self.name)]
+    }
+}
+
+/// What one input of a batch gave: its status, and whether a file check found something.
+struct Checked {
+    status: Status,
+    file_finding: bool,
+}
+
+impl Checked {
+    const fn exit(&self) -> u8 {
+        match self.status.exit() {
+            0 if self.file_finding => 1,
+            code => code,
+        }
+    }
+}
+
+/// The final-newline check of one input, run only on input that was read whole.
+fn file_check(
+    args: &Args,
+    input: &[u8],
+) -> Option<(final_newline::Mode, Option<final_newline::Finding>)> {
+    let mode = args.final_newline?;
+    Some((mode, final_newline::check(mode, args.encoding, input)))
+}
+
+/// Check `file` against `policy`: write the accepted bytes where asked, and report.
 fn run_admission(
     out: &mut render::Output,
     args: &Args,
-    head: Head<'_>,
+    label: &str,
     policy: &Policy,
-    file: &OsStr,
+    source: &Source<'_>,
     stdout: &mut Stdout,
-) -> Result<u8, (u8, String)> {
-    let input = read(file, input_cap(args.caps))?;
-    let options = args.caps.with_diagnostic(args.detail);
-    let admission = match policy.admit(Input::utf8_bytes(&input), &options) {
+) -> Result<Checked, Failure> {
+    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let (input, identity) = match args.writing {
+        Writing::InPlace => {
+            let (bytes, identity) =
+                write::read_in_place(source.path, input_cap(args.caps)).map_err(Failure::Input)?;
+            (bytes, Some(identity))
+        }
+        _ => (source.read(input_cap(args.caps))?, None),
+    };
+    let options = args.caps.with_diagnostic(args.detail || args.full_source);
+    let admission = match policy.admit(args.encoding.to_input(&input), &options) {
         Ok(admission) => admission,
-        Err(error) => return stop(out, args, head, &[("path", file)], error),
+        Err(error) => {
+            let status = stop(out, args, head, &source.paths(), error)?;
+            return Ok(Checked {
+                status,
+                file_finding: false,
+            });
+        }
     };
     let status = match &admission {
         Admission::Pass(accepted) if args.require_unchanged && !accepted.repairs().is_empty() => {
@@ -1353,250 +1880,564 @@ fn run_admission(
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_) => Status::Refuse,
     };
-    if args.write
-        && status == Status::Pass
+    let checks = file_check(args, &input);
+    let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
+    let mut written = render::Written::Nothing;
+    if status == Status::Pass
         && let Admission::Pass(accepted) = &admission
     {
         let bytes = accepted.as_str().as_bytes();
-        let limit = args.caps.output_bytes();
-        if u64::try_from(bytes.len()).map_or(true, |len| len > limit) {
-            let error = OperationError::Capacity {
-                resource: Resource::Output,
-                limit,
-            };
-            return stop(out, args, head, &[("path", file)], error);
+        match &args.writing {
+            Writing::None => {}
+            Writing::Stdout => {
+                stdout.send(bytes)?;
+                if stdout.reader_left() {
+                    // The accepted bytes were not delivered: an error, but the reader left, so
+                    // quietly.
+                    return Err(Failure::Fatal(CliError::io("")));
+                }
+                if !args.quiet {
+                    let mut line = format!("{}: {label}: ", source.display);
+                    let _ = render::pass_words(&mut line, label, accepted.repairs().len());
+                    warn(format_args!(
+                        "{line} | wrote {} byte{} to standard output",
+                        bytes.len(),
+                        render::s(bytes.len())
+                    ));
+                }
+                return Ok(Checked {
+                    status,
+                    file_finding,
+                });
+            }
+            Writing::File { path, overwrite } => {
+                write::to_file(path, bytes, *overwrite)
+                    .map_err(|message| Failure::Fatal(CliError::io(message)))?;
+                written = render::Written::File(path, bytes.len());
+            }
+            Writing::InPlace if bytes == input.as_slice() => {
+                written = render::Written::Unchanged;
+            }
+            Writing::InPlace => {
+                let identity = identity.ok_or_else(|| CliError::io("lost the input's identity"))?;
+                write::in_place(source.path, &input, identity, bytes)
+                    .map_err(|message| Failure::Fatal(CliError::io(message)))?;
+                written = render::Written::File(source.name, bytes.len());
+            }
         }
-        stdout
-            .write_all(bytes)
-            .and_then(|()| stdout.flush())
-            .map_err(output_error)?;
-        if stdout.reader_left() {
-            // The accepted bytes were not delivered: an error, but the reader left, so quietly.
-            return Err((2, String::new()));
-        }
-        let repairs = accepted.repairs().len();
-        let mut line = format!("{}: ", head.name());
-        let _ = render::pass_words(&mut line, head.name(), repairs);
-        warn(format_args!(
-            "{line} | {} output byte{} | edition {}",
-            bytes.len(),
-            render::s(bytes.len()),
-            policy.edition().id()
-        ));
-        return Ok(status.exit());
     }
     let head = head.with_status(status);
-    let status = render::admission(out, args, head, file, &input, policy, &admission)?;
-    Ok(status.exit())
+    let report = render::AdmissionReport {
+        source,
+        input: &input,
+        policy,
+        admission: &admission,
+        checks: checks.as_ref(),
+        written,
+    };
+    let status = render::admission(out, args, head, &report)?;
+    Ok(Checked {
+        status,
+        file_finding,
+    })
 }
 
 /// Review what in `file` deserves attention: `review@1` over the file as it is.
 fn run_review(
     out: &mut render::Output,
     args: &Args,
-    file: &OsStr,
+    source: &Source<'_>,
     edition: Edition,
-) -> Result<u8, (u8, String)> {
-    let name = if file == "-" {
-        "standard input".to_owned()
-    } else {
-        file.to_string_lossy().into_owned()
-    };
-    let head = Head::named("inspect", &name, Status::Clear);
-    let input = read(file, input_cap(args.caps))?;
+) -> Result<Checked, Failure> {
+    let head = Head::file("inspect", Status::Clear).with_display(&source.display);
+    let input = source.read(input_cap(args.caps))?;
     let request = ReviewRequest::new(edition, Medium::File)
-        .map_err(|error| (2, error.to_string()))?
+        .map_err(|error| CliError::usage(error.to_string()))?
         .shown(args.findings_cap);
-    let status = match review(Input::utf8_bytes(&input), &request, &args.caps) {
+    let checks = file_check(args, &input);
+    let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
+    let status = match review(args.encoding.to_input(&input), &request, &args.caps) {
         Ok(ReviewOutcome::Complete(review)) => {
             let status = match review.outcome() {
                 text_policy::inspection::review::Outcome::Clear => Status::Clear,
                 _ => Status::Attention,
             };
-            render::review(
-                out,
-                args,
-                head.with_status(status),
-                file,
-                &input,
-                &request,
-                Ok(&review),
-            )?
+            let report = render::ReviewReport {
+                source,
+                input: &input,
+                request: &request,
+                result: Ok(&review),
+                checks: checks.as_ref(),
+            };
+            render::review(out, args, head.with_status(status), &report)?
         }
         Ok(ReviewOutcome::InvalidEncoding(failure)) => {
-            let head = head.with_status(Status::Invalid);
-            render::review(out, args, head, file, &input, &request, Err(&failure))?
+            let report = render::ReviewReport {
+                source,
+                input: &input,
+                request: &request,
+                result: Err(&failure),
+                checks: checks.as_ref(),
+            };
+            render::review(out, args, head.with_status(Status::Invalid), &report)?
         }
-        Err(error) => return stop(out, args, head, &[("path", file)], error),
+        Err(error) => {
+            return Ok(Checked {
+                status: stop(out, args, head, &source.paths(), error)?,
+                file_finding: false,
+            });
+        }
     };
-    Ok(status.exit())
+    Ok(Checked {
+        status,
+        file_finding,
+    })
 }
 
 /// Check that `file` is valid UTF-8 and count it.
 fn run_measure(
     out: &mut render::Output,
     args: &Args,
-    file: &OsStr,
+    source: &Source<'_>,
     edition: Edition,
-) -> Result<u8, (u8, String)> {
-    let head = Head::plain("measure", Status::Pass);
-    let input = read(file, input_cap(args.caps))?;
+) -> Result<Status, Failure> {
+    let head = Head::plain("measure", Status::Pass).with_display(&source.display);
+    let input = source.read(input_cap(args.caps))?;
     let request = InspectionRequest::new(edition)
-        .map_err(|error| (2, error.to_string()))?
+        .map_err(|error| CliError::usage(error.to_string()))?
         .features(FeatureSelection::PROPERTIES)
         .detail(DetailRequest::NONE);
-    let status = match inspect(Input::utf8_bytes(&input), &request, &args.caps) {
+    let status = match inspect(args.encoding.to_input(&input), &request, &args.caps) {
         Ok(InspectionOutcome::Complete(inspection)) => {
-            render::measure(out, args, head, edition, file, &input, Ok(&inspection))?
+            render::measure(out, args, head, edition, source, &input, Ok(&inspection))?
         }
         Ok(InspectionOutcome::InvalidEncoding(failure)) => {
             let head = head.with_status(Status::Invalid);
-            render::measure(out, args, head, edition, file, &input, Err(&failure))?
+            render::measure(out, args, head, edition, source, &input, Err(&failure))?
         }
-        Err(error) => return stop(out, args, head, &[("path", file)], error),
+        Err(error) => return stop(out, args, head, &source.paths(), error),
     };
-    Ok(status.exit())
+    Ok(status)
 }
 
-fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
-    let caps = args.caps;
-    let input_cap = input_cap(caps);
-    let output_cap = usize::try_from(caps.output_bytes()).unwrap_or(usize::MAX);
-    let mut out = render::Output::new(output_cap);
-    if let Some(pinned) = &args.announce {
-        warn(format_args!("policy: {pinned}"));
+/// Check what `file` can do to a terminal.
+fn run_target(
+    out: &mut render::Output,
+    args: &Args,
+    source: &Source<'_>,
+    direction: terminal::Direction,
+    edition: Edition,
+) -> Result<Status, Failure> {
+    let head = Head::labelled("target", direction.id(), Status::Pass).with_display(&source.display);
+    let bytes = source.read(input_cap(args.caps))?;
+    match admit(bytes.len(), args.caps) {
+        Ok(()) => {
+            let check = terminal::check(direction, edition, &bytes, args.findings_cap);
+            let head = head.with_status(check.status);
+            Ok(render::terminal(
+                out, args, head, edition, source, &bytes, &check,
+            )?)
+        }
+        Err(error) => stop(out, args, head, &source.paths(), error),
+    }
+}
+
+/// Run `check` over one input into `out`.
+fn run_one(
+    out: &mut render::Output,
+    args: &Args,
+    check: &Check,
+    source: &Source<'_>,
+    stdout: &mut Stdout,
+) -> Result<Checked, Failure> {
+    let plain = |status| Checked {
+        status,
+        file_finding: false,
+    };
+    match check {
+        Check::Inspect(edition) => run_review(out, args, source, *edition),
+        Check::Measure(edition) => run_measure(out, args, source, *edition).map(plain),
+        Check::Policy { policy, label } => run_admission(out, args, label, policy, source, stdout),
+        Check::Target(direction, edition) => {
+            run_target(out, args, source, *direction, *edition).map(plain)
+        }
+    }
+}
+
+/// The exit status of a batch: the first present of 2, 4, 3, 1 and 0.
+#[derive(Default)]
+struct Tally {
+    inputs: u64,
+    /// Each outcome and how many inputs had it, in order of first appearance.
+    outcomes: Vec<(&'static str, u64)>,
+    file_findings: u64,
+    exit: Option<u8>,
+}
+
+impl Tally {
+    const PRECEDENCE: [u8; 5] = [2, 4, 3, 1, 0];
+
+    fn rank(exit: u8) -> usize {
+        Self::PRECEDENCE
+            .iter()
+            .position(|&code| code == exit)
+            .unwrap_or(0)
     }
 
-    let exit = match &args.operation {
+    fn add(&mut self, outcome: &'static str, exit: u8, file_finding: bool) {
+        self.inputs += 1;
+        self.file_findings += u64::from(file_finding);
+        match self.outcomes.iter_mut().find(|(id, _)| *id == outcome) {
+            Some((_, count)) => *count += 1,
+            None => self.outcomes.push((outcome, 1)),
+        }
+        self.exit = Some(match self.exit {
+            Some(current) if Self::rank(current) <= Self::rank(exit) => current,
+            _ => exit,
+        });
+    }
+
+    fn exit(&self) -> u8 {
+        self.exit.unwrap_or(0)
+    }
+}
+
+/// Each path of the inputs, in order: the paths given, then the entries of the list, read as
+/// they are needed so a long list is never held whole.
+struct Paths<'a> {
+    given: std::slice::Iter<'a, OsString>,
+    list: Option<(Box<dyn BufRead>, u8, OsString)>,
+}
+
+impl<'a> Paths<'a> {
+    fn open(inputs: &'a Inputs) -> Result<Self, CliError> {
+        let list = match &inputs.list {
+            None => None,
+            Some((path, null)) => {
+                let reader: Box<dyn BufRead> = if path == "-" {
+                    Box::new(BufReader::new(io::stdin()))
+                } else {
+                    Box::new(BufReader::new(File::open(path).map_err(|error| {
+                        CliError::io(format!("cannot read {} ({error})", quote(path)))
+                    })?))
+                };
+                Some((reader, if *null { 0 } else { b'\n' }, path.clone()))
+            }
+        };
+        Ok(Self {
+            given: inputs.paths.iter(),
+            list,
+        })
+    }
+
+    fn next(&mut self) -> Option<Result<(OsString, bool), CliError>> {
+        if let Some(path) = self.given.next() {
+            return Some(Ok((path.clone(), false)));
+        }
+        let (reader, separator, name) = self.list.as_mut()?;
+        let mut entry = Vec::new();
+        let limit = u64::try_from(LIST_ENTRY_BYTES + 1).unwrap_or(u64::MAX);
+        match reader
+            .by_ref()
+            .take(limit)
+            .read_until(*separator, &mut entry)
+        {
+            Ok(0) => None,
+            Ok(_) => {
+                if entry.last() == Some(separator) {
+                    entry.pop();
+                } else if entry.len() > LIST_ENTRY_BYTES {
+                    return Some(Err(CliError::usage(format!(
+                        "--files-from {}: an entry is longer than {LIST_ENTRY_BYTES} bytes, \
+                         longer than any path; is the list NUL-separated (--null) or not a list?",
+                        quote(name)
+                    ))));
+                }
+                Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
+                    CliError::usage(format!(
+                        "--files-from {}: the entry {} is not UTF-8, which this platform's paths \
+                         need",
+                        quote(name),
+                        text_policy::escape(&entry)
+                    ))
+                }))
+            }
+            Err(error) => Some(Err(CliError::io(format!(
+                "cannot read --files-from {} ({error})",
+                quote(name)
+            )))),
+        }
+    }
+}
+
+/// A list entry as a path, byte for byte.
+#[cfg(unix)]
+fn entry_path(entry: Vec<u8>) -> Result<OsString, Vec<u8>> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(OsString::from_vec(entry))
+}
+
+#[cfg(not(unix))]
+fn entry_path(entry: Vec<u8>) -> Result<OsString, Vec<u8>> {
+    String::from_utf8(entry)
+        .map(OsString::from)
+        .map_err(std::string::FromUtf8Error::into_bytes)
+}
+
+/// Check every input with `check`, write each report as it is made, and return the batch's
+/// exit status.
+fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliError> {
+    let envelope = args.format == Format::Json && args.inputs.is_batch();
+    let mut paths = Paths::open(&args.inputs)?;
+    let mut tally = Tally::default();
+    let fatal = |error: Failure| match error {
+        Failure::Fatal(error) => error,
+        Failure::Input(message) => CliError::io(message),
+    };
+    if envelope {
+        stdout
+            .send(format!("{{\"schema\":{SCHEMA},\"results\":[").as_bytes())
+            .map_err(fatal)?;
+    }
+    let mut stopped: Option<CliError> = None;
+    while let Some(entry) = paths.next() {
+        let (path, listed) = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                stopped = Some(error);
+                break;
+            }
+        };
+        let source = Source::new(&path, listed, args.stdin_name.as_deref());
+        let mut out = render::Output::new(args.report_bytes);
+        let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
+            Ok(checked) => (
+                checked.status.outcome_id(),
+                checked.exit(),
+                checked.file_finding,
+            ),
+            Err(Failure::Input(message)) => {
+                out = render::Output::new(usize::MAX);
+                render::input_error(&mut out, args, check, &source, &message);
+                if args.format == Format::Text {
+                    warn(format_args!("text-inspect: {message}"));
+                }
+                ("error", 2, false)
+            }
+            Err(Failure::Fatal(error)) => {
+                stopped = Some(error);
+                break;
+            }
+        };
+        if envelope && tally.inputs > 0 {
+            stdout.send(b",").map_err(fatal)?;
+        }
+        tally.add(outcome, exit, file_finding);
+        let deliver = match (&args.writing, args.quiet) {
+            (_, true) => false,
+            (Writing::Stdout, _) => {
+                // The report of a check that wrote nothing goes beside the bytes, not among them.
+                let _ = io::stderr().lock().write_all(out.as_bytes());
+                false
+            }
+            _ => true,
+        };
+        if deliver {
+            let bytes = out.as_bytes();
+            let bytes = if envelope {
+                bytes.strip_suffix(b"\n").unwrap_or(bytes)
+            } else {
+                bytes
+            };
+            stdout.send(bytes).map_err(fatal)?;
+            if stdout.reader_left() {
+                // The reader stopped reading, as `head` does: the rest would go nowhere.
+                break;
+            }
+        }
+    }
+    if envelope {
+        let mut end = String::from("]");
+        let _ = render::batch_totals(&mut end, &tally);
+        if let Some(error) = &stopped {
+            end.push(',');
+            let _ = render::error_field(&mut end, error);
+        }
+        end.push_str("}\n");
+        stdout.send(end.as_bytes()).map_err(fatal)?;
+        if let Some(error) = stopped {
+            return Err(CliError {
+                message: String::new(),
+                ..error
+            });
+        }
+    } else if let Some(error) = stopped {
+        return Err(error);
+    }
+    if args.inputs.is_batch() && !args.quiet && matches!(args.format, Format::Text | Format::Github)
+    {
+        let mut line = String::new();
+        let _ = render::batch_summary(&mut line, &tally);
+        stdout.send(line.as_bytes()).map_err(fatal)?;
+    }
+    Ok(tally.exit())
+}
+
+fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
+    let fatal = |error: Failure| match error {
+        Failure::Fatal(error) => error,
+        Failure::Input(message) => CliError::io(message),
+    };
+    let mut out = render::Output::new(args.report_bytes);
+    let status = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {
-            writeln!(stdout, "{policy_string}").map_err(output_error)?;
+            stdout
+                .send(format!("{policy_string}\n").as_bytes())
+                .map_err(fatal)?;
             return Ok(0);
         }
         Operation::Help(topic) => {
-            help::write(stdout, *topic).map_err(output_error)?;
+            help::write(stdout, *topic).map_err(|error| fatal(output_error(error)))?;
             return Ok(0);
         }
         Operation::Version => {
-            writeln!(
-                stdout,
-                "text-inspect {} ({})",
+            let line = format!(
+                "text-inspect {} ({})\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("TEXT_INSPECT_SOURCE_REVISION")
-            )
-            .map_err(output_error)?;
+            );
+            stdout.send(line.as_bytes()).map_err(fatal)?;
             return Ok(0);
         }
-        Operation::Inspect(file, edition) => run_review(&mut out, &args, file, *edition)?,
-        Operation::Measure(file, edition) => run_measure(&mut out, &args, file, *edition)?,
-        Operation::Policy {
-            policy,
-            label,
-            path,
-        } => {
-            let head = Head::labelled("admit", label, Status::Pass);
-            run_admission(&mut out, &args, head, policy, path, stdout)?
-        }
+        Operation::Batch(check) => return run_batch(args, check, stdout),
         Operation::Compare(before, after) => {
-            let head = Head::plain("compare", Status::Pass);
-            let paths = [("before", before.as_os_str()), ("after", after.as_os_str())];
-            // The input cap bounds each input on its own.
-            let a = read(before, input_cap)?;
-            let b = if admit(a.len(), caps).is_ok() {
-                read(after, input_cap)?
-            } else {
-                Vec::new()
-            };
-            let over = [(&a, paths[0]), (&b, paths[1])]
-                .into_iter()
-                .find_map(|(bytes, subject)| Some((admit(bytes.len(), caps).err()?, subject)));
-            match over {
-                None => {
-                    let common = a.len().min(b.len());
-                    let difference = a
-                        .iter()
-                        .zip(&b)
-                        .position(|(a, b)| a != b)
-                        .or((a.len() != b.len()).then_some(common));
-                    let status = match difference {
-                        Some(_) => Status::Different,
-                        None => Status::Pass,
-                    };
-                    let head = head.with_status(status);
-                    render::compare(&mut out, &args, head, before, after, &a, &b, difference)?
-                        .exit()
-                }
-                Some((error, subject)) => {
-                    stop(&mut out, &args, head.with_subject(subject), &paths, error)?
-                }
-            }
+            run_compare(&mut out, args, before, after).map_err(fatal)?
         }
         Operation::Anatomy {
             path,
             edition,
             range,
-            encoding,
-        } => anatomy::run_anatomy(&mut out, &args, *edition, path, range.clone(), *encoding)?,
+        } => anatomy::run_anatomy(&mut out, args, *edition, path, range.clone(), args.encoding)
+            .map_err(fatal)?,
         Operation::Explain {
             policy,
             label,
             path,
             range,
-            encoding,
         } => explain::run_explain(
             &mut out,
-            &args,
+            args,
             policy,
             label,
             path,
             range.clone(),
-            *encoding,
-        )?,
-        Operation::Target(direction, file, edition) => {
-            let head = Head::labelled("target", direction.id(), Status::Pass);
-            let bytes = read(file, input_cap)?;
-            match admit(bytes.len(), caps) {
-                Ok(()) => {
-                    let check = terminal::check(*direction, *edition, &bytes, args.findings_cap);
-                    let head = head.with_status(check.status);
-                    render::terminal(&mut out, &args, head, *edition, file, &bytes, &check)?.exit()
-                }
-                Err(error) => stop(&mut out, &args, head, &[("path", file)], error)?,
-            }
-        }
+            args.encoding,
+        )
+        .map_err(fatal)?,
     };
-
-    if args.write {
-        let _ = io::stderr().lock().write_all(out.as_bytes());
-    } else {
-        stdout
-            .write_all(out.as_bytes())
-            .and_then(|()| stdout.flush())
-            .map_err(output_error)?;
+    if !args.quiet {
+        stdout.send(out.as_bytes()).map_err(fatal)?;
     }
-    Ok(exit)
+    Ok(status.exit())
+}
+
+fn run_compare(
+    out: &mut render::Output,
+    args: &Args,
+    before: &OsStr,
+    after: &OsStr,
+) -> Result<Status, Failure> {
+    let caps = args.caps;
+    let head = Head::plain("compare", Status::Pass);
+    let paths = [("before", before), ("after", after)];
+    // The input cap bounds each input on its own.
+    let a = read(before, input_cap(caps)).map_err(Failure::fatal)?;
+    let b = if admit(a.len(), caps).is_ok() {
+        read(after, input_cap(caps)).map_err(Failure::fatal)?
+    } else {
+        Vec::new()
+    };
+    let over = [(&a, paths[0]), (&b, paths[1])]
+        .into_iter()
+        .find_map(|(bytes, subject)| Some((admit(bytes.len(), caps).err()?, subject)));
+    match over {
+        None => {
+            let common = a.len().min(b.len());
+            let difference = a
+                .iter()
+                .zip(&b)
+                .position(|(a, b)| a != b)
+                .or((a.len() != b.len()).then_some(common));
+            let status = match difference {
+                Some(_) => Status::Different,
+                None => Status::Pass,
+            };
+            let head = head.with_status(status);
+            Ok(render::compare(
+                out, args, head, before, after, &a, &b, difference,
+            )?)
+        }
+        Some((error, subject)) => stop(out, args, head.with_subject(subject), &paths, error),
+    }
+}
+
+/// Report `error` the way the requested format reports errors: a JSON document under a JSON
+/// format, a line on standard error otherwise.
+fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
+    if error.message.is_empty() {
+        return;
+    }
+    if format.json()
+        && let Some(stdout) = stdout
+    {
+        let mut doc = String::new();
+        let _ = render::error_document(&mut doc, error);
+        if stdout.send(doc.as_bytes()).is_ok() {
+            return;
+        }
+    }
+    warn(format_args!("text-inspect: {}", error.message));
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1).peekable();
-    let result = Stdout::open()
-        .map_err(|error| (2, format!("cannot use standard output ({error})")))
-        .and_then(|mut stdout| {
-            if args.peek().is_some_and(|first| first == "facts") {
-                facts::run(args.skip(1), &mut stdout)
-            } else {
-                parse(args)
-                    .map_err(|message| (2, message))
-                    .and_then(|args| run(args, &mut stdout))
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let format = requested_format(&args);
+    let mut stdout = match Stdout::open() {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            warn(format_args!(
+                "text-inspect: cannot use standard output ({error})"
+            ));
+            return ExitCode::from(2);
+        }
+    };
+    if args.first().is_some_and(|first| first == "facts") {
+        return match facts::run(args.into_iter().skip(1), &mut stdout) {
+            Ok(code) => ExitCode::from(code),
+            Err((code, message)) => {
+                if !message.is_empty() {
+                    warn(format_args!("text-inspect: {message}"));
+                }
+                ExitCode::from(code)
             }
-        });
+        };
+    }
+    let result = parse(args).and_then(|args| {
+        run(&args, &mut stdout)
+            .map_err(|error| (error, args.format))
+            .map_err(|(error, format)| {
+                report_error(format, &error, Some(&mut stdout));
+                CliError {
+                    message: String::new(),
+                    ..error
+                }
+            })
+    });
     match result {
         Ok(code) => ExitCode::from(code),
-        Err((code, message)) => {
-            // An empty message is an error already shown, or one with no reader to tell.
-            if !message.is_empty() {
-                warn(format_args!("text-inspect: {message}"));
-            }
-            ExitCode::from(code)
+        Err(error) => {
+            report_error(format, &error, Some(&mut stdout));
+            ExitCode::from(error.exit)
         }
     }
 }

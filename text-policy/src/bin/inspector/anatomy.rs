@@ -11,7 +11,7 @@ use text_policy::{OperationError, escape};
 
 use super::records;
 use super::render::{Cut, Head, Output, comma, json_source, report, s};
-use super::{Args, ByteSpan, InputEncoding, Status};
+use super::{Args, ByteSpan, CliError, Failure, InputEncoding, Status};
 
 const GRAPHEME_EXCERPT_CAP: usize = 256;
 
@@ -218,8 +218,8 @@ pub(super) fn run_anatomy(
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
-) -> Result<u8, (u8, String)> {
-    let input = super::read(file, super::input_cap(args.caps))?;
+) -> Result<Status, Failure> {
+    let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         return super::stop(
             out,
@@ -234,15 +234,12 @@ pub(super) fn run_anatomy(
     if let Some(ref span) = range
         && span.end > input.len()
     {
-        return Err((
-            2,
-            format!(
-                "range {}..{} exceeds input length {}",
-                span.start,
-                span.end,
-                input.len()
-            ),
-        ));
+        return Err(Failure::Fatal(CliError::usage(format!(
+            "range {}..{} exceeds input length {}",
+            span.start,
+            span.end,
+            input.len()
+        ))));
     }
 
     let mut boundaries = edition.grapheme_boundaries();
@@ -403,8 +400,7 @@ pub(super) fn run_anatomy(
         graphemes,
         omitted_graphemes,
     };
-    let status = render_anatomy(out, args, file, &input, &report)?;
-    Ok(status.exit())
+    Ok(render_anatomy(out, args, file, &input, &report)?)
 }
 
 pub(super) fn write_hex(out: &mut impl Write, bytes: &[u8]) -> fmt::Result {
@@ -442,7 +438,7 @@ fn render_anatomy(
         let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
         let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);
         let omitted_graphemes = anatomy.omitted_graphemes + (anatomy.graphemes.len() - graphemes);
-        if args.json {
+        if args.format.json() {
             json_anatomy(
                 out,
                 cut,
@@ -451,7 +447,7 @@ fn render_anatomy(
                 (scalars, omitted_scalars),
                 (graphemes, omitted_graphemes),
             )?;
-            if args.detail && cut.detail() {
+            if args.full_source && cut.detail() {
                 json_source(out, "source", input)?;
             }
             return Ok(());
@@ -464,7 +460,7 @@ fn render_anatomy(
             (scalars, omitted_scalars),
             (graphemes, omitted_graphemes),
         )?;
-        if args.detail && cut.detail() {
+        if args.full_source && cut.detail() {
             writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
         }
         Ok(())
