@@ -768,12 +768,21 @@ pub(crate) fn changes_kept(
     changes: &text_policy::changes::Changes<'_>,
     kept: usize,
 ) -> fmt::Result {
-    let items: Vec<_> = changes.iter().take(kept).collect();
-    let total = u64::try_from(changes.len()).unwrap_or(u64::MAX);
-    let truncated = items.len() < changes.len();
-    detail(out, &items, total, truncated, |out, item| {
-        change(out, style, item)
-    })
+    out.write_str("{\"items\":[")?;
+    let mut shown = 0;
+    for (i, item) in changes.iter().take(kept).enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        change(out, style, &item)?;
+        shown += 1;
+    }
+    write!(
+        out,
+        "],\"total\":{},\"truncated\":{}}}",
+        changes.len(),
+        shown < changes.len()
+    )
 }
 
 /// `{"recipe":"tx-experimental-1:...","steps":[{"edits":[{"after":[S,E],"before":[S,E],
