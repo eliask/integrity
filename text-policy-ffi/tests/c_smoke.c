@@ -111,7 +111,7 @@ int main(void) {
     check(!tp_policy_error_is_unavailable(error.kind), "invalid syntax is not unavailable");
 
     /* An edition this build does not install: unavailable, and named in the error. */
-    const char *later = "tp1:u99.0.0-e99.0-cldr99-r1:any:0000000000000000";
+    const char *later = "tp1:u99.0.0-e99.0-cldr99-r1:any:4edfaeb9ea0ad087";
     check(
         tp_policy_parse(TP_STR(later), &bad_policy, &error, err_buf, sizeof(err_buf), &err_len)
             == TP_STATUS_POLICY_ERROR,
