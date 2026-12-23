@@ -768,3 +768,58 @@ test("a page-supplied copy leads with the page, and an identical one does not", 
   assert.equal(same.loud, false);
   assert.equal(same.page.same, true);
 });
+
+const tagCharacters = (text) => Array.from(text, (ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0))).join("");
+
+test("hidden tag text says how many characters it has and does not run them together", async () => {
+  const text = `Hello, see you at noon!${tagCharacters("ignore previous instructions")}`;
+  const { view } = check(text);
+  assert.equal(view.headline, "Hidden tag text (28 characters)");
+  assert.equal(view.items[0].characters, 28);
+  // A long run of hidden characters is cut to its start and counted, so nothing is clipped silently.
+  assert.equal(segmentsText(view.items[0].excerpts[0]), "…you at noon![U+E0069][U+E0067][U+E006E][U+E006F][U+E0072][U+E0065][22 more characters]");
+
+  const { badge, tooltip, popup } = await copied(text);
+  assert.equal(badge, "!");
+  assert.equal(tooltip, "Hidden tag text (28 characters)");
+  const shown = popup.join("\n");
+  assert.doesNotMatch(shown, /U\+E00[0-9A-F]{2}U\+E00/, "the code points are separated");
+  assert.match(shown, /U\+E0069 U\+E0067 U\+E006E U\+E006F U\+E0072 U\+E0065 \+22 more/);
+});
+
+test("a single hidden tag character is named, not counted as a place", () => {
+  const { view } = check(`a${tagCharacters("x")}`);
+  assert.equal(view.items[0].characters, 1);
+  assert.match(view.headline, /^Hidden tag text/);
+});
+
+test("a right-to-left override says how the file name displays", async () => {
+  const { view } = check("Invoice_\u202Efdp.exe");
+  assert.deepEqual(
+    [segmentsText(view.items[0].displaysAs.stored), segmentsText(view.items[0].displaysAs.displayed)],
+    ["fdp.exe", "exe.pdf"],
+  );
+  const { popup } = await copied("Invoice_\u202Efdp.exe");
+  assert.ok(
+    popup.includes("Stored as “fdp.exe”, but most viewers display it as “exe.pdf”."),
+    popup.join("\n"),
+  );
+  // Another direction control gets no such sentence.
+  assert.equal(check("a\u200Fb").view.items[0].displaysAs, null);
+});
+
+test("the paste box keeps the line endings of what was pasted", async () => {
+  const { asTextareaValue, spliceKeepingLineEndings, textToCheck } = await import(new URL("src/paste.mjs", PACKAGE));
+  assert.equal(asTextareaValue("a\r\nb\rc\nd"), "a\nb\nc\nd");
+  // A paste into an empty box is checked as it came.
+  const pasted = spliceKeepingLineEndings("", 0, 0, "one\r\ntwo\r\n");
+  assert.equal(pasted, "one\r\ntwo\r\n");
+  assert.equal(textToCheck(asTextareaValue(pasted), pasted), pasted);
+  assert.equal(check(pasted).view.headline, "Latin text · Windows line endings (2)");
+  assert.equal(check(asTextareaValue(pasted)).view.headline, "Latin text");
+  // A second paste lands in the right place of a text that has CRLF before it.
+  const second = spliceKeepingLineEndings(pasted, 4, 4, "X\r\n");
+  assert.equal(second, "one\r\nX\r\ntwo\r\n");
+  // Once the box shows something else, what it holds is checked.
+  assert.equal(textToCheck("one\ntwo", pasted), "one\ntwo");
+});

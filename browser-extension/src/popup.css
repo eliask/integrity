@@ -46,7 +46,10 @@ li:first-child { border-top: 0; }
   margin-top: 4px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 6em;
+  /* A cut excerpt ends in an ellipsis rather than being clipped silently. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
   overflow: hidden;
 }
 .excerpt.inline { display: inline; padding: 0 4px; margin: 0; white-space: normal; }
@@ -56,6 +59,8 @@ li:first-child { border-top: 0; }
 .cp { font-family: ui-monospace, monospace; font-size: 11px; border: 1px solid currentColor; border-radius: 3px; padding: 0 2px; margin: 0 1px; }
 mark, .cp.mark { background: var(--mark); color: inherit; }
 .gap { color: var(--muted); }
+.cp.more { font-family: inherit; font-size: 11px; }
+.displays-as { margin-top: 4px; }
 textarea { box-sizing: border-box; width: 100%; margin-top: 4px; font: 12px ui-monospace, monospace; resize: vertical; }
 #check { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 #paste-result:empty { display: none; }

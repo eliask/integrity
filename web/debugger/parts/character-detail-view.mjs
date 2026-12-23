@@ -120,6 +120,9 @@ export function createCharacterDetailView(container, callbacks = {}) {
         } else {
           metaLines.push(
             el("div", { className: "itd-neighbor-cp", textContent: n.codePointHex }),
+            ...(n.unicodeName
+              ? [el("div", { className: "itd-neighbor-name", textContent: n.unicodeName })]
+              : []),
             el("div", { className: "itd-neighbor-bytes", textContent: `UTF-8 ${n.utf8Hex}` }),
           );
           if (n.showUtf16 && n.utf16Hex) {
@@ -130,6 +133,11 @@ export function createCharacterDetailView(container, callbacks = {}) {
           if (sel.showScript && n.scriptLabel) {
             metaLines.push(
               el("div", { className: "itd-neighbor-prop", textContent: `Script: ${n.scriptLabel}` }),
+            );
+          }
+          if (n.isOdd) {
+            metaLines.push(
+              el("div", { className: "itd-neighbor-odd", textContent: "Odd one out" }),
             );
           }
           if (sel.showCategory && n.categoryLabel) {
@@ -143,7 +151,9 @@ export function createCharacterDetailView(container, callbacks = {}) {
         }
         return el(
           "div",
-          { className: `itd-neighbor-cell ${n.role === "target" ? `is-target is-${sel.kind}` : ""}` },
+          {
+            className: `itd-neighbor-cell ${n.role === "target" ? `is-target is-${sel.kind}` : ""}${n.isOdd ? " is-odd" : ""}${sel.oddLetters?.length > 0 && n.role === "target" && !n.isOdd ? " is-same-script" : ""}`,
+          },
           el(
             "div",
             { className: "itd-neighbor-glyph" },
@@ -158,8 +168,7 @@ export function createCharacterDetailView(container, callbacks = {}) {
         );
       });
 
-      root.hidden = false;
-      root.replaceChildren(
+      const children = [
         el(
           "div",
           { className: "itd-detail-header" },
@@ -172,12 +181,21 @@ export function createCharacterDetailView(container, callbacks = {}) {
           el("div", { className: "itd-detail-controls" }, ...controls),
         ),
         el("div", { className: "itd-neighbor-strip" }, ...cells),
+      ];
+      if (sel.constituents.length === 1 && sel.gloss) {
+        children.push(
+          el("p", { className: "itd-detail-gloss", "data-role": "detail-gloss", textContent: sel.gloss }),
+        );
+      }
+      children.push(
         el("p", {
           className: "itd-detail-meta-line",
           "data-role": "detail-meta",
           textContent: `${sel.contextSentence} ${sel.policyEffectSentence}`,
         }),
       );
+      root.hidden = false;
+      root.replaceChildren(...children);
     },
 
     destroy() {
