@@ -228,7 +228,7 @@ fn scan_ascii_blocked(bytes: &[u8], is_label: bool) -> Result<AsciiScan, Exhaust
     Ok(AsciiScan::CleanAscii)
 }
 
-#[cfg(feature = "pack-latin")]
+#[cfg(feature = "pack-latin-text")]
 #[inline]
 pub(crate) fn latin_clean_contains(tables: &PolicyTables, scalar: char) -> bool {
     let cp = u32::from(scalar);
@@ -291,7 +291,7 @@ fn scan_singleton_from(
         .and_then(|idx| text.as_bytes().get(idx).copied());
     let mut prev_char = prev_byte.map(char::from);
 
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     if packs.is_some_and(|p| p.is_latin_only()) {
         for ch in tail.chars() {
             if !latin_clean_contains(tables, ch) {

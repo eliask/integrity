@@ -22,7 +22,7 @@ edition-u18 = ["text-policy/edition-u18", "bounded-unicode/edition-u18"]
 
 [dependencies]
 bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji"] }
-text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk", "unstable-retained-heap"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "unstable-retained-heap"] }
 
 # The tests evaluate under the installed edition, so a build without one skips them.
 [[test]]

@@ -458,6 +458,17 @@ pub struct Violation {
     at: CheckPoint,
     reason: Reason,
     location: Loc,
+    /// For a repair that would change grapheme segmentation, the character whose edit causes it
+    /// and where it is in the original; the location gives the neighbors it affects. Only the
+    /// experimental findings view reads it.
+    pub(crate) edited: Option<Edited>,
+}
+
+/// The character a repair edits, in the original input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Edited {
+    pub(crate) scalar: char,
+    pub(crate) location: Loc,
 }
 
 impl Violation {
@@ -471,12 +482,17 @@ impl Violation {
 
     /// Where in the original input, in its units. A length limit covers the whole field.
     pub fn location(&self) -> Location<'_> {
-        match &self.location {
-            Loc::Exact(span) => Location::Exact(range_of(*span)),
-            Loc::Covering(span) => Location::Covering(range_of(*span)),
-            Loc::Disjoint(set) => Location::Disjoint(Spans::from_spans(set.spans())),
-            Loc::WholeField => Location::WholeField,
-        }
+        location_of(&self.location)
+    }
+}
+
+/// The public form of an internal location.
+pub(crate) fn location_of(location: &Loc) -> Location<'_> {
+    match location {
+        Loc::Exact(span) => Location::Exact(range_of(*span)),
+        Loc::Covering(span) => Location::Covering(range_of(*span)),
+        Loc::Disjoint(set) => Location::Disjoint(Spans::from_spans(set.spans())),
+        Loc::WholeField => Location::WholeField,
     }
 }
 
@@ -602,10 +618,10 @@ pub(crate) fn admit<'a>(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 pub(crate) fn admit_unbounded<'a>(
     policy: &Policy,
@@ -633,10 +649,10 @@ impl Modes {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
@@ -807,14 +823,38 @@ impl Stages<'_> {
                 acct,
                 &mut |mut sources, acct| {
                     let location = attribute_pass_ranges(edit_map, pass_idx, &sources.vec, acct);
+                    let edited = sources.edited.take().map(|range| {
+                        let scalar = usize::try_from(range.start)
+                            .ok()
+                            .and_then(|start| candidate.get(start..))
+                            .and_then(|rest| rest.chars().next());
+                        let span = usize::try_from(range.start)
+                            .ok()
+                            .zip(usize::try_from(range.end).ok())
+                            .map(|(start, end)| start..end);
+                        (scalar, span)
+                    });
                     sources.release(acct);
+                    let edited = match edited {
+                        Some((Some(scalar), Some(span))) => {
+                            match attribute_pass_span(edit_map, pass_idx, &span) {
+                                Ok(location) => Some(Edited { scalar, location }),
+                                Err(ex) => {
+                                    failed = Some(ex);
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                        _ => None,
+                    };
                     let pushed = location.and_then(|location| {
-                        violations.push(
+                        violations.push_edited(
                             Reason::RepairConflict {
                                 id: rule,
                                 cause: ConflictCause::ChangesGraphemeSegmentation,
                             },
                             location,
+                            edited,
                         )
                     });
                     if let Err(ex) = pushed {
@@ -1141,6 +1181,15 @@ impl Violations {
     }
 
     fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {
+        self.push_edited(reason, location, None)
+    }
+
+    fn push_edited(
+        &mut self,
+        reason: Reason,
+        location: Loc,
+        edited: Option<Edited>,
+    ) -> Result<(), Exhaustion> {
         let subject = reason.subject();
         let count = self
             .counts
@@ -1167,6 +1216,7 @@ impl Violations {
             at: self.at,
             reason,
             location,
+            edited,
         };
         if let Some(all) = &mut self.all {
             all.try_reserve(1)
@@ -1354,10 +1404,10 @@ pub(crate) fn consumed_signature_on_invalid_encoding(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 mod tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]

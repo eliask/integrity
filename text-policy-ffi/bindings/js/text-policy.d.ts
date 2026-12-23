@@ -2,8 +2,9 @@
 // the Python binding's TypedDicts by ../record_types.py; the rest is kept by hand, and test.mjs
 // checks that it declares every export and every member of the API object and of a policy.
 
-export declare const ABI_VERSION: 5;
-export declare const INSPECTION_ABI_VERSION: 2;
+export declare const ABI_VERSION_MAJOR: 1;
+export declare const ABI_VERSION_MINOR: 0;
+export declare const EXPERIMENTAL_ABI_VERSION: 3;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -244,6 +245,98 @@ export interface PolicySettings {
   limits: Partial<Record<Unit, Bounds>>;
   repertoire: "any" | string[];
 }
+/** One reason of a finding: its catalogue ID, which `explain` takes, and the record's reason. */
+export interface FindingReason {
+  id: string;
+  reason: Reason;
+}
+/** The character a repair would remove or replace, where that would change how the characters around it combine. */
+export interface EditedCharacter {
+  location: Location;
+  name: string;
+  scalar: number;
+}
+/** Experimental: everything a refusal found at one location. `reasons` lists the primary, in catalogue order, first; `scalar` and `name` give the character, or `name` what the primary reason matched; `edited` names the character a repair would edit, while `location` gives the neighbors it affects. */
+export interface Finding {
+  edited: EditedCharacter | null;
+  location: Location;
+  name: string | null;
+  reasons: FindingReason[];
+  scalar: number | null;
+}
+/** Experimental: a refusal's kept violations, one finding per location (`items`), and the checks of the policy the refusal left unrun (`checks_not_run`: `"repairs"`, `"rules"`, `"normalization"`, `"limits"`). `total` and `truncated` are the refusal's violations. */
+export interface Findings {
+  at: Stage;
+  checks_not_run: string[];
+  items: Finding[];
+  total: number;
+  truncated: boolean;
+}
+/** A check a refusal can leave unrun. */
+export interface CatalogueCheck {
+  explanation: string;
+  id: string;
+  title: string;
+}
+export interface CatalogueEdition {
+  digest: string;
+  id: string;
+}
+export interface CataloguePack {
+  description: string;
+  id: string;
+  short_label: string;
+  summary: string;
+  title: string;
+}
+/** A preset and the action it sets for each rule. */
+export interface CataloguePreset {
+  description: string;
+  id: string;
+  rules: Record<string, "reject" | "repair">;
+  summary: string;
+  title: string;
+}
+/** A reason that is not a rule, keyed `kind:member`, such as `limit:max`. */
+export interface CatalogueReason {
+  explanation: string;
+  id: string;
+  next_step: string;
+}
+export interface CatalogueReviewReason {
+  class: number;
+  explanation: string;
+  id: string;
+  label: string;
+  next_step: string;
+}
+/** A rule: `summary` is its one-line explanation, `next_step` what to do about a finding. */
+export interface CatalogueRule {
+  can_repair: boolean;
+  content_label?: string;
+  description: string;
+  id: string;
+  next_step: string;
+  repair_effect?: string;
+  summary: string;
+  title: string;
+}
+export interface CatalogueUnit {
+  explanation: string;
+  id: string;
+  title: string;
+}
+/** The shared catalogue, as `catalogue()` returns it. The English text can change in any release; key translations by the IDs. */
+export interface Catalogue {
+  checks: CatalogueCheck[];
+  editions: CatalogueEdition[];
+  packs: CataloguePack[];
+  presets: CataloguePreset[];
+  reasons: CatalogueReason[];
+  review_reasons: CatalogueReviewReason[];
+  rules: CatalogueRule[];
+  units: CatalogueUnit[];
+}
 // END RECORDS
 
 /**
@@ -265,13 +358,18 @@ export interface Pass {
   repairs: Repair[];
 }
 
-/** A refusal: the stage that failed, the count of each subject and the first violations. */
+/**
+ * A refusal: the stage that failed, the count of each subject and the first violations, and,
+ * experimental, the violations grouped by location with the checks left unrun (`findings`, null
+ * when the module's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`).
+ */
 export interface Refusal {
   outcome: typeof OUTCOME_REFUSE;
   at: Stage;
   counts: SubjectCount[];
   violations: KeptList<Violation>;
   diagnostic: Diagnostic | null;
+  findings: Findings | null;
 }
 
 export type Admission = Pass | Refusal;
@@ -384,6 +482,15 @@ export declare class TextPolicyError extends Error {
   readonly requestedEdition: string | null;
   /** The installed edition IDs, beside `requestedEdition`. */
   readonly installedEditions: string[] | null;
+  /** For a cap that stopped a call, the resource that ran out; null otherwise. */
+  readonly resource: "input" | "output" | "storage" | null;
+  /** For a cap that stopped a call, its configured maximum in `unit`. */
+  readonly limit: number | bigint | null;
+  /** For a cap that stopped a call, the size it needed in `unit`: exact when `actualExact`, else a lower bound. */
+  readonly actual: number | bigint | null;
+  readonly actualExact: boolean | null;
+  /** `"bytes"`, or `"utf16_units"` for options from `policy.optionsForText`. */
+  readonly unit: "bytes" | "utf16_units" | null;
   /** Whether a refused pin is unavailable in this module rather than invalid. */
   isUnavailable(): boolean;
 }
@@ -418,15 +525,19 @@ export interface Policy {
   /** The same settings under another installed edition, as a new policy. */
   withEdition(edition: string): Policy;
   admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  /** The caps for inputs of up to `maxInputBytes` bytes under this policy. */
+  optionsForInput(maxInputBytes: U64): Options;
+  /** The caps for strings of up to `maxUnits` UTF-16 code units, `value.length`. */
+  optionsForText(maxUnits: U64): Options;
   dispose(): void;
   [Symbol.dispose](): void;
 }
 
 /** The API object `loadTextPolicy` returns: every constant, and these. */
 export interface TextPolicy {
-  abiVersion: typeof ABI_VERSION;
-  ABI_VERSION: typeof ABI_VERSION;
-  INSPECTION_ABI_VERSION: typeof INSPECTION_ABI_VERSION;
+  ABI_VERSION_MAJOR: typeof ABI_VERSION_MAJOR;
+  ABI_VERSION_MINOR: typeof ABI_VERSION_MINOR;
+  EXPERIMENTAL_ABI_VERSION: typeof EXPERIMENTAL_ABI_VERSION;
   INSPECTION_FORMAT: typeof INSPECTION_FORMAT;
   STATUS_OK: typeof STATUS_OK;
   STATUS_INVALID_ARGUMENT: typeof STATUS_INVALID_ARGUMENT;
@@ -475,6 +586,10 @@ export interface TextPolicy {
     build(settings: BuildSettings): Policy;
   };
   editions(): { id: string; digest: string }[];
+  /** The shared catalogue: names, explanations and next steps, keyed by stable IDs. */
+  catalogue(): Catalogue;
+  /** A rule's or reason's explanation and next step, or null for an ID the module does not know. */
+  explain(id: string): { explanation: string; nextStep: string } | null;
   inspect(
     edition: string,
     input: string | Bytes,

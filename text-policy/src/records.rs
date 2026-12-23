@@ -13,9 +13,9 @@ use text_policy::inspection::{
     CharacterInfo, Detail, INSPECTION_FORMAT, Inspection, Occurrence, ScalarFacts,
 };
 use text_policy::{
-    Accepted, Attribution, CheckPoint, Classes, ConflictCause, Counts, Diagnostic, Direction,
-    Edition, EncodingErrorKind, IngressInfo, Location, MatchKind, OffsetUnit, Reason, Refused,
-    Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation,
+    Accepted, Attribution, Check, CheckPoint, Classes, ConflictCause, Counts, Diagnostic,
+    Direction, Edition, EncodingErrorKind, IngressInfo, Location, MatchKind, OffsetUnit, Reason,
+    Refused, Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation, catalogue,
 };
 
 /// How strings are written: as JCS does, with non-ASCII text raw, or with every non-ASCII
@@ -395,6 +395,87 @@ pub(crate) fn refusal(
     refused: &Refused,
 ) -> fmt::Result {
     refusal_kept(out, style, refused, refused.violations().len(), true)
+}
+
+/// The experimental findings of a refusal, one per location among the kept violations:
+/// `{"at":{...},"checks_not_run":["limits",...],"items":[{"edited":{"location":{...},
+/// "name":"...","scalar":N}|null,"location":{...},"name":"..."|null,"reasons":[{"id":"...",
+/// "reason":{...}},...],"scalar":N|null},...],"total":N,"truncated":false}`. `checks_not_run`
+/// lists the checks whose bit `1 << n` (the `n`th of `Check::ALL`) is set in `checks`; `total`
+/// counts every violation, and each reason's `id` is its catalogue ID.
+pub(crate) fn findings(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    refused: &Refused,
+    checks: u32,
+) -> fmt::Result {
+    out.write_str("{\"at\":")?;
+    checkpoint(out, refused.at())?;
+    out.write_str(",\"checks_not_run\":[")?;
+    let mut first = true;
+    for (n, check) in Check::ALL.iter().enumerate() {
+        if checks & (1 << n) != 0 {
+            if !first {
+                out.write_char(',')?;
+            }
+            first = false;
+            write!(out, "\"{}\"", check.id())?;
+        }
+    }
+    out.write_str("],\"items\":[")?;
+    let found = refused.findings(style.edition);
+    for (i, finding) in found.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"edited\":")?;
+        match finding.edited() {
+            Some((scalar, at)) => {
+                out.write_str("{\"location\":")?;
+                location(out, &at)?;
+                out.write_str(",\"name\":")?;
+                scalar_name(out, style.edition, scalar)?;
+                write!(out, ",\"scalar\":{}}}", u32::from(scalar))?;
+            }
+            None => out.write_str("null")?,
+        }
+        out.write_str(",\"location\":")?;
+        location(out, &finding.location())?;
+        // A scalar's name is written from the tables, with no allocation; any other name is a
+        // fixed label.
+        out.write_str(",\"name\":")?;
+        match finding.scalar() {
+            Some(scalar) => scalar_name(out, style.edition, scalar)?,
+            None => match finding.name() {
+                Some(name) => string(out, &name, style.ascii)?,
+                None => out.write_str("null")?,
+            },
+        }
+        out.write_str(",\"reasons\":[")?;
+        for (j, why) in finding.reasons().enumerate() {
+            if j > 0 {
+                out.write_char(',')?;
+            }
+            write!(
+                out,
+                "{{\"id\":\"{}\",\"reason\":",
+                catalogue::reason_id(why)
+            )?;
+            reason(out, style, why)?;
+            out.write_char('}')?;
+        }
+        out.write_str("],\"scalar\":")?;
+        match finding.scalar() {
+            Some(scalar) => write!(out, "{}}}", u32::from(scalar))?,
+            None => out.write_str("null}")?,
+        }
+    }
+    write!(
+        out,
+        "],\"total\":{},\"truncated\":{}}}",
+        refused.total(),
+        refused.is_truncated()
+    )
 }
 
 /// `{"before":[S,E],"replacement":"...","rule":"id","source":{...},"surviving":[S,E]|null}`.

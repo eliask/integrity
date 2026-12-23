@@ -15,7 +15,7 @@ use text_policy::inspection::review::{
 use text_policy::{
     Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
-    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, escape,
+    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
 };
 
 use super::diagnostic::{self, Locator, Position};
@@ -1245,35 +1245,58 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) written: Written<'a>,
 }
 
-/// A violation line, one per location: the rules that matched there, by first appearance.
+/// A violation line, one per location: the rules that matched there, by first appearance, and
+/// what to do about it, in the shared catalogue's words.
 struct Grouped {
     range: Option<Range<usize>>,
     ids: Vec<String>,
     message: String,
+    next_step: &'static str,
 }
 
-/// The kept violations, one entry per location, in position order.
-fn grouped_violations(edition: Edition, violations: &[Violation]) -> Vec<Grouped> {
+/// The first `kept` violations, one entry per location as the library's findings group them, in
+/// position order. A repair that would change how the characters around it combine is placed
+/// at the character it would remove or replace, and named.
+fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<Grouped> {
+    let kept = refused.violations().get(..kept).unwrap_or_default();
+    let findings = refused.findings(edition);
     let mut groups: Vec<Grouped> = Vec::new();
-    for violation in violations {
-        let location = violation.location();
-        let range = location_range(&location);
-        let (id, mut message) = violation_words(edition, violation.reason());
-        if let (Reason::InvalidEncoding(_), Some(range)) = (violation.reason(), &range) {
+    for found in findings.iter() {
+        let members: Vec<&Violation> = found
+            .violations()
+            .filter(|member| kept.iter().any(|keep| std::ptr::eq(keep, *member)))
+            .collect();
+        let Some(primary) = members.first() else {
+            continue;
+        };
+        let mut range = location_range(&found.location());
+        let (_, mut message) = violation_words(edition, primary.reason());
+        if let (Reason::InvalidEncoding(_), Some(range)) = (primary.reason(), &range) {
             let _ = write!(message, " at byte {}", range.start);
         }
-        match groups
-            .iter_mut()
-            .find(|group| range.is_some() && group.range == range)
-        {
-            Some(group) if !group.ids.contains(&id) => group.ids.push(id),
-            Some(_) => {}
-            None => groups.push(Grouped {
-                range,
-                ids: vec![id],
-                message,
-            }),
+        let words = catalogue::reason(primary.reason());
+        if let Some((scalar, at)) = found.edited() {
+            range = location_range(&at);
+            message = format!(
+                "U+{:04X} {}: {}",
+                u32::from(scalar),
+                names::name(edition, scalar),
+                words.explanation
+            );
         }
+        let mut ids: Vec<String> = Vec::new();
+        for member in &members {
+            let (id, _) = violation_words(edition, member.reason());
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        groups.push(Grouped {
+            range,
+            ids,
+            message,
+            next_step: words.next_step,
+        });
     }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
     groups
@@ -1397,12 +1420,17 @@ pub(super) fn admission(
                 if text(args) {
                     out.write_str(" at ")?;
                     human_refusal_counts(out, refused)?;
+                    // The checks the refusal never reached, so the reader does not take the text
+                    // to meet them.
+                    let not_run = refused.checks_not_run(policy);
+                    if not_run.contains(text_policy::Check::Limits) {
+                        out.write_str("; length limits not checked")?;
+                    }
                     writeln!(out, " | edition {}", edition.id())?;
                 }
                 let violations = refused.violations();
                 let kept = cut.keep(violations.len(), args.findings_cap, 1);
-                let kept_violations = violations.get(..kept).unwrap_or(violations);
-                for group in grouped_violations(edition, kept_violations) {
+                for group in grouped_violations(edition, refused, kept) {
                     finding(
                         out,
                         args,
@@ -1413,6 +1441,9 @@ pub(super) fn admission(
                         &group.ids.join(", "),
                         &group.message,
                     )?;
+                    if args.detail && text(args) {
+                        writeln!(out, "    what to do: {}", group.next_step)?;
+                    }
                 }
                 if text(args) {
                     further_violations(out, kept, refused, args.findings_cap)?;

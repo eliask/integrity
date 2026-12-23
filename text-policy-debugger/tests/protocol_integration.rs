@@ -285,7 +285,7 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 
     let cat_obj = cat_from_cap.as_object().unwrap();
     let members: Vec<&str> = cat_obj.entries().iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(members, ["packs", "presets", "rules"]);
+    assert_eq!(members, ["packs", "presets", "reasons", "rules"]);
     assert_eq!(
         cat_obj.get("packs").unwrap().as_array().unwrap().len(),
         text_policy::PackId::ALL.len()
@@ -328,12 +328,28 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
                 "doc_target",
                 "examples",
                 "id",
+                "next_step",
                 "summary",
                 "supports_repair",
                 "title"
             ]
         );
     }
+
+    // Every other refusal reason, with the library's explanation and next step.
+    let reasons = cat_obj.get("reasons").unwrap().as_array().unwrap();
+    let limit_max = reasons
+        .iter()
+        .find(|r| at(r, &["id"]).as_str() == Some("limit:max"))
+        .unwrap();
+    assert_eq!(
+        at(limit_max, &["next_step"]).as_str(),
+        Some(
+            text_policy::catalogue::explain("limit:max")
+                .unwrap()
+                .next_step
+        )
+    );
 
     // The caps every evaluation passes back, which text-policy gives the largest specimen.
     let core_options = caps.get("core_options").unwrap();

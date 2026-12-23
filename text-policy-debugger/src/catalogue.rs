@@ -2,10 +2,10 @@
 
 use std::fmt::{self, Write as _};
 
-use text_policy::{Edition, PackId, PresetId, RuleId};
+use text_policy::{Edition, PackId, PresetId, RuleId, catalogue};
 
 use crate::codec::{CORE_OPTIONS, FallibleString, write_str};
-use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
+use crate::generated_catalogue::{ExampleDoc, entry_doc};
 use crate::sha256::sha256_hex;
 
 #[derive(Clone, Debug)]
@@ -83,18 +83,20 @@ fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt
     out.write_char(']')
 }
 
-/// The packs, the presets with the rules each sets, and every rule in execution order.
+/// The packs, the presets with the rules each sets, and every rule in execution order, with the
+/// library's catalogue text and the debugger's examples.
 pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"packs\":[")?;
     for (idx, &pack) in PackId::ALL.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
         }
-        let Some(doc) = pack_doc(pack.as_str()) else {
+        let Some(doc) = entry_doc(pack.as_str()) else {
             return Err(fmt::Error);
         };
+        let text = catalogue::pack(pack);
         out.write_str("{\"description\":")?;
-        write_str(out, doc.description)?;
+        write_str(out, text.description)?;
         out.write_str(",\"doc_target\":")?;
         write_str(out, doc.doc_target)?;
         out.write_str(",\"examples\":")?;
@@ -102,11 +104,11 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         out.write_str(",\"id\":")?;
         write_str(out, pack.as_str())?;
         out.write_str(",\"short_label\":")?;
-        write_str(out, doc.short_label)?;
+        write_str(out, text.short_label)?;
         out.write_str(",\"summary\":")?;
-        write_str(out, doc.summary)?;
+        write_str(out, text.summary)?;
         out.write_str(",\"title\":")?;
-        write_str(out, doc.title)?;
+        write_str(out, text.title)?;
         out.write_char('}')?;
     }
 
@@ -115,11 +117,12 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         if idx > 0 {
             out.write_char(',')?;
         }
-        let Some(doc) = field_doc(preset.as_str()) else {
+        let Some(doc) = entry_doc(preset.as_str()) else {
             return Err(fmt::Error);
         };
+        let text = catalogue::preset(preset);
         out.write_str("{\"description\":")?;
-        write_str(out, doc.description)?;
+        write_str(out, text.description)?;
         out.write_str(",\"doc_target\":")?;
         write_str(out, doc.doc_target)?;
         out.write_str(",\"examples\":")?;
@@ -136,34 +139,55 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         out.write_str("},\"id\":")?;
         write_str(out, preset.as_str())?;
         out.write_str(",\"summary\":")?;
-        write_str(out, doc.summary)?;
+        write_str(out, text.summary)?;
         out.write_str(",\"title\":")?;
-        write_str(out, doc.title)?;
+        write_str(out, text.title)?;
         out.write_char('}')?;
     }
 
+    // What every other reason of a refusal means and what to do about it, keyed by
+    // `kind:member`, and the length units with what each counts.
+    out.write_str("],\"reasons\":[")?;
+    for (idx, id) in REASON_IDS.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        let Some(entry) = catalogue::explain(id) else {
+            return Err(fmt::Error);
+        };
+        out.write_str("{\"explanation\":")?;
+        write_str(out, entry.explanation)?;
+        out.write_str(",\"id\":")?;
+        write_str(out, entry.id)?;
+        out.write_str(",\"next_step\":")?;
+        write_str(out, entry.next_step)?;
+        out.write_char('}')?;
+    }
     out.write_str("],\"rules\":[")?;
     for (idx, &rule) in RuleId::ALL.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
         }
-        let Some(doc) = rule_doc(rule.as_str()) else {
+        let Some(doc) = entry_doc(rule.as_str()) else {
             return Err(fmt::Error);
         };
+        let text = catalogue::rule(rule);
         out.write_str("{\"description\":")?;
-        write_str(out, doc.description)?;
+        write_str(out, text.description)?;
         out.write_str(",\"doc_target\":")?;
         write_str(out, doc.doc_target)?;
         out.write_str(",\"examples\":")?;
         write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, rule.as_str())?;
-        if let Some(effect) = doc.repair_effect {
+        out.write_str(",\"next_step\":")?;
+        write_str(out, text.next_step)?;
+        if let Some(effect) = text.repair_effect {
             out.write_str(",\"repair_effect\":")?;
             write_str(out, effect)?;
         }
         out.write_str(",\"summary\":")?;
-        write_str(out, doc.summary)?;
+        write_str(out, text.summary)?;
         out.write_str(",\"supports_repair\":")?;
         out.write_str(if rule.repair_impact().is_some() {
             "true"
@@ -171,11 +195,27 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
             "false"
         })?;
         out.write_str(",\"title\":")?;
-        write_str(out, doc.title)?;
+        write_str(out, text.title)?;
         out.write_char('}')?;
     }
     out.write_str("]}")
 }
+
+/// The refusal reasons other than rules that the page explains.
+const REASON_IDS: [&str; 12] = [
+    "repertoire:outside_repertoire",
+    "repertoire:unsupported_spelling",
+    "repertoire:invalid_mark_sequence",
+    "repertoire:ideographic_space_context",
+    "repair_conflict:still_matches",
+    "repair_conflict:changes_grapheme_segmentation",
+    "limit:max",
+    "limit:min",
+    "invalid_encoding:invalid_utf8",
+    "invalid_encoding:unpaired_high_surrogate",
+    "invalid_encoding:unpaired_low_surrogate",
+    "invalid_encoding:odd_utf16_byte_length",
+];
 
 /// Error returned when serializing the dynamic catalogue fails allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

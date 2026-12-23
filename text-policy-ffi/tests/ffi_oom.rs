@@ -7,7 +7,7 @@ use std::ptr;
 use std::sync::Mutex;
 
 use text_policy_ffi::{
-    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_INSPECTION_ABI_VERSION,
+    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_EXPERIMENTAL_ABI_VERSION,
     TP_INSPECTION_COMPLETE, TP_INSPECTION_INVALID_ENCODING, TP_OUTCOME_PASS, TP_OUTCOME_REFUSE,
     TP_STATUS_ALLOCATION_FAILED, TP_STATUS_BUFFER_TOO_SMALL, TP_STATUS_OK, TP_UNIT_BYTES,
     TP_UNIT_GRAPHEMES, TpAdmission, TpInspection, TpPolicy, TpPolicyBuilder, TpStatus,
@@ -318,7 +318,7 @@ fn admit(policy: *const TpPolicy, input: &[u8]) -> (TpStatus, *mut TpAdmission) 
 
 /// Every feature, keeping every occurrence and character.
 const EVERYTHING: tp_inspection_request_t = tp_inspection_request_t {
-    version: TP_INSPECTION_ABI_VERSION,
+    version: TP_EXPERIMENTAL_ABI_VERSION,
     occurrences: u32::MAX,
     occurrences_per_feature: u32::MAX,
     characters: u32::MAX,

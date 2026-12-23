@@ -7,8 +7,8 @@
     feature = "edition-u18",
     feature = "scalar-names",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-east-asian-text"
 ))]
 #![forbid(unsafe_code)]
 #![allow(

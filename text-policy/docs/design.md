@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `Ok(Admission::Pass(accepted))` | The policy accepts the text, repaired or not | Publish `accepted.as_str()` |
 | `Ok(Admission::Refuse(refused))` | The policy refuses the text | Publish nothing; show the violations |
-| `Err(OperationError::InputTooLarge { limit })` | The input is longer than the input cap and was not read | Publish nothing; no decision was made |
+| `Err(OperationError::InputTooLarge { limit })` | The input is longer than the input cap and was not read | Publish nothing; no decision was made. Say the text is too large to check, with `error.resource_failure()` |
 | `Err(OperationError::Capacity { resource, limit })` | The call needed more output or storage than its cap | Publish nothing; no decision was made |
 | `Err(OperationError::AllocationFailed)` or `Err(OperationError::Internal)` | An allocation or an internal check failed | Publish nothing; no decision was made |
 
@@ -147,9 +147,36 @@ assert_eq!(diagnostic.text(), "Total: 12\u{0003} EUR\n");
 
 The diagnostic looks like a cleaned-up draft, but it is text the policy refused. Show the author the violations, located in what they typed, and keep the original input if you need to explain the decision later. `refused.is_truncated()` says whether violations were left out of `violations()`; `total()` and `counts()` always count all of them. With 100 controls, `violations()` holds 64 and `total()` is 100. Asking for the diagnostic never changes the decision, the violations or the counts, and a diagnostic longer than the output cap is left out rather than turning the refusal into an error. [`Refused` in admission.rs](../src/admission.rs) · [Refusals](../spec/core-1.md#refusals)
 
+### Tell the person what to do
+
+To show a refusal to the person who typed the text, group it with `refused.findings(policy.edition())`, which is experimental: one `Finding` per location, where the record can list several violations for one character. A zero width space in a name that rejects `paste-debris@1` is one finding with three reasons, not three problems. Each finding gives its location in the input's units, its primary reason (the first in catalogue order) and the others, the character with its Unicode name, and `explanation()`, a sentence on what was found and one on what to do from the shared catalogue. `refused.checks_not_run(&policy)` names the checks of the policy that the refusal never reached, because admission stops at the first stage that fails, so a form can say that length was not checked yet instead of implying the text meets it:
+
+```rust
+use text_policy::{Admission, Check, Edition, LimitBounds, Options, PolicyBuilder, PresetId, Unit, catalogue};
+
+let name = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::LABEL_V1)
+    .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: Some(20) })
+    .build()?;
+let typed = "Al\u{202E}ice and a long tail of text"; // a direction override, and 30 graphemes
+let Admission::Refuse(refused) = name.admit(typed, &name.options_for_input(1024))? else {
+    unreachable!("label@1 refuses U+202E");
+};
+let findings = refused.findings(name.edition());
+assert_eq!(findings.len(), 1); // bidi-controls@1 and invisibles@1 at bytes 2..5
+let finding = findings.get(0).expect("one finding");
+let explanation = finding.explanation().expect("a reason");
+println!("{} at {:?}: {}", finding.name().unwrap_or_default(), finding.location(), explanation.explanation);
+println!("{}", explanation.next_step); // Remove the direction control. ...
+assert!(refused.checks_not_run(&name).contains(Check::Limits));
+println!("{}", catalogue::check(Check::Limits).explanation); // The text was not checked against ...
+```
+
+The catalogue's English text can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule's ID, and for any other reason `kind:member` as the record spells it, such as `limit:max` or `repertoire:unsupported_spelling` (`catalogue::reason_id`). The record's numbers fill in the rest, as "81 UTF-16 units; maximum 80". `catalogue::rule`, `preset`, `pack`, `unit`, `check`, `resource` and `review_reason` give each entry's text, `catalogue::explain(id)` looks one up by ID, and `catalogue::write_json` writes all of it with the installed editions, the form the C, Python and JavaScript bindings return. A repair that would change how the characters around it combine names the character it would remove or replace in `finding.edited()`, with its location; the finding's location gives the neighbors. [`Refused::findings` in diagnostics.rs](../src/diagnostics.rs) · [catalogue.rs](../src/catalogue.rs) · [Policy catalogue source](../catalogue.toml)
+
 ## Set resource caps
 
-Build caps with `Options::for_max_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. The cap table gives what each cap bounds, its default and the error when it is too small. [Enforced limits](guarantees.md#enforced-limits)
+Build caps with `policy.options_for_input(max_input_bytes)` from the longest input the entry point accepts, counting two bytes per UTF-16 code unit, and never from the length of the input at hand. It is `Options::for_max_input(max_input_bytes)`, with a lower output cap for a policy that repairs nothing. An input over the cap is not read: `OperationError::resource_failure()` gives the resource, its maximum and a lower bound on what the call needed, so the application can say "too large to check, maximum 64 KiB" rather than report a length violation it never measured. A length violation is a refusal, measured on the accepted text. `with_input_bytes`, `with_output_bytes` and `with_storage_bytes` change one cap. A cap is not part of a policy: any caps under which a call finishes give the same decision, violations, counts, accepted text and repairs. The cap table gives what each cap bounds, its default and the error when it is too small. [Enforced limits](guarantees.md#enforced-limits)
 
 Admit each field of a multi-field request with its own call, and keep any limit on the request as a whole in your own code. To stop a call after a deadline, run it where you can stop it. [Deadlines](guarantees.md#failures-and-deadlines)
 

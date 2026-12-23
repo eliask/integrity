@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MOD)
 class PolicyCatalogueTests(unittest.TestCase):
     def test_repo_catalogue_validates_and_generates_cleanly(self):
         outputs = MOD.validate_and_render(ROOT)
-        self.assertEqual(len(outputs), 2)
+        self.assertEqual(len(outputs), 3)
         for path, _, generated in outputs:
             self.assertTrue(len(generated) > 100, f"expected content for {path}")
 
@@ -30,7 +30,9 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "text-policy/src/ids.rs",
                 "text-policy/src/policy.rs",
                 "text-policy/src/profile/repertoire.rs",
+                "text-policy/src/inspection/review.rs",
                 "text-policy/docs/policies.md",
+                "text-policy/src/generated_catalogue.rs",
                 "text-policy-debugger/src/generated_catalogue.rs",
             ]:
                 src = ROOT / rel
@@ -67,7 +69,19 @@ class PolicyCatalogueTests(unittest.TestCase):
             rejects('repair_effect = "removes them"', 'repair_effect = "Removes them."', "start lowercase")
             rejects('title = "Emoji"\n', 'title = "Emoji"\naction_labels = { off = "Off" }\n', "unknown keys")
 
-            # 3. Labels shown side by side must read differently
+            # 3. Every rule says what to do, and every reason, check, unit and review reason has its
+            # entry, in order, as a sentence.
+            rejects('next_step = "Remove the emoji, or describe it in words."\n', "", "next_step")
+            rejects(
+                'next_step = "Remove the emoji, or describe it in words."',
+                'next_step = "remove the emoji"',
+                "write a sentence",
+            )
+            rejects('id = "limit:max"', 'id = "limit:maximum"', "reasons: expected the IDs")
+            rejects('id = "tab"\n', 'id = "tabs"\n', "review_reasons: expected the IDs")
+            rejects('[[units]]\nid = "utf16"', '[[units]]\nid = "utf-16"', "units: expected the IDs")
+
+            # 4. Labels shown side by side must read differently
             rejects(
                 'title = "Control characters and line feeds"',
                 'title = "All control characters"',
@@ -86,7 +100,7 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "rule content labels",
             )
 
-            # 4. Disallowed @1 token in UI description rejected
+            # 5. Disallowed @1 token in UI description rejected
             toml_file.write_text(
                 orig_toml.replace(
                     'title = "Hidden paste characters"',
@@ -98,7 +112,7 @@ class PolicyCatalogueTests(unittest.TestCase):
                 MOD.validate_and_render(tmp_root)
             toml_file.write_text(orig_toml, encoding="utf-8")
 
-            # 5. The field table lists exactly the rules the presets in policy.rs select
+            # 6. The field table lists exactly the rules the presets in policy.rs select
             policy_file = tmp_root / "text-policy/src/policy.rs"
             tag_payloads = "    (RuleId::TAG_PAYLOADS_V1, Action::Reject),\n"
             self.assertIn(tag_payloads, policy_file.read_text(encoding="utf-8"))

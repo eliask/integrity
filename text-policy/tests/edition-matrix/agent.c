@@ -14,8 +14,9 @@
 #define MAX_LINE 65536
 #define MAX_FIELDS 8
 
-static tp_options_t options;
+static tp_options_t options = TP_OPTIONS_INIT;
 static uint8_t json[1 << 20];
+static uint8_t findings[1 << 20];
 
 static const char *const KINDS[] = {
     "other", "invalid_syntax", "unsupported_version", "unsupported_edition", "unknown_id",
@@ -177,7 +178,7 @@ static void admit(const char *pin, const char *input_hex) {
         return;
     }
     TpPolicy *policy = NULL;
-    tp_policy_error_t error;
+    tp_policy_error_t error = TP_POLICY_ERROR_INIT;
     tp_status_t status =
         tp_policy_parse(id(pin), strlen(pin), &policy, &error, NULL, 0, NULL);
     if (status == TP_STATUS_POLICY_ERROR) {
@@ -211,14 +212,26 @@ static void admit(const char *pin, const char *input_hex) {
         agent_error();
         return;
     }
+    /* A refusal's experimental findings join its record, as the Python and JavaScript bindings
+       give them, so every binding's findings are compared too. */
+    size_t findings_len = 0;
+    if (outcome == TP_OUTCOME_REFUSE &&
+        tp_admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK) {
+        tp_admission_free(admission);
+        tp_policy_free(policy);
+        agent_error();
+        return;
+    }
     fputs("{\"accepted\":", stdout);
     if (outcome == TP_OUTCOME_PASS) {
         print_hex(accepted, accepted_len);
+        printf(",\"policy\":\"%.*s\",\"record\":%.*s}\n", (int)canonical_len,
+               (const char *)canonical, (int)len, (const char *)json);
     } else {
-        fputs("null", stdout);
+        printf("null,\"policy\":\"%.*s\",\"record\":%.*s,\"findings\":%.*s}}\n", (int)canonical_len,
+               (const char *)canonical, (int)len - 1, (const char *)json, (int)findings_len,
+               (const char *)findings);
     }
-    printf(",\"policy\":\"%.*s\",\"record\":%.*s}\n", (int)canonical_len,
-           (const char *)canonical, (int)len, (const char *)json);
     tp_admission_free(admission);
     tp_policy_free(policy);
 }
@@ -231,7 +244,7 @@ static void inspect(const char *edition, const char *input_hex) {
         return;
     }
     tp_inspection_request_t request = {
-        .version = TP_INSPECTION_ABI_VERSION,
+        .version = TP_EXPERIMENTAL_ABI_VERSION,
         .occurrences = 32,
         .occurrences_per_feature = 8,
         .characters = 32,
@@ -258,7 +271,8 @@ static void inspect(const char *edition, const char *input_hex) {
 }
 
 int main(void) {
-    if (tp_abi_version() != TP_ABI_VERSION || tp_inspection_abi_version() != TP_INSPECTION_ABI_VERSION ||
+    if (!tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR) ||
+        tp_experimental_abi_version() != TP_EXPERIMENTAL_ABI_VERSION ||
         tp_options_for_max_input(65536, &options) != TP_STATUS_OK) {
         fputs("ABI mismatch\n", stderr);
         return 1;

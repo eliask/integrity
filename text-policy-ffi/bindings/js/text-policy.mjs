@@ -3,14 +3,18 @@
  * Works in Node 18+ and browsers with no bundler or external packages.
  *
  * `policy.admit` says whether a policy accepts a text: the stable admission ABI, version
- * `ABI_VERSION`. Loading a module of another ABI version throws STATUS_UNSUPPORTED before any
- * other call.
+ * `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a module of another major version, or of an
+ * earlier minor version, throws STATUS_UNSUPPORTED before any other call.
  *
- * `inspect` counts what a text contains under one edition, and `review` classifies what in it
- * deserves attention with `review@1`. Both are experimental: before each call the binding checks
- * that the module implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the
- * format `INSPECTION_FORMAT`, and throws STATUS_UNSUPPORTED otherwise, without calling the
- * module's inspection.
+ * `inspect` counts what a text contains under one edition, `review` classifies what in it
+ * deserves attention with `review@1`, and a refusal's `findings` group its violations by
+ * location. All three are experimental: the binding checks that the module implements
+ * experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
+ * `INSPECTION_FORMAT`); `inspect` and `review` throw STATUS_UNSUPPORTED otherwise, without
+ * calling the module, and a refusal's `findings` is then null.
+ *
+ * `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
+ * keyed by IDs that stay when the words change.
  *
  * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
  * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
@@ -20,10 +24,12 @@
  * UTF-8 bytes of the repair pass's input.
  */
 
-/** The admission ABI version this binding is written for: `TP_ABI_VERSION`. */
-export const ABI_VERSION = 5;
-/** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
-export const INSPECTION_ABI_VERSION = 2;
+/** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
+export const ABI_VERSION_MAJOR = 1;
+/** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
+export const ABI_VERSION_MINOR = 0;
+/** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
+export const EXPERIMENTAL_ABI_VERSION = 3;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -74,7 +80,8 @@ export const POLICY_ERROR_CONFLICTING_LIMITS = 11;
 export const POLICY_ERROR_INTEGER_OUT_OF_RANGE = 12;
 export const POLICY_ERROR_FEATURE_DISABLED = 13;
 
-const OPTIONS_STRUCT_SIZE = 24;
+// The growable structs start with their `uint32_t size`, which the binding sets.
+const OPTIONS_STRUCT_SIZE = 32;
 const POLICY_ERROR_STRUCT_SIZE = 40;
 
 /**
@@ -94,7 +101,7 @@ function wasm32Layout(members) {
   return { offsets, size: Math.ceil(size / align) * align };
 }
 
-/** `tp_inspection_request_t` of inspection ABI `INSPECTION_ABI_VERSION`. */
+/** `tp_inspection_request_t` of experimental ABI `EXPERIMENTAL_ABI_VERSION`. */
 const INSPECTION_REQUEST = wasm32Layout([
   ["version", 4],
   ["occurrences", 4],
@@ -153,7 +160,12 @@ const ENCODINGS = {
  * error about an edition, the one a refused pin names or one that `Policy.build`,
  * `policy.withEdition` or `inspect` was given but the module does not install, gives it as
  * `requestedEdition` and the installed edition IDs as `installedEditions`; both are null
- * otherwise.
+ * otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
+ * STATUS_STORAGE_CAPACITY) gives `resource` ("input", "output" or "storage"), `limit`, the
+ * configured maximum, `actual`, the size the call needed, exact when `actualExact` and
+ * otherwise a lower bound, and `unit`, "bytes" or, for options from `policy.optionsForText`,
+ * "utf16_units": enough to say "too large to check, maximum 64 KiB" without inventing a length
+ * violation. All are null otherwise.
  */
 export class TextPolicyError extends Error {
   #unavailable;
@@ -167,6 +179,11 @@ export class TextPolicyError extends Error {
     this.span = span;
     this.requestedEdition = details.requestedEdition ?? null;
     this.installedEditions = details.installedEditions ?? null;
+    this.resource = details.resource ?? null;
+    this.limit = details.limit ?? null;
+    this.actual = details.actual ?? null;
+    this.actualExact = details.actualExact ?? null;
+    this.unit = details.unit ?? null;
     this.#unavailable = details.unavailable ?? false;
   }
 
@@ -324,11 +341,14 @@ function keptList(record) {
   });
 }
 
+/** The longest string, in UTF-16 code units, options from `policy.optionsForText` take. */
+const TEXT_LIMITS = new WeakMap();
+
 /**
- * Caps for one call, matching `tp_options_t` (24 bytes): the input (2 bytes per UTF-16 code
- * unit), the output text and the working storage, in bytes. Zero caps refuse every non-empty
- * input. Any member but `inputBytes`, `outputBytes` and `storageBytes`, given to the
- * constructor or added later, throws STATUS_INVALID_ARGUMENT.
+ * Caps for one call, matching `tp_options_t`: the input (2 bytes per UTF-16 code unit), the
+ * output text and the working storage, in bytes. Zero caps refuse every non-empty input. Any
+ * member but `inputBytes`, `outputBytes` and `storageBytes`, given to the constructor or added
+ * later, throws STATUS_INVALID_ARGUMENT.
  */
 export class Options {
   constructor(fields = {}) {
@@ -374,15 +394,44 @@ function inputForm(input, encoding, options) {
     }
     byteLength = input.byteLength;
   }
+  const maxUnits = TEXT_LIMITS.get(options);
+  if (typeof input === "string" && maxUnits !== undefined && input.length > maxUnits) {
+    throw new TextPolicyError(
+      STATUS_INPUT_TOO_LARGE,
+      `input not read: ${input.length} UTF-16 units, more than the ${maxUnits} the field takes`,
+      null,
+      null,
+      { resource: "input", limit: maxUnits, actual: input.length, actualExact: true, unit: "utf16_units" },
+    );
+  }
   const given = toU64BigInt(options.inputBytes, "inputBytes");
   const cap = given < CAP_CEILING ? given : CAP_CEILING;
   if (BigInt(byteLength) > cap) {
     throw new TextPolicyError(
       STATUS_INPUT_TOO_LARGE,
-      `input not read: longer than the ${cap}-byte input cap`,
+      `input not read: ${byteLength} bytes, longer than the ${cap}-byte input cap`,
+      null,
+      null,
+      { resource: "input", limit: u64ToSafeJsNumber(cap), actual: byteLength, actualExact: true, unit: "bytes" },
     );
   }
   return { units: enc === ENCODING_UTF16_NATIVE, enc };
+}
+
+/** Throw a module's output or storage cap failure with its resource and maximum. */
+function checkCapacity(status, options) {
+  const resource = { [STATUS_OUTPUT_CAPACITY]: "output", [STATUS_STORAGE_CAPACITY]: "storage" }[status];
+  if (resource === undefined) {
+    return;
+  }
+  const limit = toU64BigInt(resource === "output" ? options.outputBytes : options.storageBytes, resource);
+  throw new TextPolicyError(status, `no decision: the call needs more ${resource} than its ${limit}-byte cap`, null, null, {
+    resource,
+    limit: u64ToSafeJsNumber(limit),
+    actual: u64ToSafeJsNumber(limit + 1n),
+    actualExact: false,
+    unit: "bytes",
+  });
 }
 
 /**
@@ -422,12 +471,20 @@ class WasmRuntime {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "invalid text-policy WASM module exports");
     }
     const ver = this.exports.tp_abi_version() >>> 0;
-    if (ver !== ABI_VERSION) {
+    const major = ver >>> 16;
+    const minor = ver & 0xffff;
+    if (major !== ABI_VERSION_MAJOR || minor < ABI_VERSION_MINOR) {
       throw new TextPolicyError(
         STATUS_UNSUPPORTED,
-        `the module implements text-policy ABI ${ver}; this binding needs ABI ${ABI_VERSION}`,
+        `the module implements text-policy ABI ${major}.${minor}; this binding needs ABI ` +
+          `${ABI_VERSION_MAJOR}.${ABI_VERSION_MINOR} or a later ${ABI_VERSION_MAJOR}.x`,
       );
     }
+  }
+
+  /** Whether the module's experimental calls and layouts are the ones this binding uses. */
+  experimentalMatches() {
+    return this.exports.tp_experimental_abi_version() >>> 0 === EXPERIMENTAL_ABI_VERSION;
   }
 
   /**
@@ -435,11 +492,11 @@ class WasmRuntime {
    * and writes the format it reads.
    */
   checkInspection() {
-    const version = this.exports.tp_inspection_abi_version() >>> 0;
-    if (version !== INSPECTION_ABI_VERSION) {
+    const version = this.exports.tp_experimental_abi_version() >>> 0;
+    if (version !== EXPERIMENTAL_ABI_VERSION) {
       throw new TextPolicyError(
         STATUS_UNSUPPORTED,
-        `the module implements inspection ABI ${version}; this binding writes ${INSPECTION_ABI_VERSION}`,
+        `the module implements experimental ABI ${version}; this binding uses ${EXPERIMENTAL_ABI_VERSION}`,
       );
     }
     const tag = lossyUtf8Decoder.decode(
@@ -534,9 +591,11 @@ class WasmRuntime {
     const storageBytes = toU64BigInt(options.storageBytes, "storageBytes");
     return this.withAlloc(OPTIONS_STRUCT_SIZE, (ptr) => {
       const dv = this.view();
-      dv.setBigUint64(ptr + 0, inputBytes, true);
-      dv.setBigUint64(ptr + 8, outputBytes, true);
-      dv.setBigUint64(ptr + 16, storageBytes, true);
+      dv.setUint32(ptr + 0, OPTIONS_STRUCT_SIZE, true);
+      dv.setUint32(ptr + 4, 0, true);
+      dv.setBigUint64(ptr + 8, inputBytes, true);
+      dv.setBigUint64(ptr + 16, outputBytes, true);
+      dv.setBigUint64(ptr + 24, storageBytes, true);
       return fn(ptr);
     });
   }
@@ -641,17 +700,59 @@ class WasmRuntime {
 
   optionsForMaxInput(maxInputBytes) {
     const uMax = toU64BigInt(maxInputBytes, "maxInputBytes");
+    return this.readOptions((ptr) => this.exports.tp_options_for_max_input(uMax, ptr), "tp_options_for_max_input");
+  }
+
+  optionsForInput(policyPtr, maxInputBytes) {
+    const uMax = toU64BigInt(maxInputBytes, "maxInputBytes");
+    return this.readOptions(
+      (ptr) => this.exports.tp_policy_options_for_input(policyPtr, uMax, ptr),
+      "tp_policy_options_for_input",
+    );
+  }
+
+  optionsForText(policyPtr, maxUnits) {
+    const units = toU64BigInt(maxUnits, "maxUnits");
+    // A UTF-16 code unit is two input bytes.
+    const options = this.optionsForInput(policyPtr, units * 2n > MAX_U64 ? MAX_U64 : units * 2n);
+    TEXT_LIMITS.set(options, u64ToSafeJsNumber(units));
+    return options;
+  }
+
+  /** The `Options` a call writes into a `tp_options_t` the binding initializes. */
+  readOptions(callFn, context) {
     return this.withAlloc(OPTIONS_STRUCT_SIZE, (ptr) => {
-      const status = this.exports.tp_options_for_max_input(uMax, ptr) >>> 0;
-      checkStatus(status, "tp_options_for_max_input");
       const dv = this.view();
+      dv.setUint32(ptr + 0, OPTIONS_STRUCT_SIZE, true);
+      checkStatus(callFn(ptr) >>> 0, context);
       // Safe numbers when within Number.MAX_SAFE_INTEGER, for ergonomic inspection.
+      const view = this.view();
       const options = new Options();
-      options.inputBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 0, true));
-      options.outputBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 8, true));
-      options.storageBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 16, true));
+      options.inputBytes = u64ToSafeJsNumber(view.getBigUint64(ptr + 8, true));
+      options.outputBytes = u64ToSafeJsNumber(view.getBigUint64(ptr + 16, true));
+      options.storageBytes = u64ToSafeJsNumber(view.getBigUint64(ptr + 24, true));
       return options;
     });
+  }
+
+  catalogue() {
+    return this.readJson((buf, cap, outLen) => this.exports.tp_catalogue_json(buf, cap, outLen), "tp_catalogue_json");
+  }
+
+  explain(id) {
+    return this.withId(id, "the ID", (ptr, len) =>
+      this.withAlloc(16, (slots) => {
+        const status = this.exports.tp_explain(ptr, len, slots, slots + 4, slots + 8, slots + 12) >>> 0;
+        if (status === STATUS_UNSUPPORTED) {
+          return null;
+        }
+        checkStatus(status, "tp_explain");
+        const dv = this.view();
+        const text = (at) =>
+          utf8Decoder.decode(new Uint8Array(this.memory.buffer, dv.getUint32(at, true), dv.getUint32(at + 4, true)));
+        return { explanation: text(slots), nextStep: text(slots + 8) };
+      }),
+    );
   }
 
   /** Run `fn(ptr, len)` with the UTF-8 bytes of the ID `id` in WASM memory. */
@@ -672,6 +773,7 @@ class WasmRuntime {
     const given = asInput(pinned, "the policy string");
     const bytes = typeof given === "string" ? utf8Encoder.encode(given) : given;
     return this.withAlloc(POLICY_ERROR_STRUCT_SIZE, (errorPtr) => {
+      this.view().setUint32(errorPtr, POLICY_ERROR_STRUCT_SIZE, true);
       const { ptr, len } = this.copyBytesToWasm(bytes);
       try {
         return this.#makePolicy(
@@ -781,7 +883,7 @@ class WasmRuntime {
             throw new TextPolicyError(status, msg);
           }
           const at = (offset) => Number(dv.getBigUint64(errorPtr + offset, true));
-          const kind = dv.getUint32(errorPtr, true);
+          const kind = dv.getUint32(errorPtr + 4, true);
           const named = lossyUtf8Decoder.decode(pinned.subarray(at(24), at(32)));
           throw new TextPolicyError(STATUS_POLICY_ERROR, msg, kind, [at(8), at(16)], {
             unavailable: this.exports.tp_policy_error_is_unavailable(kind) === 1,
@@ -824,13 +926,13 @@ class WasmRuntime {
     const keep = diagnostic ? 1 : 0;
     const handle = this.withOptions(options, (optionsPtr) =>
       this.withInput(input, units, (inPtr, len) =>
-        this.makeHandle(
-          (slot) =>
-            units
-              ? this.exports.tp_admit_utf16(policyPtr, inPtr, len, optionsPtr, keep, slot)
-              : this.exports.tp_admit_bytes(policyPtr, enc, inPtr, len, optionsPtr, keep, slot),
-          "tp_admit",
-        ),
+        this.makeHandle((slot) => {
+          const status = units
+            ? this.exports.tp_admit_utf16(policyPtr, inPtr, len, optionsPtr, keep, slot)
+            : this.exports.tp_admit_bytes(policyPtr, enc, inPtr, len, optionsPtr, keep, slot);
+          checkCapacity(status >>> 0, options);
+          return status;
+        }, "tp_admit"),
       ),
     );
     try {
@@ -848,7 +950,13 @@ class WasmRuntime {
         return { outcome, text: utf8Decoder.decode(accepted), ...record };
       }
       if (outcome === OUTCOME_REFUSE) {
-        return { outcome, diagnostic: null, ...record, violations: keptList(record.violations) };
+        const findings = this.experimentalMatches()
+          ? this.readJson(
+              (buf, cap, outLen) => this.exports.tp_admission_findings_json(handle, buf, cap, outLen),
+              "tp_admission_findings_json",
+            )
+          : null;
+        return { outcome, diagnostic: null, ...record, violations: keptList(record.violations), findings };
       }
       throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
     } finally {
@@ -886,7 +994,7 @@ class WasmRuntime {
       this.withId((rules ?? []).join(","), "rules", (rulesPtr, rulesLen) => {
         new Uint8Array(this.memory.buffer, requestPtr, size).fill(0);
         const dv = this.view();
-        dv.setUint32(requestPtr + offsets.version, INSPECTION_ABI_VERSION, true);
+        dv.setUint32(requestPtr + offsets.version, EXPERIMENTAL_ABI_VERSION, true);
         for (const [name, count] of Object.entries(counts)) {
           dv.setUint32(requestPtr + offsets[name], count, true);
         }
@@ -902,6 +1010,7 @@ class WasmRuntime {
                 const status = units
                   ? this.exports.tp_inspect_utf16(edPtr, edLen, inPtr, len, requestPtr, optionsPtr, slot)
                   : this.exports.tp_inspect_bytes(edPtr, edLen, enc, inPtr, len, requestPtr, optionsPtr, slot);
+                checkCapacity(status >>> 0, options);
                 if (status >>> 0 === STATUS_UNSUPPORTED) {
                   if (!this.editions().some((entry) => entry.id === edition)) {
                     throw this.editionError(STATUS_UNSUPPORTED, edition);
@@ -951,6 +1060,7 @@ class WasmRuntime {
             const status = units
               ? this.exports.tp_review_utf16(edPtr, edLen, inPtr, len, MEDIUMS[medium], shownCount, optionsPtr, slot)
               : this.exports.tp_review_bytes(edPtr, edLen, enc, inPtr, len, MEDIUMS[medium], shownCount, optionsPtr, slot);
+            checkCapacity(status >>> 0, options);
             if (status >>> 0 === STATUS_UNSUPPORTED && !this.editions().some((entry) => entry.id === edition)) {
               throw this.editionError(STATUS_UNSUPPORTED, edition);
             }
@@ -1059,6 +1169,24 @@ class WasmPolicy {
   admit(input, options, args = {}) {
     return this.#rt.admit(this.#requirePtr(), input, options, args);
   }
+
+  /**
+   * The caps for admitting inputs of up to `maxInputBytes` bytes under this policy, two per
+   * UTF-16 code unit: `Options.forMaxInput`'s, with a lower output cap for a policy that repairs
+   * nothing. Size it from what the field takes, never from the input at hand.
+   */
+  optionsForInput(maxInputBytes) {
+    return this.#rt.optionsForInput(this.#requirePtr(), maxInputBytes);
+  }
+
+  /**
+   * The caps for admitting a string of up to `maxUnits` UTF-16 code units, `value.length`, the
+   * length `maxlength` counts. A longer string throws STATUS_INPUT_TOO_LARGE with `unit`
+   * "utf16_units", `limit` `maxUnits` and `actual` `value.length`, before it is copied.
+   */
+  optionsForText(maxUnits) {
+    return this.#rt.optionsForText(this.#requirePtr(), maxUnits);
+  }
 }
 
 if (typeof Symbol !== "undefined" && Symbol.dispose) {
@@ -1136,9 +1264,9 @@ export async function loadTextPolicy(wasmSource) {
   }
 
   return {
-    abiVersion: ABI_VERSION,
-    ABI_VERSION,
-    INSPECTION_ABI_VERSION,
+    ABI_VERSION_MAJOR,
+    ABI_VERSION_MINOR,
+    EXPERIMENTAL_ABI_VERSION,
     INSPECTION_FORMAT,
     STATUS_OK,
     STATUS_INVALID_ARGUMENT,
@@ -1204,6 +1332,23 @@ export async function loadTextPolicy(wasmSource) {
     },
     editions() {
       return rt.editions();
+    },
+    /**
+     * The shared catalogue: installed editions, presets, packs, rules with whether each can
+     * repair, units, the checks a refusal can leave unrun, and for each rule and reason a
+     * one-line English explanation and a suggested next step. The words can change in any
+     * release; key your own translations by the IDs.
+     */
+    catalogue() {
+      return rt.catalogue();
+    },
+    /**
+     * `{ explanation, nextStep }` for a rule ID, a reason ID such as a finding reason's `id`, or a
+     * `review@1` reason; null for an ID this module does not know, such as one from a later
+     * release: show the ID as it is.
+     */
+    explain(id) {
+      return rt.explain(id);
     },
     /**
      * Count what `input` contains under the installed `edition`, with no policy:

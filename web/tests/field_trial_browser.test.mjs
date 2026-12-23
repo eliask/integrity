@@ -57,6 +57,11 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     await chipsShow(["TAGHidden tag characters (28)"]);
     const tagSummary = await read('[data-role="result-summary"]');
     assert.match(tagSummary, /^28 hidden tag characters: invisible characters that software can read as text\. Tag payload sequences refuses them\.$/);
+    // What to do comes from the engine's shared catalogue, the words every client shows.
+    assert.equal(
+      await read('[data-role="result-next-step"]'),
+      "Remove the hidden tag characters. If you copied the text, retype the visible part instead.",
+    );
     assert.doesNotMatch(await read("body"), /Exclamation mark/);
     assert.equal(await cdp.evaluate(`document.querySelectorAll('.itd-active-line-reveal .itd-reveal-token').length`), 1);
     // The inspection above the policy says what the hidden characters spell.
@@ -94,6 +99,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
       `() => document.querySelector('[data-role="result-summary"]')?.innerText === "This text is 0 grapheme clusters long; this field needs at least 1 grapheme cluster."`,
       "the length refusal",
     );
+    assert.equal(await read('[data-role="result-next-step"]'), "Enter more text.");
     assert.equal(await read('[data-role="policy-limits"]'), "At least 1 grapheme cluster");
     // A minimum above the maximum is not applied.
     await cdp.evaluate(`(() => {

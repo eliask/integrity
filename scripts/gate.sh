@@ -239,6 +239,14 @@ cargo test --workspace --locked --offline --message-format=json-render-diagnosti
 
 echo "== FFI native library, C11 smoke, and Python ctypes bindings =="
 cargo build -p text-policy-ffi --locked --offline
+# The C ABI only grows by addition: the exported symbols, the struct layouts, the header as C11 and
+# C++17, and the SONAME against the committed tables. Programs linked against the Linux library
+# load it by that SONAME, the major-version name.
+"${run_python[@]}" text-policy-ffi/abi/check_abi.py --self-test
+if [[ -f target/debug/libtext_policy_ffi.so ]]; then
+    "${run_python[@]}" text-policy-ffi/abi/check_abi.py target/debug/libtext_policy_ffi.so
+    ln -sfn libtext_policy_ffi.so target/debug/libtext_policy_ffi.so.1
+fi
 (
     c_smoke_bin=$(mktemp "$TMPDIR/c_smoke.XXXXXX")
     trap 'rm -f -- "$c_smoke_bin"' EXIT

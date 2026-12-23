@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import * as binding from "./text-policy.mjs";
 import {
-  ABI_VERSION,
-  INSPECTION_ABI_VERSION,
+  ABI_VERSION_MAJOR,
+  ABI_VERSION_MINOR,
+  EXPERIMENTAL_ABI_VERSION,
   INSPECTION_COMPLETE,
   INSPECTION_FORMAT,
   INSPECTION_INVALID_ENCODING,
@@ -81,23 +82,23 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
-    [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
-    [5, 2, "inspection-experimental-3"],
+    [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
+    [1, 0, 3, "inspection-experimental-3"],
   );
   assert.deepEqual(
-    [tp.abiVersion, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT],
-    [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
+    [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
+    [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
   );
-  assert.equal(tp.wasm.exports.tp_abi_version(), ABI_VERSION);
-  assert.equal(tp.wasm.exports.tp_inspection_abi_version(), INSPECTION_ABI_VERSION);
+  assert.equal(tp.wasm.exports.tp_abi_version(), (ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR);
+  assert.equal(tp.wasm.exports.tp_experimental_abi_version(), EXPERIMENTAL_ABI_VERSION);
 
   // With no argument the binding loads text_policy_ffi.wasm beside itself, where a package puts
   // it; this source directory has none.
   await assert.rejects(loadTextPolicy(), (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi.wasm"));
-  assert.equal((await loadTextPolicy(WASM_URL)).abiVersion, 5);
+  assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.abiVersion, 5);
+  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 3);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -1158,7 +1159,7 @@ function stubLibrary(abi, inspectionAbi, tag) {
   return stubModule(
     {
       tp_abi_version: [0, i32(abi)],
-      tp_inspection_abi_version: [0, i32(inspectionAbi)],
+      tp_experimental_abi_version: [0, i32(inspectionAbi)],
       tp_inspection_format: [2, lend],
       tp_wasm_alloc: [1, i32(2048)],
       tp_wasm_dealloc: [2, i32(0)],
@@ -1175,32 +1176,35 @@ const unsupported = (message) => (err) =>
   err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED && err.message === message;
 
 test("a module of another ABI is refused when it loads", async () => {
-  for (const abi of [4, 6, 0]) {
+  // Another major version, older or newer, or the ABI numbers before major and minor.
+  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"]]) {
     await assert.rejects(
-      loadTextPolicy(stubLibrary(abi, INSPECTION_ABI_VERSION, INSPECTION_FORMAT)),
-      unsupported(`the module implements text-policy ABI ${abi}; this binding needs ABI 5`),
+      loadTextPolicy(stubLibrary(abi, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT)),
+      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.0 or a later 1.x`),
     );
   }
+  // A later minor version of the same major loads.
+  await loadTextPolicy(stubLibrary(0x1_0007, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
 });
 
 test("inspection of another version or format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
   for (const [inspectionAbi, tag, message] of [
-    [3, INSPECTION_FORMAT, "the module implements inspection ABI 3; this binding writes 2"],
+    [4, INSPECTION_FORMAT, "the module implements experimental ABI 4; this binding uses 3"],
     [
-      INSPECTION_ABI_VERSION,
+      EXPERIMENTAL_ABI_VERSION,
       "inspection-experimental-4",
       'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
-    const stub = await loadTextPolicy(stubLibrary(ABI_VERSION, inspectionAbi, tag));
+    const stub = await loadTextPolicy(stubLibrary(0x1_0000, inspectionAbi, tag));
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
       assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
-  const compatible = await loadTextPolicy(stubLibrary(ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT));
+  const compatible = await loadTextPolicy(stubLibrary(0x1_0000, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
   assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   assert.throws(() => compatible.review(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   // The real module reports what the binding reads, and every result carries the format.
@@ -1443,5 +1447,77 @@ test("JavaScript records have the types the Python binding declares", async () =
     assert.equal(run.status, 0, run.stderr);
   } finally {
     await rm(dir, { recursive: true });
+  }
+});
+
+test("a refusal groups its findings in UTF-16 units and says what it did not check", () => {
+  const username = tp.Policy.build({
+    edition: EDITION_ID,
+    preset: "label@1",
+    repertoire: ["latin-text@1"],
+    actions: { "paste-debris@1": "reject" },
+    limits: { graphemes: { min: 3, max: 20 } },
+  });
+  try {
+    // An emoji takes two UTF-16 units, so the zero width space after it is at [3, 4].
+    const refused = username.admit("A\u{1F600}​ice", username.optionsForText(40));
+    assert.equal(refused.outcome, OUTCOME_REFUSE);
+    const [first, second] = refused.findings.items;
+    assert.deepEqual(first.location, { kind: "exact", span: [1, 3] });
+    assert.deepEqual(second.location, { kind: "exact", span: [3, 4] });
+    assert.deepEqual([second.scalar, second.name], [0x200b, "ZERO WIDTH SPACE"]);
+    assert.deepEqual(
+      second.reasons.map((reason) => reason.id),
+      ["invisibles@1", "paste-debris@1", "repertoire:outside_repertoire"],
+    );
+    assert.deepEqual(refused.findings.checks_not_run, ["normalization", "limits"]);
+    const { explanation, nextStep } = tp.explain(second.reasons[0].id);
+    assert.ok(explanation.length > 0 && nextStep.startsWith("Remove"));
+    assert.equal(tp.explain("cr@2"), null);
+  } finally {
+    username.dispose();
+  }
+  const catalogue = tp.catalogue();
+  assert.deepEqual(
+    catalogue.checks.map((check) => check.id),
+    ["repairs", "rules", "normalization", "limits"],
+  );
+  assert.ok(catalogue.rules.every((rule) => rule.next_step.length > 0));
+});
+
+test("too large to check names the resource, its maximum and the size", () => {
+  const comment = tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", limits: { utf16: { max: 4000 } } });
+  try {
+    const options = comment.optionsForText(4000);
+    assert.equal(options.inputBytes, 8000);
+    assert.throws(
+      () => comment.admit("x".repeat(4001), options),
+      (err) =>
+        err.status === STATUS_INPUT_TOO_LARGE &&
+        err.resource === "input" &&
+        err.limit === 4000 &&
+        err.actual === 4001 &&
+        err.actualExact === true &&
+        err.unit === "utf16_units",
+    );
+    assert.throws(
+      () => comment.admit(new Uint8Array(8001), options),
+      (err) => err.resource === "input" && err.limit === 8000 && err.actual === 8001 && err.unit === "bytes",
+    );
+    const tight = comment.optionsForInput(64);
+    tight.storageBytes = 1;
+    assert.throws(
+      () => comment.admit("é".repeat(10), tight),
+      (err) =>
+        err.status === STATUS_STORAGE_CAPACITY && err.resource === "storage" && err.limit === 1 && err.actualExact === false,
+    );
+  } finally {
+    comment.dispose();
+  }
+  const rejecting = tp.Policy.build({ edition: EDITION_ID, actions: { "bidi-controls@1": "reject" } });
+  try {
+    assert.equal(rejecting.optionsForInput(4096).outputBytes, 6144);
+  } finally {
+    rejecting.dispose();
   }
 });

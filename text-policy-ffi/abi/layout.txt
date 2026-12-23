@@ -1,0 +1,27 @@
+# The layout of every stable struct on 64-bit Linux (LP64): "STRUCT sizeof 0 SIZE VERSION" for its
+# size from that version on, and "STRUCT.MEMBER OFFSET SIZE VERSION" for each member with the
+# ABI version that added it. check_abi.py compares this table with layout.c's output: a changed
+# offset, size or member fails, and a later minor version may only add members at the end.
+tp_options_t sizeof 0 32 1.0
+tp_options_t.size 0 4 1.0
+tp_options_t.input_bytes 8 8 1.0
+tp_options_t.output_bytes 16 8 1.0
+tp_options_t.storage_bytes 24 8 1.0
+tp_policy_error_t sizeof 0 40 1.0
+tp_policy_error_t.size 0 4 1.0
+tp_policy_error_t.kind 4 4 1.0
+tp_policy_error_t.start 8 8 1.0
+tp_policy_error_t.end 16 8 1.0
+tp_policy_error_t.edition_start 24 8 1.0
+tp_policy_error_t.edition_end 32 8 1.0
+tp_violation_t sizeof 0 64 1.0
+tp_violation_t.size 0 4 1.0
+tp_violation_t.location 4 4 1.0
+tp_violation_t.reason 8 4 1.0
+tp_violation_t.scalar 12 4 1.0
+tp_violation_t.start 16 8 1.0
+tp_violation_t.end 24 8 1.0
+tp_violation_t.rule 32 8 1.0
+tp_violation_t.rule_len 40 8 1.0
+tp_violation_t.reason_id 48 8 1.0
+tp_violation_t.reason_id_len 56 8 1.0

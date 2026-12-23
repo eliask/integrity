@@ -60,7 +60,7 @@ ROOT = HERE.parents[2]
 WORK = ROOT / "target/edition-matrix"
 FIXTURE = WORK / "fixture"
 BINDINGS = ("rust", "c", "python", "js")
-POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-latin,pack-greek,pack-cyrillic,pack-cjk"
+POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
 # What each installation compiles: its target directory, its cfg flag and whether it keeps the
 # crates' default features, which install edition 1.
 BUILDS = {
@@ -176,6 +176,10 @@ def build(name: str) -> dict[str, Path]:
     library = target / "debug/libtext_policy_ffi.so"
     if (target / "debug/libtext_policy_ffi.dylib").is_file():
         library = target / "debug/libtext_policy_ffi.dylib"
+    # A program linked against the Linux library needs it by its SONAME, the major-version name.
+    soname = library.with_name("libtext_policy_ffi.so.1")
+    if library.suffix == ".so" and not soname.exists():
+        soname.symlink_to(library.name)
     run([
         "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'text-policy-ffi/include'}",
         str(HERE / "agent.c"), str(library), f"-Wl,-rpath,{library.parent}", "-o", str(out / "agent-c"),
@@ -529,7 +533,7 @@ def check_cli(cases, pins, installs) -> None:
     target = WORK / "build/definitions"
     env = cargo_env(target, "edition_fixture")
     run(["cargo", "build", "--locked", "--offline", "-p", "text-policy", "--bin", "text-inspect", "--no-default-features",
-         "--features", "edition-u18,anatomy,scalar-names,pack-latin,pack-cyrillic,pack-cjk"], env)
+         "--features", "edition-u18,anatomy,scalar-names,pack-latin-text,pack-cyrillic-text,pack-east-asian-text"], env)
     cli = str(target / "debug/text-inspect")
     left_out = cases["definitions_left_out"]
     refused = 0

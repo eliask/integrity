@@ -352,10 +352,10 @@ mod tests {
         any(
             feature = "emoji-data",
             all(
-                feature = "pack-latin",
-                feature = "pack-greek",
-                feature = "pack-cyrillic",
-                feature = "pack-cjk"
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
             )
         )
     ))]
@@ -365,10 +365,10 @@ mod tests {
     use super::*;
     #[cfg(all(
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     use crate::Exhaustion;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
@@ -379,12 +379,12 @@ mod tests {
     #[cfg(all(
         feature = "edition-u18",
         any(
-            all(feature = "emoji-data", feature = "pack-latin"),
+            all(feature = "emoji-data", feature = "pack-latin-text"),
             all(
-                feature = "pack-latin",
-                feature = "pack-greek",
-                feature = "pack-cyrillic",
-                feature = "pack-cjk"
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
             )
         )
     ))]
@@ -395,10 +395,10 @@ mod tests {
         any(
             feature = "emoji-data",
             all(
-                feature = "pack-latin",
-                feature = "pack-greek",
-                feature = "pack-cyrillic",
-                feature = "pack-cjk"
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
             )
         )
     ))]
@@ -426,10 +426,10 @@ mod tests {
 
     #[cfg(all(
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
@@ -616,7 +616,7 @@ mod tests {
     #[cfg(all(
         feature = "edition-u18",
         feature = "emoji-data",
-        feature = "pack-latin"
+        feature = "pack-latin-text"
     ))]
     #[test]
     fn unchanged_nfc_preserves_verdicts_at_random_caps() {
@@ -742,10 +742,10 @@ mod tests {
     mod normalization_conformance;
     #[cfg(all(
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     mod repertoire;
 
@@ -784,7 +784,7 @@ mod tests {
     #[cfg(all(
         feature = "edition-u18",
         feature = "emoji-data",
-        feature = "pack-latin"
+        feature = "pack-latin-text"
     ))]
     #[test]
     fn compiled_plan_tracks_every_matcher_in_priority_order() {

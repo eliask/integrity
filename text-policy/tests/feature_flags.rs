@@ -151,7 +151,7 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
             expand("prose@1:any"),
         ),
     ];
-    if cfg!(feature = "pack-latin") {
+    if cfg!(feature = "pack-latin-text") {
         let latin = || Repertoire::packs(PackId::LATIN_TEXT_V1.into());
         cases.push((
             build(PresetId::LABEL_V1, latin()),
@@ -198,23 +198,23 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
     let cases = [
         (
             PackId::LATIN_TEXT_V1,
-            cfg!(feature = "pack-latin"),
-            "pack-latin",
+            cfg!(feature = "pack-latin-text"),
+            "pack-latin-text",
         ),
         (
             PackId::GREEK_TEXT_V1,
-            cfg!(feature = "pack-greek"),
-            "pack-greek",
+            cfg!(feature = "pack-greek-text"),
+            "pack-greek-text",
         ),
         (
             PackId::CYRILLIC_TEXT_V1,
-            cfg!(feature = "pack-cyrillic"),
-            "pack-cyrillic",
+            cfg!(feature = "pack-cyrillic-text"),
+            "pack-cyrillic-text",
         ),
         (
             PackId::EAST_ASIAN_TEXT_V1,
-            cfg!(feature = "pack-cjk"),
-            "pack-cjk",
+            cfg!(feature = "pack-east-asian-text"),
+            "pack-east-asian-text",
         ),
     ];
 
@@ -484,8 +484,8 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     }
     let emoji = unavailable.contains(&("rule/emoji@1", "emoji-data"));
     assert_eq!(emoji, !cfg!(feature = "emoji-data"));
-    let latin = unavailable.contains(&("repertoire/latin-text@1", "pack-latin"));
-    assert_eq!(latin, !cfg!(feature = "pack-latin"));
+    let latin = unavailable.contains(&("repertoire/latin-text@1", "pack-latin-text"));
+    assert_eq!(latin, !cfg!(feature = "pack-latin-text"));
 }
 
 /// Inspection needs the anatomy tables: a build without them refuses the request with the

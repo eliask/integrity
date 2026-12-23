@@ -121,6 +121,9 @@ function itemNode(item) {
   if (item.explanation) {
     node.append(el("div", { class: "explanation" }, item.explanation));
   }
+  if (item.nextStep) {
+    node.append(el("div", { class: "explanation" }, item.nextStep));
+  }
   return node;
 }
 

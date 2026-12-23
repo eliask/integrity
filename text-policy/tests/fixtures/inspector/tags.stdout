@@ -2,3 +2,4 @@ tags.input: Selected checks (rejects tag-payloads@1): refused at the candidate c
 tags.input:1:8: warning[tag-payloads@1]: tag payload outside a valid flag
     visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    what to do: Remove the hidden tag characters. If you copied the text, retype the visible part instead.

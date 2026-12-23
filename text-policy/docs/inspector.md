@@ -58,7 +58,15 @@ src/lib.rs: source@1: requirements met | output 3 bytes, 3 scalars, 3 UTF-16 uni
 checked 2 inputs: 1 refuse, 1 pass
 ```
 
-The headline names the policy by what it checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin-text@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin-text@1)` otherwise; `Writing systems only (latin-text@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The debugger shows the same label. A refusal names the check that failed and the exact count of violations per rule, limit or repertoire, then one line per location kept, naming every rule that matched there. A length limit counts once, so its count gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`. A refusal keeps its first 64 violations, whatever `--findings` asks for, and its last line says how many were left out, such as `36 further violations not listed (a refusal keeps its first 64)`.
+The headline names the policy by what it checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin-text@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin-text@1)` otherwise; `Writing systems only (latin-text@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The debugger shows the same label. A refusal names the check that failed and the exact count of violations per rule, limit or repertoire, then one line per location kept, naming every rule that matched there. A length limit counts once, so its count gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`. A refusal keeps its first 64 violations, whatever `--findings` asks for, and its last line says how many were left out, such as `36 further violations not listed (a refusal keeps its first 64)`. A refusal at a check before the length limits says `length limits not checked`, since admission stops at the first check that fails. A repair that would join or split the letters around a character, such as a zero width space between `e` and a combining accent, is reported at that character, named, with why the policy refused instead of repairing. `--detail` adds each location's excerpt and a `what to do:` line, in the words of the shared catalogue every tool shows:
+
+```text
+x6.txt: prose@1: refused at the paste-debris@1 repair: 1 violation (paste-debris@1 1) | edition u18.0.0-e18.0-cldr49-r1
+x6.txt:1:2: warning[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character automatically would join or split the letters around it, which would change what was written.
+    e\u{200B}\u{0301}
+     ^^^^^^^^
+    what to do: Remove the character yourself and check the letters beside it.
+```
 
 `source@1` checks the literal bytes of source code: it refuses direction controls, hidden characters, tag text and terminal controls, and changes nothing. It cannot tell an identifier from a string or a comment. `--reject bidi-controls@1` alone refuses literal direction controls; ASCII escape spellings such as `\u202E` pass.
 

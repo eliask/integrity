@@ -20,22 +20,60 @@ extern "C" {
  *
  * Two interfaces with separate versions:
  *
- * - Admission, the stable ABI (`TP_ABI_VERSION`, 5): parse or build a pinned
- *   policy, admit a text under it, and read the accepted text, the refusal or
- *   the repair ledger. Within one ABI version, functions, structs, constants
- *   and the meaning of every record member stay as written here.
- * - Inspection, experimental (`TP_INSPECTION_ABI_VERSION`, 2, and the format
- *   tag `tp_inspection_format()` returns): count what a text contains under one
- *   edition, with no policy, or review it with the `review@1` warning
- *   classification. Its calls and results can change in any release; new calls
- *   or a new request layout get a new `TP_INSPECTION_ABI_VERSION` and a new
- *   result shape a new format tag.
+ * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
+ *   (1.0): parse or build a pinned policy, admit a text under it, and read the
+ *   accepted text, the refusal or the repair ledger. A minor release only adds:
+ *   functions, constants, members at the end of a struct and members of a JSON
+ *   record. Anything else, such as a removed function or a changed layout, is a
+ *   new major version and a new library name.
+ * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 3, and for inspection results
+ *   the format tag `tp_inspection_format()` returns): inspection, which counts
+ *   what a text contains under one edition with no policy, review with the
+ *   `review@1` warning classification, and a refusal's findings grouped by
+ *   location. Its calls and results can change in any release; a change gets a
+ *   new `TP_EXPERIMENTAL_ABI_VERSION`, and a new inspection result shape a new
+ *   format tag.
  *
- * Check before use: `tp_abi_version()` must return the `TP_ABI_VERSION` this
- * header defines, before any other call. Before inspecting, also check
- * `tp_inspection_abi_version()` and `tp_inspection_format()`. The library
- * reads only the `version` member of an inspection request until it knows the
- * layout, and refuses any other version with `TP_STATUS_UNSUPPORTED`.
+ * Check before use, before any other call:
+ *
+ *     if (!tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR))
+ *         return refuse_to_start();
+ *
+ * The library must have the same major version and a minor version at least
+ * the one the caller needs, here the header's; a caller that uses only calls
+ * an earlier minor has can pass that minor. Before an experimental call, also
+ * check `tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION`, and for
+ * inspection `tp_inspection_format()`.
+ *
+ * Library names: the shared library's name carries the major version, so two
+ * majors can be installed side by side and a program never loads one it was
+ * not built for. On Linux the file is `libtext_policy_ffi.so.1`, its SONAME,
+ * with `libtext_policy_ffi.so` a link to it for the linker. The plan for macOS
+ * is `libtext_policy_ffi.1.dylib` with that install name, and for Windows
+ * `text_policy_ffi-1.dll` with its import library.
+ *
+ * Growable structs: every struct the caller passes in or out starts with
+ * `uint32_t size`, which the caller sets to `sizeof` the struct it was compiled
+ * with, as the `_INIT` macros do. The library reads and writes only the members
+ * within `size`, so a caller built against an earlier minor version keeps
+ * working when a later one adds members at the end. A struct the library reads
+ * (`tp_options_t`) gives a member missing from the caller's `size` its default,
+ * and refuses a nonzero member past what the library knows with
+ * `TP_STATUS_UNSUPPORTED`, since it cannot honor it. A struct the library
+ * writes keeps the caller's values past what the library knows. A `size` below
+ * the struct's 1.0 size is `TP_STATUS_INVALID_ARGUMENT`. The exception is
+ * `tp_inspection_request_t`, experimental, whose `version` names its layout:
+ * experimental calls are replaced, not grown.
+ *
+ * Open enumerations: every discriminant is a `uint32_t` constant, never a C
+ * enum, and a later minor version can add values. Handle a value you do not
+ * know as its type's documentation says: an unknown status is a failure with
+ * no result, so publish nothing; an unknown policy error kind is invalid
+ * unless `tp_policy_error_is_unavailable()` returns 1; an unknown reason or
+ * location kind still belongs to a refusal, so show its range and its
+ * `reason_id` as given. A pinned policy string never produces a value its
+ * reader's library does not know, so unknown values come only from strings
+ * that name a newer edition or definition.
  *
  * Ownership and lifetimes:
  *
@@ -49,9 +87,11 @@ extern "C" {
  *   tp_admission_accepted_utf8()  result  tp_admission_free(result)    (borrowed)
  *   tp_inspection_format() bytes  library the library is unloaded      (borrowed)
  *   tp_status_name() string       library the library is unloaded      (borrowed)
- *   tp_violation_t.rule bytes     library the library is unloaded      (borrowed)
+ *   tp_explain() text             library the library is unloaded      (borrowed)
+ *   tp_violation_t.rule and
+ *     .reason_id bytes            library the library is unloaded      (borrowed)
  *   JSON written by *_json()      caller  (the caller's buffer)        (caller's)
- *   diagnostics and messages      caller  (the caller's buffer)        (caller's)
+ *   diagnostics, messages, names  caller  (the caller's buffer)        (caller's)
  *   input buffers                 caller  the call returns             (caller's)
  *
  * A result handle owns its text independently of the input and of the policy,
@@ -60,20 +100,33 @@ extern "C" {
  * Inputs are pointer-and-length and may contain NUL bytes. A pointer may be
  * `NULL` only when its length is zero.
  *
+ * Threads:
+ *
+ *   What                               Shared between threads
+ *   TpPolicy *                         yes: immutable; free it after every use returns
+ *   calls that take no handle          yes: tp_abi_version, tp_status_name, tp_explain,
+ *                                      tp_editions_json, tp_catalogue_json and the like
+ *   borrowed library strings           yes: immutable until the library is unloaded
+ *   TpPolicyBuilder *, TpAdmission *,  no: one thread at a time, or your own lock;
+ *   TpInspection *, TpReview *         hand one to another thread between calls
+ *
  * Statuses: every fallible call returns a `tp_status_t`.
  *
  *   TP_STATUS_OK                 done; out-parameters are set
- *   TP_STATUS_INVALID_ARGUMENT   a NULL or misaligned pointer, an unknown constant
+ *   TP_STATUS_INVALID_ARGUMENT   a NULL or misaligned pointer, an unknown constant,
+ *                                a struct `size` below its 1.0 size
  *   TP_STATUS_POLICY_ERROR       a refused policy string, with its kind in
  *                                `tp_policy_error_t`, or builder settings that
  *                                make no policy
  *   TP_STATUS_UNSUPPORTED        from a builder, `tp_policy_with_edition()` or
  *                                an inspection, an edition this build does not
  *                                install or a rule, pack or preset ID it does
- *                                not know; from `tp_admission_violation()`, a
- *                                pass; a native-UTF-16
+ *                                not know; from `tp_admission_violation()` and
+ *                                the findings, a pass; a native-UTF-16
  *                                encoding passed to *_bytes(); the accepted
- *                                text of a refusal; or an inspection request
+ *                                text of a refusal; an ID `tp_explain()` does
+ *                                not know; a nonzero struct member this library
+ *                                does not know; or an inspection request
  *                                version this library does not implement
  *   TP_STATUS_INPUT_TOO_LARGE    the input is longer than the input cap; it was
  *                                not read
@@ -87,28 +140,32 @@ extern "C" {
  *   TP_STATUS_INTERNAL_ERROR     an internal consistency check failed
  *
  * `tp_status_name()` names a status for a log line. Only `TP_STATUS_OK` from
- * `tp_admit_*()` carries a decision. Every other
- * status from an admission means no decision was made: withhold the text. A
- * refusal is `TP_STATUS_OK` with the outcome `TP_OUTCOME_REFUSE`.
+ * `tp_admit_*()` carries a decision. Every other status from an admission
+ * means no decision was made: withhold the text. A refusal is `TP_STATUS_OK`
+ * with the outcome `TP_OUTCOME_REFUSE`. A cap status names the resource that
+ * ran out; its maximum is the `tp_options_t` member, and the caller holds the
+ * input, whose length is more than the input cap.
  *
- * Discriminants are `uint32_t` constants, never C enums. Zero is never a
- * valid value: an outcome of 0 is invalid, a zero action, unit or BOM mode is
- * `TP_STATUS_INVALID_ARGUMENT`, and a zeroed `tp_options_t` refuses every
- * non-empty input with `TP_STATUS_INPUT_TOO_LARGE`.
+ * Zero is never a valid discriminant: an outcome of 0 is invalid, a zero
+ * action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`, and a
+ * `tp_options_t` with zero caps refuses every non-empty input with
+ * `TP_STATUS_INPUT_TOO_LARGE`.
  *
  * Caps: `tp_options_t` caps one call's input (bytes supplied, two per UTF-16
  * code unit), output (the UTF-8 length of each text the call produces) and
  * working storage. Input and output caps above 4294967295 count as 4294967295,
  * the most this implementation addresses; a larger input is refused before it
  * is read. `tp_options_for_max_input(M)` with `B = min(M, 4294967295)` gives
- * input `B`, output `min(4B, 4294967295)` and storage `72B + 65536`. A cap is
- * not part of a policy: any caps that let a call finish give the same result.
+ * input `B`, output `min(4B, 4294967295)` and storage `72B + 65536`;
+ * `tp_policy_options_for_input()` lowers the output cap for a policy that
+ * repairs nothing. A cap is not part of a policy: any caps that let a call
+ * finish give the same result.
  *
  * Records: `tp_admission_json()` and `tp_inspection_json()` write canonical
  * JSON (RFC 8785): keys in sorted order, no insignificant whitespace, strings
  * in UTF-8. The text-policy FFI guide gives the complete grammar. Locations are
  * half-open `[start,end]` pairs in the input's own units: bytes, or UTF-16 code
- * units for `tp_*_utf16()`. Within one ABI version an admission record keeps
+ * units for `tp_*_utf16()`. Within one major version an admission record keeps
  * every member, type and value listed here; a reader must ignore members it
  * does not know, which a later release may add. A pinned policy string's
  * record never changes: a value the reader's documentation does not list can
@@ -120,18 +177,20 @@ extern "C" {
  * capacity of 0: it returns `TP_STATUS_BUFFER_TOO_SMALL` with the length in
  * `*out_len`.
  *
- * Thread safety: a `TpPolicy` is immutable and may be shared across threads;
- * free it only after every concurrent use has returned. A builder, an
- * admission and an inspection are single-owner handles: don't use one from two
- * threads at once without your own locking.
- *
  * WebAssembly: `tp_wasm_alloc()` returns 8-byte aligned memory (a non-null
  * aligned sentinel for size 0) or `NULL`; free it with `tp_wasm_dealloc()` and
  * the same size. Re-read linear-memory views after any call, since a call can
  * grow memory.
  */
 
-#define TP_ABI_VERSION UINT32_C(5)
+#define TP_ABI_VERSION_MAJOR UINT32_C(1)
+#define TP_ABI_VERSION_MINOR UINT32_C(0)
+/* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
+#define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
+/* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
+static inline int tp_abi_compatible(uint32_t version, uint32_t major, uint32_t minor) {
+    return (version >> 16) == major && (version & UINT32_C(0xFFFF)) >= minor;
+}
 
 typedef uint32_t tp_status_t;
 #define TP_STATUS_OK UINT32_C(0)
@@ -216,13 +275,16 @@ typedef uint32_t tp_policy_error_kind_t;
  * Caps for one call, in bytes: the input (2 bytes per UTF-16 code unit), the
  * UTF-8 length of each text the call produces (the decoded text of a UTF-16
  * input and each repaired or accepted text) and the working storage the call
- * holds at once.
+ * holds at once. Start from `TP_OPTIONS_INIT`, then fill it with
+ * `tp_policy_options_for_input()` or `tp_options_for_max_input()`.
  */
 typedef struct tp_options_t {
+    uint32_t size;
     uint64_t input_bytes;
     uint64_t output_bytes;
     uint64_t storage_bytes;
 } tp_options_t;
+#define TP_OPTIONS_INIT {sizeof(tp_options_t), 0, 0, 0}
 
 /*
  * A refused policy string: the kind of defect and the half-open byte range that
@@ -233,12 +295,14 @@ typedef struct tp_options_t {
  * `edition_start == edition_end`.
  */
 typedef struct tp_policy_error_t {
+    uint32_t size;
     tp_policy_error_kind_t kind;
     uint64_t start;
     uint64_t end;
     uint64_t edition_start;
     uint64_t edition_end;
 } tp_policy_error_t;
+#define TP_POLICY_ERROR_INIT {sizeof(tp_policy_error_t), 0, 0, 0, 0, 0}
 
 /* Where a violation is: `TP_LOCATION_DISJOINT` gives the range covering its spans. */
 typedef uint32_t tp_location_kind_t;
@@ -255,27 +319,43 @@ typedef uint32_t tp_reason_kind_t;
 #define TP_REASON_LIMIT UINT32_C(4)
 #define TP_REASON_INVALID_ENCODING UINT32_C(5)
 
+/* `tp_violation_t.scalar` and `tp_finding_t.scalar` when no single character is involved. */
+#define TP_SCALAR_NONE UINT32_C(0xFFFFFFFF)
+
 /*
  * One violation of a refusal, as `tp_admission_violation()` writes it: its
  * location kind and half-open range `[start, end)` in the input's units (0 and
- * 0 for `TP_LOCATION_WHOLE_FIELD`), its reason kind, and the rule ID for
- * `TP_REASON_RULE` and `TP_REASON_REPAIR_CONFLICT` (`NULL` and 0 otherwise),
- * borrowed from the library. The record's JSON has the rest.
+ * 0 for `TP_LOCATION_WHOLE_FIELD`, the covering range for
+ * `TP_LOCATION_DISJOINT`), its reason kind, the character it matched or
+ * `TP_SCALAR_NONE`, the rule ID for `TP_REASON_RULE` and
+ * `TP_REASON_REPAIR_CONFLICT` (`NULL` and 0 otherwise), and `reason_id`, the
+ * reason's catalogue ID that `tp_explain()` takes: the rule ID for a rule, and
+ * otherwise `kind:member` as the record spells it, such as `limit:max`. Both
+ * IDs are borrowed from the library. The record's JSON has the rest.
  */
 typedef struct tp_violation_t {
+    uint32_t size;
     tp_location_kind_t location;
     tp_reason_kind_t reason;
+    uint32_t scalar;
     uint64_t start;
     uint64_t end;
     const uint8_t *rule;
     size_t rule_len;
+    const uint8_t *reason_id;
+    size_t reason_id_len;
 } tp_violation_t;
+#define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0}
 
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;
 typedef struct TpAdmission TpAdmission;
 
-/* Return the ABI version implemented by this library (`TP_ABI_VERSION`). */
+/*
+ * Return the ABI version this library implements: the major version in the
+ * high 16 bits and the minor in the low, as `TP_ABI_VERSION` packs them. Check
+ * it with `tp_abi_compatible()` before any other call.
+ */
 uint32_t tp_abi_version(void);
 
 /*
@@ -300,16 +380,45 @@ uint8_t tp_policy_error_is_unavailable(tp_policy_error_kind_t kind);
 tp_status_t tp_editions_json(uint8_t *out_buf, size_t out_cap, size_t *out_len);
 
 /*
- * Populate `*out_options` with the default caps for inputs up to
- * `max_input_bytes`: enough output and storage that every such input gets its
- * result. Size it from what the application accepts, never from an untrusted
- * input's own length.
+ * Populate `*out_options`, initialized with `TP_OPTIONS_INIT`, with the default
+ * caps for inputs up to `max_input_bytes`: enough output and storage that
+ * every such input gets its result. Size it from what the application
+ * accepts, never from an untrusted input's own length.
  */
 tp_status_t tp_options_for_max_input(uint64_t max_input_bytes, tp_options_t *out_options);
 
 /*
+ * Write the shared catalogue as canonical JSON, the way a JSON writer does (see
+ * `tp_admission_json()`): the installed editions, the presets with the rules
+ * each sets, the packs, the rules with whether each can repair, the length
+ * units, the checks a refusal can leave unrun, and for each rule and reason a
+ * one-line English explanation and a suggested next step. The English text can
+ * change in any release; key your own translations by the IDs. The FFI guide
+ * gives the shape.
+ */
+tp_status_t tp_catalogue_json(uint8_t *out_buf, size_t out_cap, size_t *out_len);
+
+/*
+ * Borrow the catalogue's English explanation of the `id_len` bytes at `id_ptr`,
+ * a rule ID, a reason ID such as `tp_violation_t.reason_id` or a `review@1`
+ * reason, and its suggested next step: what was found and what the person who
+ * entered the text can do, one sentence each. Returns `TP_STATUS_UNSUPPORTED`
+ * for an ID this library does not know, such as one from a later release:
+ * show the ID as it is.
+ */
+tp_status_t tp_explain(
+    const uint8_t *id_ptr,
+    size_t id_len,
+    const uint8_t **out_explanation,
+    size_t *out_explanation_len,
+    const uint8_t **out_next_step,
+    size_t *out_next_step_len
+);
+
+/*
  * Parse a pinned policy string, `tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK`, as
- * `tp_policy_string()` writes it. Every other spelling is refused, including a
+ * `tp_policy_string()` writes it. Initialize `*out_error` with
+ * `TP_POLICY_ERROR_INIT`. Every other spelling is refused, including a
  * short form such as `prose@1:any`; build a policy with `tp_policy_builder_*`
  * instead.
  *
@@ -362,6 +471,21 @@ tp_status_t tp_policy_settings_json(
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len
+);
+
+/*
+ * Populate `*out_options`, initialized with `TP_OPTIONS_INIT`, with the caps
+ * for admitting inputs of up to `max_input_bytes` under `policy`:
+ * `tp_options_for_max_input()`'s, with an output cap of one and a half times
+ * the input for a policy that repairs nothing, since such an admission
+ * produces only the decoded input. An input over the cap gives
+ * `TP_STATUS_INPUT_TOO_LARGE` without being read: say it is too large to
+ * check, with the maximum, rather than report a length violation.
+ */
+tp_status_t tp_policy_options_for_input(
+    const TpPolicy *policy,
+    uint64_t max_input_bytes,
+    tp_options_t *out_options
 );
 
 /*
@@ -557,7 +681,8 @@ tp_status_t tp_admission_accepted_utf8(
 
 /*
  * Write the refusal's violation at `index` (from 0, in the record's order) to
- * `*out_violation`, so a caller can show where and why without reading JSON.
+ * `*out_violation`, initialized with `TP_VIOLATION_INIT`, so a caller can show
+ * where and why without reading JSON.
  * Returns `TP_STATUS_INVALID_ARGUMENT` for a `NULL` argument or an `index` past
  * the violations the record keeps, so a loop from 0 stops there, and
  * `TP_STATUS_UNSUPPORTED` for a pass.
@@ -624,14 +749,114 @@ tp_status_t tp_admission_json(
 );
 
 /*
- * Experimental inspection
+ * Experimental: findings, inspection and review
  *
- * Negotiate before use: `tp_inspection_abi_version()` must equal the
- * `TP_INSPECTION_ABI_VERSION` this header defines, and `tp_inspection_format()`
- * the format tag the caller reads. Set `version` in every request.
+ * Negotiate before use: `tp_experimental_abi_version()` must equal the
+ * `TP_EXPERIMENTAL_ABI_VERSION` this header defines, and for an inspection
+ * `tp_inspection_format()` the format tag the caller reads. Set `version` in
+ * every inspection request.
  */
 
-#define TP_INSPECTION_ABI_VERSION UINT32_C(2)
+#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(3)
+
+/* Return the experimental ABI version implemented by this library (`TP_EXPERIMENTAL_ABI_VERSION`). */
+uint32_t tp_experimental_abi_version(void);
+
+/*
+ * The checks of the refusing policy that a refusal left unrun, one bit each:
+ * admission stops at the first stage that fails, so a form can say which
+ * requirements it has not checked yet.
+ */
+typedef uint32_t tp_checks_t;
+/* The repair passes after the one that failed. */
+#define TP_CHECK_REPAIRS UINT32_C(1)
+/* The rejected rules and the allowed characters. */
+#define TP_CHECK_RULES UINT32_C(2)
+/* Normalization to NFC and the checks of the normalized text. */
+#define TP_CHECK_NORMALIZATION UINT32_C(4)
+/* The length limits. */
+#define TP_CHECK_LIMITS UINT32_C(8)
+
+/* Return the checks `admission`'s refusal left unrun, or 0 for a pass, an output refusal or `NULL`. */
+tp_checks_t tp_admission_checks_not_run(const TpAdmission *admission);
+
+/*
+ * Everything a refusal found at one location, as `tp_admission_finding()`
+ * writes it: one per location among the kept violations, where several
+ * reasons can name one character. Its location kind and range as in
+ * `tp_violation_t`; the character it is about, or `TP_SCALAR_NONE`; the number
+ * of its reasons, which `tp_admission_finding_reason()` reads, the primary, in
+ * catalogue order, first; and for a repair that would change how the
+ * characters around it combine, the character the repair would remove or
+ * replace and its location (`edited_location` 0 otherwise), while `location`
+ * gives the neighbors.
+ */
+typedef struct tp_finding_t {
+    uint32_t size;
+    tp_location_kind_t location;
+    uint64_t start;
+    uint64_t end;
+    uint32_t scalar;
+    uint32_t reasons;
+    tp_location_kind_t edited_location;
+    uint32_t edited_scalar;
+    uint64_t edited_start;
+    uint64_t edited_end;
+} tp_finding_t;
+#define TP_FINDING_INIT {sizeof(tp_finding_t), 0, 0, 0, TP_SCALAR_NONE, 0, 0, TP_SCALAR_NONE, 0, 0}
+
+/*
+ * Write the refusal's finding at `index` (from 0) to `*out_finding`,
+ * initialized with `TP_FINDING_INIT`. Returns `TP_STATUS_INVALID_ARGUMENT` past
+ * the last finding, so a loop from 0 stops there, and `TP_STATUS_UNSUPPORTED`
+ * for a pass.
+ */
+tp_status_t tp_admission_finding(
+    const TpAdmission *admission,
+    size_t index,
+    tp_finding_t *out_finding
+);
+
+/*
+ * Write reason `reason` (from 0, the primary first) of finding `index` to
+ * `*out_violation`, initialized with `TP_VIOLATION_INIT`: a violation at the
+ * finding's location. `TP_STATUS_INVALID_ARGUMENT` past the last one.
+ */
+tp_status_t tp_admission_finding_reason(
+    const TpAdmission *admission,
+    size_t index,
+    size_t reason,
+    tp_violation_t *out_violation
+);
+
+/*
+ * Write the name of finding `index`'s character, such as `ZERO WIDTH SPACE`
+ * (`U+XXXX` in a build without names), or for a finding with no single
+ * character what its primary reason matched: up to `out_cap` bytes into
+ * `out_buf` and the whole length into `*out_len`, with no NUL terminator.
+ */
+tp_status_t tp_admission_finding_name(
+    const TpAdmission *admission,
+    size_t index,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Write the refusal's findings as canonical JSON, the way a JSON writer does:
+ * `{"at":P,"checks_not_run":["limits",...],"items":[{"edited":E|null,
+ * "location":L,"name":"..."|null,"reasons":[{"id":"...","reason":R},...],
+ * "scalar":N|null},...],"total":N,"truncated":B}`, with `P`, `L` and `R` as in
+ * a refusal, `E` `{"location":L,"name":"...","scalar":N}`, and `total` and
+ * `truncated` the record's violations.
+ */
+tp_status_t tp_admission_findings_json(
+    const TpAdmission *admission,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
 
 /* The outcome of an inspection: counted, or nothing counted because the input is malformed. */
 typedef uint32_t tp_inspection_outcome_t;
@@ -641,7 +866,7 @@ typedef uint32_t tp_inspection_outcome_t;
 
 /*
  * What an inspection counts and keeps besides its counts. `version` must be
- * `TP_INSPECTION_ABI_VERSION`; the library reads it first and refuses any other
+ * `TP_EXPERIMENTAL_ABI_VERSION`; the library reads it first and refuses any other
  * value with `TP_STATUS_UNSUPPORTED` without reading the rest.
  *
  * Scalar properties and scripts are always counted. The matches of a rule are
@@ -677,9 +902,6 @@ typedef struct tp_inspection_request_t {
 } tp_inspection_request_t;
 
 typedef struct TpInspection TpInspection;
-
-/* Return the inspection ABI version implemented by this library (`TP_INSPECTION_ABI_VERSION`). */
-uint32_t tp_inspection_abi_version(void);
 
 /*
  * Borrow the format tag of this library's inspection results, such as

@@ -1,0 +1,5 @@
+# The digest of each frozen version's entries in symbols.txt and layout.txt (check_abi.py `digest`).
+# A frozen version is the baseline later versions only add to: its entries never change, and an
+# addition takes a newer minor version. 1.0 is the baseline; nothing is released yet, so changing
+# it before the first release means recording its new digest here, on purpose.
+1.0 0605703bc5750417b3853838cc1bdeb7dc3a2d79bc6af8eb504b2f47ed3d64b3

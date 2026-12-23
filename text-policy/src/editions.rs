@@ -24,34 +24,34 @@ pub(crate) struct PolicyTables {
     pub(crate) word_script_groups: &'static [ScriptSet],
     pub(crate) joining_scripts: ScriptSet,
     pub(crate) unspaced_scripts: ScriptSet,
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     pub(crate) latin_letters: &'static [(u32, u32, bool)],
-    #[cfg(feature = "pack-greek")]
+    #[cfg(feature = "pack-greek-text")]
     pub(crate) greek_letters: &'static [(u32, u32, bool)],
-    #[cfg(feature = "pack-cyrillic")]
+    #[cfg(feature = "pack-cyrillic-text")]
     pub(crate) cyrillic_letters: &'static [(u32, u32, bool)],
-    #[cfg(feature = "pack-cjk")]
+    #[cfg(feature = "pack-east-asian-text")]
     pub(crate) east_asian_letters_index: &'static [u8],
-    #[cfg(feature = "pack-cjk")]
+    #[cfg(feature = "pack-east-asian-text")]
     pub(crate) east_asian_letters_pages: &'static [[u8; 64]],
     #[cfg(any(
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     pub(crate) marked_marks: &'static [u16],
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     pub(crate) latin_marked: &'static [u32],
-    #[cfg(feature = "pack-greek")]
+    #[cfg(feature = "pack-greek-text")]
     pub(crate) greek_marked: &'static [u32],
-    #[cfg(feature = "pack-cyrillic")]
+    #[cfg(feature = "pack-cyrillic-text")]
     pub(crate) cyrillic_marked: &'static [u32],
-    #[cfg(feature = "pack-cjk")]
+    #[cfg(feature = "pack-east-asian-text")]
     pub(crate) east_asian_marked: &'static [u32],
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     pub(crate) latin_clean_index: &'static [u8],
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     pub(crate) latin_clean_pages: &'static [[u8; 64]],
     pub(crate) singleton_clean_top: &'static [u8],
     pub(crate) singleton_clean_mid: &'static [u16],
@@ -150,34 +150,34 @@ macro_rules! install {
                 word_script_groups: &$groups,
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
                 unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 latin_letters: crate::$tables::LATIN_LETTERS,
-                #[cfg(feature = "pack-greek")]
+                #[cfg(feature = "pack-greek-text")]
                 greek_letters: crate::$tables::GREEK_LETTERS,
-                #[cfg(feature = "pack-cyrillic")]
+                #[cfg(feature = "pack-cyrillic-text")]
                 cyrillic_letters: crate::$tables::CYRILLIC_LETTERS,
-                #[cfg(feature = "pack-cjk")]
+                #[cfg(feature = "pack-east-asian-text")]
                 east_asian_letters_index: crate::$tables::EAST_ASIAN_LETTERS_INDEX,
-                #[cfg(feature = "pack-cjk")]
+                #[cfg(feature = "pack-east-asian-text")]
                 east_asian_letters_pages: crate::$tables::EAST_ASIAN_LETTERS_PAGES,
                 #[cfg(any(
-                    feature = "pack-latin",
-                    feature = "pack-greek",
-                    feature = "pack-cyrillic",
-                    feature = "pack-cjk"
+                    feature = "pack-latin-text",
+                    feature = "pack-greek-text",
+                    feature = "pack-cyrillic-text",
+                    feature = "pack-east-asian-text"
                 ))]
                 marked_marks: crate::$tables::MARKED_MARKS,
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 latin_marked: crate::$tables::LATIN_MARKED,
-                #[cfg(feature = "pack-greek")]
+                #[cfg(feature = "pack-greek-text")]
                 greek_marked: crate::$tables::GREEK_MARKED,
-                #[cfg(feature = "pack-cyrillic")]
+                #[cfg(feature = "pack-cyrillic-text")]
                 cyrillic_marked: crate::$tables::CYRILLIC_MARKED,
-                #[cfg(feature = "pack-cjk")]
+                #[cfg(feature = "pack-east-asian-text")]
                 east_asian_marked: crate::$tables::EAST_ASIAN_MARKED,
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 latin_clean_index: crate::$tables::LATIN_CLEAN_INDEX,
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 latin_clean_pages: crate::$tables::LATIN_CLEAN_PAGES,
                 singleton_clean_top: crate::$tables::SINGLETON_CLEAN_TOP,
                 singleton_clean_mid: crate::$tables::SINGLETON_CLEAN_MID,
