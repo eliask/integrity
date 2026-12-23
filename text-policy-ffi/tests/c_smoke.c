@@ -63,7 +63,7 @@ int main(void) {
     check(TP_ABI_VERSION == 4, "abi version 4");
 
     /* Negotiate inspection before any inspection: the request layout and the result format. */
-    const char *format = "inspection-experimental-2";
+    const char *format = "inspection-experimental-3";
     check(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection abi version");
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
@@ -333,7 +333,7 @@ int main(void) {
                         "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]}") != NULL,
         "inspection scripts"
     );
-    check(strstr(scripts, "\"format\":\"inspection-experimental-2\"") != NULL, "result carries the format");
+    check(strstr(scripts, "\"format\":\"inspection-experimental-3\"") != NULL, "result carries the format");
     check(strstr(scripts, "\"scalars\":null") != NULL, "no scalar table unless asked for");
     free(scripts);
     tp_inspection_free(inspected);

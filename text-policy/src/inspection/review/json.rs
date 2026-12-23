@@ -5,10 +5,11 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use super::{
-    CLASSIFICATION, FORMAT, OddLetter, PossibleBytes, Reasons, Review, ReviewClass, ReviewLocation,
+    CLASSIFICATION, OddLetter, PossibleBytes, Reasons, Review, ReviewClass, ReviewLocation,
     ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
 };
 use crate::admission::Detail;
+use crate::inspection::INSPECTION_FORMAT;
 use crate::location::OffsetUnit;
 use crate::{Edition, EncodingErrorKind, OperationError, Resource, SourceEncoding};
 
@@ -37,7 +38,7 @@ pub fn write_json(
             header(out, edition)?;
             write!(
                 out,
-                ",\"error\":\"{}\",\"format\":\"{FORMAT}\",\"limit\":null,\"location\":{{\"kind\":\"exact\",\"span\":",
+                ",\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"limit\":null,\"location\":{{\"kind\":\"exact\",\"span\":",
                 encoding_error_id(failure.kind())
             )?;
             span(out, failure.location())?;
@@ -58,7 +59,7 @@ pub fn write_json(
             };
             write!(
                 out,
-                ",\"error\":\"{id}\",\"format\":\"{FORMAT}\",\"limit\":"
+                ",\"error\":\"{id}\",\"format\":\"{INSPECTION_FORMAT}\",\"limit\":"
             )?;
             match limit {
                 Some(limit) => write!(out, "{limit}")?,
@@ -128,7 +129,7 @@ fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fm
     edition_json(out, review.edition())?;
     write!(
         out,
-        ",\"format\":\"{FORMAT}\",\"ingress\":{{\"consumed_signature\":"
+        ",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":{{\"consumed_signature\":"
     )?;
     match review.ingress().consumed_signature() {
         Some(range) => span(out, range)?,

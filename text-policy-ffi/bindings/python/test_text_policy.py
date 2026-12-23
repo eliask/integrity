@@ -105,7 +105,7 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
-            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (4, 1, "inspection-experimental-2")
+            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (4, 1, "inspection-experimental-3")
         )
         self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
         pointer = ctypes.sizeof(ctypes.c_void_p)
@@ -911,9 +911,9 @@ class TestCompatibility(unittest.TestCase):
         cases = [
             ({"tp_inspection_abi_version": lambda: 2}, "the library implements inspection ABI 2; this binding writes 1"),
             (
-                {"tp_inspection_format": _lending(b"inspection-experimental-3")},
-                "the library writes inspection format 'inspection-experimental-3'; "
-                "this binding reads 'inspection-experimental-2'",
+                {"tp_inspection_format": _lending(b"inspection-experimental-4")},
+                "the library writes inspection format 'inspection-experimental-4'; "
+                "this binding reads 'inspection-experimental-3'",
             ),
         ]
         for patches, message in cases:

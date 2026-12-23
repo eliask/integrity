@@ -51,7 +51,7 @@ print(found.scalars["items"][1])
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :4d648dce7a0b9014
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
-inspection-experimental-2 [4, 1] 6
+inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
 
@@ -111,7 +111,7 @@ console.log(found.scalars.items[1]);
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :4d648dce7a0b9014
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
-inspection-experimental-2 [ 4, 1 ] 6
+inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
 
@@ -192,7 +192,7 @@ int main(void) {
     tp_policy_free(policy);
 
     /* Inspection is experimental: check its ABI and format before the first call. */
-    const char *format = "inspection-experimental-2";
+    const char *format = "inspection-experimental-3";
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
     tp_inspection_format(&tag, &tag_len);
@@ -258,7 +258,7 @@ A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and 
 Two interfaces carry separate versions.
 
 - **Admission, ABI 4, stable.** Policies, builders, editions, caps, admission and its record. Within one ABI version the functions, structs, constants and the meaning of every record member stay as written in the header. A later release may add record members, and a reader ignores members it does not know. A pinned policy string's record never changes, so a reader never meets an unknown value from a policy it pinned. A value its documentation does not list, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown, so show the value as given. Call `tp_abi_version()` before any other function and stop unless it equals `TP_ABI_VERSION`; the bindings check it when they load the library and raise or throw `UNSUPPORTED`.
-- **Inspection, experimental.** Its request layout has its own version, `TP_INSPECTION_ABI_VERSION` (1), and its results a format tag, `inspection-experimental-2`, which every result carries in `format`. Either can change in any release. Before inspecting, compare `tp_inspection_abi_version()` with the version you write and `tp_inspection_format()` with the tag you read. The bindings check both before each inspection and raise or throw `UNSUPPORTED` without calling the library's inspection; admission keeps working.
+- **Inspection, experimental.** Its request layout has its own version, `TP_INSPECTION_ABI_VERSION` (1), and its results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before inspecting, compare `tp_inspection_abi_version()` with the version you write and `tp_inspection_format()` with the tag you read. The bindings check both before each inspection and raise or throw `UNSUPPORTED` without calling the library's inspection; admission keeps working.
 
 The library reads only the leading `uint32_t version` of an inspection request until it knows the layout, and refuses any other version with `UNSUPPORTED`, so a request written for another layout is never misread.
 
@@ -351,7 +351,7 @@ A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"...
 
 ## The inspection record
 
-An inspection counts what a text contains under one edition, with no policy and no repairs. It reads the text as given: a leading U+FEFF is text, and `consumed_signature` is always null. The format `inspection-experimental-2` defines everything below. Python returns `Inspection` or `InvalidEncoding` with these members, JavaScript one object with `outcome` added.
+An inspection counts what a text contains under one edition, with no policy and no repairs. It reads the text as given: a leading U+FEFF is text, and `consumed_signature` is always null. The format `inspection-experimental-3` defines everything below. Python returns `Inspection` or `InvalidEncoding` with these members, JavaScript one object with `outcome` added.
 
 ### What to count and keep
 
@@ -370,7 +370,7 @@ Scalar properties and scripts are always counted. Each rule and pack counted run
 ### A complete inspection
 
 ```text
-{"characters":D, "counts":C, "features":[{"count":N, "feature":"id"}, ...], "format":"inspection-experimental-2",
+{"characters":D, "counts":C, "features":[{"count":N, "feature":"id"}, ...], "format":"inspection-experimental-3",
  "ingress":I, "occurrences":D, "scalars":D|null, "scripts":[{"scalars":N, "scripts":[{"code":"Latn", "name":"Latin"}, ...]}, ...]}
 ```
 
@@ -386,7 +386,7 @@ Each kept list `D` is `{"items":[...], "total":N, "truncated":B}`: `total` is ex
 ### A malformed input
 
 ```text
-{"error":E, "format":"inspection-experimental-2", "location":{"kind":"exact", "span":[S,E]}}
+{"error":E, "format":"inspection-experimental-3", "location":{"kind":"exact", "span":[S,E]}}
 ```
 
 Nothing is counted. `error` and `location` are as in an admission's `invalid_encoding` violation.

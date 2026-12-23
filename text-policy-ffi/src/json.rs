@@ -90,7 +90,7 @@ pub(crate) fn editions(out: &mut Sink<'_>) -> fmt::Result {
     out.write_char(']')
 }
 
-/// `{"error":"invalid_utf8","format":"inspection-experimental-2","location":{...}}`: where an
+/// `{"error":"invalid_utf8","format":"inspection-experimental-3","location":{...}}`: where an
 /// inspected input stops being well formed.
 pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
     write!(

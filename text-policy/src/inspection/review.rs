@@ -18,7 +18,8 @@
 //! [`OperationError`] and never a partial result, so it can never be read as clear.
 //!
 //! The classification is versioned by [`CLASSIFICATION`]; the result's members, the reason
-//! vocabulary and the counting contract by [`FORMAT`]. Both are experimental.
+//! vocabulary and the counting contract by the inspection format,
+//! [`INSPECTION_FORMAT`](super::INSPECTION_FORMAT). Both are experimental.
 //!
 //! **Coupling to the rule catalogue.** Direction marks (U+200E, U+200F, U+061C), U+2800 BRAILLE
 //! PATTERN BLANK, U+FFFC OBJECT REPLACEMENT CHARACTER, controls, TAB and a leading U+FEFF are
@@ -56,10 +57,6 @@ pub use json::write_json;
 /// The classification this module implements. A change to which findings warrant attention
 /// changes this ID.
 pub const CLASSIFICATION: &str = "review@1";
-
-/// The inspection format of a review result: its members, reason vocabulary, grouping, ranking
-/// and counting. Any change to one of them changes this tag.
-pub const FORMAT: &str = "inspection-experimental-3";
 
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;
@@ -244,6 +241,7 @@ reasons! {
     ZeroWidthSpace => HiddenContent, "zero-width-space", "Hidden spacing";
     Invisible => HiddenContent, "invisible", "Invisible character";
     MixedScriptWord => DeceptiveSpelling, "mixed-script-word", "Mixed-script word";
+    DirectionMarkInWord => DeceptiveSpelling, "direction-mark-in-word", "Direction mark between letters or digits";
     StyledLetter => DeceptiveSpelling, "styled-letter", "Styled lookalike";
     BlankSubstitute => DeceptiveSpelling, "blank-substitute", "Blank substitute";
     ObjectPlaceholder => DeceptiveSpelling, "object-placeholder", "Object placeholder";
@@ -782,6 +780,7 @@ pub fn review<'a>(
         medium: request.medium,
         text: &text,
         blank_run: Cell::new(None),
+        mark_run: Cell::new(None),
     };
     classifier
         .run(request, &map, IngressInfo::of(input, signature), &mut acct)
@@ -1011,6 +1010,8 @@ struct Classifier<'t> {
     text: &'t str,
     /// The latest run of U+2800 read, and whether it is inside Braille text.
     blank_run: Cell<Option<(usize, usize, bool)>>,
+    /// The latest run of direction marks read, and whether a letter or digit is on each side.
+    mark_run: Cell<Option<(usize, usize, bool)>>,
 }
 
 impl Classifier<'_> {
@@ -1088,6 +1089,9 @@ impl Classifier<'_> {
     /// reason depends on the rule. See the module's note on coupling.
     fn scalar_reason(&self, scalar: char, at: usize) -> Option<Reason> {
         Some(match scalar {
+            '\u{200E}' | '\u{200F}' | '\u{061C}' if self.mark_between_letters(at) => {
+                Reason::DirectionMarkInWord
+            }
             '\u{200E}' | '\u{200F}' | '\u{061C}' => Reason::DirectionMark,
             '\u{202D}' | '\u{202E}' => Reason::DirectionOverride,
             '\u{202A}' | '\u{202B}' => Reason::DirectionEmbedding,
@@ -1170,6 +1174,38 @@ impl Classifier<'_> {
             // mixed-script-words@1 and any rule added to RULES without a reason here.
             _ => Reason::MixedScriptWord,
         }
+    }
+
+    /// Whether the run of direction marks holding the one at `at` stands directly between two
+    /// letters or digits, past combining marks on the left: the position where a mark can
+    /// reorder what right-to-left text displays, as in `photo.png` U+200F `x.exe`. Each run is
+    /// read once per pass, since every pass asks in text order.
+    fn mark_between_letters(&self, at: usize) -> bool {
+        if let Some((start, end, inside)) = self.mark_run.get()
+            && (start..end).contains(&at)
+        {
+            return inside;
+        }
+        let unicode = self.edition.unicode();
+        let marks: &[char] = &['\u{200E}', '\u{200F}', '\u{061C}'];
+        let head = self.text.get(..at).unwrap_or("");
+        let tail = self.text.get(at..).unwrap_or("");
+        let start = head.trim_end_matches(marks).len();
+        let end = self.text.len() - tail.trim_start_matches(marks).len();
+        let letter_or_digit = |scalar: char| {
+            matches!(
+                unicode.major_category(scalar),
+                MajorCategory::Letter | MajorCategory::Number
+            )
+        };
+        let before = self
+            .text
+            .get(..start)
+            .and_then(|head| head.chars().rev().find(|&c| !unicode.is_mark(c)));
+        let after = self.text.get(end..).and_then(|tail| tail.chars().next());
+        let inside = before.is_some_and(letter_or_digit) && after.is_some_and(letter_or_digit);
+        self.mark_run.set(Some((start, end, inside)));
+        inside
     }
 
     /// Whether `span` is exactly the one LF or CRLF that ends a file: the file's line

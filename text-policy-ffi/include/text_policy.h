@@ -548,7 +548,7 @@ uint32_t tp_inspection_abi_version(void);
 
 /*
  * Borrow the format tag of this library's inspection results, such as
- * `inspection-experimental-2`. Every inspection result carries the same tag in
+ * `inspection-experimental-3`. Every inspection result carries the same tag in
  * its `format` member. Valid until the library is unloaded.
  */
 tp_status_t tp_inspection_format(const uint8_t **out_ptr, size_t *out_len);

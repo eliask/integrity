@@ -45,11 +45,12 @@ pub use crate::matchers::InvisibleExemption;
 
 /// The inspection format: the feature vocabulary, counting units and ordering, match payloads,
 /// exemptions and locations, script grouping and the scalar table, the result's members, types
-/// and absences, detail selection, ordering, totals and truncation, and the invalid-encoding
-/// result, all versioned together. Any change to one of them changes this tag. A consumer checks
+/// and absences, detail selection, ordering, totals and truncation, the invalid-encoding
+/// result, and a [`review`]'s members, reason vocabulary, grouping and counting, all versioned
+/// together. Any change to one of them changes this tag. A consumer checks
 /// it before reading a result. It is independent of the C ABI version (how to make a call), the
 /// edition (which Unicode data) and a policy (admission semantics).
-pub const INSPECTION_FORMAT: &str = "inspection-experimental-2";
+pub const INSPECTION_FORMAT: &str = "inspection-experimental-3";
 
 /// Domain separator hashed before the canonical feature manifest.
 pub const FEATURE_DIGEST_DOMAIN: &[u8] = b"text-policy-inspection-features-experimental-2\0";

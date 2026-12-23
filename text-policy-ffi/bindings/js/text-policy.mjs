@@ -23,7 +23,7 @@ export const ABI_VERSION = 4;
 /** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
 export const INSPECTION_ABI_VERSION = 1;
 /** The inspection result format this binding reads, which every inspection result carries. */
-export const INSPECTION_FORMAT = "inspection-experimental-2";
+export const INSPECTION_FORMAT = "inspection-experimental-3";
 
 export const STATUS_OK = 0;
 export const STATUS_INVALID_ARGUMENT = 1;

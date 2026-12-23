@@ -74,7 +74,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
-    [4, 1, "inspection-experimental-2"],
+    [4, 1, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.abiVersion, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -1107,8 +1107,8 @@ test("inspection of another version or format is refused before the module inspe
     [2, INSPECTION_FORMAT, "the module implements inspection ABI 2; this binding writes 1"],
     [
       INSPECTION_ABI_VERSION,
-      "inspection-experimental-3",
-      'the module writes inspection format "inspection-experimental-3"; this binding reads "inspection-experimental-2"',
+      "inspection-experimental-4",
+      'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
     const stub = await loadTextPolicy(stubLibrary(ABI_VERSION, inspectionAbi, tag));

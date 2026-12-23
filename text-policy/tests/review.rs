@@ -12,9 +12,10 @@
 #[allow(dead_code)]
 mod json;
 
+use text_policy::inspection::INSPECTION_FORMAT;
 use text_policy::inspection::review::{
-    CLASSIFICATION, FORMAT, Medium, Outcome, Reason, Review, ReviewClass, ReviewOutcome,
-    ReviewRequest, Verdict, review, write_json,
+    CLASSIFICATION, Medium, Outcome, Reason, Review, ReviewClass, ReviewOutcome, ReviewRequest,
+    Verdict, review, write_json,
 };
 use text_policy::{Edition, Input, OperationError, Options, RuleId};
 
@@ -127,7 +128,7 @@ fn class_4_other_unusual_text() {
 fn class_5_is_described_only() {
     use Reason::*;
     for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
-        assert_reasons(&format!("abc{mark}def"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
     }
     assert_reasons("\u{1F44D}\u{1F3FD}", Outcome::Clear, &[Emoji]);
     assert_reasons("cafe\u{301}", Outcome::Clear, &[NotNfc]);
@@ -139,6 +140,56 @@ fn class_5_is_described_only() {
     assert_reasons("\u{1F469}\u{200D}\u{1F4BB}", Outcome::Clear, &[Emoji]);
     assert_reasons("\u{915}\u{94D}\u{200D}\u{937}", Outcome::Clear, &[]);
     assert_reasons("\u{E2A}\u{E21}\u{200B}\u{E43}\u{E08}", Outcome::Clear, &[]);
+}
+
+/// A direction mark directly between two letters or digits can reorder what right-to-left
+/// text displays: `photo.png` U+200F `x.exe` shows as `x.exe photo.png` after an Arabic word.
+#[test]
+fn a_direction_mark_between_letters_or_digits_warns() {
+    use Reason::*;
+    let spoof = "\u{645}\u{644}\u{641} photo.png\u{200F}x.exe";
+    let review = string(spoof);
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&review), [DirectionMarkInWord]);
+    assert_eq!(DirectionMarkInWord.class(), ReviewClass::DeceptiveSpelling);
+    assert_eq!(&spoof[review.locations().items()[0].location()], "\u{200F}");
+    for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
+        assert_reasons(
+            &format!("1{mark}2"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        assert_reasons(
+            &format!("ab{mark}cd"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        // A run of marks between letters, and a letter with an accent before the mark.
+        assert_reasons(
+            &format!("ab{mark}{mark}cd"),
+            Outcome::Attention,
+            &[DirectionMarkInWord, DirectionMarkInWord],
+        );
+        assert_reasons(
+            &format!("\u{E9}\u{301}{mark}x"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        // At an edge, or beside a space or punctuation, a mark only describes.
+        assert_reasons(
+            &format!("\u{5E9}\u{5DC}\u{5D5}\u{5DD}{mark}"),
+            Outcome::Clear,
+            &[DirectionMark],
+        );
+        assert_reasons(&format!("{mark}abc"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(&format!("abc{mark}, def"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(
+            &format!("\"abc\"{mark}def"),
+            Outcome::Clear,
+            &[DirectionMark],
+        );
+    }
 }
 
 #[test]
@@ -273,7 +324,7 @@ fn the_medium_decides_a_leading_byte_order_mark() {
 /// rules a review runs today may match them or not.
 #[test]
 fn split_scalars_are_classified_from_scalar_facts() {
-    let review = string("a\u{200F}b\u{2800}c\u{FFFC}");
+    let review = string("a \u{200F}b\u{2800}c\u{FFFC}");
     assert_eq!(
         reasons(&review),
         [
@@ -405,10 +456,16 @@ fn a_run_of_debris_under_one_mark_sequence_stays_separate_locations() {
 #[test]
 fn wide_context_attaches_to_locations_of_its_class_or_higher() {
     // A direction mark inside a mixed-script word: the word warns on its own.
-    let review = string("p\u{430}y\u{200F}pal");
+    let review = string("p\u{430}y \u{200F}pal");
     assert_eq!(review.outcome(), Outcome::Attention);
     assert!(reasons(&review).contains(&Reason::MixedScriptWord));
     assert!(reasons(&review).contains(&Reason::DirectionMark));
+    // The mark splits the word: the mixed-script part and the mark each warn.
+    assert_reasons(
+        "p\u{430}y\u{200F}pal",
+        Outcome::Attention,
+        &[Reason::MixedScriptWord, Reason::DirectionMarkInWord],
+    );
     // Trailing no-break spaces are space variants with line-end whitespace as context.
     let review = string("a\u{A0}\u{A0}\nb");
     assert_eq!(
@@ -615,7 +672,7 @@ fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
         field(&value, "classification").as_str(),
         Some(CLASSIFICATION)
     );
-    assert_eq!(field(&value, "format").as_str(), Some(FORMAT));
+    assert_eq!(field(&value, "format").as_str(), Some(INSPECTION_FORMAT));
     assert_eq!(field(&value, "medium").as_str(), Some("file"));
     assert_eq!(field(&value, "outcome").as_str(), Some("attention"));
     assert_eq!(

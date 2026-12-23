@@ -35,7 +35,7 @@ ABI_VERSION = 4
 """The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
 INSPECTION_ABI_VERSION = 1
 """The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
-INSPECTION_FORMAT = "inspection-experimental-2"
+INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
 
 

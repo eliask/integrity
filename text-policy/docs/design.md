@@ -206,7 +206,7 @@ Each location has one primary `Reason`, which gives its class, and secondary rea
 | --- | --- |
 | 1, direction and controls | `direction-override`, `direction-embedding`, `direction-isolate`, `direction-terminator`, `escape`, `control` (any control but TAB, LF and CR) |
 | 2, hidden content | `tag-payload`, `variation-selectors`, `joiner`, `zero-width-space`, `invisible` |
-| 3, deceptive spelling | `mixed-script-word`, `styled-letter`, `blank-substitute` (U+2800), `object-placeholder` (U+FFFC) |
+| 3, deceptive spelling | `mixed-script-word`, `direction-mark-in-word`, `styled-letter`, `blank-substitute` (U+2800), `object-placeholder` (U+FFFC) |
 | 4, other unusual text | `detached-mark`, `excessive-marks`, `unassigned`, `separator` |
 | 5, typography, described | `direction-mark` (U+200E, U+200F, U+061C), `typography`, `emoji`, `boundary-non-joiner`, `not-nfc`, `private-use`, `space-variant`, `hyphen-variant`, `soft-hyphen` |
 | 6, layout, described | `tab`, `line-ending` (CR and CRLF), `repeated-spaces`, `outer-whitespace`, `line-end-whitespace`, `blank-text`, `file-signature` |
@@ -217,7 +217,7 @@ A match is classified in its context, so real writing passes without a warning:
 - A superscript or subscript number, as in m² and CO₂, and a styled letter with no letter beside it, as ℝ, are `typography`. A styled letter inside a word, such as a bold a in "paypal", is a `styled-letter` warning.
 - U+2800 BRAILLE PATTERN BLANK beside Braille text is no finding; elsewhere it is a `blank-substitute`.
 - The `Medium` decides a leading U+FEFF: in a `Medium::File` it is the `file-signature`, in a `Medium::String` copied from somewhere it is a `zero-width-space` warning. The one LF or CRLF that ends a file is not outer whitespace.
-- Direction marks only describe, though in right-to-left text a mark between digits or a file name's parts can reorder what is displayed. Show them prominently.
+- A direction mark (U+200E, U+200F, U+061C) directly between two letters or digits warns as `direction-mark-in-word`: there it can reorder what right-to-left text displays, so that `photo.png` U+200F `x.exe` after an Arabic word shows as `x.exe photo.png`. At an edge of the text, or beside a space or punctuation, where names and quotations use it, it only describes as `direction-mark`.
 
 Direction marks, U+2800, U+FFFC, controls, TAB and a leading U+FEFF are classified from their scalar facts, whichever rule matches them, so moving a scalar between rules does not change its class. The other reasons come from the rules in `RULES`.
 
@@ -225,7 +225,7 @@ A location is the matches that overlap, or a run of tag characters or of variati
 
 A location's detail gives its extent in the input's units, its 1-based line and its column in scalars, and its first eight scalars. A tag run gives `tags()`: its decoded ASCII and the number of tag letters. A run of unexplained variation selectors gives `possible_bytes()`, a reading of the selectors as bytes, U+FE00..U+FE0F as 0 to 15 and U+E0100..U+E01EF as 16 to 255, which is a possibility, not a claim. A mixed-script word gives `word()`: the script most of its letters share and each odd letter with its script. A tag run is marked by itself, never with the visible character before it.
 
-`write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review@1`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
+`write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review@1`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`, the tag every inspection result carries), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
 
 To count what a text contains instead, `inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
 
@@ -237,7 +237,7 @@ use text_policy::inspection::{
 use text_policy::{Edition, Options, RuleId};
 
 // Written for one format; a release that changes the format changes this tag.
-assert_eq!(INSPECTION_FORMAT, "inspection-experimental-2");
+assert_eq!(INSPECTION_FORMAT, "inspection-experimental-3");
 
 let request = InspectionRequest::new(Edition::U18_0_2026)?
     .features(FeatureSelection::PROPERTIES.with_rule(RuleId::INVISIBLES_V1))

@@ -701,7 +701,7 @@ test("the inspector refuses a binding that reads another inspection format", () 
   assert.equal(tp.INSPECTION_FORMAT, INSPECTION_FORMAT);
   assert.throws(
     () => createInspector({ ...tp, INSPECTION_FORMAT: "inspection-experimental-1" }, catalogue),
-    /inspection format inspection-experimental-1, not inspection-experimental-2/,
+    /inspection format inspection-experimental-1, not inspection-experimental-3/,
   );
 });
 

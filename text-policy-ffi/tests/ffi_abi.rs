@@ -387,7 +387,7 @@ fn abi_version_and_null_fail_closed_defaults() {
         (tp_inspection_abi_version(), TP_INSPECTION_ABI_VERSION),
         (1, 1)
     );
-    assert_eq!(library_format(), "inspection-experimental-2");
+    assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
     let (mut out_ptr, mut out_len): (*const u8, usize) = (ptr::null(), 0);
     // SAFETY: Null out slots are refused before any write.
@@ -474,7 +474,7 @@ fn abi_version_and_null_fail_closed_defaults() {
         inspection_json(inspection),
         "{\"characters\":{\"items\":[],\"total\":0,\"truncated\":false},\"counts\":{\"bytes\":0,\
          \"graphemes\":0,\"scalars\":0,\"utf16_units\":0},\"features\":[],\
-         \"format\":\"inspection-experimental-2\",\"ingress\":\
+         \"format\":\"inspection-experimental-3\",\"ingress\":\
          {\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\
          \"occurrences\":{\"items\":[],\"total\":0,\"truncated\":false},\"scalars\":null,\
          \"scripts\":[]}"
@@ -1410,7 +1410,7 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
     );
     assert_eq!(
         inspection_json(invalid),
-        "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-2\",\
+        "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-3\",\
          \"location\":{\"kind\":\"exact\",\"span\":[1,2]}}"
     );
     // SAFETY: Freed once.

@@ -29,7 +29,7 @@
  */
 export const EDITION = "u18.0.0-e18.0-cldr49-r1";
 /** The inspection result format this inspector reads; it refuses a binding that reads another. */
-export const INSPECTION_FORMAT = "inspection-experimental-2";
+export const INSPECTION_FORMAT = "inspection-experimental-3";
 /** Longest text inspected, in UTF-16 code units: 1 MiB of UTF-16 storage. */
 export const MAX_UNITS = 524_288;
 /**
