@@ -129,14 +129,14 @@ class = "Tag payloads"
 description = "Unicode tags can carry normally invisible text."
 example = "Tag-encoded “secret” without a flag or language introducer"
 consequence = "Reviewers can miss stored content."
-handling = "With text-policy, tag-payloads@1 rejects unexplained runs. invisibles@1 also rejects legacy language tags."
+handling = "With text-policy, tag-payloads@1 rejects every payload run outside a valid flag sequence, a payload after a language tag included. invisibles@1 also rejects language tags."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/conformance.rs::complete_flag_and_legacy_tag_contexts", rule = "tag-payloads@1" },
+    { test = "text-policy/tests/conformance.rs::complete_flag_contexts_and_every_other_tag_payload", rule = "tag-payloads@1" },
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+E0001" },
 ]
 incidents = [{ label = "Microsoft phishing campaign observations", url = "https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/" }]
-gaps = "Valid flag sequences pass both rules. The tag rule also accepts syntactically valid legacy language tags."
+gaps = "Valid flag sequences pass both rules."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -418,13 +418,13 @@ class = "Full-width and compatibility forms"
 description = "Width or other compatibility forms can differ from an expected literal."
 example = "\\u{FF21}, \\u{FF71}"
 consequence = "A comparison or parser may disagree with what a reader sees."
-handling = "With text-policy, a field’s repertoire@1 excludes wide and narrow letters, with explicit CJK punctuation allowances."
+handling = "With text-policy, width-forms@1 refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and latin@1 excludes them. cjk-limited@1 admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+FF71" },
+    { test = "text-policy/tests/core_rules.rs::object_replacements_width_forms_and_source_controls_match_their_scalars", rule = "width-forms@1", scalar = "U+FF71" },
 ]
 incidents = [{ label = "Node.js TLS and full-width IPv4 digits (CVE-2026-105483)", url = "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases" }]
-gaps = "Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs."
+gaps = "No preset selects width-forms@1. Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs."
 
 [[classes]]
 family = "Visual deception"
