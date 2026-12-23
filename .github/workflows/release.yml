@@ -28,6 +28,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,12 +51,25 @@ jobs:
           fi
           gh release view "$TAG" --json isDraft,body |
             jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
+      # The npm package that runs the platform package's binary holds no binary, so it is made once.
+      - name: Make the npm package text-inspect
+        run: python3 -I packaging/build.py main "${TAG#v}" dist
+      - name: Attest its provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Upload it to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber
 
   build:
     needs: draft
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -97,10 +112,32 @@ jobs:
             cmp "$notice" "$stage/$notice"
           done
           binary="$stage/text-inspect"
+          # The wheel's platform tags in packaging/build.py promise these.
+          case "$TARGET" in
+            *-linux-musl)
+              # Static: no interpreter and no shared libraries, so any glibc or musl system runs it.
+              if readelf -lW "$binary" | grep -q 'program interpreter' || readelf -dW "$binary" | grep -q NEEDED; then
+                echo "The $TARGET binary is not static." >&2
+                exit 1
+              fi
+              ;;
+            aarch64-apple-darwin)
+              test "$(otool -l "$binary" | awk '$1 == "minos" { print $2 }')" = 11.0
+              ;;
+          esac
           version=$("$binary" --version)
           test "$version" = "text-inspect ${TAG#v} ($GITHUB_SHA)"
           printf '%s' 'Hello' | "$binary"
           "$binary" compare text-policy/Cargo.toml text-policy/Cargo.toml
+      # The same binary bytes as the archive; build.py fails if they differ.
+      - name: Make the wheel and the npm platform package from the archive
+        run: python3 -I packaging/build.py platform "text-inspect-$TAG-$TARGET.tar.gz" dist
+      - name: Attest the provenance of the archive and the packages
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            text-inspect-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+            dist/*
       - name: Upload to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +145,7 @@ jobs:
           gh release view "$TAG" --json isDraft,body |
             jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
           archive="text-inspect-$TAG-$TARGET.tar.gz"
-          gh release upload "$TAG" "$archive" "$archive.sha256" --clobber
+          gh release upload "$TAG" "$archive" "$archive.sha256" dist/* --clobber
 
   publish:
     needs: [checks, build]
@@ -116,7 +153,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish all three archives together
+      - name: Publish the archives and packages together
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
