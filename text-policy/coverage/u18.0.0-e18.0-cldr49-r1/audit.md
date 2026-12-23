@@ -93,8 +93,8 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
 | `rule/blank-substitutes@1` | 1 | 1 | So 1 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
-| `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/latin-text@1` | 1,110,645 | 53 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
