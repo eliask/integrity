@@ -28,11 +28,11 @@ const MAX_80: LimitBounds = LimitBounds {
 };
 
 fn latin_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::LATIN_V1.into())
+    Repertoire::packs(PackId::LATIN_TEXT_V1.into())
 }
 
 fn greek_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::GREEK_LIMITED_V1.into())
+    Repertoire::packs(PackId::GREEK_TEXT_V1.into())
 }
 
 fn prose_max_100() -> Policy {
@@ -402,16 +402,13 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
 }
 
 #[test]
-fn building_needs_a_repertoire_repairable_rules_and_ordered_limits() {
-    assert_eq!(
-        PolicyBuilder::new(ED)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .build(),
-        Err(BuildError::MissingRepertoire)
-    );
+fn building_starts_unrestricted_and_needs_repairable_rules_and_ordered_limits() {
     assert_eq!(
         PolicyBuilder::new(ED).preset(PresetId::PROSE_V1).build(),
-        Err(BuildError::MissingRepertoire)
+        PolicyBuilder::new(ED)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::unrestricted())
+            .build()
     );
 
     for &rule in RuleId::ALL {
@@ -703,7 +700,7 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
     let label = PolicyBuilder::new(ED)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap(),
+            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
         ))
         .limit(Unit::Graphemes, MAX_80)
         .build()

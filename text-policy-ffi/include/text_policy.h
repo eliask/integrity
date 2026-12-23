@@ -352,7 +352,7 @@ tp_status_t tp_policy_string(
  * Write what `policy` is made of as canonical JSON, the way a JSON writer does
  * (see `tp_admission_json()`):
  * `{"actions":{"cr@1":"repair",...},"bom":"text"|"strip","edition":"...",
- * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin@1",...]}`.
+ * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin-text@1",...]}`.
  * `actions` lists the rules that reject or repair, and `limits` the units with
  * a bound; a bound left out is open. These are the settings the Python and
  * JavaScript builders take.
@@ -392,7 +392,6 @@ tp_status_t tp_policy_with_edition(
  *     tp_policy_builder_new(TP_STR("u18.0.0-e18.0-cldr49-r1"), &b);
  *     tp_policy_builder_preset(b, TP_STR("prose@1"));
  *     tp_policy_builder_action(b, TP_STR("emoji@1"), TP_ACTION_REJECT);
- *     tp_policy_builder_repertoire_any(b);
  *     tp_policy_builder_limit(b, TP_UNIT_GRAPHEMES, 0, 0, 1, 80);
  *     tp_policy_builder_build(b, &policy, err_buf, sizeof err_buf, &err_len);
  *     tp_policy_builder_free(b);
@@ -404,15 +403,14 @@ tp_status_t tp_policy_with_edition(
  * `TP_STATUS_POLICY_ERROR` for a setting that makes no policy even alone: a
  * repair for a rule without one, a minimum above its maximum, a bound above
  * 9007199254740991, or a definition this build's features leave out.
- * `tp_policy_builder_message()` then says why. `tp_policy_builder_build()`
- * refuses only what takes several settings to see: no repertoire. Each setter
- * replaces what it sets. IDs are pointer-and-length byte strings.
+ * `tp_policy_builder_message()` then says why. Each setter replaces what it
+ * sets. IDs are pointer-and-length byte strings.
  */
 
 /*
  * Start a builder under the installed edition whose ID is the `edition_len`
- * bytes at `edition_ptr`, with no rules, no repertoire, no limits and a leading
- * U+FEFF kept as text. Returns `TP_STATUS_UNSUPPORTED` for an edition this build
+ * bytes at `edition_ptr`, with no rules, every character allowed, no limits and
+ * a leading U+FEFF kept as text. Returns `TP_STATUS_UNSUPPORTED` for an edition this build
  * does not install. On success, `*out_builder` receives an owned handle; free it
  * with `tp_policy_builder_free()`.
  */
@@ -441,9 +439,8 @@ tp_status_t tp_policy_builder_action(
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);
 
 /*
- * Add a pack such as `latin@1` to the repertoire; the first pack replaces an
- * unrestricted repertoire. A policy needs a repertoire: call this or
- * `tp_policy_builder_repertoire_any()` before building.
+ * Add a pack such as `latin-text@1` to the repertoire; the first pack replaces an
+ * unrestricted repertoire.
  */
 tp_status_t tp_policy_builder_repertoire_pack(
     TpPolicyBuilder *builder,
@@ -488,9 +485,8 @@ tp_status_t tp_policy_builder_message(
 
 /*
  * Build a policy from the builder's settings. The builder stays owned by the
- * caller and can build again. A policy it cannot make (no repertoire) sets
- * `*out_policy = NULL`, writes a diagnostic as `tp_policy_parse()` does, and
- * returns `TP_STATUS_POLICY_ERROR`.
+ * caller and can build again. The setters refuse every setting that makes no
+ * policy, so building fails only with `TP_STATUS_ALLOCATION_FAILED`.
  */
 tp_status_t tp_policy_builder_build(
     const TpPolicyBuilder *builder,

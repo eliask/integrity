@@ -2,7 +2,7 @@
 # Regenerate with uv run --offline --no-project python -I scripts/check-catalogue.py --write.
 
 gaps = [
-    "Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Limited packs can refuse legitimate text including polytonic Greek and some Japanese names; use `Repertoire::unrestricted()` for multilingual display names and prose.",
+    "Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.",
     "Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
     "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
 ]
@@ -419,7 +419,7 @@ class = "Full-width and compatibility forms"
 description = "Width or other compatibility forms can differ from an expected literal."
 example = "\\u{FF21}, \\u{FF71}"
 consequence = "A comparison or parser may disagree with what a reader sees."
-handling = "With text-policy, width-forms@1 refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and latin@1 excludes them. cjk-limited@1 admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses."
+handling = "With text-policy, width-forms@1 refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and latin-text@1 excludes them. east-asian-text@1 admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::object_replacements_width_forms_and_source_controls_match_their_scalars", rule = "width-forms@1", scalar = "U+FF71" },
@@ -440,7 +440,7 @@ tests = [
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "excessive-marks@1" },
 ]
 incidents = []
-gaps = "Legitimate marks outside a pack can be refused under limited packs, and up to six marks can still alter appearance when Unrestricted."
+gaps = "A field that selects packs can refuse legitimate marks outside their spellings, and up to six marks can still alter appearance when unrestricted."
 
 [[classes]]
 family = "Repertoire"
@@ -448,15 +448,15 @@ class = "Unsupported scripts and spellings"
 description = "A field encounters letters outside its selected pack."
 example = "Latin pack with \\u{0430}"
 consequence = "A spelling can fall outside the field contract."
-handling = "With text-policy, configure repertoire@1 with the packs the field accepts (latin@1 admits Hawaiian ʻokina), or use prose@1 or label@1 with Unrestricted for multilingual names."
+handling = "With text-policy, configure repertoire@1 with the packs the field accepts (latin-text@1 admits Hawaiian ʻokina), or use prose@1 or label@1 with Unrestricted for multilingual names."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1", scalar = "U+0430" },
-    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", id = "label@1" },
 ]
 incidents = []
-gaps = "Limited packs omit polytonic Greek ἀ and Japanese name character 𠮷; use Unrestricted fields where needed."
+gaps = "The packs omit rare characters such as the Japanese name character 𠮷 and multi-scalar spellings such as Yoruba ẹ́; use an unrestricted field where needed."
 
 [[classes]]
 family = "Repertoire"
@@ -795,10 +795,10 @@ class = "Inappropriate ideographic spaces"
 description = "A full-width space appears without its required CJK context."
 example = "Latin\\u{3000}text"
 consequence = "A field can retain an unexpected alternate space spelling."
-handling = "With text-policy, cjk-limited@1 requires an immediate CJK pack letter or listed punctuation next to U+3000, and prose@1 and label@1 enforce nonstandard-separators@1 (for U+3000, U+1680, U+2028, and U+2029) even when Unrestricted."
+handling = "With text-policy, east-asian-text@1 requires an immediate CJK pack letter or listed punctuation next to U+3000, and prose@1 and label@1 enforce nonstandard-separators@1 (for U+3000, U+1680, U+2028, and U+2029) even when Unrestricted."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+3000" },
+    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::cjk_labels_accept_japanese_marks_and_name_spellings", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "nonstandard-separators@1", scalar = "U+3000" },
 ]

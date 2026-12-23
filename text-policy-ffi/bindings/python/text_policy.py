@@ -1054,7 +1054,7 @@ class Policy:
         cls,
         *,
         edition: str,
-        repertoire: str | Iterable[str],
+        repertoire: str | Iterable[str] = "any",
         preset: str | None = None,
         actions: Mapping[str, str] | None = None,
         limits: Mapping[str, Bounds | Mapping[str, int | None]] | None = None,
@@ -1063,7 +1063,7 @@ class Policy:
     ) -> Policy:
         """Build a policy under the installed `edition`.
 
-        `repertoire` is `"any"` or pack IDs such as `["latin@1"]`. `preset`, such as `"prose@1"`,
+        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]`. `preset`, such as `"prose@1"`,
         gives the starting rules; `actions` then sets each named rule to `"reject"`, `"repair"`
         or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
@@ -1108,7 +1108,10 @@ class Policy:
                     f'repertoire must be "any" or a list of pack IDs, got {repertoire!r}',
                 )
             else:
-                for pack in repertoire:
+                packs = list(repertoire)
+                if not packs:
+                    raise TextPolicyError(STATUS_POLICY_ERROR, "select at least one repertoire pack")
+                for pack in packs:
                     check(
                         lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
                         "tp_policy_builder_repertoire_pack",

@@ -40,18 +40,18 @@ PRESETS = {
     "prose": "prose@1:any",
     "label": "label@1:any",
     "source": "source@1:any",
-    "label-latin": "label@1:latin@1",
+    "label-latin": "label@1:latin-text@1",
 }
 # The packs a field for each language selects, where packs cover the language.
 LANGUAGE_PACKS = {
-    "eng": "latin@1",
-    "fra": "latin@1",
-    "vie": "latin@1",
-    "yor": "latin@1",
-    "rus": "cyrillic-limited@1",
-    "ell": "greek-limited@1",
-    "jpn": "cjk-limited@1+latin@1",
-    "kor": "cjk-limited@1+latin@1",
+    "eng": "latin-text@1",
+    "fra": "latin-text@1",
+    "vie": "latin-text@1",
+    "yor": "latin-text@1",
+    "rus": "cyrillic-text@1",
+    "ell": "greek-text@1",
+    "jpn": "east-asian-text@1+latin-text@1",
+    "kor": "east-asian-text@1+latin-text@1",
 }
 
 

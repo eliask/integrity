@@ -1,4 +1,4 @@
-# cyrillic-limited@1 membership only
+# cyrillic-text@1 membership only
 # Scalar ranges include shared punctuation. Context checks for U+3000 and
 # algorithmic Hangul composition are covered by separate tests.
 # Marked spellings include NFD and other admitted forms.

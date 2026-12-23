@@ -341,7 +341,7 @@ pub enum MatchKind {
         scalar: char,
     },
     /// A combining sequence whose base the packs admit but whose spelling no pack supports, such
-    /// as Yoruba U+1ECD U+0301 under `latin@1`.
+    /// as Yoruba U+1ECD U+0301 under `latin-text@1`.
     UnsupportedSpelling,
     /// A combining mark with no base to attach to.
     InvalidMarkSequence,

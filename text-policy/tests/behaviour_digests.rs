@@ -39,7 +39,7 @@
 //!   has no line.
 //! - `repertoire/ID`: the matches of the pack selected alone, as spans.
 //! - `field/FIELD:REPERTOIRE`: the decisions of admission by the named field with an
-//!   unrestricted repertoire (`any`) or with `latin@1`. A probe accepted unchanged has no line.
+//!   unrestricted repertoire (`any`) or with `latin-text@1`. A probe accepted unchanged has no line.
 //!   Otherwise the line goes on with `repair` and the accepted text escaped, or with `refuse`.
 //! - `refusal/FIELD:REPERTOIRE`: why that field refuses. A probe it does not refuse has no
 //!   line. Otherwise the line goes on with the failing stage (`repair:RULE` for a preliminary
@@ -344,15 +344,15 @@ impl Matchers {
     }
 }
 
-/// The named fields with an unrestricted repertoire and with `latin@1`.
+/// The named fields with an unrestricted repertoire and with `latin-text@1`.
 fn fields() -> Vec<(String, Policy)> {
     let mut fields = Vec::new();
     for &field in PresetId::ALL {
         for (name, repertoire) in [
             ("any", Repertoire::unrestricted()),
             (
-                "latin@1",
-                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+                "latin-text@1",
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
             ),
         ] {
             let profile = PolicyBuilder::new(Edition::U18_0_2026)

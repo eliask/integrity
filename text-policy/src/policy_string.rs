@@ -1166,12 +1166,12 @@ mod tests {
             expand("label@1:any:graphemes=..80,bom=strip")
         );
         assert_eq!(
-            expand("cjk-limited@1+latin@1:emoji@1=reject,bytes=0.."),
-            expand("latin@1+cjk-limited@1:bytes=0..,emoji@1=reject")
+            expand("east-asian-text@1+latin-text@1:emoji@1=reject,bytes=0.."),
+            expand("latin-text@1+east-asian-text@1:bytes=0..,emoji@1=reject")
         );
         for (short, kind) in [
             (
-                "latin@1+cjk-limited@1+latin@1",
+                "latin-text@1+east-asian-text@1+latin-text@1",
                 PolicyStringErrorKind::Duplicate,
             ),
             (

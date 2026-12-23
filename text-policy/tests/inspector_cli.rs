@@ -69,14 +69,20 @@ fn counted_rules(report: &Json) -> Vec<&str> {
 #[test]
 fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let args = [
-        "--allow", "latin@1", "--field", "prose@1", "--allow", "latin@1", "--json",
+        "--allow",
+        "latin-text@1",
+        "--field",
+        "prose@1",
+        "--allow",
+        "latin-text@1",
+        "--json",
     ];
     let output = pipe(&args, "Hyvää päivää!".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 8);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("outcome").text(), "pass");
     let policy = report.field("policy");
     assert_eq!(policy.field("semantics").text(), "core@1");
@@ -85,14 +91,14 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     assert_eq!(policy.field("bom").text(), "text");
     assert_eq!(policy.field("repertoire").field("mode").text(), "packs");
     let packs = policy.field("repertoire").field("packs").list();
-    assert!(packs.iter().map(Json::text).eq(["latin@1"]));
+    assert!(packs.iter().map(Json::text).eq(["latin-text@1"]));
 
     let output = pipe(&[&args[..], &["--limit", "scalars=2"]].concat(), b"abc");
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1 (latin@1, at most 2 scalars)"
+        "prose@1 (latin-text@1, at most 2 scalars)"
     );
     assert_eq!(report.field("outcome").text(), "refuse");
     assert_eq!(
@@ -113,12 +119,12 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
         "whole_field"
     );
 
-    let output = pipe(&["--allow", "latin@1", "--json"], "pаri".as_bytes());
+    let output = pipe(&["--allow", "latin-text@1", "--json"], "pаri".as_bytes());
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "Writing systems only (latin@1)"
+        "Writing systems only (latin-text@1)"
     );
     let first = first_violation(&report);
     assert_eq!(first.field("reason").field("kind").text(), "repertoire");
@@ -127,10 +133,10 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
         first.field("reason").field("match").field("name").text(),
         "CYRILLIC SMALL LETTER A"
     );
-    let human = pipe(&["--allow", "latin@1"], "pаri".as_bytes());
+    let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "Writing systems only (latin@1): refused (repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside \
+            "Writing systems only (latin-text@1): refused (repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside \
              the selected repertoire at bytes 1..3)"
         ),
         "{}",
@@ -142,9 +148,9 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
             "--field",
             "prose@1",
             "--allow",
-            "latin@1",
+            "latin-text@1",
             "--allow",
-            "cjk-limited@1",
+            "east-asian-text@1",
             "--json",
         ],
         "Latin\u{3000}text".as_bytes(),
@@ -159,7 +165,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
             .list()
             .iter()
             .map(Json::text)
-            .eq(["cjk-limited@1", "latin@1"])
+            .eq(["east-asian-text@1", "latin-text@1"])
     );
     let first = first_violation(&report);
     assert_eq!(first.field("location").field("span").span(), 5..8);
@@ -173,7 +179,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
             "--field",
             "prose@1",
             "--allow",
-            "latin@1",
+            "latin-text@1",
             "--reject",
             "line-end-whitespace@1",
             "--json",
@@ -184,7 +190,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1, modified (rejects line-end-whitespace@1, latin@1)"
+        "prose@1, modified (rejects line-end-whitespace@1, latin-text@1)"
     );
     assert_eq!(
         first_violation(&report)
@@ -207,21 +213,22 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("label").text(), "label@1");
+    // Without --allow the repertoire is unrestricted; --unrestricted only says so.
+    let implicit = pipe(
+        &["--field", "label@1", "--repair", "non-nfc@1", "--json"],
+        b"Hello",
+    );
+    assert_eq!(implicit.stdout, output.stdout);
 
-    for (args, reason) in [
-        (&["--field", "label@1"][..], "select a repertoire"),
-        (&["--allow", "latin"][..], "invalid value"),
-    ] {
-        let output = pipe(args, b"");
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            std::str::from_utf8(&output.stderr)
-                .unwrap()
-                .contains(reason),
-            "expected `{reason}` in stderr `{}`",
-            std::str::from_utf8(&output.stderr).unwrap()
-        );
-    }
+    let output = pipe(&["--allow", "latin"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        std::str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("invalid value"),
+        "expected `invalid value` in stderr `{}`",
+        std::str::from_utf8(&output.stderr).unwrap()
+    );
 }
 
 #[test]
@@ -230,7 +237,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
 
     let policy_path = temp_file("policy.tp1");
     let pinned = PolicyBuilder::new(text_policy::Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_TEXT_V1.into()))
         .action(RuleId::CR_V1, Action::Repair)
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
@@ -252,7 +259,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(report.field("schema").num(), 8);
     assert_eq!(
         report.field("label").text(),
-        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin@1, 2 to 5 graphemes)"
+        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin-text@1, 2 to 5 graphemes)"
     );
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
@@ -278,7 +285,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     // A policy file may end with one newline, and a preset's policy reports the preset.
     let label = PolicyBuilder::new(text_policy::Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     std::fs::write(&policy_path, format!("{label}\n")).unwrap();
@@ -286,7 +293,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "label@1 (latin@1)");
+    assert_eq!(report.field("label").text(), "label@1 (latin-text@1)");
 
     // Conflicting flags and double-stdin are rejected with exit code 2.
     for (args, expected) in [
@@ -295,7 +302,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
             "--policy cannot be combined",
         ),
         (
-            &["--policy", path_str, "--allow", "latin@1"][..],
+            &["--policy", path_str, "--allow", "latin-text@1"][..],
             "--policy cannot be combined",
         ),
         (
@@ -378,7 +385,7 @@ fn scalar_refusal_headlines_share_the_violation_names() {
             "U+FEFF",
         ),
         (
-            &["--allow", "latin@1"][..],
+            &["--allow", "latin-text@1"][..],
             '一',
             "CJK UNIFIED IDEOGRAPH-4E00",
             "U+4E00",
@@ -456,7 +463,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
 #[test]
 fn a_refusal_keeps_the_refused_value_at_its_check_only_on_request() {
     let input = b"a\r\nb\x01";
-    let args = ["--field", "prose@1", "--allow", "latin@1", "--json"];
+    let args = ["--field", "prose@1", "--allow", "latin-text@1", "--json"];
     let output = pipe(&[&args[..], &["--detail"]].concat(), input);
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
@@ -884,10 +891,10 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
             "explain",
         ),
         (
-            &["--field", "prose@1", "--allow", "latin@1", f][..],
+            &["--field", "prose@1", "--allow", "latin-text@1", f][..],
             "admit",
-            Some("prose@1 (latin@1)"),
-            "prose@1 (latin@1)",
+            Some("prose@1 (latin-text@1)"),
+            "prose@1 (latin-text@1)",
         ),
         (
             &["target", "terminal-output", f][..],
@@ -959,9 +966,9 @@ fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
             "Selected checks (repairs cr@1)",
         ),
         (
-            &["--field", "prose@1", "--allow", "latin@1"][..],
+            &["--field", "prose@1", "--allow", "latin-text@1"][..],
             "admit",
-            "prose@1 (latin@1)",
+            "prose@1 (latin-text@1)",
         ),
         (
             &["explain", "--repair", "cr@1"][..],
@@ -1466,7 +1473,7 @@ fn usage_errors_name_the_real_problem() {
             &["--field", "prose@2", file][..],
             "expected label@1, prose@1 or source@1",
         ),
-        (&["--allow", "latin", file][..], "latin@1"),
+        (&["--allow", "latin", file][..], "latin-text@1"),
         (
             &["--input-bytes", "1M", file][..],
             "\"1M\" for \"--input-bytes\"",
@@ -1538,6 +1545,27 @@ fn usage_errors_name_the_real_problem() {
         stderr.contains("edition \"u99.0.0-e99.0-cldr99-r1\" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)"),
         "{stderr}"
     );
+    // A line feed or byte-order mark copied with the pin is named once, without its escape.
+    let end = pinned.len();
+    for (copied, message) in [
+        (
+            format!("{pinned}\n"),
+            format!(
+                "expected no line feed at the end; pass the string without it (bytes {end}..{})",
+                end + 1
+            ),
+        ),
+        (
+            format!("\u{FEFF}{pinned}"),
+            "expected no byte-order mark; pass the string without it (bytes 0..3)".to_owned(),
+        ),
+    ] {
+        let stderr = usage_error(&["--policy-string", &copied, file]);
+        assert!(
+            stderr.contains(&format!("invalid policy string: {message}\n")),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]
@@ -1603,7 +1631,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
         ("bidi-controls@1", "Direction controls"),
         ("paste-debris@1", "Hidden paste characters"),
         ("prose@1", "Multiline prose"),
-        ("latin@1", "Latin writing system"),
+        ("latin-text@1", "Latin text"),
     ] {
         let entry = listing
             .iter()
@@ -1640,7 +1668,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
             "--field",
             "label@1",
             "--allow",
-            "latin@1",
+            "latin-text@1",
         ])
         .output()
         .unwrap();
@@ -2193,14 +2221,14 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     let report = Json::parse(&prose_refuse.stdout);
     assert_eq!(counted_rules(&report), ["detached-marks@1"]);
 
-    // --field prose@1 --allow latin@1 accepts Hawaiian ʻokina and reports latin@1.
+    // --field prose@1 --allow latin-text@1 accepts Hawaiian ʻokina and reports latin-text@1.
     let latin_v1 = pipe(
-        &["--field", "prose@1", "--allow", "latin@1", "--json"],
+        &["--field", "prose@1", "--allow", "latin-text@1", "--json"],
         "Kalāʻau\r\n".as_bytes(),
     );
     assert_eq!(latin_v1.status.code(), Some(0));
     let report = Json::parse(&latin_v1.stdout);
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(
         report
@@ -2215,7 +2243,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         .field("repertoire")
         .field("packs")
         .list();
-    assert!(packs.iter().map(Json::text).eq(["latin@1"]));
+    assert!(packs.iter().map(Json::text).eq(["latin-text@1"]));
 
     // Invalid flag combinations fail with exit status 2.
     let policy_path = temp_file("policy-unrestricted-conflict.tp1");
@@ -2229,13 +2257,14 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
 
     for (args, expected_err) in [
         (
-            &["--field", "label@1", "--unrestricted", "--allow", "latin@1"][..],
+            &[
+                "--field",
+                "label@1",
+                "--unrestricted",
+                "--allow",
+                "latin-text@1",
+            ][..],
             "--unrestricted cannot be combined with --allow",
-        ),
-        (&["--unrestricted"][..], "--unrestricted requires --field"),
-        (
-            &["--unrestricted", "--reject", "controls@1"][..],
-            "--unrestricted requires --field",
         ),
         (
             &["--policy", policy_str, "--unrestricted"][..],
@@ -2616,7 +2645,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
         "--field",
         "prose@1",
         "--allow",
-        "latin@1",
+        "latin-text@1",
         "--storage-bytes",
         "0",
     ];
@@ -2786,7 +2815,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
 
     let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     let pinned = prose_latin.as_str();
@@ -2796,12 +2825,15 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("label").text(), "prose@1 (latin@1)");
+    assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("policy").field("policy_string").text(), pinned);
 
     // A short form expands under the newest installed edition to the same pinned string, which
     // stderr records once.
-    let output = pipe(&["--policy-string", "prose@1:latin@1", "--json"], b"Hello");
+    let output = pipe(
+        &["--policy-string", "prose@1:latin-text@1", "--json"],
+        b"Hello",
+    );
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stderr, format!("policy: {pinned}\n").into_bytes());
     let report = Json::parse(&output.stdout);
@@ -2874,12 +2906,12 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             "--field",
             "prose@1",
             "--allow",
-            "latin@1",
+            "latin-text@1",
         ][..],
         &[
             "--print-policy-string",
             "--policy-string",
-            "prose@1:latin@1",
+            "prose@1:latin-text@1",
         ][..],
         &["--print-policy-string", "--policy-string", pinned][..],
     ] {
@@ -2923,11 +2955,11 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             wrong_error.as_str(),
         ),
         (
-            &["--policy-string", "prose@1:latin@1:1529e725d7362276"][..],
+            &["--policy-string", "prose@1:latin-text@1:1529e725d7362276"][..],
             "only a tp1: string carries a checksum",
         ),
         (
-            &["--policy-string", "tp1:latin@1:1529e725d7362276"][..],
+            &["--policy-string", "tp1:latin-text@1:1529e725d7362276"][..],
             "expected tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK",
         ),
         (

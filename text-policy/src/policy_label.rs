@@ -14,11 +14,11 @@ const NAMED_RULES: usize = 3;
 pub(crate) enum Detail {
     /// For a view that shows the policy's packs, limits and rules beside its label, as the
     /// debugger's policy panel does: `prose@1`, `prose@1, modified`, `Selected checks (2 rules,
-    /// latin@1)`.
+    /// latin-text@1)`.
     Compact,
     /// For a headline that is the only place the policy is described, as the inspector's is:
     /// the changed or selected rules, the packs and the limits, as in `prose@1, modified
-    /// (rejects emoji@1, latin@1)`.
+    /// (rejects emoji@1, latin-text@1)`.
     Full,
 }
 
@@ -30,7 +30,7 @@ pub(crate) enum Detail {
 ///   check, not `source@1` with three rules permitted;
 /// - `Selected checks (2 rules)`, or with [`Detail::Full`] and at most three rules
 ///   `Selected checks (rejects bidi-controls@1)`;
-/// - `Writing systems only (latin@1)`;
+/// - `Writing systems only (latin-text@1)`;
 /// - `Length only (1 to 40 graphemes)`;
 /// - `No field restrictions`.
 ///

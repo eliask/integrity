@@ -3,7 +3,7 @@
 //!
 //! Fifteen input classes, each one unit repeated to the target size between a fixed prefix and
 //! suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
-//! unrestricted repertoire, `label@1` with `latin@1`, and inspection facts. Each runs on the text
+//! unrestricted repertoire, `label@1` with `latin-text@1`, and inspection facts. Each runs on the text
 //! as UTF-8 and as native UTF-16, keeping a refusal's diagnostic, and within the default caps for
 //! the 512 KiB operational cap (1 MiB as UTF-16). Every class must complete within them, so the
 //! default storage ceiling admits the worst class at the cap. A run of CRs is the densest
@@ -231,7 +231,7 @@ enum Entry {
     Admission,
     /// `prose@1` with an unrestricted repertoire, which repairs.
     Prose,
-    /// `label@1` with `latin@1`.
+    /// `label@1` with `latin-text@1`.
     Label,
     /// Inspection facts with four spans per feature, as `text-inspect facts` keeps.
     Facts,
@@ -244,7 +244,7 @@ impl Entry {
         match self {
             Self::Admission => "admission",
             Self::Prose => "prose@1:any",
-            Self::Label => "label@1:latin@1",
+            Self::Label => "label@1:latin-text@1",
             Self::Facts => "facts",
         }
     }
@@ -403,7 +403,7 @@ impl Engine {
             prose: field(PresetId::PROSE_V1, Repertoire::unrestricted()),
             label: field(
                 PresetId::LABEL_V1,
-                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
             ),
             facts: InspectionRequest::new(edition)
                 .unwrap()

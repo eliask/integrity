@@ -776,7 +776,7 @@ export function createDebuggerSession(options = {}) {
       }
       const existing = state.repertoire?.packs ?? [];
       const defaultPack =
-        packs.find((p) => p.id === "latin@1")?.id ?? packs[0]?.id ?? null;
+        packs.find((p) => p.id === "latin-text@1")?.id ?? packs[0]?.id ?? null;
       const nextPacks =
         existing.length > 0 ? existing : defaultPack ? [defaultPack] : [];
       if (nextPacks.length === 0) {

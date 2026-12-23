@@ -50,7 +50,7 @@ DELTA = (
         "0430          ; Cyrl Latn                      # Ll      CYRILLIC SMALL LETTER A\n",
     ),
     # Unassigned U+A7DE becomes a Latin lowercase letter: unassigned@1 stops matching it, the
-    # latin@1 pack admits it, and it gets a name, a category and a script.
+    # latin-text@1 pack admits it, and it gets a name, a category and a script.
     (
         "UnicodeData.txt",
         "A7DD;LATIN CAPITAL LETTER CLOSED OMEGA;Lu;0;L;;;;;N;;;;0277;\n",

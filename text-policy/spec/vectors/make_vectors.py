@@ -122,7 +122,7 @@ REPAIRABLE = {
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
     "width-forms@1": False,
 }
-PACKS = ["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]
+PACKS = ["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
@@ -242,10 +242,10 @@ def valid_examples():
     prose, label = PRESETS["prose@1"], PRESETS["label@1"]
     every_rule = {rule: "reject" for rule in REPAIRABLE}
     yield "prose-any", policy("any", prose)
-    yield "prose-latin", policy(["latin@1"], prose)
+    yield "prose-latin", policy(["latin-text@1"], prose)
     yield "label-any", policy("any", label)
     yield "label-latin-greek-max-80", policy(
-        ["latin@1", "greek-limited@1"], label, {"graphemes": {"max": 80}},
+        ["latin-text@1", "greek-text@1"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
     yield "source-any", policy("any", PRESETS["source@1"])
@@ -255,13 +255,13 @@ def valid_examples():
     yield "display-name", policy("any", label, {"graphemes": {"max": 64}, "bytes": {"max": 640}})
     yield "post", policy("any", prose, {"graphemes": {"max": 300}, "bytes": {"max": 3000}})
     yield "latin-invisibles-nfc", policy(
-        ["latin@1"], {"invisibles@1": "reject", "non-nfc@1": "repair"}, {"graphemes": {"max": 80}},
+        ["latin-text@1"], {"invisibles@1": "reject", "non-nfc@1": "repair"}, {"graphemes": {"max": 80}},
     )
     yield "every-rule-rejects", policy("any", every_rule)
     yield "every-repair", policy(
         "any", {rule: "repair" for rule, repairable in REPAIRABLE.items() if repairable},
     )
-    yield "one-pack-no-rules", policy(["cjk-limited@1"])
+    yield "one-pack-no-rules", policy(["east-asian-text@1"])
     yield "no-rules", policy()
     yield "every-unit", policy(
         "any", {"bidi-controls@1": "reject"},
@@ -289,17 +289,17 @@ def short_examples():
         "label@1:any",
         "source@1:any",
         "any",
-        "latin@1",
+        "latin-text@1",
         "any:invisibles@1=reject",
-        "cjk-limited@1+latin@1:bytes=0..,emoji@1=reject",
-        "prose@1:latin@1:emoji@1=reject",
+        "east-asian-text@1+latin-text@1:bytes=0..,emoji@1=reject",
+        "prose@1:latin-text@1:emoji@1=reject",
         "prose@1:any:mixed-script-words@1=reject",
         "prose@1:any:bytes=..65535,line-end-whitespace@1=reject",
         "prose@1:any:line-end-whitespace@1=permit",
         "label@1:any:bom=strip,outer-whitespace@1=permit",
-        "label@1:greek-limited@1+latin@1:graphemes=..80",
+        "label@1:greek-text@1+latin-text@1:graphemes=..80",
         # Any order, canonicalized, and a preset alone.
-        "label@1:latin@1+greek-limited@1",
+        "label@1:latin-text@1+greek-text@1",
         "any:emoji@1=reject,bidi-controls@1=reject",
         "label@1:any:outer-whitespace@1=permit,bom=strip",
         "prose@1",
@@ -337,30 +337,30 @@ def invalid_examples(valid):
     yield "unsupported-version", "tp2" + good[3:], "UnsupportedVersion"
     yield "unsupported-version-other-bytes", "tp2:Prose_1~Any", "UnsupportedVersion"
     yield "uppercase-marker", "TP1" + good[3:], "InvalidSyntax"
-    yield "edition-missing", sealed("tp1:latin@1"), "InvalidSyntax"
-    yield "edition-malformed", sealed("tp1:u18.0.0-e18.0-cldr49:latin@1"), "InvalidSyntax"
-    yield "edition-unsupported", sealed("tp1:u19.0.0-e19.0-cldr50-r1:latin@1"), "UnsupportedEdition"
+    yield "edition-missing", sealed("tp1:latin-text@1"), "InvalidSyntax"
+    yield "edition-malformed", sealed("tp1:u18.0.0-e18.0-cldr49:latin-text@1"), "InvalidSyntax"
+    yield "edition-unsupported", sealed("tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1"), "UnsupportedEdition"
     # Old profile sections, presets and short forms
-    yield "preset-section", sealed(f"{head}prose@1:latin@1"), "InvalidSyntax"
+    yield "preset-section", sealed(f"{head}prose@1:latin-text@1"), "InvalidSyntax"
     yield "custom-section", sealed(f"{head}custom:any"), "InvalidSyntax"
-    yield "custom-base-section", sealed(f"{head}custom+prose@1:latin@1:emoji@1=reject"), "InvalidSyntax"
-    yield "short-form", "prose@1:latin@1", "InvalidSyntax"
+    yield "custom-base-section", sealed(f"{head}custom+prose@1:latin-text@1:emoji@1=reject"), "InvalidSyntax"
+    yield "short-form", "prose@1:latin-text@1", "InvalidSyntax"
     yield "short-form-repertoire", "any", "InvalidSyntax"
-    yield "short-form-with-checksum", f"prose@1:latin@1:{check(prose_body)}", "InvalidSyntax"
-    yield "permit", sealed(f"{head}latin@1:emoji@1=permit"), "InvalidSyntax"
+    yield "short-form-with-checksum", f"prose@1:latin-text@1:{check(prose_body)}", "InvalidSyntax"
+    yield "permit", sealed(f"{head}latin-text@1:emoji@1=permit"), "InvalidSyntax"
     yield "off", sealed(f"{head}any:emoji@1=off"), "InvalidSyntax"
     # Noncanonical spellings with a correct checksum
-    yield "pack-order", sealed(label_body.replace("greek-limited@1+latin@1", "latin@1+greek-limited@1")), "Noncanonical"
+    yield "pack-order", sealed(label_body.replace("greek-text@1+latin-text@1", "latin-text@1+greek-text@1")), "Noncanonical"
     yield "setting-order", sealed(
         every_unit_body.replace("bidi-controls@1=reject,bytes=..96", "bytes=..96,bidi-controls@1=reject")
     ), "Noncanonical"
     yield "leading-zero", sealed(label_body.replace("graphemes=..80", "graphemes=..080")), "InvalidSyntax"
     yield "redundant-bom", sealed(f"{head}any:bom=text"), "RedundantSetting"
     yield "bom-value", sealed(f"{head}any:bom=signature"), "InvalidSyntax"
-    yield "duplicate-pack", sealed(f"{head}latin@1+latin@1"), "Duplicate"
+    yield "duplicate-pack", sealed(f"{head}latin-text@1+latin-text@1"), "Duplicate"
     yield "duplicate-rule", sealed(f"{head}any:bidi-controls@1=reject,bidi-controls@1=reject"), "Duplicate"
     yield "duplicate-limit", sealed(f"{head}any:graphemes=..80,graphemes=1.."), "Duplicate"
-    yield "empty-settings-section", sealed(f"{head}latin@1:"), "InvalidSyntax"
+    yield "empty-settings-section", sealed(f"{head}latin-text@1:"), "InvalidSyntax"
     yield "empty-repertoire", sealed(f"{head}:emoji@1=reject"), "InvalidSyntax"
     # Unknown or unavailable definitions
     yield "unknown-pack", sealed(f"{head}latin@2"), "UnknownId"
@@ -382,7 +382,7 @@ def invalid_examples(valid):
 
 def short_invalid_examples():
     """Short forms that the short reader refuses, with their errors."""
-    yield "with-checksum", f"prose@1:latin@1:{check('x')}", "UnexpectedChecksum"
+    yield "with-checksum", f"prose@1:latin-text@1:{check('x')}", "UnexpectedChecksum"
     yield "settings-with-checksum", f"any:emoji@1=reject:{check('x')}", "UnexpectedChecksum"
     yield "same-action-as-preset", "prose@1:any:cr@1=repair", "RedundantSetting"
     yield "permit-for-absent-rule", "prose@1:any:emoji@1=permit", "RedundantSetting"
@@ -390,12 +390,12 @@ def short_invalid_examples():
     yield "bom-text", "prose@1:any:bom=text", "RedundantSetting"
     yield "off", "prose@1:any:paste-debris@1=off", "InvalidSyntax"
     yield "custom", "custom:any", "InvalidSyntax"
-    yield "custom-base", "custom+prose@1:latin@1:emoji@1=reject", "InvalidSyntax"
+    yield "custom-base", "custom+prose@1:latin-text@1:emoji@1=reject", "InvalidSyntax"
     yield "duplicate-setting", "any:emoji@1=reject,emoji@1=reject", "Duplicate"
     yield "contradictory-setting", "any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit", "Duplicate"
-    yield "duplicate-pack", "latin@1+cjk-limited@1+latin@1", "Duplicate"
+    yield "duplicate-pack", "latin-text@1+east-asian-text@1+latin-text@1", "Duplicate"
     yield "unknown-preset", "prose@9:any", "UnknownId"
-    yield "with-edition", f"{EDITION_ID}:prose@1:latin@1", "InvalidSyntax"
+    yield "with-edition", f"{EDITION_ID}:prose@1:latin-text@1", "InvalidSyntax"
     yield "too-many-sections", "prose@1:any:emoji@1=reject:bom=strip", "InvalidSyntax"
 
 

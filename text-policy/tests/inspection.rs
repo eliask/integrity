@@ -96,10 +96,10 @@ fn registered_variation_pair_passes_and_an_unregistered_selector_matches() {
         registered,
         expect(&[
             ("exempt/invisibles@1/registered-variation", 1),
-            ("repertoire/cjk-limited@1", 1),
-            ("repertoire/cyrillic-limited@1", 1),
-            ("repertoire/greek-limited@1", 1),
-            ("repertoire/latin@1", 1),
+            ("repertoire/east-asian-text@1", 1),
+            ("repertoire/cyrillic-text@1", 1),
+            ("repertoire/greek-text@1", 1),
+            ("repertoire/latin-text@1", 1),
         ])
     );
     // The selector attaches to the letter, so only the invisible rule matches it.
@@ -140,7 +140,7 @@ fn superscript_in_a_unit_matches_styled_alphanumerics_only() {
     assert_eq!(count(&unit, "rule/styled-alphanumerics@1"), 1);
     assert_eq!(count(&unit, "prop/gc/No@1"), 1);
     assert_eq!(count(&unit, "rule/non-nfc@1"), 0);
-    assert_eq!(count(&unit, "repertoire/latin@1"), 1);
+    assert_eq!(count(&unit, "repertoire/latin-text@1"), 1);
 }
 
 #[test]

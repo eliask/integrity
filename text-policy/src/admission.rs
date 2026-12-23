@@ -1385,9 +1385,9 @@ mod tests {
     /// Latin, Greek and Cyrillic.
     fn european() -> PackSet {
         PackSet::new([
-            PackId::LATIN_V1,
-            PackId::GREEK_LIMITED_V1,
-            PackId::CYRILLIC_LIMITED_V1,
+            PackId::LATIN_TEXT_V1,
+            PackId::GREEK_TEXT_V1,
+            PackId::CYRILLIC_TEXT_V1,
         ])
         .unwrap()
     }
@@ -1395,7 +1395,7 @@ mod tests {
     /// Latin, Greek, Cyrillic and CJK.
     fn multilingual() -> PackSet {
         let mut packs = european();
-        packs.insert(PackId::CJK_LIMITED_V1);
+        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
         packs
     }
 
@@ -1488,7 +1488,7 @@ mod tests {
         assert_eq!(witnesses(&refused), ["paste-debris@1 conflict D[3,4)[7,9)"]);
 
         // Every line whose line-end repair would change grapheme boundaries.
-        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_V1));
+        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
         let refused = refuse(&prose, "a \u{0301}\nb \u{0301}", &OPTIONS);
         assert_eq!(
             refused.at(),
@@ -1531,7 +1531,7 @@ mod tests {
 
         // A shorter repertoire match sorts before a longer rule match at the same start.
         let latin = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
             .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
             .build()
             .unwrap();
@@ -1692,7 +1692,7 @@ mod tests {
 
     #[test]
     fn the_diagnostic_is_the_refused_text_when_asked_for_and_within_the_output_cap() {
-        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_V1));
+        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
         // The line-end repair runs first; the Kelvin sign then fails the candidate repertoire
         // check.
         let text = "\u{212A} ";
@@ -1718,10 +1718,10 @@ mod tests {
     #[test]
     fn the_fast_path_gives_the_full_path_result_across_fields_packs_and_options() {
         let repertoires = [
-            ("latin", PackSet::single(PackId::LATIN_V1)),
-            ("greek", PackSet::single(PackId::GREEK_LIMITED_V1)),
-            ("cyrillic", PackSet::single(PackId::CYRILLIC_LIMITED_V1)),
-            ("cjk", PackSet::single(PackId::CJK_LIMITED_V1)),
+            ("latin", PackSet::single(PackId::LATIN_TEXT_V1)),
+            ("greek", PackSet::single(PackId::GREEK_TEXT_V1)),
+            ("cyrillic", PackSet::single(PackId::CYRILLIC_TEXT_V1)),
+            ("cjk", PackSet::single(PackId::EAST_ASIAN_TEXT_V1)),
             ("euro", european()),
             ("multi", multilingual()),
         ];
@@ -1817,7 +1817,7 @@ mod tests {
         let options = Options::for_max_input(1024).with_diagnostic(true);
         for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
             for repertoire in [
-                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
                 Repertoire::packs(multilingual()),
                 Repertoire::unrestricted(),
             ] {
@@ -1927,7 +1927,7 @@ mod tests {
     /// partial result, and a larger cap never turns a result back into an error.
     #[test]
     fn storage_caps_give_the_complete_result_or_the_capacity_error() {
-        let prose_latin = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_V1));
+        let prose_latin = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
         let label_multi = field(PresetId::LABEL_V1, multilingual());
         let prose_open = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)

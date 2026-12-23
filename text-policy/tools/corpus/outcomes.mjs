@@ -3,7 +3,7 @@
  * browser extension shows after a copy.
  *
  * Preset decisions admit the original text under `prose@1` and `label@1` with an unrestricted
- * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin@1`. Each gives
+ * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin-text@1`. Each gives
  * "unchanged", "repaired" with the repairs it made, "refused" with every rule the text violates
  * at the check that refused it, or "incomplete" when the text or the admission needs more than
  * its caps. A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
@@ -50,7 +50,7 @@ const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.w
 const inspector = createInspector(tp);
 
 const PRESETS = ["prose@1", "label@1"];
-const REPERTOIRES = { any: "any", "latin@1": ["latin@1"] };
+const REPERTOIRES = { any: "any", "latin-text@1": ["latin-text@1"] };
 const policies = new Map();
 for (const preset of PRESETS) {
   for (const [name, repertoire] of Object.entries(REPERTOIRES)) {
@@ -122,7 +122,7 @@ for (const path of samplePaths) {
     const sample = JSON.parse(line);
     const fields = {};
     for (const [key, policy] of policies) {
-      if (key.endsWith(" latin@1") && !sample.variety.endsWith("_Latn")) {
+      if (key.endsWith(" latin-text@1") && !sample.variety.endsWith("_Latn")) {
         continue;
       }
       fields[key] = decide(policy, sample.text);

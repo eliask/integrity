@@ -14,7 +14,7 @@ delta. This script builds the installations of cases.json from the same sources:
   half      edition 1, plus the fixture's Unicode tables without text-policy's: what a half-landed
             edition or the two crates at different versions build. Nothing may reach those tables.
   mismatch  text-policy's fixture tables from another manifest: must fail to compile
-  definitions  both editions, without the greek-limited@1 pack and the emoji data some rules
+  definitions  both editions, without the greek-text@1 pack and the emoji data some rules
             need: a missing definition under an installed edition (command-line tool only, since
             the C library always has every definition)
 

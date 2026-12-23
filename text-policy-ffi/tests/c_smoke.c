@@ -138,7 +138,7 @@ int main(void) {
         "the diagnostic names the edition"
     );
 
-    /* 3. Build prose@1 with any character, stripping an encoded signature. */
+    /* 3. Build prose@1, which allows any character by default, stripping an encoded signature. */
     const char *edition = "u18.0.0-e18.0-cldr49-r1";
     TpPolicyBuilder *builder = NULL;
     check(
@@ -162,13 +162,6 @@ int main(void) {
         "a repair for a rule without one is refused at the call"
     );
     TpPolicy *policy = NULL;
-    check(
-        tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len)
-            == TP_STATUS_POLICY_ERROR,
-        "build without a repertoire refused"
-    );
-    check(policy == NULL && err_len > 0, "missing repertoire diagnostic");
-    check(tp_policy_builder_repertoire_any(builder) == TP_STATUS_OK, "repertoire any");
     check(tp_policy_builder_bom(builder, TP_BOM_STRIP) == TP_STATUS_OK, "bom strip");
     check(
         tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,

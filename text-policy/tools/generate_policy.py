@@ -45,7 +45,7 @@ POLYTONIC_GREEK = range(0x1F00, 0x2000)
 # for these spellings. https://www.unicode.org/L2/L2004/04101-cyrillic-stress.pdf
 RUSSIAN_STRESS_VOWELS = "аеиоуыэюяАЕИОУЫЭЮЯ"
 EXTRA_SPELLINGS = {
-    "CYRILLIC_LIMITED": {(ord(vowel), 0x0301) for vowel in RUSSIAN_STRESS_VOWELS},
+    "CYRILLIC": {(ord(vowel), 0x0301) for vowel in RUSSIAN_STRESS_VOWELS},
 }
 
 
@@ -189,9 +189,9 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         return sum(1 << j for j, m in enumerate(compatible) if not ls or (ls & m))
 
     sets = {}
-    for name in ("CJK_LIMITED", "CYRILLIC_LIMITED", "GREEK_LIMITED", "LATIN"):
+    for name in ("EAST_ASIAN", "CYRILLIC", "GREEK", "LATIN"):
         allcp = {cp for cp, v in enumerate(letters[name]) if v} | shared
-        if name == "CJK_LIMITED":
+        if name == "EAST_ASIAN":
             allcp |= set(map(ord, cjkpun))
         good = {cp for cp in allcp if is_clean_singleton(cp)}
         assert allcp - good == typography, name
@@ -222,12 +222,12 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='feature = "pack-latin"')
 
     # Emit 16x32 two-level paged table for all-4-packs clean singletons (~21.0 KB).
-    # Bits 0..4: pack mask (CJK=1, CYR=2, GRK=4, LAT=8), 4..10: family_bits, 10: is_letter.
+    # Bits 0..4: pack mask (EAST_ASIAN=1, CYRILLIC=2, GREEK=4, LATIN=8), 4..10: family_bits, 10: is_letter.
     rows_arr = [0] * (max(union) + 1)
     for c in union:
         packmask = sum(
             1 << j
-            for j, name in enumerate(("CJK_LIMITED", "CYRILLIC_LIMITED", "GREEK_LIMITED", "LATIN"))
+            for j, name in enumerate(("EAST_ASIAN", "CYRILLIC", "GREEK", "LATIN"))
             if c in sets[name]
         )
         assert 0 < packmask < 16 and 0 < family_bits(c) < 64
@@ -340,9 +340,9 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
             ignored.update(range(start, end + 1))
 
     identifier_scripts = {
-        "GREEK_LIMITED": {"Grek"},
-        "CYRILLIC_LIMITED": {"Cyrl"},
-        "CJK_LIMITED": {"Hani", "Hira", "Kana", "Hang"},
+        "GREEK": {"Grek"},
+        "CYRILLIC": {"Cyrl"},
+        "EAST_ASIAN": {"Hani", "Hira", "Kana", "Hang"},
     }
     letters = {name: bytearray(LIMIT) for name in ("LATIN", *identifier_scripts)}
     membership_changes = {name: [] for name in letters}
@@ -387,7 +387,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
             if script == "Latn" and (compatible or cp in (0xAA, 0xBA)):
                 assert "Latn" in options, hex(cp)
                 letters["LATIN"][cp] = 1
-            # latin@1 extends Latn letters with Identifier_Status=Allowed shared letters
+            # latin-text@1 extends Latn letters with Identifier_Status=Allowed shared letters
             # whose Script_Extensions intersect Latn (U+02BC) plus Hawaiian okina (U+02BB).
             if compatible and ((script in neutral and "Latn" in options and allowed[cp]) or cp == 0x02BB):
                 assert allowed[cp], hex(cp)
@@ -402,7 +402,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                     continue
                 default = is_letter and bool(allowed[cp])
                 admitted = bool(allowed[cp]) or (cp in unified and cp in han)
-                if name == "GREEK_LIMITED" and is_letter and cp in POLYTONIC_GREEK:
+                if name == "GREEK" and is_letter and cp in POLYTONIC_GREEK:
                     admitted = True
                 if cp in ORTHOGRAPHY_ADDITIONS:
                     assert not admitted, (name, f"redundant orthography addition U+{cp:04X}")
@@ -417,7 +417,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
     for name, changes in membership_changes.items():
         added = sum(admitted for admitted, _, _ in changes)
-        pack_label = f"{name.lower().replace('_', '-')}@1"
+        pack_label = f"{name.lower().replace('_', '-')}-text@1"
         print(f"{pack_label}  +{added} -{len(changes) - added}")
         for admitted, cp, unicode_name in changes:
             print(f"  {'+' if admitted else '-'} U+{cp:04X} {chr(cp)} {unicode_name}")
@@ -441,9 +441,9 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
 
     pack_features = {
         "LATIN": 'feature = "pack-latin"',
-        "GREEK_LIMITED": 'feature = "pack-greek"',
-        "CYRILLIC_LIMITED": 'feature = "pack-cyrillic"',
-        "CJK_LIMITED": 'feature = "pack-cjk"',
+        "GREEK": 'feature = "pack-greek"',
+        "CYRILLIC": 'feature = "pack-cyrillic"',
+        "EAST_ASIAN": 'feature = "pack-cjk"',
     }
     spellings_by_pack = {}
     for name, members in letters.items():
@@ -478,9 +478,9 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
         spellings_by_pack[name] = sorted_spellings
 
         cfg = pack_features[name]
-        if name == "CJK_LIMITED":
+        if name == "EAST_ASIAN":
             cjk_set = {cp for cp, val in enumerate(members) if val}
-            bitmap_pages_512(out, "CJK_LIMITED_LETTERS", cjk_set, cfg=cfg)
+            bitmap_pages_512(out, "EAST_ASIAN_LETTERS", cjk_set, cfg=cfg)
         else:
             table(out, f"{name}_LETTERS", "(u32, u32, bool)", (
                 f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(members)

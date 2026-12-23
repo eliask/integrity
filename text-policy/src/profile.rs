@@ -74,7 +74,6 @@ pub enum BuildError {
     ConflictingLimits(Unit),
     LimitOutOfRange(Unit),
     EmptyPacks,
-    MissingRepertoire,
     AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
@@ -106,9 +105,6 @@ impl fmt::Display for BuildError {
                 crate::MAX_POLICY_INT
             ),
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
-            Self::MissingRepertoire => {
-                out.write_str("select a repertoire: unrestricted, or one or more packs")
-            }
             Self::AllocationFailed => out.write_str("memory allocation failed"),
             Self::FeatureDisabled { feature, id } => write!(
                 out,
@@ -674,7 +670,7 @@ mod tests {
             }
             if next(5) == 0 {
                 has_repertoire = true;
-                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
+                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
             }
             if !has_repertoire {
                 builder = builder.repertoire(Repertoire::unrestricted());
@@ -793,7 +789,7 @@ mod tests {
     #[test]
     fn compiled_plan_tracks_every_matcher_in_priority_order() {
         let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
         for &rule in RuleId::ALL {
             builder = builder.action(rule, Action::Reject);
         }

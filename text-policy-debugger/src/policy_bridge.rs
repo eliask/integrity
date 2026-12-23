@@ -69,7 +69,6 @@ fn build_error_code(error: BuildError) -> &'static str {
         BuildError::ConflictingLimits(_) => "conflicting-limits",
         BuildError::LimitOutOfRange(_) => "integer-out-of-range",
         BuildError::EmptyPacks => "empty-packs",
-        BuildError::MissingRepertoire => "missing-repertoire",
         BuildError::FeatureDisabled { .. } => "feature-disabled",
         BuildError::AllocationFailed => "allocation-failed",
         _ => "invalid-policy",
@@ -107,7 +106,8 @@ pub(crate) fn compile_policy_string(text: &str) -> PolicyCompileOutcome {
 
 /// Build the policy that the debugger's controls describe:
 ///
-/// `{"edition"?, "preset"?, "rules"?, "repertoire", "limits"?, "bom"?}`
+/// `{"edition"?, "preset"?, "rules"?, "repertoire"?, "limits"?, "bom"?}`; the repertoire
+/// defaults to unrestricted.
 ///
 /// The rules start from the preset's expansion, and each entry of `rules` replaces one rule's
 /// action. Without an edition the draft takes the newest installed edition.
@@ -224,14 +224,13 @@ fn parse_repertoire(value: &JcsValue) -> Result<Repertoire, PolicyCompileOutcome
             ));
         }
     }
-    let mode = str_member(
-        obj.get("mode")
-            .ok_or_else(|| invalid("missing-repertoire", "draft.repertoire.mode is required"))?,
-        "draft.repertoire.mode",
-    )?;
+    let mode = obj
+        .get("mode")
+        .map(|mode| str_member(mode, "draft.repertoire.mode"))
+        .transpose()?;
     match (mode, obj.get("packs")) {
-        ("unrestricted", None) => Ok(Repertoire::unrestricted()),
-        ("packs", Some(packs)) => {
+        (Some("unrestricted"), None) => Ok(Repertoire::unrestricted()),
+        (Some("packs"), Some(packs)) => {
             let items = packs
                 .as_array()
                 .ok_or_else(|| invalid("wrong-type", "draft.repertoire.packs must be an array"))?;

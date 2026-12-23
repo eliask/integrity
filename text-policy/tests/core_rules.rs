@@ -182,9 +182,9 @@ fn exact(start: usize, end: usize) -> Place {
 /// Latin, Greek and Cyrillic.
 fn european() -> PackSet {
     PackSet::new([
-        PackId::LATIN_V1,
-        PackId::GREEK_LIMITED_V1,
-        PackId::CYRILLIC_LIMITED_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::GREEK_TEXT_V1,
+        PackId::CYRILLIC_TEXT_V1,
     ])
     .unwrap()
 }
@@ -865,7 +865,7 @@ fn reference_single_field_matches_compiled_evaluator() {
     let policies = vec![
         PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
-            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
             .limit(
                 Unit::Graphemes,
                 LimitBounds {
@@ -927,7 +927,7 @@ fn reference_single_field_matches_compiled_evaluator() {
             .build()
             .unwrap(),
         PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+            .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
             .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
@@ -1011,7 +1011,7 @@ fn violations_follow_source_position_and_catalogue_order_not_builder_order() {
 fn a_run_refusal_is_the_same_beside_a_later_matcher() {
     let tail = " ".repeat(1_000);
     let marks = "\u{0301}".repeat(1_000);
-    let latin = Repertoire::packs(PackId::LATIN_V1.into());
+    let latin = Repertoire::packs(PackId::LATIN_TEXT_V1.into());
 
     let cases = [
         (
@@ -1197,7 +1197,7 @@ fn repairs_preflight_output_capacity_before_materialization() {
 fn decision_monotonicity_across_input_output_and_storage_caps() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -1549,13 +1549,6 @@ fn policy_builder_rejects_unsupported_actions() {
             );
         }
     }
-
-    assert_eq!(
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .build(),
-        Err(BuildError::MissingRepertoire)
-    );
 }
 
 #[test]
@@ -1927,7 +1920,7 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         .unwrap();
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
 
@@ -2140,7 +2133,7 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
     let p1 = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT_V1, PackId::GREEK_TEXT_V1]).unwrap(),
         ))
         .limit(
             Unit::Graphemes,
@@ -2176,7 +2169,7 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
             },
         )
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap(),
+            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -2265,7 +2258,7 @@ fn inclusive_minima_and_maxima_use_configured_units() {
 fn storage_and_input_boundaries_fail_one_byte_before_completion() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {

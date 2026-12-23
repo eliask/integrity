@@ -559,7 +559,7 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
         Set::Preset("prose@1"),
         Set::Action("emoji@1", TP_ACTION_REJECT),
         Set::Any,
-        Set::Pack("latin@1"),
+        Set::Pack("latin-text@1"),
         Set::Limit(TP_UNIT_BYTES, None, Some(1)),
         Set::Bom(TP_BOM_TEXT),
     ] {
@@ -643,7 +643,7 @@ fn builder_message(builder: *const TpPolicyBuilder) -> String {
 }
 
 #[test]
-fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_build() {
+fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
     // Each of these makes no policy even alone, so the setter refuses it and says why.
     let refused = [
         (
@@ -675,13 +675,10 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_bu
         tp_policy_builder_free(builder);
     }
 
-    // No repertoire takes the whole builder to see, so only building refuses it.
-    let (status, policy, message) = build_in(EDITION, &[Set::Preset("prose@1")]);
-    assert_eq!(status, TP_STATUS_POLICY_ERROR);
-    assert!(policy.is_null());
+    // A builder starts with every character allowed.
     assert_eq!(
-        message,
-        "select a repertoire: unrestricted, or one or more packs"
+        pinned_of(&[Set::Preset("prose@1")]),
+        pinned_of(&[Set::Preset("prose@1"), Set::Any])
     );
     // SAFETY: Null arguments are rejected before any read or write through them.
     unsafe {
@@ -693,26 +690,10 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_bu
         assert_eq!(len, 0);
     }
 
-    // A short diagnostic buffer gets the start of the message and the full length.
     let builder = new_builder(EDITION);
     let mut policy: *mut TpPolicy = ptr::null_mut();
-    let mut err_buf = [0u8; 8];
-    let mut err_len = 0usize;
     // SAFETY: `builder` is live; null arguments are rejected before any read or write.
     unsafe {
-        assert_eq!(
-            tp_policy_builder_build(
-                builder,
-                &raw mut policy,
-                err_buf.as_mut_ptr(),
-                err_buf.len(),
-                &raw mut err_len
-            ),
-            TP_STATUS_POLICY_ERROR
-        );
-        assert!(policy.is_null());
-        assert_eq!(&err_buf, b"select a");
-        assert!(err_len > err_buf.len());
         assert_eq!(
             tp_policy_builder_build(
                 ptr::null(),
@@ -743,8 +724,8 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
         Set::Preset("prose@1"),
         Set::Action("emoji@1", TP_ACTION_REJECT),
         Set::Action("line-end-whitespace@1", TP_ACTION_PERMIT),
-        Set::Pack("latin@1"),
-        Set::Pack("greek-limited@1"),
+        Set::Pack("latin-text@1"),
+        Set::Pack("greek-text@1"),
         Set::Limit(TP_UNIT_GRAPHEMES, None, Some(80)),
         Set::Limit(TP_UNIT_BYTES, Some(0), None),
         Set::Bom(TP_BOM_STRIP),
@@ -754,7 +735,7 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
     assert_eq!(
         text.rsplit_once(':').map(|(body, _)| body),
         Some(
-            "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,\
+            "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
              bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
              non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
@@ -1494,8 +1475,8 @@ fn with_edition(policy: *const TpPolicy, edition: &str) -> (TpStatus, *mut TpPol
 fn with_edition_builds_the_same_settings_only_under_an_installed_edition() {
     let policy = build(&[
         Set::Preset("label@1"),
-        Set::Pack("latin@1"),
-        Set::Pack("greek-limited@1"),
+        Set::Pack("latin-text@1"),
+        Set::Pack("greek-text@1"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(20)),
         Set::Bom(TP_BOM_STRIP),
     ]);
@@ -1504,7 +1485,7 @@ fn with_edition_builds_the_same_settings_only_under_an_installed_edition() {
         settings.contains(
             ",\"bom\":\"strip\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\
              \"limits\":{\"graphemes\":{\"max\":20,\"min\":3}},\
-             \"repertoire\":[\"greek-limited@1\",\"latin@1\"]}"
+             \"repertoire\":[\"greek-text@1\",\"latin-text@1\"]}"
         ),
         "{settings}"
     );
@@ -1570,7 +1551,7 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
     let policy = build(&[
         Set::Preset("label@1"),
         Set::Action("paste-debris@1", TP_ACTION_REJECT),
-        Set::Pack("latin@1"),
+        Set::Pack("latin-text@1"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), None),
     ]);
     let options = options_for(1024);
@@ -1991,7 +1972,7 @@ fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     };
     let [(_, json), _] = inspect_both(text, &packs);
     assert!(
-        json.contains("\"feature\":\"repertoire/latin@1\""),
+        json.contains("\"feature\":\"repertoire/latin-text@1\""),
         "{json}"
     );
     assert!(!json.contains("rule/invisibles@1"), "{json}");

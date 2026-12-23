@@ -641,7 +641,7 @@ fn probe_7_policy_compilation_oom_sweep() {
     let build = || {
         PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
             .build()
     };
     let (built, build_stats) = run_with_probe(None, build);
@@ -674,7 +674,7 @@ fn probe_7_policy_compilation_oom_sweep() {
     }
     sweep_reads("pinned", || Policy::parse(&pinned));
     sweep_reads("short", || {
-        Policy::parse_or_expand("prose@1:latin@1:bytes=..128", Edition::U18_0_2026)
+        Policy::parse_or_expand("prose@1:latin-text@1:bytes=..128", Edition::U18_0_2026)
     });
 }
 
@@ -850,7 +850,7 @@ fn retained_heap_bytes_are_what_a_result_keeps_allocated() {
 fn reading_repair_sources_allocates_nothing() {
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     // Outer whitespace deletes the leading LF, space and tab: the CR and the space and tab on

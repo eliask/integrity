@@ -134,7 +134,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let packs = PackSet::new([PackId::LATIN_V1, PackId::CYRILLIC_LIMITED_V1])?;
+    let packs = PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1])?;
     // prose@1 leaves mixed-script words to the caller; this guard refuses them.
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)

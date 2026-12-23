@@ -399,7 +399,8 @@ export declare class Options {
 /** The members `Policy.build` takes; `policy.settings()` gives them back. */
 export interface BuildSettings {
   edition: string;
-  repertoire: "any" | string[];
+  /** `"any"`, the default, or one or more pack IDs. */
+  repertoire?: "any" | string[];
   preset?: string;
   actions?: Record<string, "reject" | "repair" | "permit">;
   limits?: Partial<Record<Unit, { min?: U64 | null; max?: U64 | null }>>;

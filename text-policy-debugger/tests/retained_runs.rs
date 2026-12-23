@@ -132,7 +132,7 @@ fn specimen(unit: &str) -> Vec<u8> {
 
 /// `prose@1` with the space variants repair, which `prose@1` alone leaves out, so that no-break
 /// spaces fill the ledger.
-const POLICY: &str = "prose@1:latin@1:space-variants@1=repair";
+const POLICY: &str = "prose@1:latin-text@1:space-variants@1=repair";
 
 /// Specimens at the largest size whose runs keep the most: repairs fill the ledger, and
 /// characters the page marks fill the violations and the characters.

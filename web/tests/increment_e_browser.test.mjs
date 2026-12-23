@@ -640,8 +640,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     );
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('selected packs (Latin)') && document.querySelectorAll('.itd-marked-item-btn').length === 3",
-      "Emoji example under Selected packs (Latin) groups into 3 cluster marks",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('selected packs (Latin text)') && document.querySelectorAll('.itd-marked-item-btn').length === 3",
+      "Emoji example under Selected packs (Latin text) groups into 3 cluster marks",
     );
     const latinEmojiCheck = await cdp.evaluate(`({
       markedText: document.querySelector('[data-role="marked-list"]').textContent,
@@ -718,7 +718,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"Family emoji isn't in the selected packs (Latin).\")",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"Family emoji isn't in the selected packs (Latin text).\")",
       "Family emoji cluster headline under Latin pack",
     );
     const famHeadline = await cdp.evaluate(`({
@@ -737,7 +737,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"isn't in the selected packs (Latin).\")",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"isn't in the selected packs (Latin text).\")",
       "Combining-mark cluster under Latin pack settles",
     );
     const combCheck = await cdp.evaluate(`({
@@ -1082,10 +1082,10 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
     const evaluateLimits = capabilities.core_options;
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
-      { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
-      { label: "greek-limited@1", rep: { mode: "pack-union", packs: ["greek-limited@1"] } },
-      { label: "cyrillic-limited@1", rep: { mode: "pack-union", packs: ["cyrillic-limited@1"] } },
-      { label: "cjk-limited@1", rep: { mode: "pack-union", packs: ["cjk-limited@1"] } },
+      { label: "latin-text@1", rep: { mode: "pack-union", packs: ["latin-text@1"] } },
+      { label: "greek-text@1", rep: { mode: "pack-union", packs: ["greek-text@1"] } },
+      { label: "cyrillic-text@1", rep: { mode: "pack-union", packs: ["cyrillic-text@1"] } },
+      { label: "east-asian-text@1", rep: { mode: "pack-union", packs: ["east-asian-text@1"] } },
     ];
 
     for (const ex of CURATED_EXAMPLES) {

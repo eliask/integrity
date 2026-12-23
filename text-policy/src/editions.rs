@@ -27,13 +27,13 @@ pub(crate) struct PolicyTables {
     #[cfg(feature = "pack-latin")]
     pub(crate) latin_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-greek")]
-    pub(crate) greek_limited_letters: &'static [(u32, u32, bool)],
+    pub(crate) greek_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-cyrillic")]
-    pub(crate) cyrillic_limited_letters: &'static [(u32, u32, bool)],
+    pub(crate) cyrillic_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-cjk")]
-    pub(crate) cjk_limited_letters_index: &'static [u8],
+    pub(crate) east_asian_letters_index: &'static [u8],
     #[cfg(feature = "pack-cjk")]
-    pub(crate) cjk_limited_letters_pages: &'static [[u8; 64]],
+    pub(crate) east_asian_letters_pages: &'static [[u8; 64]],
     #[cfg(any(
         feature = "pack-latin",
         feature = "pack-greek",
@@ -44,11 +44,11 @@ pub(crate) struct PolicyTables {
     #[cfg(feature = "pack-latin")]
     pub(crate) latin_marked: &'static [u32],
     #[cfg(feature = "pack-greek")]
-    pub(crate) greek_limited_marked: &'static [u32],
+    pub(crate) greek_marked: &'static [u32],
     #[cfg(feature = "pack-cyrillic")]
-    pub(crate) cyrillic_limited_marked: &'static [u32],
+    pub(crate) cyrillic_marked: &'static [u32],
     #[cfg(feature = "pack-cjk")]
-    pub(crate) cjk_limited_marked: &'static [u32],
+    pub(crate) east_asian_marked: &'static [u32],
     #[cfg(feature = "pack-latin")]
     pub(crate) latin_clean_index: &'static [u8],
     #[cfg(feature = "pack-latin")]
@@ -153,13 +153,13 @@ macro_rules! install {
                 #[cfg(feature = "pack-latin")]
                 latin_letters: crate::$tables::LATIN_LETTERS,
                 #[cfg(feature = "pack-greek")]
-                greek_limited_letters: crate::$tables::GREEK_LIMITED_LETTERS,
+                greek_letters: crate::$tables::GREEK_LETTERS,
                 #[cfg(feature = "pack-cyrillic")]
-                cyrillic_limited_letters: crate::$tables::CYRILLIC_LIMITED_LETTERS,
+                cyrillic_letters: crate::$tables::CYRILLIC_LETTERS,
                 #[cfg(feature = "pack-cjk")]
-                cjk_limited_letters_index: crate::$tables::CJK_LIMITED_LETTERS_INDEX,
+                east_asian_letters_index: crate::$tables::EAST_ASIAN_LETTERS_INDEX,
                 #[cfg(feature = "pack-cjk")]
-                cjk_limited_letters_pages: crate::$tables::CJK_LIMITED_LETTERS_PAGES,
+                east_asian_letters_pages: crate::$tables::EAST_ASIAN_LETTERS_PAGES,
                 #[cfg(any(
                     feature = "pack-latin",
                     feature = "pack-greek",
@@ -170,11 +170,11 @@ macro_rules! install {
                 #[cfg(feature = "pack-latin")]
                 latin_marked: crate::$tables::LATIN_MARKED,
                 #[cfg(feature = "pack-greek")]
-                greek_limited_marked: crate::$tables::GREEK_LIMITED_MARKED,
+                greek_marked: crate::$tables::GREEK_MARKED,
                 #[cfg(feature = "pack-cyrillic")]
-                cyrillic_limited_marked: crate::$tables::CYRILLIC_LIMITED_MARKED,
+                cyrillic_marked: crate::$tables::CYRILLIC_MARKED,
                 #[cfg(feature = "pack-cjk")]
-                cjk_limited_marked: crate::$tables::CJK_LIMITED_MARKED,
+                east_asian_marked: crate::$tables::EAST_ASIAN_MARKED,
                 #[cfg(feature = "pack-latin")]
                 latin_clean_index: crate::$tables::LATIN_CLEAN_INDEX,
                 #[cfg(feature = "pack-latin")]

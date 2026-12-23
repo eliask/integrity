@@ -8,13 +8,12 @@ Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]`
 
 ```rust
 use text_policy::{
-    Admission, Edition, LimitBounds, Options, Policy, PolicyBuilder, PresetId, Repertoire, Unit,
+    Admission, Edition, LimitBounds, Options, Policy, PolicyBuilder, PresetId, Unit,
 };
 
-// Configure the field: a preset, a repertoire and the field's own limits.
+// Configure the field: a preset and the field's own limits, in any writing system.
 let display_name = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
     .limit(Unit::Bytes, LimitBounds { min: None, max: Some(256) })
     .build()?;
@@ -56,6 +55,6 @@ The inspector, `text-inspect`, is built from the source repository. Run `cargo r
 
 ## Choose a field profile
 
-Use `prose@1` for multiline body text and `label@1` for single-line titles, labels and display names, with `Repertoire::unrestricted()` or writing-system packs (`latin@1`, `greek-limited@1`, `cyrillic-limited@1`, `cjk-limited@1`). text-policy checks text that people read. For account identifiers, use an identifier profile such as PRECIS (RFC 8264, with the username and nickname profiles of RFC 8265 and RFC 8266) or the confusable detection of UTS #39. [Field profiles and rules](docs/policies.md) · [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264) · [RFC 8265](https://www.rfc-editor.org/rfc/rfc8265) · [RFC 8266](https://www.rfc-editor.org/rfc/rfc8266) · [UTS #39](https://www.unicode.org/reports/tr39/tr39-34.html)
+Use `prose@1` for multiline body text and `label@1` for single-line titles, labels and display names, in any writing system or restricted to writing-system packs (`latin-text@1`, `greek-text@1`, `cyrillic-text@1`, `east-asian-text@1`). text-policy checks text that people read. For account identifiers, use an identifier profile such as PRECIS (RFC 8264, with the username and nickname profiles of RFC 8265 and RFC 8266) or the confusable detection of UTS #39. [Field profiles and rules](docs/policies.md) · [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264) · [RFC 8265](https://www.rfc-editor.org/rfc/rfc8265) · [RFC 8266](https://www.rfc-editor.org/rfc/rfc8266) · [UTS #39](https://www.unicode.org/reports/tr39/tr39-34.html)
 
 To implement the policy string or check results independently, use the specification and its vectors. [Policy specification](spec/README.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)

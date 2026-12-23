@@ -719,6 +719,9 @@ class WasmRuntime {
       if (repertoire === "any") {
         check(this.exports.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "");
       } else if (Array.isArray(repertoire)) {
+        if (repertoire.length === 0) {
+          throw new TextPolicyError(STATUS_POLICY_ERROR, "select at least one repertoire pack");
+        }
         for (const pack of repertoire) {
           const status = this.withId(pack, "pack", (ptr, len) =>
             this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
@@ -1188,7 +1191,7 @@ export async function loadTextPolicy(wasmSource) {
       },
       /**
        * Build a policy: `{ edition, repertoire, preset, actions, limits, bom }`.
-       * `repertoire` is "any" or pack IDs such as ["latin@1"]. `preset`, such as "prose@1",
+       * `repertoire` is "any" or pack IDs such as ["latin-text@1"]. `preset`, such as "prose@1",
        * gives the starting rules; `actions` then sets each named rule to "reject", "repair" or
        * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
        * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" (the default)

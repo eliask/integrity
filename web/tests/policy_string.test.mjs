@@ -43,7 +43,7 @@ test("a draft starts from a preset, and only the rules decide its label", async 
     assert.equal(compiled.ok, true, JSON.stringify(draft));
     return compiled.policy;
   };
-  const latin = { mode: "packs", packs: ["latin@1"] };
+  const latin = { mode: "packs", packs: ["latin-text@1"] };
 
   let policy = await compile({ preset: "prose@1", repertoire: latin });
   assert.equal(policy.label, "prose@1");
@@ -105,7 +105,7 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
     {
       label: "Single-line label",
       labelNote: null,
-      repertoire: "Greek (limited) and Latin",
+      repertoire: "Greek text and Latin text",
       length: "At most 80 grapheme clusters",
       bom: "Checked as text",
       edition: vector.edition,

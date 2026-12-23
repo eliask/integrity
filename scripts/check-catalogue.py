@@ -356,8 +356,8 @@ def render(catalogue, allowed, passed):
         "the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)",
         "## Choose a configuration",
         "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels and display names.\n"
-        "2. Choose a `Repertoire`. Both `prose@1` and `label@1` accept either writing-system packs (`PackSet`, "
-        "including `latin@1` with Hawaiian ʻokina) or `Repertoire::unrestricted()`. "
+        "2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs "
+        "(`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). "
         "Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
         "without repairs to preserve their exact spelling.\n"
         "3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a "

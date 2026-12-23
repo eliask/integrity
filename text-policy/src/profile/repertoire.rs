@@ -18,10 +18,10 @@ const IDEOGRAPHIC_SPACE: char = '\u{3000}';
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
-    CjkLimitedV1,
-    CyrillicLimitedV1,
-    GreekLimitedV1,
-    LatinV1,
+    CyrillicTextV1,
+    EastAsianTextV1,
+    GreekTextV1,
+    LatinTextV1,
 }
 
 /// Opaque versioned handle identifying a writing-system repertoire pack.
@@ -29,25 +29,25 @@ enum PackIdInner {
 pub struct PackId(PackIdInner);
 
 impl PackId {
-    pub const LATIN_V1: Self = Self(PackIdInner::LatinV1);
-    pub const GREEK_LIMITED_V1: Self = Self(PackIdInner::GreekLimitedV1);
-    pub const CYRILLIC_LIMITED_V1: Self = Self(PackIdInner::CyrillicLimitedV1);
-    pub const CJK_LIMITED_V1: Self = Self(PackIdInner::CjkLimitedV1);
+    pub const LATIN_TEXT_V1: Self = Self(PackIdInner::LatinTextV1);
+    pub const GREEK_TEXT_V1: Self = Self(PackIdInner::GreekTextV1);
+    pub const CYRILLIC_TEXT_V1: Self = Self(PackIdInner::CyrillicTextV1);
+    pub const EAST_ASIAN_TEXT_V1: Self = Self(PackIdInner::EastAsianTextV1);
 
     /// All catalogue packs in canonical ASCII ID order.
     pub const ALL: &'static [Self] = &[
-        Self::CJK_LIMITED_V1,
-        Self::CYRILLIC_LIMITED_V1,
-        Self::GREEK_LIMITED_V1,
-        Self::LATIN_V1,
+        Self::CYRILLIC_TEXT_V1,
+        Self::EAST_ASIAN_TEXT_V1,
+        Self::GREEK_TEXT_V1,
+        Self::LATIN_TEXT_V1,
     ];
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
-            PackIdInner::LatinV1 => "latin@1",
-            PackIdInner::GreekLimitedV1 => "greek-limited@1",
-            PackIdInner::CyrillicLimitedV1 => "cyrillic-limited@1",
-            PackIdInner::CjkLimitedV1 => "cjk-limited@1",
+            PackIdInner::LatinTextV1 => "latin-text@1",
+            PackIdInner::GreekTextV1 => "greek-text@1",
+            PackIdInner::CyrillicTextV1 => "cyrillic-text@1",
+            PackIdInner::EastAsianTextV1 => "east-asian-text@1",
         }
     }
 
@@ -68,10 +68,10 @@ impl PackId {
 
     const fn as_pack(&self) -> Pack {
         match self.0 {
-            PackIdInner::LatinV1 => Pack::Latin,
-            PackIdInner::GreekLimitedV1 => Pack::GreekLimited,
-            PackIdInner::CyrillicLimitedV1 => Pack::CyrillicLimited,
-            PackIdInner::CjkLimitedV1 => Pack::CjkLimited,
+            PackIdInner::LatinTextV1 => Pack::Latin,
+            PackIdInner::GreekTextV1 => Pack::Greek,
+            PackIdInner::CyrillicTextV1 => Pack::Cyrillic,
+            PackIdInner::EastAsianTextV1 => Pack::EastAsian,
         }
     }
 
@@ -135,18 +135,18 @@ impl std::str::FromStr for PackId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Pack {
     Latin,
-    GreekLimited,
-    CyrillicLimited,
-    CjkLimited,
+    Greek,
+    Cyrillic,
+    EastAsian,
 }
 
 #[cfg(feature = "pack-cjk")]
 fn cjk_letter_contains(tables: &PolicyTables, scalar: char) -> bool {
     let cp = u32::from(scalar);
-    let Some(&id) = tables.cjk_limited_letters_index.get((cp >> 9) as usize) else {
+    let Some(&id) = tables.east_asian_letters_index.get((cp >> 9) as usize) else {
         return false;
     };
-    let Some(page) = tables.cjk_limited_letters_pages.get(usize::from(id)) else {
+    let Some(page) = tables.east_asian_letters_pages.get(usize::from(id)) else {
         return false;
     };
     let Some(&byte) = page.get(((cp >> 3) & 63) as usize) else {
@@ -191,10 +191,10 @@ impl Pack {
                     false
                 }
             }
-            Self::GreekLimited => {
+            Self::Greek => {
                 #[cfg(feature = "pack-greek")]
                 {
-                    range_value(tables.greek_limited_letters, scalar)
+                    range_value(tables.greek_letters, scalar)
                 }
                 #[cfg(not(feature = "pack-greek"))]
                 {
@@ -202,10 +202,10 @@ impl Pack {
                     false
                 }
             }
-            Self::CyrillicLimited => {
+            Self::Cyrillic => {
                 #[cfg(feature = "pack-cyrillic")]
                 {
-                    range_value(tables.cyrillic_limited_letters, scalar)
+                    range_value(tables.cyrillic_letters, scalar)
                 }
                 #[cfg(not(feature = "pack-cyrillic"))]
                 {
@@ -213,7 +213,7 @@ impl Pack {
                     false
                 }
             }
-            Self::CjkLimited => {
+            Self::EastAsian => {
                 #[cfg(feature = "pack-cjk")]
                 {
                     cjk_letter_contains(tables, scalar)
@@ -229,7 +229,7 @@ impl Pack {
 
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
         shared(scalar)
-            || (self == Self::CjkLimited
+            || (self == Self::EastAsian
                 && (CJK_PUNCTUATION.contains(scalar)
                     || EAST_ASIAN_SYMBOLS.contains(scalar)
                     || is_east_asian_width_form(scalar)))
@@ -249,10 +249,10 @@ impl Pack {
                     &[]
                 }
             }
-            Self::GreekLimited => {
+            Self::Greek => {
                 #[cfg(feature = "pack-greek")]
                 {
-                    tables.greek_limited_marked
+                    tables.greek_marked
                 }
                 #[cfg(not(feature = "pack-greek"))]
                 {
@@ -260,10 +260,10 @@ impl Pack {
                     &[]
                 }
             }
-            Self::CyrillicLimited => {
+            Self::Cyrillic => {
                 #[cfg(feature = "pack-cyrillic")]
                 {
-                    tables.cyrillic_limited_marked
+                    tables.cyrillic_marked
                 }
                 #[cfg(not(feature = "pack-cyrillic"))]
                 {
@@ -271,10 +271,10 @@ impl Pack {
                     &[]
                 }
             }
-            Self::CjkLimited => {
+            Self::EastAsian => {
                 #[cfg(feature = "pack-cjk")]
                 {
-                    tables.cjk_limited_marked
+                    tables.east_asian_marked
                 }
                 #[cfg(not(feature = "pack-cjk"))]
                 {
@@ -416,7 +416,7 @@ impl PackSet {
 
     #[cfg(feature = "pack-latin")]
     pub(crate) fn is_latin_only(self) -> bool {
-        self == Self::single(PackId::LATIN_V1)
+        self == Self::single(PackId::LATIN_TEXT_V1)
     }
 }
 
@@ -460,26 +460,30 @@ impl From<PackSet> for Repertoire {
 
 pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
     match pack {
-        PackId::LATIN_V1 if !cfg!(feature = "pack-latin") => Err(BuildError::FeatureDisabled {
-            feature: "pack-latin",
-            id: pack.as_str(),
-        }),
-        PackId::GREEK_LIMITED_V1 if !cfg!(feature = "pack-greek") => {
+        PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-latin",
+                id: pack.as_str(),
+            })
+        }
+        PackId::GREEK_TEXT_V1 if !cfg!(feature = "pack-greek") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-greek",
                 id: pack.as_str(),
             })
         }
-        PackId::CYRILLIC_LIMITED_V1 if !cfg!(feature = "pack-cyrillic") => {
+        PackId::CYRILLIC_TEXT_V1 if !cfg!(feature = "pack-cyrillic") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-cyrillic",
                 id: pack.as_str(),
             })
         }
-        PackId::CJK_LIMITED_V1 if !cfg!(feature = "pack-cjk") => Err(BuildError::FeatureDisabled {
-            feature: "pack-cjk",
-            id: pack.as_str(),
-        }),
+        PackId::EAST_ASIAN_TEXT_V1 if !cfg!(feature = "pack-cjk") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-cjk",
+                id: pack.as_str(),
+            })
+        }
         _ => Ok(()),
     }
 }
@@ -598,7 +602,7 @@ fn cjk_on_right(
 }
 
 /// Each scalar outside the packs with the marks attached to it, each U+3000 with no CJK
-/// character beside it under `cjk-limited`, each combining sequence with an admitted base that no
+/// character beside it under `east-asian-text@1`, each combining sequence with an admitted base that no
 /// pack spells, from its base, and each mark without a base.
 pub(crate) fn matches(
     edition: Edition,
@@ -607,7 +611,7 @@ pub(crate) fn matches(
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     let tables = edition.tables();
-    let cjk = packs.contains(PackId::CJK_LIMITED_V1);
+    let cjk = packs.contains(PackId::EAST_ASIAN_TEXT_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
     let mut next = chars.next();
@@ -720,7 +724,7 @@ pub(crate) fn matches(
                             invalid = false;
                             if exact {
                                 accepted = true;
-                                current_cjk |= id == PackId::CJK_LIMITED_V1;
+                                current_cjk |= id == PackId::EAST_ASIAN_TEXT_V1;
                             }
                         }
                     }
@@ -750,36 +754,36 @@ mod tests {
 
     #[test]
     fn pack_set_bitmask_is_copy_and_preserves_canonical_order() {
-        let mut packs = PackSet::single(PackId::LATIN_V1);
+        let mut packs = PackSet::single(PackId::LATIN_TEXT_V1);
         assert_eq!(packs.len(), 1);
-        packs.insert(PackId::CJK_LIMITED_V1);
-        packs.insert(PackId::LATIN_V1);
+        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
+        packs.insert(PackId::LATIN_TEXT_V1);
         assert_eq!(packs.len(), 2);
-        assert!(packs.contains(PackId::CJK_LIMITED_V1));
-        assert!(packs.contains(PackId::LATIN_V1));
+        assert!(packs.contains(PackId::EAST_ASIAN_TEXT_V1));
+        assert!(packs.contains(PackId::LATIN_TEXT_V1));
         assert_eq!(
             packs.iter().collect::<Vec<_>>(),
-            vec![PackId::CJK_LIMITED_V1, PackId::LATIN_V1]
+            vec![PackId::EAST_ASIAN_TEXT_V1, PackId::LATIN_TEXT_V1]
         );
-        let mut european = PackSet::single(PackId::CYRILLIC_LIMITED_V1);
-        european.insert(PackId::GREEK_LIMITED_V1);
-        european.insert(PackId::LATIN_V1);
+        let mut european = PackSet::single(PackId::CYRILLIC_TEXT_V1);
+        european.insert(PackId::GREEK_TEXT_V1);
+        european.insert(PackId::LATIN_TEXT_V1);
         assert_eq!(
             PackSet::new([
-                PackId::LATIN_V1,
-                PackId::GREEK_LIMITED_V1,
-                PackId::CYRILLIC_LIMITED_V1
+                PackId::LATIN_TEXT_V1,
+                PackId::GREEK_TEXT_V1,
+                PackId::CYRILLIC_TEXT_V1
             ]),
             Ok(european)
         );
         let mut multilingual = european;
-        multilingual.insert(PackId::CJK_LIMITED_V1);
+        multilingual.insert(PackId::EAST_ASIAN_TEXT_V1);
         assert_eq!(
             PackSet::new([
-                PackId::CJK_LIMITED_V1,
-                PackId::LATIN_V1,
-                PackId::CYRILLIC_LIMITED_V1,
-                PackId::GREEK_LIMITED_V1
+                PackId::EAST_ASIAN_TEXT_V1,
+                PackId::LATIN_TEXT_V1,
+                PackId::CYRILLIC_TEXT_V1,
+                PackId::GREEK_TEXT_V1
             ]),
             Ok(multilingual)
         );

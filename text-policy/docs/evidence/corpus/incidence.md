@@ -18,7 +18,7 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 **Normalization.** `non-nfc@1` matched 297 Yoruba sentences (30%), with 1,985 segments that spell a tone mark or the dot below as a separate combining character, such as n followed by U+0300 COMBINING GRAVE ACCENT. It matched 90 Hindi sentences (9%). Of their 131 segments, 129 use a precomposed nukta letter such as U+095E DEVANAGARI LETTER FA, which NFC decomposes, and 2 type the nukta after the virama. In Arabic it matched 10 sentences that type SHADDA (U+0651) before FATHA or KASRA, the reverse of canonical order. These are ordinary spellings, and both field profiles repair this rule rather than refuse it.
 
-**Writing-system packs.** `latin@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses no French sentence: every pack admits the U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE that French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches those 263 spaces in 146 sentences. `cjk-limited@1` refuses 111 Japanese sentences (11%), all for Latin letters such as HIV, which a field allowing both packs accepts: with `latin@1` as well, it refuses none. 103 Japanese sentences (10%) contain fullwidth forms, mostly the fullwidth parentheses U+FF08 and U+FF09 and the fullwidth tilde U+FF5E of ranges; `width-forms@1` matches them, and no preset selects that rule.
+**Writing-system packs.** `latin-text@1` refuses 791 Yoruba sentences (79%), whose letters with a dot below and a tone mark are outside its spellings. It refuses no French sentence: every pack admits the U+00A0 NO-BREAK SPACE and U+2009 THIN SPACE that French typography puts inside guillemets, before colons, semicolons and units, and between digit groups. `space-variants@1` matches those 263 spaces in 146 sentences. `east-asian-text@1` refuses 111 Japanese sentences (11%), all for Latin letters such as HIV, which a field allowing both packs accepts: with `latin-text@1` as well, it refuses none. 103 Japanese sentences (10%) contain fullwidth forms, mostly the fullwidth parentheses U+FF08 and U+FF09 and the fullwidth tilde U+FF5E of ranges; `width-forms@1` matches them, and no preset selects that rule.
 
 **Stray marks and spaces.** `detached-marks@1` found combining marks after a space or at the start of a sentence: 8 Yoruba sentences, 2 Arabic tanwin marks, 1 Hindi vowel sign and 1 Thai tone mark. These are typing errors in the source text, so the warnings are correct. 219 Thai sentences (22%) end in a space, as do 19 Arabic and 13 Hindi sentences. `repeated-spaces@1` found double spaces in English (1), French (4), Hindi (7) and Thai (1).
 
@@ -64,10 +64,10 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/blank@1` | · | · | · | · | · | · | · | · |
 | `rule/blank-substitutes@1` | · | · | · | · | · | · | · | · |
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
-| `repertoire/cjk-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
-| `repertoire/cyrillic-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
-| `repertoire/greek-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
-| `repertoire/latin@1` | · | · | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
+| `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
+| `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
+| `repertoire/greek-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
+| `repertoire/latin-text@1` | · | · | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 1 | · |
 | `exempt/invisibles@1/joining-zwnj` | · | · | · | 715 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 1 | · | · | · | · | · |
@@ -91,10 +91,10 @@ Matches per million scalars, for features with at least one match.
 | `rule/repeated-spaces@1` | 8 | 27 | 8 | · | · | · | 72 | · |
 | `rule/detached-marks@1` | · | · | 8 | · | 18 | · | 8 | 74 |
 | `rule/mixed-script-words@1` | · | · | · | 8 | · | · | · | · |
-| `repertoire/cjk-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 12038 | 480288 | 735459 |
-| `repertoire/cyrillic-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
-| `repertoire/greek-limited@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
-| `repertoire/latin@1` | · | · | 732245 | 785271 | 802754 | 964031 | 478382 | 33675 |
+| `repertoire/cyrillic-text@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
+| `repertoire/east-asian-text@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 12038 | 480288 | 735459 |
+| `repertoire/greek-text@1` | 809687 | 809726 | 753060 | 796925 | 805322 | 976069 | 480288 | 735459 |
+| `repertoire/latin-text@1` | · | · | 732245 | 785271 | 802754 | 964031 | 478382 | 33675 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 8 | · |
 | `exempt/invisibles@1/joining-zwnj` | · | · | · | 14073 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 17 | · | · | · | · | · |
@@ -203,7 +203,7 @@ Each sentence was checked as it stands under `prose@1` and `label@1` with any wr
 
 The fields refuse ordinary edited text only for its own typing errors and the one lookalike: `prose@1` refuses 12 of the 7,976 sentences, each for an accent or vowel sign with no letter to attach to, and `label@1` also refuses the 13 with a double space and the Persian sentence with a Latin letter in a word.
 
-With `latin@1` in place of any writing system, the English, French and Yoruba sentences give these decisions.
+With `latin-text@1` in place of any writing system, the English, French and Yoruba sentences give these decisions.
 
 <!-- BEGIN TABLE: decisions-latin -->
 | Decision | `eng_Latn` | `fra_Latn` | `yor_Latn` |
@@ -229,7 +229,7 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Violates `repertoire@1` | · | · | 791 |
 <!-- END TABLE: decisions-latin -->
 
-`latin@1` changes no decision for English or French: `prose@1` keeps the French no-break and thin spaces, which every pack admits, and `label@1` replaces them with ordinary spaces. It refuses 783 Yoruba sentences (79%) that pass with any writing system, so a field that may receive Yoruba should allow any writing system.
+`latin-text@1` changes no decision for English or French: `prose@1` keeps the French no-break and thin spaces, which every pack admits, and `label@1` replaces them with ordinary spaces. It refuses 783 Yoruba sentences (79%) that pass with any writing system, so a field that may receive Yoruba should allow any writing system.
 
 ## What the extension shows
 

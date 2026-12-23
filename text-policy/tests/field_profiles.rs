@@ -26,9 +26,9 @@ fn exact(start: usize, end: usize) -> Place {
 /// Latin, Greek and Cyrillic.
 fn european() -> PackSet {
     PackSet::new([
-        PackId::LATIN_V1,
-        PackId::GREEK_LIMITED_V1,
-        PackId::CYRILLIC_LIMITED_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::GREEK_TEXT_V1,
+        PackId::CYRILLIC_TEXT_V1,
     ])
     .unwrap()
 }
@@ -36,7 +36,7 @@ fn european() -> PackSet {
 /// Latin, Greek, Cyrillic and CJK.
 fn multilingual() -> PackSet {
     let mut packs = european();
-    packs.insert(PackId::CJK_LIMITED_V1);
+    packs.insert(PackId::EAST_ASIAN_TEXT_V1);
     packs
 }
 
@@ -112,7 +112,7 @@ fn has(refused: &Refused, subject: Subject) -> bool {
 fn field(field_id: PresetId) -> Policy {
     PolicyBuilder::new(Edition::U18_0_2026)
         .preset(field_id)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap()
 }
@@ -162,28 +162,28 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
 
 #[test]
 fn pack_configuration_and_frozen_identity() {
-    let latin = PackSet::from(PackId::LATIN_V1);
+    let latin = PackSet::from(PackId::LATIN_TEXT_V1);
     let mut doubled = latin;
-    doubled.insert(PackId::LATIN_V1);
+    doubled.insert(PackId::LATIN_TEXT_V1);
     let resolved = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(doubled))
         .build()
         .unwrap();
-    assert_eq!(pack_ids(&resolved), ["latin@1"]);
+    assert_eq!(pack_ids(&resolved), ["latin-text@1"]);
     assert!(resolved.rules().next().is_none());
 
     for (packs, ids) in [
         (
             european(),
-            &["cyrillic-limited@1", "greek-limited@1", "latin@1"][..],
+            &["cyrillic-text@1", "greek-text@1", "latin-text@1"][..],
         ),
         (
             multilingual(),
             &[
-                "cjk-limited@1",
-                "cyrillic-limited@1",
-                "greek-limited@1",
-                "latin@1",
+                "cyrillic-text@1",
+                "east-asian-text@1",
+                "greek-text@1",
+                "latin-text@1",
             ][..],
         ),
     ] {
@@ -203,7 +203,7 @@ fn pack_configuration_and_frozen_identity() {
     );
     assert_eq!(PackId::from_id("unknown@1"), None);
 
-    let latin = || Repertoire::packs(PackId::LATIN_V1.into());
+    let latin = || Repertoire::packs(PackId::LATIN_TEXT_V1.into());
     for (builder, last) in [
         (
             PolicyBuilder::new(Edition::U18_0_2026)
@@ -239,14 +239,14 @@ fn pack_configuration_and_frozen_identity() {
         assert_eq!(PresetId::from_id(id_str), Some(field_id));
         let policy = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(field_id)
-            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
             .limit(Unit::Scalars, at_most_3)
             .limit(Unit::Bytes, at_most_3)
             .build()
             .unwrap();
         let profile = policy.clone();
         assert_eq!(profile.preset().map(|f| f.as_str()), Some(id_str));
-        assert_eq!(pack_ids(&profile), ["latin@1"], "{id_str}");
+        assert_eq!(pack_ids(&profile), ["latin-text@1"], "{id_str}");
         assert_eq!(accepted(&profile, "abc").as_str(), "abc");
         assert_eq!(describe(&refuse(&profile, "éé")), "output: bytes:max field");
         assert_eq!(
@@ -261,11 +261,11 @@ fn pack_configuration_and_frozen_identity() {
         let greek = policy
             .clone()
             .into_builder()
-            .repertoire(Repertoire::packs(PackId::GREEK_LIMITED_V1.into()))
+            .repertoire(Repertoire::packs(PackId::GREEK_TEXT_V1.into()))
             .build()
             .unwrap();
         assert_eq!(greek.preset(), policy.preset());
-        assert_eq!(pack_ids(&greek), ["greek-limited@1"]);
+        assert_eq!(pack_ids(&greek), ["greek-text@1"]);
 
         let unrestricted = policy
             .clone()
@@ -288,7 +288,7 @@ fn pack_configuration_and_frozen_identity() {
 #[test]
 fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
@@ -301,11 +301,11 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
     );
 
     for (pack, scalar, nfc) in [
-        (PackId::LATIN_V1, '\u{1FEF}', '`'),
-        (PackId::LATIN_V1, '\u{037E}', ';'),
-        (PackId::GREEK_LIMITED_V1, '\u{037E}', ';'),
-        (PackId::CYRILLIC_LIMITED_V1, '\u{037E}', ';'),
-        (PackId::CJK_LIMITED_V1, '\u{037E}', ';'),
+        (PackId::LATIN_TEXT_V1, '\u{1FEF}', '`'),
+        (PackId::LATIN_TEXT_V1, '\u{037E}', ';'),
+        (PackId::GREEK_TEXT_V1, '\u{037E}', ';'),
+        (PackId::CYRILLIC_TEXT_V1, '\u{037E}', ';'),
+        (PackId::EAST_ASIAN_TEXT_V1, '\u{037E}', ';'),
     ] {
         let input = format!("\u{FEFF}{scalar}");
         let normalized = nfc.to_string();
@@ -342,67 +342,70 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
 }
 
 #[test]
-fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
+fn packs_accept_real_orthographies_in_nfc_and_nfd() {
     for (packs, sample) in [
         (
-            PackSet::from(PackId::GREEK_LIMITED_V1),
+            PackSet::from(PackId::GREEK_TEXT_V1),
             "Καλημέρα σας, πώς είστε;",
         ),
         (
-            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            PackSet::from(PackId::CYRILLIC_TEXT_V1),
             "Всё хорошо, ещё увидимся.",
         ),
         (
-            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            PackSet::from(PackId::CYRILLIC_TEXT_V1),
             "Українська мова єднає, ґанок біля хати.",
         ),
         (
-            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            PackSet::from(PackId::CYRILLIC_TEXT_V1),
             "Добро јутро, људи! Ђорђе чита књигу.",
         ),
         (
-            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            PackSet::from(PackId::CYRILLIC_TEXT_V1),
             "Казах ѝ новината. КАЗАХ Ѝ НОВИНАТА.",
         ),
         (
-            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            PackSet::from(PackId::CYRILLIC_TEXT_V1),
             "Сѐ е добро. СЀ Е ДОБРО.",
         ),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "　「おはよう」、みんなで学校へ行こう。",
         ),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "二〇二六年に会いましょう。",
         ),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "今天我们一起学习中文。",
         ),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "我们二〇二六年见。"),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
+            "我们二〇二六年见。",
+        ),
+        (
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "今天我們一起學習中文。",
         ),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "𠮟る"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "𠮟る"),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "鿏和鿔都是化学元素。",
         ),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "㶲分析"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "㶲分析"),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "𨧀和䥑都是化學元素。",
         ),
         (
-            PackSet::from(PackId::CJK_LIMITED_V1),
+            PackSet::from(PackId::EAST_ASIAN_TEXT_V1),
             "안녕하세요! 같이 한글을 읽어요.",
         ),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "ㄱ자 모양"),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "ㄷ 불규칙 활용"),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "ㅋㅋㅋ"),
-        (PackSet::from(PackId::CJK_LIMITED_V1), "　「」"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "ㄱ자 모양"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "ㄷ 불규칙 활용"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "ㅋㅋㅋ"),
+        (PackSet::from(PackId::EAST_ASIAN_TEXT_V1), "　「」"),
         (multilingual(), "が　text"),
         (multilingual(), "Tシャツ iPhone用 K팝"),
     ] {
@@ -427,7 +430,7 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
 fn cjk_labels_accept_japanese_marks_and_name_spellings() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .unwrap();
     for input in [
@@ -444,9 +447,9 @@ fn cjk_labels_accept_japanese_marks_and_name_spellings() {
 }
 
 #[test]
-fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
-    let cjk = PackSet::from(PackId::CJK_LIMITED_V1);
-    let greek = PackSet::from(PackId::GREEK_LIMITED_V1);
+fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
+    let cjk = PackSet::from(PackId::EAST_ASIAN_TEXT_V1);
+    let greek = PackSet::from(PackId::GREEK_TEXT_V1);
     let multi = multilingual();
     for (packs, input, range, kind) in [
         (
@@ -597,7 +600,7 @@ fn cjk_fields_refuse_circled_kana() {
     ] {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(field_id)
-            .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+            .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
             .build()
             .unwrap();
         let refused = refuse(&profile, input);
@@ -714,7 +717,7 @@ fn mixed_script_checks_letter_and_mark_words() {
 fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
     let profile = field(PresetId::PROSE_V1);
     let repertoire_only = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
@@ -757,7 +760,7 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
 #[test]
 fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     let invalid = Reason::OutsideRepertoire {
@@ -790,11 +793,11 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
 #[test]
 fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
     for (packs, input, range) in [
-        (PackSet::from(PackId::GREEK_LIMITED_V1), "α\u{0341}β", 0..4),
+        (PackSet::from(PackId::GREEK_TEXT_V1), "α\u{0341}β", 0..4),
         (european(), "α\u{0341}β", 0..4),
-        (PackSet::from(PackId::LATIN_V1), "x\u{0301}y", 0..3),
+        (PackSet::from(PackId::LATIN_TEXT_V1), "x\u{0301}y", 0..3),
         (
-            PackSet::from(PackId::GREEK_LIMITED_V1),
+            PackSet::from(PackId::GREEK_TEXT_V1),
             "ι\u{0301}\u{0308}β",
             0..6,
         ),
@@ -1161,7 +1164,7 @@ fn multilingual_display_name_and_prose_corpus() {
         .unwrap();
     let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
 
@@ -1275,7 +1278,7 @@ fn multilingual_display_name_and_prose_corpus() {
         }
     );
 
-    // prose@1 unrestricted and prose@1 with latin@1.
+    // prose@1 unrestricted and prose@1 with latin-text@1.
     let multiline = "𠮷田\nKalāʻau\nสวัสดี\u{200B}ครับ";
     assert_eq!(accepted(&prose_unrestricted, multiline).as_str(), multiline);
     for (input, expected) in [
@@ -1327,7 +1330,7 @@ fn multilingual_display_name_and_prose_corpus() {
         );
     }
 
-    // Yoruba multi-scalar letters have no single precomposed NFC scalar: latin@1
+    // Yoruba multi-scalar letters have no single precomposed NFC scalar: latin-text@1
     // refuses them, whereas Repertoire::unrestricted() accepts them.
     for yoruba in [
         "\u{1EB9}\u{0301}",
@@ -1339,7 +1342,7 @@ fn multilingual_display_name_and_prose_corpus() {
         let refused = refuse(&prose_latin, yoruba);
         assert!(
             has(&refused, Subject::Repertoire),
-            "latin@1 on {yoruba:?}: {}",
+            "latin-text@1 on {yoruba:?}: {}",
             describe(&refused)
         );
     }

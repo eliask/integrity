@@ -301,7 +301,7 @@ def main():
             "prevalence": incidence_table(summary, manifest, per_scalars=True),
             "fixtures": fixture_table(args.fixture_results),
             "decisions": decision_table(outcomes, manifest, columns, "any"),
-            "decisions-latin": decision_table(outcomes, manifest, latin, "latin@1"),
+            "decisions-latin": decision_table(outcomes, manifest, latin, "latin-text@1"),
             "notifications": notification_table(outcomes, columns),
             "warnings": headline_table(outcomes, columns),
             "fixture-outcomes": fixture_outcome_table(outcomes),

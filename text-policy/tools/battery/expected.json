@@ -700,7 +700,7 @@
    "flores200/dev/yor_Latn/0994": "pass\tnon-nfc@1",
    "flores200/dev/yor_Latn/0995": "pass\tnon-nfc@1"
   },
-  "corpus prose@1:latin@1": {
+  "corpus prose@1:latin-text@1": {
    "flores200/dev/fra_Latn/0051": "pass\tline-end-whitespace@1",
    "flores200/dev/fra_Latn/0697": "pass\tline-end-whitespace@1",
    "flores200/dev/yor_Latn/0001": "refuse\trepertoire:UnsupportedSpelling",
@@ -1590,14 +1590,14 @@
    "vie mixed U+1EC5 vs e+U+0302+U+0303": "pass\tnon-nfc@1",
    "yor Shola fully decomposed": "pass\tnon-nfc@1"
   },
-  "names label@1:cjk-limited@1+latin@1": {
+  "names label@1:east-asian-text@1+latin-text@1": {
    "jpn Hangul+Katakana glued": "refuse\tmixed-script-words@1",
    "jpn U+20BB7 yoshida": "refuse\trepertoire:OutsideRepertoire",
    "jpn variation selector kanji+IVS U+8FBB U+E0101": "refuse\trepertoire:UnsupportedSpelling",
    "kor Hangul syllable+extra jamo trailing": "refuse\trepertoire:OutsideRepertoire",
    "kor jamo conjoining": "pass\tnon-nfc@1"
   },
-  "names label@1:latin@1": {
+  "names label@1:latin-text@1": {
    "fra Jean-Pierre U+2011": "pass\thyphen-variants@1",
    "fra NBSP before ;": "pass\tspace-variants@1",
    "fra decomposed e acute": "pass\tnon-nfc@1",
@@ -1765,7 +1765,7 @@
    "zw_watermark.txt": "refuse\tinvisibles@1",
    "zwj_emoji.txt": "pass\touter-whitespace@1"
   },
-  "samples label@1:latin@1": {
+  "samples label@1:latin-text@1": {
    "arabic_comment.py": "refuse\tline-breaks@1,repertoire:OutsideRepertoire",
    "arabic_with_alm.txt": "refuse\tdirection-marks@1,repertoire:OutsideRepertoire",
    "bidi.c": "refuse\tbidi-controls@1,invisibles@1,line-breaks@1,repeated-spaces@1,repertoire:OutsideRepertoire",
