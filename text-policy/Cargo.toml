@@ -132,6 +132,10 @@ name = "policy_string_examples"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]
+name = "catalogue_locations"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
 name = "policy_builder"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 

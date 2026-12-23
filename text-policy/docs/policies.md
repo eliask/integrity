@@ -99,7 +99,7 @@ In the output, the space left before the line feed carries the combining acute a
 
 ## Length limits
 
-`limit(unit, LimitBounds { min, max })` sets inclusive bounds for one unit, measured on the accepted value after every repair and NFC. Use `Some(n)` for a bound and `None` for an open end. Calling `limit` again for the same unit replaces both bounds, so set a unit's minimum and maximum in one call; two `None`s remove its limit. Limits in different units apply together, and every bound is at most `MAX_POLICY_INT`, 9,007,199,254,740,991. A limit belongs to the policy and refuses; a cap belongs to the call and gives an error. [Choose a count](design.md#choose-a-count) · [`build` and `limit` in policy.rs](../src/policy.rs)
+`limit(unit, LimitBounds { min, max })` sets inclusive bounds for one unit, measured on the accepted value after every repair and NFC. Use `Some(n)` for a bound and `None` for an open end. Calling `limit` again for the same unit replaces both bounds, so set a unit's minimum and maximum in one call; two `None`s remove its limit. Limits in different units apply together, and every bound is at most `MAX_POLICY_INT`, 9,007,199,254,740,991. A limit belongs to the policy and refuses; a cap belongs to the call and gives an error. [Choose a count](design.md#choose-a-count)
 
 Count in the destination's unit. HTML `maxlength` counts UTF-16 code units. A decomposed spelling of Renée takes six units before composition and five after, so it fits a five-unit field once `non-nfc@1` repairs it. `Li \u{1F469}\u{200D}\u{1F4BB}`, a woman technologist emoji after `Li `, has four grapheme clusters but eight units, so a grapheme maximum of five admits a value the field cuts. Where the check runs matters as much as the unit. [Where to check](destinations.md#where-to-check)
 
@@ -170,43 +170,45 @@ The rule does not catch a Thai, Lao, Khmer or Myanmar lookalike at the very star
 
 ## First-principles rules
 
-Choose one action per rule: reject, repair or permit. A rule without an action permits. `build` returns a `BuildError` for a missing or empty repertoire, a repair requested for a rule without one, an out-of-range or inverted limit, and a rule or pack whose Cargo feature the build leaves out. [`build` in policy.rs](../src/policy.rs) · [Length limits](#length-limits)
+Choose one action per rule: reject, repair or permit. A rule without an action permits. `build` returns a `BuildError` for a missing or empty repertoire, a repair requested for a rule without one, an out-of-range or inverted limit, and a rule or pack whose Cargo feature the build leaves out. [Length limits](#length-limits)
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `soft-hyphens@1`, `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused). `blank@1` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank@1`. For a required label, set a final minimum of one grapheme. Keep `blank@1` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
 
 At the check that fails, every match of every rejected rule is a violation, so overlapping rules each report their own matches at the same place: a right-to-left override counts once under `bidi-controls@1` and once under `invisibles@1`. [Refusals](../spec/core-1.md#refusals)
 
+The Location column gives the range one match covers. A violation reports that range, and a rule that repairs edits the same range, with touching edits of one pass joined into one record. A violation found after repairs is mapped back to the original input, so it can come out as disjoint or covering ranges. Each example gives exactly that one violation, in UTF-8 bytes, when the rule alone is rejected with an unrestricted repertoire; the repertoire's example uses `latin@1`. [Repair records](../spec/core-1.md#repair-records) · [Provenance](../spec/core-1.md#provenance-and-surviving-spans)
+
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
 <!-- BEGIN TABLE: first-principles-rules -->
-| Rule | Matches | Repair | Data |
-| --- | --- | --- | --- |
-| `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `emoji@1` | Emoji sequences and emoji presentation scalars outside registered text-presentation pairs |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `bidi-controls@1` | Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text |  | Unicode 18.0.0 |
-| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR |  | Unicode 18.0.0 |
-| `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF |  | Unicode 18.0.0 |
-| `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C |  | Unicode 18.0.0 |
-| `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> |  | Unicode 18.0.0 |
-| `private-use@1` | Unicode Private_Use scalars (General_Category=Co) |  | Unicode 18.0.0 |
-| `unassigned@1` | Unassigned scalars (General_Category=Cn), including Unicode noncharacters |  | Unicode 18.0.0 |
-| `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Rewrites each in its composed form (NFC) | Unicode 18.0.0 |
-| `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF | Converts each to a line feed (LF) | Fixed scalar set |
-| `line-breaks@1` | Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS) |  | Fixed scalar set |
-| `soft-hyphens@1` | Each U+00AD SOFT HYPHEN | Removes them | Fixed scalar |
-| `paste-debris@1` | Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text | Removes them | Unicode 18.0.0 |
-| `space-variants@1` | Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F) | Replaces each with an ordinary space | Fixed scalar set |
-| `hyphen-variants@1` | Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Replaces each with an ordinary hyphen (-) | Fixed scalar set |
-| `nonstandard-separators@1` | U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007 |  | Unicode 18.0.0 |
-| `line-end-whitespace@1` | Horizontal whitespace runs immediately before a hard line break or at field end | Trims them | Unicode 18.0.0 |
-| `outer-whitespace@1` | Leading and trailing White_Space runs at the edges of a field | Trims them | Unicode 18.0.0 |
-| `repeated-spaces@1` | Runs of two or more consecutive horizontal whitespace characters |  | Unicode 18.0.0 |
-| `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence |  | Unicode 18.0.0, Emoji 18.0 |
-| `excessive-marks@1` | Seventh and subsequent consecutive combining marks (Mn, Mc, Me) in NFD within a single mark run |  | Unicode 18.0.0 |
-| `blank@1` | Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match |  | Unicode 18.0.0, fixed list |
-| `mixed-script-words@1` | Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script |  | Unicode 18.0.0 |
-| `repertoire@1` | Scalars and combining sequences outside the selected pack union |  | [Writing-system packs](#writing-system-packs) |
+| Rule | Matches | Location | Repair | Data |
+| --- | --- | --- | --- | --- |
+| `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers | Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `emoji@1` | Emoji sequences and emoji presentation scalars outside registered text-presentation pairs | A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling. For example, `"a\u{1F469}\u{200D}\u{1F4BB}"` at `[1,12)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `bidi-controls@1` | Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text | Each matched scalar. For example, `"a\u{202E}b"` at `[1,4)`. |  | Unicode 18.0.0 |
+| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts | Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one. For example, `"a\u{200B}b"` at `[1,4)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
+| `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF | Each matched scalar. For example, `"a\rb"` at `[1,2)`. |  | Unicode 18.0.0 |
+| `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
+| `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> | Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`. |  | Unicode 18.0.0 |
+| `private-use@1` | Unicode Private_Use scalars (General_Category=Co) | Each matched scalar. For example, `"a\u{E000}"` at `[1,4)`. |  | Unicode 18.0.0 |
+| `unassigned@1` | Unassigned scalars (General_Category=Cn), including Unicode noncharacters | Each matched scalar. For example, `"a\u{0378}"` at `[1,3)`. |  | Unicode 18.0.0 |
+| `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Each normalization segment whose NFC differs, its unchanged edges included. For example, `"ae\u{0301}"` at `[1,4)`. | Rewrites each in its composed form (NFC) | Unicode 18.0.0 |
+| `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF | Each CRLF pair or lone CR. For example, `"a\r\nb"` at `[1,3)`. | Converts each to a line feed (LF) | Fixed scalar set |
+| `line-breaks@1` | Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS) | Each CRLF pair or other hard-break scalar. For example, `"a\r\nb"` at `[1,3)`. |  | Fixed scalar set |
+| `soft-hyphens@1` | Each U+00AD SOFT HYPHEN | Each matched scalar. For example, `"a\u{00AD}b"` at `[1,3)`. | Removes them | Fixed scalar |
+| `paste-debris@1` | Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text | Each matched scalar. For example, `"a\u{2060}b"` at `[1,4)`. | Removes them | Unicode 18.0.0 |
+| `space-variants@1` | Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F) | Each matched scalar. For example, `"a\u{00A0}b"` at `[1,3)`. | Replaces each with an ordinary space | Fixed scalar set |
+| `hyphen-variants@1` | Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Each matched scalar. For example, `"a\u{2010}b"` at `[1,4)`. | Replaces each with an ordinary hyphen (-) | Fixed scalar set |
+| `nonstandard-separators@1` | U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007 | Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`. |  | Unicode 18.0.0 |
+| `line-end-whitespace@1` | Horizontal whitespace runs immediately before a hard line break or at field end | Each maximal horizontal whitespace run before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`. | Trims them | Unicode 18.0.0 |
+| `outer-whitespace@1` | Leading and trailing White_Space runs at the edges of a field | The leading run and the trailing run; a text of only whitespace is one run. For example, `"  a"` at `[0,2)`. | Trims them | Unicode 18.0.0 |
+| `repeated-spaces@1` | Runs of two or more consecutive horizontal whitespace characters | Each maximal run of two or more horizontal whitespace scalars. For example, `"a  b"` at `[1,3)`. |  | Unicode 18.0.0 |
+| `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence | From the first mark or extender with no base to the end of its run of marks and extenders. For example, `"\u{0301}\u{0302}a"` at `[0,4)`. |  | Unicode 18.0.0, Emoji 18.0 |
+| `excessive-marks@1` | Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD | The whole run of marks, from the scalar that holds its first mark to the end of the scalar that holds its last, so a precomposed letter whose decomposition starts the run is included. For example, `"a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}"` at `[1,15)`. |  | Unicode 18.0.0 |
+| `blank@1` | Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match | The whole text. For example, `" \u{3000}"` at `[0,4)`. |  | Unicode 18.0.0, fixed list |
+| `mixed-script-words@1` | Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script | The whole word. For example, `"p\u{0430}ypal pay"` at `[0,7)`. |  | Unicode 18.0.0 |
+| `repertoire@1` | Scalars and combining sequences outside the selected pack union | Each scalar outside the packs; a combining sequence that no pack spells, from its base, or its first mark when it has none, through its last mark; and under `cjk-limited@1` each U+3000 with no CJK character beside it. For example, `"a\u{0430}"` at `[1,3)`. |  | [Writing-system packs](#writing-system-packs) |
 <!-- END TABLE: first-principles-rules -->
 
 ## What an ID promises
@@ -240,7 +242,7 @@ The language and cancellation markers themselves pass. So do controls that affec
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
-`emoji@1` is reject-only (`BuildError::NoRepair(RuleId::EMOJI_V1)` is returned if repair is requested). Matching stops at the first non-emoji scalar in a cluster such as an attached combining mark. [`emoji` in emoji.rs](../src/matchers/emoji.rs)
+`emoji@1` is reject-only (`BuildError::NoRepair(RuleId::EMOJI_V1)` is returned if repair is requested). Matching stops at the first non-emoji scalar in a cluster such as an attached combining mark.
 
 ## Copy-paste repairs and spacing
 
@@ -262,7 +264,7 @@ Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085,
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 
-A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}` or attempting to trim the space with an attached accent in `"a \u{0301}\n"`. Deleting a character that extends the cluster before it, such as U+200C before a space, ends that cluster at the deletion and is not a conflict. The conflict gives the original byte ranges involved. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs)
+A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}` or attempting to trim the space with an attached accent in `"a \u{0301}\n"`. Deleting a character that extends the cluster before it, such as U+200C before a space, ends that cluster at the deletion and is not a conflict. The conflict gives the original byte ranges involved. [Boundaries and structural checks](../spec/core-1.md#boundaries-and-structural-checks)
 
 ### Hidden channels in whitespace
 
