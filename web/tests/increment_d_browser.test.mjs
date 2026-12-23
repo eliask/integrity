@@ -239,7 +239,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
     await cdp.waitFor(
       "() => !document.querySelector('[data-role=\"pack-list\"]')?.hidden && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
-      "Selected packs (Latin) refuses Greek alpha",
+      "Selected packs (Latin text) refuses Greek alpha",
     );
     const packCheck = await cdp.evaluate(`({
       packs: Array.from(document.querySelectorAll('[data-role="pack-checkbox"]')).map((c) => ({ id: c.getAttribute('data-pack-id'), checked: c.checked })),
@@ -256,8 +256,8 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       { id: "cyrillic-text@1", checked: false },
       { id: "east-asian-text@1", checked: false },
     ]);
-    assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin");
-    assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin\)\./);
+    assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin text");
+    assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin text\)\./);
     assert.match(packCheck.affectedRep, /Allowed characters/);
     await checkInvariants("Packs refusal 1280x800");
     await capture("increment-d-packs-1280x800");
@@ -280,7 +280,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
     await cdp.waitFor(
       "() => !document.querySelector('[data-role=\"pack-list\"]')?.hidden && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
-      "Selected packs (Latin) refuses Greek alpha again",
+      "Selected packs (Latin text) refuses Greek alpha again",
     );
 
     // Adding Greek text admits Greek alpha live!

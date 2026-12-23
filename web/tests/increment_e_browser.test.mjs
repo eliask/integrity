@@ -640,8 +640,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     );
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('selected packs (Latin)') && document.querySelectorAll('.itd-marked-item-btn').length === 3",
-      "Emoji example under Selected packs (Latin) groups into 3 cluster marks",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('selected packs (Latin text)') && document.querySelectorAll('.itd-marked-item-btn').length === 3",
+      "Emoji example under Selected packs (Latin text) groups into 3 cluster marks",
     );
     const latinEmojiCheck = await cdp.evaluate(`({
       markedText: document.querySelector('[data-role="marked-list"]').textContent,
@@ -718,7 +718,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"Family emoji isn't in the selected packs (Latin).\")",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"Family emoji isn't in the selected packs (Latin text).\")",
       "Family emoji cluster headline under Latin pack",
     );
     const famHeadline = await cdp.evaluate(`({
@@ -737,7 +737,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"isn't in the selected packs (Latin).\")",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"isn't in the selected packs (Latin text).\")",
       "Combining-mark cluster under Latin pack settles",
     );
     const combCheck = await cdp.evaluate(`({
