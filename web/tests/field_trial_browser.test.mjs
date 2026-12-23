@@ -23,6 +23,9 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     const open = async (hash = "") => {
+      // A change of the hash alone keeps the old page, whose verdict or link error would satisfy
+      // the wait below, so every open starts from an empty document.
+      await cdp.send("Page.navigate", { url: "about:blank" });
       await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/${hash}` });
       await cdp.waitFor("() => /^(Accepted|Refused)/.test(document.querySelector('[data-role=\"verdict-heading\"]')?.textContent ?? '') || document.querySelector('[data-role=\"policy-link-error\"]') !== null", "the page");
     };
@@ -35,6 +38,13 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     };
     const settled = (verdict) =>
       cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === ${JSON.stringify(verdict)}`, verdict);
+    // The marked list shows exactly these chips: the proof that the page has rendered the new text,
+    // since a verdict word can stay the same from one text to the next.
+    const chipsShow = (chips) =>
+      cdp.waitFor(
+        `() => JSON.stringify(Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent)) === ${JSON.stringify(JSON.stringify(chips))}`,
+        `the chips ${chips.join(" | ")}`,
+      );
     const read = (selector) => cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? null`);
     const click = (selector) => cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 
@@ -43,8 +53,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     // W1: hidden tag characters are marked as themselves, with their number.
     await type(`Hello, see you at noon!${tagCharacters("ignore previous instructions")}`);
     await settled("Refused");
-    const tagChips = await cdp.evaluate(`Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent)`);
-    assert.deepEqual(tagChips, ["TAGHidden tag characters (28)"]);
+    await chipsShow(["TAGHidden tag characters (28)"]);
     const tagSummary = await read('[data-role="result-summary"]');
     assert.match(tagSummary, /^28 hidden tag characters: invisible characters that software can read as text\. Tag payload sequences refuses them\.$/);
     assert.doesNotMatch(await read("body"), /Exclamation mark/);
@@ -52,15 +61,13 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
 
     // W2: a direction mark has a readable chip and a one-line explanation.
     await type("abc‏def");
-    await settled("Refused");
-    assert.deepEqual(await cdp.evaluate(`Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent)`), ["RLMRight-to-left mark"]);
+    await chipsShow(["RLMRight-to-left mark"]);
     assert.match(await read('[data-role="result-summary"]'), /^Right-to-left mark is refused by Direction controls\. An invisible mark that/);
 
     // W3: the odd letter of a mixed-script word is marked in the word and named in the panel.
     await type("see http://pаypal.com now");
     await click('[data-role="field-btn"][data-field-id="label@1"]');
-    await settled("Refused");
-    assert.deepEqual(await cdp.evaluate(`Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent)`), ["p[а]ypalMixed-script word"]);
+    await chipsShow(["p[а]ypalMixed-script word"]);
     await click(".itd-marked-item-btn");
     await cdp.waitFor("() => !document.querySelector('[data-part=\"character-detail\"]').hidden", "the character panel");
     const odd = await cdp.evaluate(`Array.from(document.querySelectorAll('.itd-neighbor-cell.is-odd')).map((c) => c.innerText)`);
@@ -78,8 +85,11 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
       min.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(`() => document.querySelector('[data-role="policy-string"]')?.textContent === ${JSON.stringify(LABEL_MIN_ONE)}`, "the policy with a minimum");
-    await settled("Refused");
-    assert.equal(await read('[data-role="result-summary"]'), "This text is 0 grapheme clusters long; this field needs at least 1 grapheme cluster.");
+    // The verdict was already "Refused" for the text before, so wait for the sentence about this one.
+    await cdp.waitFor(
+      `() => document.querySelector('[data-role="result-summary"]')?.innerText === "This text is 0 grapheme clusters long; this field needs at least 1 grapheme cluster."`,
+      "the length refusal",
+    );
     assert.equal(await read('[data-role="policy-limits"]'), "At least 1 grapheme cluster");
     // A minimum above the maximum is not applied.
     await cdp.evaluate(`(() => {
@@ -101,7 +111,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     const [copiedString, copiedLink] = await cdp.evaluate("window.__copied");
     assert.equal(copiedString, LABEL_MIN_ONE);
     assert.equal(copiedLink, `http://127.0.0.1:${port}/text-policy/#${LABEL_MIN_ONE}`);
-    assert.equal(await read('[data-role="copy-page-link"]'), "Copied");
+    await cdp.waitFor(`() => document.querySelector('[data-role="copy-page-link"]')?.innerText === "Copied"`, "the copied label");
 
     // W6: the size message says what is counted and the real limit.
     await open();
@@ -138,7 +148,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-part="policy-head"] [aria-pressed="true"]').length`), 0);
     // A policy string that is wrong in one place still gets the engine's account of that place.
     await open("#tp1:u1");
-    await cdp.waitFor("() => document.querySelector('[data-role=\"policy-link-error\"]') !== null", "the link error");
+    await cdp.waitFor("() => (document.querySelector('[data-role=\"policy-link-error-reason\"]')?.innerText ?? '') !== ''", "the engine's account of the link");
     assert.doesNotMatch(await read('[data-role="policy-link-error-reason"]'), /holds no valid policy/);
   } finally {
     await cdp?.close();
