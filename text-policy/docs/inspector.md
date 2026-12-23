@@ -50,13 +50,13 @@ prose@1: pass | 11 bytes, 10 scalars, 10 UTF-16 units, 10 grapheme clusters | 4 
 
 ## Choose an operation
 
-Replace `--detail copied.txt` in the Cargo command with the arguments below. Use `-` for standard input. Bare `text-inspect` also reads standard input.
+Replace `--detail copied.txt` in the Cargo command with the arguments below. Use `-` for standard input. Bare `text-inspect` also reads standard input. `text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help` and `-V` is `--version`.
 
 For `compare` or `--policy`, use `-` for at most one input. For example, `compare - saved.txt` reads the first input from standard input and the second from `saved.txt`.
 
 | Arguments | Result |
 | --- | --- |
-| `FILE` | UTF-8 validity, counts, and unusual characters |
+| `FILE` or `inspect FILE` | UTF-8 validity, counts, and unusual characters |
 | `measure FILE` | UTF-8 validity and the four counts |
 | `--policy POLICY_FILE FILE` | Check against the `tp1:` string in a policy file |
 | `--policy-string STRING FILE` | Check against a `tp1:` policy string or a short form |
@@ -76,7 +76,7 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
 
-Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
+Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`, such as `--limit graphemes=1..64` for a required name; limits count the accepted output. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
 ## Editions
 
@@ -86,14 +86,16 @@ An edition the build does not install is refused with exit status 2, never repla
 
 ```text
 text-inspect: edition "u18.0.0-e18.0-cldr49-r2" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)
-text-inspect: invalid policy string: edition is not supported by this build at "u18.0.0-e18.0-cldr49-r2" (bytes 4..27)
+text-inspect: invalid policy string: edition "u18.0.0-e18.0-cldr49-r2" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1) (bytes 4..27)
 ```
 
 The first line answers `--edition u18.0.0-e18.0-cldr49-r2`, the second a `tp1:` string naming that edition. [Unavailable editions](../spec/edition-manifest-1.md#unavailable-editions)
 
 ## Policy strings
 
-A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action of every rule it uses, its length limits and byte-order-mark handling, ending in a checksum. It fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy in any build that installs its edition. A build that cannot reproduce the policy refuses the string. A policy file holds the string, optionally followed by one newline, which is what `--print-policy-string` writes.
+A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action of every rule it uses, its length limits and byte-order-mark handling, ending in a checksum. It fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy in any build that installs its edition. A build that cannot reproduce the policy refuses the string. A policy file holds the string on a line of its own, which is what `--print-policy-string` writes.
+
+`text-inspect` reads a policy file line by line, so the file survives editors and checkouts: the policy line may end in LF, CRLF or nothing, and the file may add blank lines and comment lines whose first character other than spaces and tabs is `#`. Anything else, such as white space around the string, a comment after it or a second policy line, is refused with the line number and the cause. The string itself is parsed as strictly as `--policy-string` parses a `tp1:` string, and the library's `Policy::parse` takes the string alone, without a line ending.
 
 ```sh
 text-inspect --print-policy-string --field prose@1 --allow latin@1 > prose-latin.txt
@@ -104,7 +106,7 @@ The string spells out every rule, so `prose@1` with `latin@1` is 347 bytes: `tp1
 
 You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. Only `--policy-string` and debugger links expand short forms, always under the newest edition the build installs; a policy file must hold a pinned string. `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin@1:`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. Policy reports from `--json` include the pinned string as `policy.policy_string`.
 
-`text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, and in a short form no setting that repeats what the preset already does. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `checksum does not match the policy at "0000000000000000" (bytes 32..48)`. [Policy string specification](../spec/policy-string-1.md)
+`text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, and in a short form no setting that repeats what the preset already does. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
 
 ## Ranges and shortened lists
 
@@ -163,8 +165,8 @@ A report longer than `--output-bytes` keeps its outcome, `operation`, `label`, p
 | Flag | Default | Scope |
 | --- | ---: | --- |
 | `--input-bytes` | 131,072 | Bytes of each input, shared by both files in a comparison. A longer input is not evaluated; the inspector reads at most one byte past the cap. |
-| `--output-bytes` | 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused value longer than the cap is left out. |
-| `--storage-bytes` | 72 per input byte plus 65,536: 9,502,720 for the default input cap | Working storage an operation holds at once |
+| `--output-bytes` | 16 per input byte, at least 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused value longer than the cap is left out. The default grows with `--input-bytes`, so a check of a large file that `--input-bytes` admits is not stopped by its own accepted copy. |
+| `--storage-bytes` | 72 per input byte plus 65,536: 9,502,720 for the default input cap | Working storage the engine holds at once in `inspect`, `measure`, a policy check, `explain` and `target code-bidi`. A check that copies nothing, such as a pass with no repairs, needs none. `anatomy`, `compare` and `target terminal` use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag. |
 | `--findings` | 100 | Entries listed per list: violations, repairs, characters, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation. Counts and verdicts never depend on it. |
 
 An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is cut as [Machine-readable output](#machine-readable-output) describes.

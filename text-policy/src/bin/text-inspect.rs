@@ -14,10 +14,11 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Action, Admission, BuildError, Edition, Input, LimitBounds, OperationError, Options, PackId,
-    PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId, Repertoire, Resource, RuleId,
-    Unit,
+    PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
+    Resource, RuleId, Unit,
 };
 
+use help::Topic;
 use render::Head;
 
 #[path = "inspector/anatomy.rs"]
@@ -26,6 +27,8 @@ mod anatomy;
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+#[path = "inspector/help.rs"]
+mod help;
 #[path = "inspector/inventory.rs"]
 mod inventory;
 // Shared with the library, which keeps them out of its public API.
@@ -53,91 +56,8 @@ const DEFAULT_FINDINGS: usize = 100;
 const POLICY_FILE_BYTES: usize = 65_536;
 
 const DEFAULT_INPUT_BYTES: u64 = 131_072;
-const DEFAULT_OUTPUT_BYTES: u64 = 2_097_152;
-
-const HELP: &str = "\
-Inspect source bytes or run one named operation.
-
-Usage:
-  text-inspect [--edition ID] [FILE|-]
-  text-inspect measure [--edition ID] [FILE|-]
-  text-inspect anatomy [--edition ID] [--range START..END] [--encoding utf8|utf16le|utf16be] [FILE|-]
-  text-inspect explain [--range START..END] [--encoding utf8|utf16le|utf16be]
-                       (--policy POLICY_FILE | --policy-string STRING | --field ID ... | --reject ID ...) [FILE|-]
-  text-inspect --policy POLICY_FILE [FILE|-]
-  text-inspect --policy-string STRING [FILE|-]
-  text-inspect --field ID (--allow PACK... | --unrestricted) [--reject ID]... [--repair ID]... [--limit UNIT=MAX] [--edition ID] [FILE|-]
-  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [--edition ID] [FILE|-]
-  text-inspect --print-policy-string (--policy POLICY_FILE | --policy-string STRING | --field ID ... | --reject ID ...)
-  text-inspect compare BEFORE AFTER
-  text-inspect target code-bidi [--edition ID] FILE
-  text-inspect target terminal [--edition ID] FILE
-  text-inspect facts --help   (experimental: count what texts contain, in JSON)
-
-Inspection reads stdin by default. Use - for stdin or -- before a literal path.
-anatomy decodes the verified scalar prefix (stopping cleanly at malformed UTF-8 or unpaired
-UTF-16 surrogates) and prints per-scalar spans, hex, UCD properties, raw scripts, and graphemes.
-explain requires a policy selector (--policy, --policy-string, --field, --allow, --reject,
---repair, or --limit) and emits compiler-diagnostic admission evidence and repairs/provenance.
---range START..END restricts anatomy display or highlights/filters explain output using half-open
-original byte coordinates (validated against the input length).
---encoding selects input decoding for anatomy or explain: utf8 (default), utf16le, utf16be.
-Report options: --detail, --json (schema 7).
-";
-
-const HELP_POLICY: &str = "\
-Length limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
---policy FILE loads a pinned tp1: policy string from a file, optionally followed by one newline.
---policy-string STRING loads a pinned tp1: string, or a short form such as label@1:any or
-           prose@1:any:line-end-whitespace@1=reject, which uses this build's newest edition and
-           prints the tp1: string it expands to on stderr.
---edition ID selects the Unicode edition for a policy built from --field, --allow, --reject,
-           --repair or --limit, and for inspect, measure, anatomy and target. It defaults to the
-           newest edition this build installs. A pinned policy names its own edition.
---print-policy-string prints the selected policy's tp1: string instead of checking input.
---field ID starts from the rules of a preset (prose@1 or label@1) and takes --allow PACK or
-           --unrestricted; --reject and --repair then change single rules.
---unrestricted selects an unrestricted repertoire for --field prose@1 or --field label@1.
-Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
-Repeat --allow to select a union of writing-system packs (defaults to unrestricted when no --field is given).
-Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-variants@1,
-hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the
-candidate before NFC and every selected rule must pass on the output.
---write writes passing accepted output bytes to stdout and a status headline to stderr.
-A refusal names its first violation, the check that failed and the exact count per rule, limit
-or repertoire; --detail lists the violations kept and the refused value at that check.
-Outcomes (JSON \"outcome\" and exit status):
-  pass           0  valid input, accepted text, identical bytes or nothing to flag
-  refuse         1  the policy refuses the input, including malformed input at ingress
-  invalid        1  inspect, measure, anatomy or target terminal read malformed input
-  different      1  compare found a differing byte
-  attention      1  target terminal found bytes that can act on a terminal or its reader
-  not-evaluated  3  an input is longer than --input-bytes
-  stopped        3  the operation or its report needs more output or storage than its cap
-Usage, I/O and internal errors exit 2. When the reader of standard output stops early, as
-head does, a report ends quietly with its outcome's exit status, and --write exits 2 quietly,
-since the accepted bytes were not all delivered.
-";
-
-/// The caps paragraph of the help, which names the default storage cap this build computes.
-fn write_caps_help(out: &mut impl Write) -> io::Result<()> {
-    let storage = Options::for_max_input(DEFAULT_INPUT_BYTES).storage_bytes();
-    write!(
-        out,
-        "\
-Caps: --input-bytes {DEFAULT_INPUT_BYTES} (each input; both together for compare),
-      --output-bytes {DEFAULT_OUTPUT_BYTES} (text an operation produces, and the whole report),
-      --storage-bytes {storage} (working storage; the default scales with --input-bytes),
-      --findings {DEFAULT_FINDINGS} (entries listed per report section).
-An input longer than the input cap is not evaluated. An operation that needs more output or
-storage than its cap stops with no result; JSON reports give the \"error\" and the \"limit\".
-A report longer than the output cap leaves out optional detail (texts, further list entries)
-and says it was cut. It always keeps the outcome, operation, label, path, policy and edition,
-a refusal's check, counts and first violation, and a pass's counts and number of repairs; when
-even those do not fit, the report stops with the error \"output_capacity\".
-"
-    )
-}
+/// The default output cap per byte of the input cap: 2 MiB at the default input cap.
+const OUTPUT_BYTES_PER_INPUT_BYTE: u64 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputEncoding {
@@ -214,7 +134,7 @@ enum Operation {
     Compare(OsString, OsString),
     Target(Target, OsString, Edition),
     PrintPolicyString(String),
-    Help,
+    Help(Topic),
     Version,
 }
 
@@ -317,15 +237,271 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, String> {
     })
 }
 
+/// Every option, and whether it takes a value.
+const OPTIONS: &[(&str, bool)] = &[
+    ("--json", false),
+    ("--detail", false),
+    ("--write", false),
+    ("--unrestricted", false),
+    ("--print-policy-string", false),
+    ("--help", false),
+    ("--version", false),
+    ("--range", true),
+    ("--encoding", true),
+    ("--policy", true),
+    ("--policy-string", true),
+    ("--edition", true),
+    ("--field", true),
+    ("--allow", true),
+    ("--reject", true),
+    ("--repair", true),
+    ("--limit", true),
+    ("--input-bytes", true),
+    ("--output-bytes", true),
+    ("--storage-bytes", true),
+    ("--findings", true),
+];
+
+/// The options that select a policy.
+const POLICY_OPTIONS: &[&str] = &[
+    "--policy",
+    "--policy-string",
+    "--field",
+    "--allow",
+    "--unrestricted",
+    "--reject",
+    "--repair",
+    "--limit",
+];
+
+/// The operations a first word can name.
+const OPERATIONS: &[&str] = &[
+    "inspect", "measure", "anatomy", "explain", "compare", "target", "facts", "help",
+];
+
+fn takes_value(name: &str) -> bool {
+    OPTIONS
+        .iter()
+        .any(|&(option, value)| value && option == name)
+}
+
+/// The number of single-character insertions, deletions and substitutions between `a` and `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut row = Vec::with_capacity(previous.len());
+        row.push(i + 1);
+        for (&cb, (&diagonal, &above)) in b.iter().zip(previous.iter().zip(previous.iter().skip(1)))
+        {
+            let left = row.last().copied().unwrap_or(0);
+            row.push(
+                (diagonal + usize::from(ca != cb))
+                    .min(above + 1)
+                    .min(left + 1),
+            );
+        }
+        previous = row;
+    }
+    previous.last().copied().unwrap_or(0)
+}
+
+/// The candidate `word` most likely misspells: one it starts with three or more letters of, or
+/// one at most two edits away (one for a candidate of up to four letters), ignoring case.
+fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let word = word.to_ascii_lowercase();
+    let letters = word.trim_start_matches('-').len();
+    candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let distance = if letters >= 3 && candidate.starts_with(word.as_str()) {
+                0
+            } else {
+                edit_distance(&word, candidate)
+            };
+            let allowed = if candidate.len() > 4 { 2 } else { 1 };
+            (distance <= allowed).then_some((distance, candidate))
+        })
+        .min_by_key(|&(distance, _)| distance)
+        .map(|(_, candidate)| candidate)
+}
+
+/// `; did you mean X?`, naming the candidate `word` most likely misspells.
+fn did_you_mean<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> String {
+    closest(word, candidates).map_or_else(String::new, |found| format!("; did you mean {found}?"))
+}
+
+fn unknown_option(arg: &OsStr) -> String {
+    let suggestion = arg.to_str().map_or_else(String::new, |name| {
+        let name = name.split_once('=').map_or(name, |(name, _)| name);
+        did_you_mean(name, OPTIONS.iter().map(|&(option, _)| option))
+    });
+    format!(
+        "unknown option {}{suggestion} (text-inspect --help lists the options)",
+        quote(arg)
+    )
+}
+
+/// What a value-taking `option` is missing.
+fn missing_value(option: &str) -> String {
+    let what = match option {
+        "--range" => "START..END",
+        "--encoding" => "utf8, utf16le or utf16be",
+        "--policy" => "a path",
+        "--policy-string" => "a policy string",
+        "--edition" => "an edition ID",
+        "--field" => "a preset ID",
+        "--allow" => "a pack ID",
+        "--reject" | "--repair" => "a rule ID",
+        "--limit" => "UNIT=BOUND",
+        _ => "a number",
+    };
+    format!("{option} requires {what}")
+}
+
+/// `invalid value "VALUE" for "OPTION": WHY`.
+fn invalid_value(option: &str, value: &OsStr, why: impl std::fmt::Display) -> String {
+    format!("invalid value {} for \"{option}\": {why}", quote(value))
+}
+
+/// `a, b or c`.
+fn list_or(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+fn parse_rule(option: &str, value: &OsStr) -> Result<RuleId, String> {
+    let id = value.to_str().unwrap_or_default();
+    id.parse::<RuleId>().map_err(|_| {
+        let suggestion = did_you_mean(id, RuleId::ALL.iter().map(RuleId::as_str));
+        invalid_value(
+            option,
+            value,
+            format!("not a rule ID{suggestion} (text-inspect --help lists the rules)"),
+        )
+    })
+}
+
+fn parse_preset(value: &OsStr) -> Result<PresetId, String> {
+    value
+        .to_str()
+        .and_then(|id| id.parse::<PresetId>().ok())
+        .ok_or_else(|| {
+            let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+            invalid_value("--field", value, format!("expected {}", list_or(&ids)))
+        })
+}
+
+fn parse_pack(value: &OsStr) -> Result<PackId, String> {
+    value
+        .to_str()
+        .and_then(|id| id.parse::<PackId>().ok())
+        .ok_or_else(|| {
+            let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+            invalid_value("--allow", value, format!("expected {}", list_or(&ids)))
+        })
+}
+
+/// `UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX`, the bounds of a short form.
+fn parse_limit(value: &OsStr) -> Result<(Unit, LimitBounds), String> {
+    let invalid = || {
+        invalid_value(
+            "--limit",
+            value,
+            "expected UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX, with UNIT one of bytes, \
+             scalars, utf16 or graphemes and each bound in decimal digits",
+        )
+    };
+    let text = value.to_str().ok_or_else(invalid)?;
+    let (unit, bound) = text.split_once('=').ok_or_else(invalid)?;
+    let unit = unit.parse::<Unit>().map_err(|_| invalid())?;
+    let number = |digits: &str| {
+        if digits.is_empty() {
+            Ok(None)
+        } else if digits.bytes().all(|b| b.is_ascii_digit()) {
+            digits.parse::<u64>().map(Some).map_err(|_| invalid())
+        } else {
+            Err(invalid())
+        }
+    };
+    let bounds = match bound.split_once("..") {
+        Some((min, max)) => LimitBounds {
+            min: number(min)?,
+            max: number(max)?,
+        },
+        None => LimitBounds {
+            min: None,
+            max: Some(number(bound)?.ok_or_else(invalid)?),
+        },
+    };
+    if bounds.is_empty() {
+        return Err(invalid_value(
+            "--limit",
+            value,
+            "names no bound; give a minimum, a maximum or both",
+        ));
+    }
+    Ok((unit, bounds))
+}
+
+/// The help or version page the arguments ask for: `-h`, `--help`, `-V` or `--version` anywhere
+/// before `--`, or a first word `help`. A help page is about the operation the first word names,
+/// or a policy check when a policy option is given.
+fn requested_page(args: &[OsString]) -> Result<Option<Operation>, String> {
+    let (mut help, mut version, mut policy) = (false, false, false);
+    let mut words: Vec<&OsStr> = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--") => break,
+            Some("-h" | "--help") => help = true,
+            Some("-V" | "--version") => version = true,
+            Some(name) if name.starts_with('-') && name != "-" => {
+                policy |= POLICY_OPTIONS.contains(&name);
+                if takes_value(name) {
+                    args.next();
+                }
+            }
+            _ => words.push(arg),
+        }
+    }
+    let first = words.first().and_then(|word| word.to_str());
+    if first == Some("help") {
+        let topic = match words.get(1) {
+            None => Topic::Reference,
+            Some(name) => name.to_str().and_then(Topic::named).ok_or_else(|| {
+                format!(
+                    "no help page for {} (pages: {})",
+                    quote(name),
+                    Topic::names()
+                )
+            })?,
+        };
+        return Ok(Some(Operation::Help(topic)));
+    }
+    if help {
+        let topic = first.and_then(Topic::named).unwrap_or(if policy {
+            Topic::Policy
+        } else {
+            Topic::Reference
+        });
+        return Ok(Some(Operation::Help(topic)));
+    }
+    Ok(version.then_some(Operation::Version))
+}
+
 /// The policy selected on the command line, before it is built or read.
 struct PolicySelectors {
     policy_file: Option<OsString>,
     policy_string: Option<OsString>,
     actions: Vec<(RuleId, Action)>,
-    field: Option<OsString>,
+    field: Option<PresetId>,
     packs: Option<PackSet>,
     unrestricted: bool,
-    limits: Vec<(Unit, u64)>,
+    limits: Vec<(Unit, LimitBounds)>,
     edition: Option<OsString>,
 }
 
@@ -335,19 +511,104 @@ struct Selected {
     announce: Option<String>,
 }
 
-/// A refused policy string, naming the bytes at fault.
+/// A refused policy string, naming the bytes at fault and, where the parser's words leave it
+/// unclear, the cause.
 fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> String {
     let span = error.span();
-    match text.get(span.clone()).filter(|token| !token.is_empty()) {
-        Some(token) => format!(
-            "invalid {what}: {} at \"{}\" (bytes {}..{})",
-            error.kind(),
+    let token = text.get(span.clone()).unwrap_or_default();
+    let at = |token: &[u8]| {
+        if token.is_empty() {
+            format!("at byte {}", span.start)
+        } else {
+            format!(
+                "at \"{}\" (bytes {}..{})",
+                text_policy::escape(token),
+                span.start,
+                span.end
+            )
+        }
+    };
+    let hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
+    match error.kind() {
+        _ if text.is_empty() => format!(
+            "invalid {what}: it is empty; expected a pinned tp1: string or a short form such as \
+             prose@1:any"
+        ),
+        PolicyStringErrorKind::UnsupportedEdition => {
+            let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
+            format!(
+                "invalid {what}: edition \"{}\" is not installed in this build (installed: {}) \
+                 (bytes {}..{})",
+                text_policy::escape(token),
+                installed.join(", "),
+                span.start,
+                span.end
+            )
+        }
+        PolicyStringErrorKind::InvalidSyntax { expected }
+            if expected.contains("checksum") && !token.iter().all(hex) =>
+        {
+            // The parser read the last segment as the checksum; show only how it ends.
+            let tail = token.len().saturating_sub(24);
+            let ellipsis = if tail > 0 { "..." } else { "" };
+            format!(
+                "invalid {what}: it has no checksum at its end, so it may be cut short: a tp1: \
+                 string ends with \":\" and 16 lowercase hex digits, but this one ends with \
+                 \"{ellipsis}{}\" (byte {})",
+                text_policy::escape(token.get(tail..).unwrap_or_default()),
+                span.end
+            )
+        }
+        PolicyStringErrorKind::ChecksumMismatch => format!(
+            "invalid {what}: its checksum \"{}\" (bytes {}..{}) does not match the rest of the \
+             string, so the string or its checksum changed after it was pinned; pin the policy \
+             again with --print-policy-string",
             text_policy::escape(token),
             span.start,
             span.end
         ),
-        None => format!("invalid {what}: {}", error.kind()),
+        kind => format!("invalid {what}: {kind} {}", at(token)),
     }
+}
+
+/// The policy line of a policy file and its line number. The file holds one pinned `tp1:`
+/// string on a line ending in LF, CRLF or nothing, and may add blank lines and lines whose
+/// first character other than a space or tab is `#`.
+fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
+    let blank = |b: &u8| matches!(b, b' ' | b'\t');
+    let mut found: Option<(usize, &[u8])> = None;
+    for (index, raw) in bytes.split(|&b| b == b'\n').enumerate() {
+        let number = index + 1;
+        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let start = line.iter().position(|b| !blank(b)).unwrap_or(line.len());
+        if line.get(start).is_none_or(|&b| b == b'#') {
+            continue;
+        }
+        let cause = if number == 1 && line.starts_with("\u{FEFF}".as_bytes()) {
+            Some("a byte-order mark before the policy string; save the file without one")
+        } else if start > 0 {
+            Some("white space before the policy string")
+        } else if line.ends_with(b" ") || line.ends_with(b"\t") {
+            Some("white space after the policy string")
+        } else if line.contains(&b'\r') {
+            Some("a carriage return inside the line")
+        } else if line.contains(&b'#') {
+            Some("a comment after the policy string; put comments on lines of their own")
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            return Err(format!("line {number}: {cause}"));
+        }
+        if let Some((first, _)) = found {
+            return Err(format!(
+                "line {number}: a second policy string; a policy file holds one, here on line \
+                 {first}"
+            ));
+        }
+        found = Some((number, line));
+    }
+    found.ok_or_else(|| "it holds no policy string".to_owned())
 }
 
 impl PolicySelectors {
@@ -409,10 +670,26 @@ impl PolicySelectors {
                     quote(&policy_path)
                 ));
             }
-            // A policy file is the pinned string, optionally followed by one newline.
-            let pinned = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
-            let policy = Policy::parse(pinned)
-                .map_err(|error| policy_string_error("policy file", pinned, &error))?;
+            let what = |line: Option<usize>| {
+                let file = quote(&policy_path);
+                line.map_or_else(
+                    || format!("policy file {file}"),
+                    |line| format!("policy file {file}, line {line}"),
+                )
+            };
+            let (number, pinned) = policy_file_line(&bytes)
+                .map_err(|cause| format!("invalid {}: {cause}", what(None)))?;
+            let policy = Policy::parse(pinned).map_err(|error| {
+                let message = policy_string_error(&what(Some(number)), pinned, &error);
+                if pinned.starts_with(b"tp") {
+                    message
+                } else {
+                    format!(
+                        "{message}; a policy file holds a pinned tp1: string, which \
+                         --print-policy-string prints for a short form"
+                    )
+                }
+            })?;
             return Ok(Selected {
                 policy: Box::new(policy),
                 announce: None,
@@ -423,10 +700,8 @@ impl PolicySelectors {
         }
         let edition = select_edition(self.edition.as_deref())?;
         let mut builder = PolicyBuilder::new(edition);
-        let repertoire = if let Some(field) = self.field {
-            let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
-            let id = field.to_str().ok_or_else(invalid)?;
-            builder = builder.preset(id.parse::<PresetId>().map_err(|_| invalid())?);
+        let repertoire = if let Some(preset) = self.field {
+            builder = builder.preset(preset);
             if self.unrestricted {
                 Repertoire::unrestricted()
             } else {
@@ -444,14 +719,8 @@ impl PolicySelectors {
         for (rule, action) in self.actions {
             builder = builder.action(rule, action);
         }
-        for (unit, max) in self.limits {
-            builder = builder.limit(
-                unit,
-                LimitBounds {
-                    min: None,
-                    max: Some(max),
-                },
-            );
+        for (unit, bounds) in self.limits {
+            builder = builder.limit(unit, bounds);
         }
         let policy = builder.build().map_err(|error| error.to_string())?;
         Ok(Selected {
@@ -461,9 +730,27 @@ impl PolicySelectors {
     }
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
+/// The default output cap: [`OUTPUT_BYTES_PER_INPUT_BYTE`] per byte of the input cap, never less
+/// than at the default input cap, so that raising the input cap raises it too.
+const fn default_output_bytes(input_bytes: u64) -> u64 {
+    let scaled = input_bytes.saturating_mul(OUTPUT_BYTES_PER_INPUT_BYTE);
+    let floor = DEFAULT_INPUT_BYTES * OUTPUT_BYTES_PER_INPUT_BYTE;
+    if scaled > floor { scaled } else { floor }
+}
+
+/// Why `operation`, which works without storage the engine counts, does not take
+/// `--storage-bytes`.
+fn no_storage(operation: &str, bounded_by: &str) -> String {
+    format!(
+        "{operation} does not take --storage-bytes: it uses none of the engine's working storage, \
+         and {bounded_by} what it holds"
+    )
+}
+
+fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
+    let args = split_option_values(args, takes_value);
     let mut options = Args {
-        operation: Operation::Help,
+        operation: Operation::Help(Topic::Reference),
         caps: Options::for_max_input(DEFAULT_INPUT_BYTES),
         findings_cap: DEFAULT_FINDINGS,
         json: false,
@@ -471,167 +758,153 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         write: false,
         announce: None,
     };
+    if let Some(page) = requested_page(&args)? {
+        options.operation = page;
+        return Ok(options);
+    }
     let mut actions: Vec<(RuleId, Action)> = Vec::new();
     let mut policy_file: Option<OsString> = None;
     let mut policy_string: Option<OsString> = None;
     let mut print_policy_string = false;
-    let mut field: Option<OsString> = None;
+    let mut field: Option<PresetId> = None;
     let mut packs: Option<PackSet> = None;
     let mut unrestricted = false;
-    let mut limits = Vec::new();
+    let mut limits: Vec<(Unit, LimitBounds)> = Vec::new();
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
     let mut edition: Option<OsString> = None;
     let mut input_bytes = DEFAULT_INPUT_BYTES;
-    let mut output_bytes = DEFAULT_OUTPUT_BYTES;
+    let mut output_bytes: Option<u64> = None;
     let mut storage_bytes: Option<u64> = None;
+    // The first policy option given, which an operation that takes no policy names.
+    let mut policy_option: Option<&str> = None;
     let mut positional = false;
     let mut words = Vec::new();
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if positional {
-            words.push((arg, true));
+        if positional || arg == "-" || !arg.as_encoded_bytes().starts_with(b"-") {
+            words.push((arg, positional));
             continue;
         }
-        match arg.to_str() {
-            Some("--") => positional = true,
-            Some("--json") => options.json = true,
-            Some("--detail") => options.detail = true,
-            Some("--write") => options.write = true,
-            Some("--unrestricted") => unrestricted = true,
-            Some("--print-policy-string") => print_policy_string = true,
-            Some("--range") => {
-                if range.is_some() {
-                    return Err("specify at most one --range".into());
-                }
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("{} requires START..END", quote(&arg)))?;
+        if arg == "--" {
+            positional = true;
+            continue;
+        }
+        let Some(&(option, needs_value)) = OPTIONS.iter().find(|&&(name, _)| arg == name) else {
+            if let Some((name, _)) = arg.to_str().and_then(|s| s.split_once('='))
+                && OPTIONS
+                    .iter()
+                    .any(|&(option, value)| !value && option == name)
+            {
+                return Err(format!("{name} takes no value"));
+            }
+            return Err(unknown_option(&arg));
+        };
+        let value = if needs_value {
+            args.next().ok_or_else(|| missing_value(option))?
+        } else {
+            OsString::new()
+        };
+        if POLICY_OPTIONS.contains(&option) {
+            policy_option.get_or_insert(option);
+        }
+        let once = |given: bool| {
+            if given {
+                Err(format!("{option} is given twice; give it once"))
+            } else {
+                Ok(())
+            }
+        };
+        match option {
+            "--json" => options.json = true,
+            "--detail" => options.detail = true,
+            "--write" => options.write = true,
+            "--unrestricted" => unrestricted = true,
+            "--print-policy-string" => print_policy_string = true,
+            "--range" => {
+                once(range.is_some())?;
                 range = Some(parse_range(&value)?);
             }
-            Some("--encoding") => {
-                if encoding.is_some() {
-                    return Err("specify at most one --encoding".into());
-                }
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("{} requires utf8, utf16le, or utf16be", quote(&arg)))?;
-                let invalid = || {
-                    format!(
-                        "invalid value {} for \"--encoding\" (expected utf8, utf16le, or utf16be)",
-                        quote(&value)
-                    )
-                };
-                let enc = value
-                    .to_str()
-                    .and_then(InputEncoding::parse)
-                    .ok_or_else(invalid)?;
-                encoding = Some(enc);
+            "--encoding" => {
+                once(encoding.is_some())?;
+                let parsed = value.to_str().and_then(InputEncoding::parse);
+                encoding = Some(parsed.ok_or_else(|| {
+                    invalid_value(option, &value, "expected utf8, utf16le or utf16be")
+                })?);
             }
-            Some("--policy") => {
-                if policy_file.is_some() {
-                    return Err("select one policy file".into());
-                }
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("{} requires a path", quote(&arg)))?;
+            "--policy" => {
+                once(policy_file.is_some())?;
                 policy_file = Some(value);
             }
-            Some("--edition") => {
-                let value = args.next().ok_or("--edition requires a value")?;
-                if edition.replace(value).is_some() {
-                    return Err("specify at most one --edition".into());
-                }
-            }
-            Some("--policy-string") => {
-                if policy_string.is_some() {
-                    return Err("select one policy string".into());
-                }
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("{} requires a policy string", quote(&arg)))?;
+            "--policy-string" => {
+                once(policy_string.is_some())?;
                 policy_string = Some(value);
             }
-            Some("--reject" | "--repair" | "--field" | "--allow" | "--limit") => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("{} requires a value", quote(&arg)))?;
-                let invalid = || format!("invalid value {} for {}", quote(&value), quote(&arg));
-                let id = value.to_str().ok_or_else(invalid)?;
-                match arg.to_str() {
-                    Some("--field") => {
-                        if field.replace(value).is_some() {
-                            return Err("select one --field preset".into());
-                        }
-                    }
-                    Some("--allow") => {
-                        let pack = id.parse::<PackId>().map_err(|_| invalid())?;
-                        match &mut packs {
-                            Some(set) => set.insert(pack),
-                            None => packs = Some(PackSet::single(pack)),
-                        }
-                    }
-                    Some("--limit") => {
-                        let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
-                        let unit = unit.parse::<Unit>().map_err(|_| invalid())?;
-                        let max = max.parse::<u64>().map_err(|_| invalid())?;
-                        if limits.iter().any(|&(used, _)| used == unit) {
-                            return Err(format!("repeated {} limit", unit.id()));
-                        }
-                        limits.push((unit, max));
-                    }
-                    _ => {
-                        let rule = id.parse::<RuleId>().map_err(|_| invalid())?;
-                        let action = if arg == "--reject" {
-                            Action::Reject
-                        } else {
-                            Action::Repair
-                        };
-                        match actions.iter().find(|&&(used, _)| used == rule) {
-                            Some(&(_, used)) if used == action => {}
-                            Some(_) => {
-                                return Err(format!("{rule} takes either --reject or --repair"));
-                            }
-                            None => actions.push((rule, action)),
-                        }
-                    }
+            "--edition" => {
+                once(edition.is_some())?;
+                edition = Some(value);
+            }
+            "--field" => {
+                once(field.is_some())?;
+                field = Some(parse_preset(&value)?);
+            }
+            "--allow" => {
+                let pack = parse_pack(&value)?;
+                match &mut packs {
+                    Some(set) => set.insert(pack),
+                    None => packs = Some(PackSet::single(pack)),
                 }
             }
-            Some("--help" | "--version") => {
-                options.operation = if arg == "--help" {
-                    Operation::Help
+            "--limit" => {
+                let (unit, bounds) = parse_limit(&value)?;
+                if limits.iter().any(|&(used, _)| used == unit) {
+                    return Err(format!(
+                        "repeated {} limit; give both bounds in one --limit {}=MIN..MAX",
+                        unit.id(),
+                        unit.id()
+                    ));
+                }
+                limits.push((unit, bounds));
+            }
+            "--reject" | "--repair" => {
+                let rule = parse_rule(option, &value)?;
+                let action = if option == "--reject" {
+                    Action::Reject
                 } else {
-                    Operation::Version
+                    Action::Repair
                 };
-                return Ok(options);
-            }
-            Some("--input-bytes" | "--output-bytes" | "--storage-bytes" | "--findings") => {
-                let value = args
-                    .next()
-                    .and_then(|value| value.to_str()?.parse::<u64>().ok())
-                    .ok_or_else(|| format!("{} requires a nonnegative integer", quote(&arg)))?;
-                match arg.to_str() {
-                    Some("--input-bytes") => input_bytes = value,
-                    Some("--output-bytes") => output_bytes = value,
-                    Some("--storage-bytes") => storage_bytes = Some(value),
-                    _ => options.findings_cap = usize::try_from(value).unwrap_or(usize::MAX),
+                match actions.iter().find(|&&(used, _)| used == rule) {
+                    Some(&(_, used)) if used == action => {}
+                    Some(_) => {
+                        return Err(format!("{rule} takes either --reject or --repair"));
+                    }
+                    None => actions.push((rule, action)),
                 }
             }
-            _ if arg != "-" && arg.as_encoded_bytes().starts_with(b"-") => {
-                return Err(format!("unknown option {}", quote(&arg)));
+            "--input-bytes" => input_bytes = parse_count(option, &value)?,
+            "--output-bytes" => output_bytes = Some(parse_count(option, &value)?),
+            "--storage-bytes" => storage_bytes = Some(parse_count(option, &value)?),
+            _ => {
+                let count = parse_count(option, &value)?;
+                options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
             }
-            _ => words.push((arg, false)),
-        }
-        if words.len() > 4 {
-            return Err("too many arguments".into());
         }
     }
-    let caps = Options::for_max_input(input_bytes).with_output_bytes(output_bytes);
+    let caps = Options::for_max_input(input_bytes)
+        .with_output_bytes(output_bytes.unwrap_or_else(|| default_output_bytes(input_bytes)));
     options.caps = match storage_bytes {
         Some(bytes) => caps.with_storage_bytes(bytes),
         None => caps,
     };
-    if options.write && (options.json || options.detail) {
-        return Err("--write requires stdout for the result bytes".into());
+    if options.write {
+        for (given, option) in [(options.json, "--json"), (options.detail, "--detail")] {
+            if given {
+                return Err(format!(
+                    "--write cannot be combined with {option}: --write puts only the accepted \
+                     bytes on standard output"
+                ));
+            }
+        }
     }
     let selectors = PolicySelectors {
         policy_file,
@@ -664,113 +937,162 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         options.operation = Operation::PrintPolicyString(policy_string);
         return Ok(options);
     }
-    let has_policy_selector = selectors.any();
 
-    if let [(op, false), rest @ ..] = words.as_slice() {
-        if op == "anatomy" {
-            if options.write {
-                return Err("--write cannot be used with anatomy".into());
+    // The operation the first word names, and the words after it.
+    let (operation, paths) = match words.split_first() {
+        Some(((word, false), rest)) if word.to_str().is_some_and(|w| OPERATIONS.contains(&w)) => {
+            (word.to_str().unwrap_or_default(), rest)
+        }
+        _ => ("", words.as_slice()),
+    };
+    let paths: Vec<&OsString> = paths.iter().map(|(path, _)| path).collect();
+    let one_path = |name: &str| match paths.as_slice() {
+        [] => Ok(OsString::from("-")),
+        [path] => Ok((*path).clone()),
+        more => Err(format!(
+            "{name} takes one input path, but got {}; check one file per run",
+            more.len()
+        )),
+    };
+    let takes_policy = matches!(operation, "" | "explain");
+    if !takes_policy && let Some(given) = policy_option {
+        return Err(format!(
+            "{operation} does not take a policy, but {given} was given; to check the input \
+             against the policy, leave out \"{operation}\" (text-inspect help policy)"
+        ));
+    }
+    if range.is_some() && !matches!(operation, "anatomy" | "explain") {
+        return Err("--range is only supported with anatomy or explain".into());
+    }
+    if encoding.is_some() && !matches!(operation, "anatomy" | "explain") {
+        return Err(
+            "--encoding is only supported with anatomy or explain; other operations read UTF-8"
+                .into(),
+        );
+    }
+    if options.write && !(operation.is_empty() && policy_option.is_some()) {
+        return Err(if operation.is_empty() {
+            "--write requires a policy: --policy, --policy-string, --field, --allow, --reject, \
+             --repair, or --limit (text-inspect help policy)"
+                .to_owned()
+        } else {
+            format!(
+                "--write cannot be used with {operation}; it writes the output of a policy check"
+            )
+        });
+    }
+    let selected_edition = || select_edition(edition.as_deref());
+    options.operation = match operation {
+        "anatomy" => {
+            if storage_bytes.is_some() {
+                return Err(no_storage("anatomy", "--input-bytes and --findings bound"));
             }
-            if has_policy_selector {
-                return Err(
-                    "anatomy does not accept --policy, --policy-string, --field, --allow, --unrestricted, --reject, --repair, or --limit"
-                        .into(),
-                );
-            }
-            let path = match rest {
-                [] => "-".into(),
-                [(path, _)] => path.clone(),
-                _ => return Err("anatomy takes at most one input path".into()),
-            };
-            options.operation = Operation::Anatomy {
-                path,
-                edition: select_edition(edition.as_deref())?,
+            Operation::Anatomy {
+                path: one_path("anatomy")?,
+                edition: selected_edition()?,
                 range,
                 encoding: encoding.unwrap_or(InputEncoding::Utf8),
-            };
-            return Ok(options);
-        }
-        if op == "explain" {
-            if options.write {
-                return Err("--write cannot be used with explain".into());
             }
-            if !has_policy_selector {
+        }
+        "explain" => {
+            if policy_option.is_none() {
                 return Err(
-                    "explain requires a policy selector (--policy, --policy-string, --field, --allow, --reject, --repair, or --limit)"
+                    "explain requires a policy: --policy, --policy-string, --field, --allow, \
+                     --reject, --repair, or --limit (text-inspect help policy)"
                         .into(),
                 );
             }
-            let path = match rest {
-                [] => "-".into(),
-                [(path, _)] => path.clone(),
-                _ => return Err("explain takes at most one input path".into()),
-            };
+            let path = one_path("explain")?;
             let Selected { policy, announce } = selectors.build(Some(&path))?;
             options.announce = announce;
-            options.operation = Operation::Explain {
+            Operation::Explain {
                 policy,
                 path,
                 range,
                 encoding: encoding.unwrap_or(InputEncoding::Utf8),
-            };
-            return Ok(options);
+            }
         }
-    }
-
-    if range.is_some() {
-        return Err("--range is only supported with anatomy or explain".into());
-    }
-    if encoding.is_some() {
-        return Err("--encoding is only supported with anatomy or explain".into());
-    }
-
-    if has_policy_selector {
-        let path = match words.as_slice() {
-            [] => "-".into(),
-            [(path, _)] => path.clone(),
-            _ => return Err("a policy takes one input path".into()),
-        };
-        let Selected { policy, announce } = selectors.build(Some(&path))?;
-        options.announce = announce;
-        options.operation = Operation::Policy { policy, path };
-        return Ok(options);
-    }
-    if options.write {
-        return Err(
-            "--write requires --policy, --policy-string, --field, --allow, --reject, --repair, or --limit"
-                .into(),
-        );
-    }
-    let selected_edition = || select_edition(edition.as_deref());
-    options.operation = match words.as_slice() {
-        [(op, false), rest @ ..] if op == "measure" => match rest {
-            [] => Operation::Measure("-".into(), selected_edition()?),
-            [(path, _)] => Operation::Measure(path.clone(), selected_edition()?),
-            _ => return Err("measure takes at most one input path".into()),
-        },
-        [(op, false), rest @ ..] if op == "compare" => {
-            let [(before, _), (after, _)] = rest else {
-                return Err("compare requires two paths".into());
+        "measure" => Operation::Measure(one_path("measure")?, selected_edition()?),
+        "inspect" => Operation::Inspect(one_path("inspect")?, selected_edition()?),
+        "compare" => {
+            let [before, after] = paths.as_slice() else {
+                return Err(format!(
+                    "compare requires two paths, BEFORE and AFTER, but got {}",
+                    paths.len()
+                ));
             };
             if edition.is_some() {
                 return Err("compare compares bytes and takes no --edition".into());
             }
-            if before == "-" && after == "-" {
+            if storage_bytes.is_some() {
+                return Err(no_storage("compare", "--input-bytes bounds"));
+            }
+            if *before == "-" && *after == "-" {
                 return Err("only one comparison input can be stdin".into());
             }
-            Operation::Compare(before.clone(), after.clone())
+            Operation::Compare((*before).clone(), (*after).clone())
         }
-        [(op, false), rest @ ..] if op == "target" => {
-            let (target, file) = match rest {
-                [(id, false), (file, _)] if id == "terminal" => (Target::Terminal, file),
-                [(id, false), (file, _)] if id == "code-bidi" => (Target::CodeBidi, file),
-                _ => return Err("target requires `code-bidi` or `terminal` and a file".into()),
+        "target" => {
+            let (target, file) = match paths.as_slice() {
+                [id, file] if *id == "code-bidi" => (Target::CodeBidi, file),
+                [id, file] if *id == "terminal" => (Target::Terminal, file),
+                [id, _] => {
+                    return Err(format!(
+                        "unknown target {} (targets: code-bidi, terminal)",
+                        quote(id)
+                    ));
+                }
+                _ => {
+                    return Err(
+                        "target requires code-bidi or terminal and a FILE (- for standard input)"
+                            .into(),
+                    );
+                }
             };
-            Operation::Target(target, file.clone(), selected_edition()?)
+            if target == Target::Terminal && storage_bytes.is_some() {
+                return Err(no_storage(
+                    "target terminal",
+                    "--input-bytes and --findings bound",
+                ));
+            }
+            Operation::Target(target, (*file).clone(), selected_edition()?)
         }
-        [] => Operation::Inspect("-".into(), selected_edition()?),
-        [(path, _)] => Operation::Inspect(path.clone(), selected_edition()?),
-        _ => return Err("expected one operation".into()),
+        "facts" => {
+            return Err("facts takes its options after it: text-inspect facts --help".into());
+        }
+        _ if policy_option.is_some() => {
+            let path = one_path("a policy check")?;
+            let Selected { policy, announce } = selectors.build(Some(&path))?;
+            options.announce = announce;
+            Operation::Policy { policy, path }
+        }
+        _ => match words.as_slice() {
+            [] | [_] => Operation::Inspect(one_path("inspect")?, selected_edition()?),
+            // A first word that names no file and looks like a word, not a path, was meant as an
+            // operation.
+            [(first, false), ..]
+                if !Path::new(first).exists()
+                    && first
+                        .to_str()
+                        .is_some_and(|word| !word.contains(['.', '/', '\\'])) =>
+            {
+                let suggestion = did_you_mean(
+                    first.to_str().unwrap_or_default(),
+                    OPERATIONS.iter().copied(),
+                );
+                return Err(format!(
+                    "unknown operation {}{suggestion} (operations: {})",
+                    quote(first),
+                    OPERATIONS.join(", ")
+                ));
+            }
+            more => {
+                return Err(format!(
+                    "expected one input path, but got {}; text-inspect checks one file per run",
+                    more.len()
+                ));
+            }
+        },
     };
     Ok(options)
 }
@@ -1105,32 +1427,8 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
             writeln!(stdout, "{policy_string}").map_err(output_error)?;
             return Ok(0);
         }
-        Operation::Help => {
-            write!(stdout, "{HELP}")
-                .and_then(|()| write_caps_help(stdout))
-                .and_then(|()| {
-                    writeln!(
-                        stdout,
-                        "{HELP_POLICY}Rules (asterisk marks a repairable rule)"
-                    )
-                })
-                .map_err(output_error)?;
-            for rule in RuleId::ALL {
-                let mark = if rule.repair_impact().is_some() {
-                    " *"
-                } else {
-                    ""
-                };
-                writeln!(stdout, "  {}{mark}", rule.as_str()).map_err(output_error)?;
-            }
-            writeln!(stdout, "Presets").map_err(output_error)?;
-            for preset in PresetId::ALL {
-                writeln!(stdout, "  {}", preset.as_str()).map_err(output_error)?;
-            }
-            writeln!(stdout, "Writing-system packs").map_err(output_error)?;
-            for pack in PackId::ALL {
-                writeln!(stdout, "  {}", pack.as_str()).map_err(output_error)?;
-            }
+        Operation::Help(topic) => {
+            help::write(stdout, *topic).map_err(output_error)?;
             return Ok(0);
         }
         Operation::Version => {

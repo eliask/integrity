@@ -1,4 +1,4 @@
-#![allow(clippy::panic, clippy::unwrap_used)]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 mod support {
     pub mod inspector;
@@ -1317,6 +1317,342 @@ fn a_repaired_candidate_is_checked_and_the_refusal_keeps_no_repairs() {
     assert!(report.get("accepted").is_none());
 }
 
+/// The standard error of a usage error, which exits 2 with nothing on standard output.
+fn usage_error(args: &[&str]) -> String {
+    let output = pipe(args, b"");
+    assert_eq!(output.status.code(), Some(2), "{args:?}");
+    assert!(output.stdout.is_empty(), "{args:?}");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn usage_errors_name_the_real_problem() {
+    let file = temp_file("usage.txt");
+    std::fs::write(&file, "a").unwrap();
+    let file = file.to_str().unwrap();
+    for (args, expected) in [
+        (&["--detial", file][..], "did you mean --detail?"),
+        (&["--det", file][..], "did you mean --detail?"),
+        (&["--json=1", file][..], "--json takes no value"),
+        (
+            &["measure", "--policy-string", "prose@1:any", file][..],
+            "measure does not take a policy, but --policy-string was given",
+        ),
+        (
+            &["target", "terminal", "--reject", "controls@1", file][..],
+            "target does not take a policy, but --reject was given",
+        ),
+        (
+            &["--reject", "controls@1", file, file][..],
+            "a policy check takes one input path, but got 2",
+        ),
+        (&[file, file][..], "expected one input path, but got 2"),
+        (&["ANATOMY", file][..], "did you mean anatomy?"),
+        (
+            &["clean", file][..],
+            "unknown operation \"clean\" (operations:",
+        ),
+        (&["target", "web", file][..], "unknown target \"web\""),
+        (
+            &["--reject", "invisibles", file][..],
+            "did you mean invisibles@1?",
+        ),
+        (
+            &["--reject", "bogus@1", file][..],
+            "text-inspect --help lists the rules",
+        ),
+        (
+            &["--field", "prose@2", file][..],
+            "expected label@1 or prose@1",
+        ),
+        (&["--allow", "latin", file][..], "latin@1"),
+        (
+            &["--input-bytes", "1M", file][..],
+            "\"1M\" for \"--input-bytes\"",
+        ),
+        (
+            &["--findings", "+5", file][..],
+            "without a sign or a suffix",
+        ),
+        (
+            &["--limit", "bytes=1M", file][..],
+            "expected UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX",
+        ),
+        (&["--limit", "bytes=..", file][..], "names no bound"),
+        (
+            &["--write", "--detail", "--repair", "cr@1", file][..],
+            "--write cannot be combined with --detail",
+        ),
+        (&["--policy-string", "", file][..], "it is empty"),
+        (
+            &["--storage-bytes", "0", "anatomy", file][..],
+            "anatomy does not take --storage-bytes",
+        ),
+        (
+            &["--storage-bytes", "0", "compare", file, file][..],
+            "compare does not take --storage-bytes",
+        ),
+        (
+            &["--storage-bytes", "0", "target", "terminal", file][..],
+            "target terminal does not take --storage-bytes",
+        ),
+        (&["help", "bogus"][..], "no help page for \"bogus\""),
+    ] {
+        let stderr = usage_error(args);
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+
+    // A truncated pinned string is blamed on its missing end, a changed one on its checksum.
+    let pinned = text(
+        &command()
+            .args(["--print-policy-string", "--policy-string", "prose@1:any"])
+            .output()
+            .unwrap(),
+    )
+    .trim_end()
+    .to_owned();
+    let (body, _) = pinned.rsplit_once(':').unwrap();
+    let stderr = usage_error(&["--policy-string", body, file]);
+    assert!(stderr.contains("it has no checksum at its end"), "{stderr}");
+    let changed = format!("{body}:0000000000000000");
+    let stderr = usage_error(&["--policy-string", &changed, file]);
+    assert!(
+        stderr.contains("its checksum \"0000000000000000\""),
+        "{stderr}"
+    );
+    assert!(stderr.contains("changed after it was pinned"), "{stderr}");
+    let unavailable = pinned.replacen("u18.0.0-e18.0-cldr49-r1", "u99.0.0-e99.0-cldr99-r1", 1);
+    let stderr = usage_error(&["--policy-string", &unavailable, file]);
+    assert!(
+        stderr.contains("edition \"u99.0.0-e99.0-cldr99-r1\" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn options_take_values_after_an_equals_sign_and_limits_take_ranges() {
+    let output = pipe(
+        &["--findings=0", "--json", "--input-bytes=8", "-"],
+        b"a\x01",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    let characters = report.field("inspection").field("characters");
+    assert_eq!(characters.field("items").list().len(), 0);
+    assert_eq!(characters.field("total").num(), 1);
+
+    // --limit takes the bounds of the short form.
+    for (limit, input, code) in [
+        ("graphemes=1..", &b""[..], 1),
+        ("graphemes=1..", b"a", 0),
+        ("bytes=..2", b"abc", 1),
+        ("bytes=2..3", b"abc", 0),
+        ("bytes=2..3", b"abcd", 1),
+        ("bytes=3", b"abc", 0),
+    ] {
+        let output = pipe(&["--limit", limit, "-"], input);
+        assert_eq!(output.status.code(), Some(code), "{limit} {input:?}");
+    }
+    let output = command()
+        .args(["--print-policy-string", "--limit=graphemes=1..64"])
+        .output()
+        .unwrap();
+    assert!(
+        text(&output).contains(":graphemes=1..64:"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn help_pages_cover_each_operation_with_examples_that_parse() {
+    let reference = text(&command().arg("--help").output().unwrap()).to_owned();
+    for args in [
+        &["-h"][..],
+        &["help"],
+        &["--bogus", "--help"],
+        &["x.txt", "-h"],
+    ] {
+        let output = command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(text(&output), reference, "{args:?}");
+    }
+    // Every rule, preset and pack has its catalogue title.
+    let listing: Vec<Vec<&str>> = reference
+        .lines()
+        .skip_while(|line| !line.starts_with("Rules"))
+        .filter(|line| line.starts_with(' '))
+        .map(|line| {
+            line.split_whitespace()
+                .skip_while(|&word| word == "*")
+                .collect()
+        })
+        .collect();
+    for (id, title) in [
+        ("bidi-controls@1", "Direction controls"),
+        ("paste-debris@1", "Hidden paste characters"),
+        ("prose@1", "Multiline prose"),
+        ("latin@1", "Latin writing system"),
+    ] {
+        let entry = listing
+            .iter()
+            .find(|words| words.first() == Some(&id))
+            .unwrap_or_else(|| panic!("{id} is not listed"));
+        assert_eq!(entry[1..].join(" "), title);
+    }
+    let untitled: Vec<_> = listing.iter().filter(|words| words.len() < 2).collect();
+    assert!(untitled.is_empty(), "entries without a title: {untitled:?}");
+    let version = text(&command().arg("--version").output().unwrap()).to_owned();
+    assert_eq!(text(&command().arg("-V").output().unwrap()), version);
+
+    // Each operation's page, however it is asked for, with examples that parse.
+    let dir = temp_file("help-examples");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for name in [
+        "copied.txt",
+        "name.txt",
+        "notes.txt",
+        "draft.txt",
+        "original.txt",
+        "pasted.txt",
+        "saved.txt",
+        "command.txt",
+        "src/main.rs",
+    ] {
+        std::fs::write(dir.join(name), "Caf\u{00E9} name, with a longer line\n").unwrap();
+    }
+    std::fs::write(dir.join("export.txt"), b"\xFF\xFEa\0b\0").unwrap();
+    let policy = command()
+        .args([
+            "--print-policy-string",
+            "--field",
+            "label@1",
+            "--allow",
+            "latin@1",
+        ])
+        .output()
+        .unwrap();
+    std::fs::write(dir.join("name.policy"), &policy.stdout).unwrap();
+    for (topic, asks) in [
+        (
+            "inspect",
+            &[&["help", "inspect"][..], &["inspect", "--help"]][..],
+        ),
+        ("measure", &[&["help", "measure"][..], &["measure", "-h"]]),
+        (
+            "anatomy",
+            &[&["help", "anatomy"][..], &["anatomy", "--help"]],
+        ),
+        (
+            "explain",
+            &[&["help", "explain"][..], &["explain", "--help"]],
+        ),
+        (
+            "compare",
+            &[&["help", "compare"][..], &["compare", "a", "--help"]],
+        ),
+        (
+            "target",
+            &[&["help", "target"][..], &["target", "terminal", "-h"]],
+        ),
+        (
+            "policy",
+            &[&["help", "policy"][..], &["--field", "prose@1", "-h"]],
+        ),
+    ] {
+        let page = text(&command().args(asks[0]).output().unwrap()).to_owned();
+        assert!(page.starts_with("Usage: text-inspect"), "{topic}: {page}");
+        for ask in &asks[1..] {
+            assert_eq!(
+                text(&command().args(*ask).output().unwrap()),
+                page,
+                "{ask:?}"
+            );
+        }
+        let examples: Vec<&str> = page
+            .lines()
+            .skip_while(|line| *line != "Examples:")
+            .skip(1)
+            .take_while(|line| line.starts_with("  "))
+            .collect();
+        assert!((2..=4).contains(&examples.len()), "{topic}: {examples:?}");
+        for example in examples {
+            // The command after any pipe into it, without a redirection of its output.
+            let command_line = example.rsplit("| ").next().unwrap();
+            let command_line = command_line.split(" > ").next().unwrap();
+            let mut words = command_line.split_whitespace();
+            assert_eq!(words.next(), Some("text-inspect"), "{example}");
+            let output = command()
+                .current_dir(&dir)
+                .args(words)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                matches!(output.status.code(), Some(0 | 1)),
+                "{example}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn policy_files_take_line_endings_comments_and_blank_lines_and_name_other_defects() {
+    let pinned = command()
+        .args(["--print-policy-string", "--policy-string", "prose@1:any"])
+        .output()
+        .unwrap()
+        .stdout;
+    let pinned = std::str::from_utf8(&pinned).unwrap().trim_end();
+    let input = temp_file("policy-input.txt");
+    std::fs::write(&input, "text\n").unwrap();
+    let file = temp_file("file.policy");
+    for accepted in [
+        pinned.to_owned(),
+        format!("{pinned}\n"),
+        format!("{pinned}\r\n"),
+        format!("# CI policy\r\n\n   # pinned for the docs\n{pinned}\n\n"),
+    ] {
+        std::fs::write(&file, &accepted).unwrap();
+        let output = command()
+            .arg("--policy")
+            .arg(&file)
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{accepted:?}");
+    }
+    for (contents, expected) in [
+        (
+            format!("{pinned} \n"),
+            "line 1: white space after the policy string",
+        ),
+        (
+            format!("\n {pinned}\n"),
+            "line 2: white space before the policy string",
+        ),
+        (
+            format!("{pinned}\n#\n{pinned}\n"),
+            "line 3: a second policy string; a policy file holds one, here on line 1",
+        ),
+        (
+            format!("{pinned} # CI\n"),
+            "line 1: a comment after the policy string",
+        ),
+        (format!("\u{FEFF}{pinned}\n"), "line 1: a byte-order mark"),
+        ("# only a comment\n".to_owned(), "it holds no policy string"),
+        (
+            "prose@1:any\n".to_owned(),
+            "a policy file holds a pinned tp1: string",
+        ),
+    ] {
+        std::fs::write(&file, &contents).unwrap();
+        let stderr = usage_error(&["--policy", file.to_str().unwrap(), input.to_str().unwrap()]);
+        assert!(stderr.contains(expected), "{contents:?}: {stderr}");
+    }
+}
+
 #[test]
 fn the_cli_requires_one_current_operation() {
     for args in [
@@ -2273,7 +2609,8 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     let wrong_check = if check.ends_with('0') { "1" } else { "0" };
     let wrong = format!("{}{wrong_check}", &pinned[..pinned.len() - 1]);
     let wrong_error = format!(
-        "invalid policy string: checksum does not match the policy at \"{}\" (bytes {}..{})",
+        "invalid policy string: its checksum \"{}\" (bytes {}..{}) does not match the rest of the \
+         string",
         &wrong[wrong.len() - 16..],
         wrong.len() - 16,
         wrong.len()
@@ -2308,7 +2645,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
                 "--policy-string",
                 "label@1:any",
             ][..],
-            "select one policy string",
+            "--policy-string is given twice",
         ),
         (
             &["--print-policy-string"][..],
@@ -2336,7 +2673,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         ),
         (
             &["anatomy", "--policy-string", "prose@1:any"][..],
-            "anatomy does not accept --policy, --policy-string",
+            "anatomy does not take a policy, but --policy-string was given",
         ),
     ] {
         let output = command().args(args).output().unwrap();
