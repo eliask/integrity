@@ -94,14 +94,13 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 
 ## Build a policy and pin it
 
-A preset constructs a rule map; the policy does not keep it. `PolicyBuilder::preset` fills the rule map with the preset's expansion, each later `action` sets one rule's action (`Action::Permit` removes the rule), and `build` needs a repertoire. The policy is identified by its pinned string, `policy.as_str()`, which spells out every rule it uses, and two policies are equal when their strings are. Store that string and read it back with `Policy::parse`, which accepts only the exact pinned spelling:
+A preset constructs a rule map; the policy does not keep it. `PolicyBuilder::preset` fills the rule map with the preset's expansion, each later `action` sets one rule's action (`Action::Permit` removes the rule), and the repertoire is unrestricted until `repertoire` sets packs. The policy is identified by its pinned string, `policy.as_str()`, which spells out every rule it uses, and two policies are equal when their strings are. Store that string and read it back with `Policy::parse`, which accepts only the exact pinned spelling:
 
 ```rust
-use text_policy::{Action, Edition, Policy, PolicyBuilder, PresetId, Repertoire, RuleId};
+use text_policy::{Action, Edition, Policy, PolicyBuilder, PresetId, RuleId};
 
 let policy = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 assert_eq!(policy.preset(), Some(PresetId::LABEL_V1)); // a label derived from the rule map
 let stored = policy.as_str().to_owned(); // store this, never "label@1"
@@ -122,11 +121,10 @@ A preset name or a short form such as `label@1:any` names no edition. `text-insp
 Under `prose@1`, `label@1` or `source@1`, with any repertoire, admitting an accepted text again passes it with the same bytes and no repairs; `source@1` repairs nothing, so its accepted text is always the input. That holds for the presets' exact rule maps, not for every rule map. An unrestricted policy that only repairs `line-end-whitespace@1` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"` and then refuses that output:
 
 ```rust
-use text_policy::{Action, Admission, ConflictCause, Edition, Options, PolicyBuilder, Reason, Repertoire, RuleId};
+use text_policy::{Action, Admission, ConflictCause, Edition, Options, PolicyBuilder, Reason, RuleId};
 
 let caps = Options::for_max_input(1024);
 let trim_only = PolicyBuilder::new(Edition::U18_0_2026)
-    .repertoire(Repertoire::unrestricted())
     .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
     .build()?;
 let Admission::Pass(once) = trim_only.admit("a \u{0301} \n", &caps)? else { unreachable!() };

@@ -256,8 +256,7 @@ impl TpPolicyBuilder {
     /// edition that allows every character unless the setting chooses packs. A setting that does
     /// not leaves the builder unchanged, so only combinations are left for `build`.
     fn set(&mut self, setting: impl Fn(PolicyBuilder) -> PolicyBuilder) -> Result<(), Refusal> {
-        let alone =
-            setting(PolicyBuilder::new(self.edition).repertoire(Repertoire::unrestricted()));
+        let alone = setting(PolicyBuilder::new(self.edition));
         match alone.build() {
             Ok(_) => {
                 self.builder = setting(self.builder.clone());
@@ -1048,7 +1047,7 @@ unsafe fn with_builder(
 }
 
 /// Start a policy builder under the installed edition named by `edition_ptr`/`edition_len`, with
-/// no rules, no repertoire, no limits and the BOM treated as text.
+/// no rules, every character allowed, no limits and the BOM treated as text.
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.

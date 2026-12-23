@@ -409,24 +409,24 @@ pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
 }
 
 /// Builds a [`Policy`] under one edition. Each call replaces what it sets: a preset replaces the
-/// whole rule map, an action replaces one rule's action. [`PolicyBuilder::build`] requires a
-/// repertoire, since an unrestricted one is a decision like any other.
+/// whole rule map, an action replaces one rule's action. The repertoire starts unrestricted.
 #[derive(Clone, Debug)]
 pub struct PolicyBuilder {
     edition: Edition,
     rules: RuleTable,
-    repertoire: Option<Repertoire>,
+    repertoire: Repertoire,
     limits: Limits,
     bom: BomMode,
 }
 
 impl PolicyBuilder {
-    /// A builder under `edition` with no rules, no limits and the BOM treated as text.
+    /// A builder under `edition` with no rules, an unrestricted repertoire, no limits and the BOM
+    /// treated as text.
     pub fn new(edition: Edition) -> Self {
         Self {
             edition,
             rules: [Action::Permit; RULE_COUNT],
-            repertoire: None,
+            repertoire: Repertoire::unrestricted(),
             limits: Limits::default(),
             bom: BomMode::Text,
         }
@@ -450,7 +450,7 @@ impl PolicyBuilder {
 
     #[must_use]
     pub fn repertoire(mut self, repertoire: Repertoire) -> Self {
-        self.repertoire = Some(repertoire);
+        self.repertoire = repertoire;
         self
     }
 
@@ -468,7 +468,7 @@ impl PolicyBuilder {
     }
 
     pub fn build(self) -> Result<Policy, BuildError> {
-        let repertoire = self.repertoire.ok_or(BuildError::MissingRepertoire)?;
+        let repertoire = self.repertoire;
         if repertoire.pack_set().is_some_and(PackSet::is_empty) {
             return Err(BuildError::EmptyPacks);
         }
@@ -600,7 +600,7 @@ impl Policy {
         PolicyBuilder {
             edition: self.edition,
             rules: self.rules,
-            repertoire: Some(self.repertoire),
+            repertoire: self.repertoire,
             limits: self.limits,
             bom: self.bom,
         }
@@ -736,11 +736,11 @@ mod tests {
 
     #[cfg(feature = "edition-u18")]
     #[test]
-    fn building_needs_a_repertoire_and_repairable_rules() {
+    fn building_starts_unrestricted_and_needs_repairable_rules() {
         let builder = PolicyBuilder::new(Edition::U18_0_2026);
         assert_eq!(
-            builder.clone().build().unwrap_err(),
-            BuildError::MissingRepertoire
+            builder.clone().build().unwrap().repertoire(),
+            &Repertoire::unrestricted()
         );
         assert_eq!(
             builder

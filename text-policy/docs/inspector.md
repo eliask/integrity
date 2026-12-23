@@ -77,8 +77,8 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `--policy POLICY_FILE FILE` | Check against the `tp1:` string in a policy file |
 | `--policy-string STRING FILE` | Check against a `tp1:` policy string or a short form |
 | `--print-policy-string --policy-string SHORT_FORM` | Print the pinned `tp1:` string to store. Works with any policy selector in place of `--policy-string`. |
-| `--field prose@1 --unrestricted FILE` | Check unrestricted multiline prose |
-| `--field label@1 --unrestricted FILE` | Check an unrestricted display name or single-line label |
+| `--field prose@1 FILE` | Check multiline prose in any writing system |
+| `--field label@1 FILE` | Check a display name or single-line label in any writing system |
 | `--field prose@1 --allow latin@1 FILE` | Check multiline prose restricted to `latin@1` and report coalesced paste repairs |
 | `--field label@1 --allow latin@1 FILE` | Check a single-line title or label restricted to `latin@1` |
 | `--allow latin@1 FILE` | Check the Latin repertoire on its own |
@@ -94,7 +94,7 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `target terminal-paste FILE` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
 
-Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`, such as `--limit graphemes=1..64` for a required name; limits count the accepted output. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
+Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs; without `--allow` the repertoire is unrestricted, which `--unrestricted` states explicitly (it cannot be combined with `--allow`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`, such as `--limit graphemes=1..64` for a required name; limits count the accepted output. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
 ## Editions
 

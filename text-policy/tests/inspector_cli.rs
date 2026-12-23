@@ -207,21 +207,22 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("label").text(), "label@1");
+    // Without --allow the repertoire is unrestricted; --unrestricted only says so.
+    let implicit = pipe(
+        &["--field", "label@1", "--repair", "non-nfc@1", "--json"],
+        b"Hello",
+    );
+    assert_eq!(implicit.stdout, output.stdout);
 
-    for (args, reason) in [
-        (&["--field", "label@1"][..], "select a repertoire"),
-        (&["--allow", "latin"][..], "invalid value"),
-    ] {
-        let output = pipe(args, b"");
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            std::str::from_utf8(&output.stderr)
-                .unwrap()
-                .contains(reason),
-            "expected `{reason}` in stderr `{}`",
-            std::str::from_utf8(&output.stderr).unwrap()
-        );
-    }
+    let output = pipe(&["--allow", "latin"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        std::str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("invalid value"),
+        "expected `invalid value` in stderr `{}`",
+        std::str::from_utf8(&output.stderr).unwrap()
+    );
 }
 
 #[test]
@@ -2231,11 +2232,6 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         (
             &["--field", "label@1", "--unrestricted", "--allow", "latin@1"][..],
             "--unrestricted cannot be combined with --allow",
-        ),
-        (&["--unrestricted"][..], "--unrestricted requires --field"),
-        (
-            &["--unrestricted", "--reject", "controls@1"][..],
-            "--unrestricted requires --field",
         ),
         (
             &["--policy", policy_str, "--unrestricted"][..],

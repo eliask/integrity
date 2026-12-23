@@ -402,16 +402,13 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
 }
 
 #[test]
-fn building_needs_a_repertoire_repairable_rules_and_ordered_limits() {
-    assert_eq!(
-        PolicyBuilder::new(ED)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .build(),
-        Err(BuildError::MissingRepertoire)
-    );
+fn building_starts_unrestricted_and_needs_repairable_rules_and_ordered_limits() {
     assert_eq!(
         PolicyBuilder::new(ED).preset(PresetId::PROSE_V1).build(),
-        Err(BuildError::MissingRepertoire)
+        PolicyBuilder::new(ED)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::unrestricted())
+            .build()
     );
 
     for &rule in RuleId::ALL {

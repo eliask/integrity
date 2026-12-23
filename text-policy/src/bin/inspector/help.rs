@@ -122,7 +122,7 @@ Usage: text-inspect POLICY [--write] [--require-unchanged] [--detail] [--json] [
 POLICY is one of:
   --policy FILE                 the pinned tp1: string in FILE
   --policy-string STRING        a pinned tp1: string, or a short form such as prose@1:any
-  --field ID (--allow PACK... | --unrestricted) [--reject ID]... [--repair ID]...
+  --field ID [--allow PACK... | --unrestricted] [--reject ID]... [--repair ID]...
              [--limit UNIT=BOUND]... [--edition ID]
                                 a preset changed rule by rule
   [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=BOUND]... [--edition ID]
@@ -145,9 +145,9 @@ scalars, utf16 or graphemes; limits count the accepted output. --print-policy-st
 POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:
-  text-inspect --field prose@1 --unrestricted notes.txt
+  text-inspect --field prose@1 notes.txt
   text-inspect --policy-string label@1:latin@1:graphemes=1..64 name.txt
-  text-inspect --field prose@1 --unrestricted --write draft.txt > clean.txt
+  text-inspect --field prose@1 --write draft.txt > clean.txt
   text-inspect --print-policy-string --field label@1 --allow latin@1 > name.policy
 text-inspect --help lists the rule, preset and pack IDs.
 ";
@@ -163,9 +163,9 @@ half-open byte range of the file. With --encoding utf16le or utf16be, orig range
 of the file, and counts and the other ranges count UTF-8 bytes of the decoded text.
 
 Examples:
-  text-inspect explain --field prose@1 --unrestricted draft.txt
+  text-inspect explain --field prose@1 draft.txt
   text-inspect explain --policy name.policy --range 0..16 name.txt
-  text-inspect explain --encoding utf16le --field label@1 --unrestricted export.txt
+  text-inspect explain --encoding utf16le --field label@1 export.txt
 ";
 
 const COMPARE: &str = "\
@@ -237,10 +237,9 @@ const POLICY_REFERENCE: &str = "\
 --edition ID selects the Unicode edition for a policy built from --field, --allow, --reject,
            --repair or --limit, and for inspect, measure, anatomy and target. It defaults to the
            newest edition this build installs. A pinned policy names its own edition.
---field ID starts from the rules of a preset and takes --allow PACK or --unrestricted;
-           --reject and --repair then change single rules.
---allow PACK, repeated, selects a union of writing-system packs; with no --field, no --allow
-           selects an unrestricted repertoire.
+--field ID starts from the rules of a preset; --reject and --repair then change single rules.
+--allow PACK, repeated, selects a union of writing-system packs; without --allow the repertoire
+           is unrestricted, which --unrestricted states explicitly.
 --limit UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX bounds the accepted output in bytes,
            scalars, utf16 or graphemes. Repeat --limit for different units.
 Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-variants@1,

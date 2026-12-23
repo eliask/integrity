@@ -8,13 +8,12 @@ Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]`
 
 ```rust
 use text_policy::{
-    Admission, Edition, LimitBounds, Options, Policy, PolicyBuilder, PresetId, Repertoire, Unit,
+    Admission, Edition, LimitBounds, Options, Policy, PolicyBuilder, PresetId, Unit,
 };
 
-// Configure the field: a preset, a repertoire and the field's own limits.
+// Configure the field: a preset and the field's own limits, in any writing system.
 let display_name = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
     .limit(Unit::Bytes, LimitBounds { min: None, max: Some(256) })
     .build()?;

@@ -916,7 +916,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             r#"{"repertoire":{"mode":"unrestricted"},"rules":{"bidi-controls@1":"repair"}}"#,
             "no-repair",
         ),
-        (r#"{"preset":"prose@1"}"#, "missing-repertoire"),
+        (r#"{"repertoire":{"packs":[]}}"#, "invalid-value"),
         (
             r#"{"limits":{"bytes":{"max":4,"min":5}},"repertoire":{"mode":"unrestricted"}}"#,
             "conflicting-limits",

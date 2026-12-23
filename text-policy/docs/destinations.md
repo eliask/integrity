@@ -38,21 +38,18 @@ tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-tab-lf-cr
 In Rust, the builder gives the same pinned strings:
 
 ```rust
-use text_policy::{Action, Edition, LimitBounds, PolicyBuilder, PresetId, Repertoire, RuleId, Unit};
+use text_policy::{Action, Edition, LimitBounds, PolicyBuilder, PresetId, RuleId, Unit};
 
 let edition = Edition::U18_0_2026;
 let plain_body = PolicyBuilder::new(edition)
     .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 let commonmark_body = PolicyBuilder::new(edition)
     .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::unrestricted())
     .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
     .build()?;
 let required_name = PolicyBuilder::new(edition)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
     .build()?;
 let name_for_maxlength_5 = required_name
@@ -62,7 +59,6 @@ let name_for_maxlength_5 = required_name
     .build()?;
 let source_file = PolicyBuilder::new(edition)
     .preset(PresetId::SOURCE_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 assert!(commonmark_body.as_str().ends_with(":73cc84c52aa1f7a1"));
 assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5:e6cf5acb1b25a2c6"));

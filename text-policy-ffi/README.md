@@ -21,7 +21,7 @@ EDITION = "u18.0.0-e18.0-cldr49-r1"
 
 # Once, when you configure the field: build its policy and store the pinned string.
 with tp.Policy.build(
-    edition=EDITION, preset="label@1", repertoire="any", limits={"graphemes": {"max": 80}}
+    edition=EDITION, preset="label@1", limits={"graphemes": {"max": 80}}
 ) as policy:
     pinned = policy.policy_string
 print(pinned[:40], "...", pinned[-17:])
@@ -71,7 +71,7 @@ const tp = await loadTextPolicy();
 
 // Once, when you configure the field: build its policy and store the pinned string.
 const built = tp.Policy.build({
-  edition: EDITION, preset: "label@1", repertoire: "any", limits: { graphemes: { max: 80 } },
+  edition: EDITION, preset: "label@1", limits: { graphemes: { max: 80 } },
 });
 const pinned = built.policyString();
 built.dispose();
@@ -173,7 +173,6 @@ int main(void) {
     }
     TpPolicy *policy = NULL;
     if (set(builder, tp_policy_builder_preset(builder, TP_STR("label@1")), "preset")
-        && set(builder, tp_policy_builder_repertoire_any(builder), "repertoire")
         && set(builder, tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80), "limit")) {
         uint8_t message[256];
         size_t len = 0;
@@ -248,7 +247,7 @@ The refused value is located at UTF-8 bytes 5 to 8 in C and at index 4 in Python
 
 ## Make a policy
 
-A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set each rule you change to `reject`, `repair` or `permit` with `actions` in Python and JavaScript, or `tp_policy_builder_action` in C. A CommonMark body, for example, permits `line-end-whitespace@1`: `actions={"line-end-whitespace@1": "permit"}` in Python, `actions: { "line-end-whitespace@1": "permit" }` in JavaScript. Allow `any` character, or one or more packs: `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes` with `limits`. `bom=strip` removes an exact initial signature of a byte encoding. Each binding's reference below gives every parameter. [Field profiles and rules](../text-policy/docs/policies.md) · [Python reference](#python-reference) · [JavaScript reference](#javascript-reference)
+A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set each rule you change to `reject`, `repair` or `permit` with `actions` in Python and JavaScript, or `tp_policy_builder_action` in C. A CommonMark body, for example, permits `line-end-whitespace@1`: `actions={"line-end-whitespace@1": "permit"}` in Python, `actions: { "line-end-whitespace@1": "permit" }` in JavaScript. Allow `any` character, the default, or one or more packs: `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes` with `limits`. `bom=strip` removes an exact initial signature of a byte encoding. Each binding's reference below gives every parameter. [Field profiles and rules](../text-policy/docs/policies.md) · [Python reference](#python-reference) · [JavaScript reference](#javascript-reference)
 
 Parsing reads only the pinned string, with its edition and checksum, and refuses every other spelling, including a short form such as `label@1:any`. A refusal returns `POLICY_ERROR` with the kind of defect and its byte range: `tp_policy_error_t` in C, `TextPolicyError.kind` and `.span` in the bindings. The kind says whether the pin is unavailable in this build or invalid ([below](#tell-unavailable-from-invalid)); `tp_editions_json()` (`tp.editions()` in both bindings) lists the installed editions. Two policies are equal when their pinned strings are equal: Python's `==` and `hash()` compare them, and so does JavaScript's `policy.equals(other)`. [Policy string specification](../text-policy/spec/policy-string-1.md)
 
@@ -481,7 +480,7 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `tp_policy_builder_new(edition, len, builder)` | Start a builder; `TP_STATUS_UNSUPPORTED` for an edition this build does not install |
 | `tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom` | Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone |
 | `tp_policy_builder_message(builder, buf, cap, len)` | Why the most recent setter call was refused; nothing after one that succeeded |
-| `tp_policy_builder_build(builder, policy, buf, cap, len)` | Build a policy; refuses only a builder with no repertoire |
+| `tp_policy_builder_build(builder, policy, buf, cap, len)` | Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out |
 | `tp_admit_bytes(policy, encoding, input, len, options, diagnostic, admission)`, `tp_admit_utf16(...)` | Admit a value |
 | `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE` |
 | `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
@@ -524,7 +523,7 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
-| `tp.Policy.build(*, edition, repertoire, preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: no repertoire, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
+| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
 | `policy.policy_string` | The pinned `tp1:` string, a `str`. Policies compare and hash by it. | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.settings` | A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
@@ -535,7 +534,7 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 | Parameter | Type and default | Meaning |
 | --- | --- | --- |
 | `edition` | `str` | An edition ID that `tp.editions()` lists, such as `"u18.0.0-e18.0-cldr49-r1"`; name it in your code, not as `editions()[-1]` |
-| `repertoire` | `"any"`, or a list of pack IDs | Every character, or the union of the packs, such as `["latin@1"]` |
+| `repertoire` | `"any"`, the default, or a list of pack IDs | Every character, or the union of the packs, such as `["latin@1"]` |
 | `preset` | `str` or `None` | The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting |
 | `actions` | `dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None` | Each rule to change after the preset; `"permit"` removes the rule |
 | `limits` | `dict` of unit to bounds, or `None` | Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open. |

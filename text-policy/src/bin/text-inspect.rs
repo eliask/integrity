@@ -14,7 +14,7 @@ use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
 use text_policy::{
-    Action, Admission, BuildError, Edition, Input, LimitBounds, OperationError, Options, PackId,
+    Action, Admission, Edition, Input, LimitBounds, OperationError, Options, PackId,
     PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
     Resource, RuleId, Unit,
 };
@@ -708,22 +708,12 @@ impl PolicySelectors {
         }
         let edition = select_edition(self.edition.as_deref())?;
         let mut builder = PolicyBuilder::new(edition);
-        let repertoire = if let Some(preset) = self.field {
+        if let Some(preset) = self.field {
             builder = builder.preset(preset);
-            if self.unrestricted {
-                Repertoire::unrestricted()
-            } else {
-                let missing = || BuildError::MissingRepertoire.to_string();
-                Repertoire::packs(self.packs.ok_or_else(missing)?)
-            }
-        } else {
-            if self.unrestricted {
-                return Err("--unrestricted requires --field prose@1 or --field label@1".into());
-            }
-            self.packs
-                .map_or_else(Repertoire::unrestricted, Repertoire::packs)
-        };
-        builder = builder.repertoire(repertoire);
+        }
+        if let Some(packs) = self.packs {
+            builder = builder.repertoire(Repertoire::packs(packs));
+        }
         for (rule, action) in self.actions {
             builder = builder.action(rule, action);
         }

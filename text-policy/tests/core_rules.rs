@@ -1549,13 +1549,6 @@ fn policy_builder_rejects_unsupported_actions() {
             );
         }
     }
-
-    assert_eq!(
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .build(),
-        Err(BuildError::MissingRepertoire)
-    );
 }
 
 #[test]

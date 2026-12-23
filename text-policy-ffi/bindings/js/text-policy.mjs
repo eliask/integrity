@@ -719,6 +719,9 @@ class WasmRuntime {
       if (repertoire === "any") {
         check(this.exports.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "");
       } else if (Array.isArray(repertoire)) {
+        if (repertoire.length === 0) {
+          throw new TextPolicyError(STATUS_POLICY_ERROR, "select at least one repertoire pack");
+        }
         for (const pack of repertoire) {
           const status = this.withId(pack, "pack", (ptr, len) =>
             this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),

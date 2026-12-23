@@ -354,7 +354,7 @@ test("a JS string is located in the UTF-16 code units that slice it", () => {
 
 test("Policy.build refuses what it cannot make", () => {
   const cases = [
-    [{ preset: "prose@1" }, STATUS_POLICY_ERROR, "select a repertoire: unrestricted, or one or more packs"],
+    [{ preset: "prose@1", repertoire: [] }, STATUS_POLICY_ERROR, "select at least one repertoire pack"],
     [{ repertoire: "any", actions: { "emoji@1": "repair" } }, STATUS_POLICY_ERROR, "emoji@1 has no repair"],
     [
       { repertoire: "any", limits: { graphemes: { min: 3, max: 2 } } },

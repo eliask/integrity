@@ -643,7 +643,7 @@ fn builder_message(builder: *const TpPolicyBuilder) -> String {
 }
 
 #[test]
-fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_build() {
+fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
     // Each of these makes no policy even alone, so the setter refuses it and says why.
     let refused = [
         (
@@ -675,13 +675,10 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_bu
         tp_policy_builder_free(builder);
     }
 
-    // No repertoire takes the whole builder to see, so only building refuses it.
-    let (status, policy, message) = build_in(EDITION, &[Set::Preset("prose@1")]);
-    assert_eq!(status, TP_STATUS_POLICY_ERROR);
-    assert!(policy.is_null());
+    // A builder starts with every character allowed.
     assert_eq!(
-        message,
-        "select a repertoire: unrestricted, or one or more packs"
+        pinned_of(&[Set::Preset("prose@1")]),
+        pinned_of(&[Set::Preset("prose@1"), Set::Any])
     );
     // SAFETY: Null arguments are rejected before any read or write through them.
     unsafe {
@@ -693,26 +690,10 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call_and_a_combination_at_bu
         assert_eq!(len, 0);
     }
 
-    // A short diagnostic buffer gets the start of the message and the full length.
     let builder = new_builder(EDITION);
     let mut policy: *mut TpPolicy = ptr::null_mut();
-    let mut err_buf = [0u8; 8];
-    let mut err_len = 0usize;
     // SAFETY: `builder` is live; null arguments are rejected before any read or write.
     unsafe {
-        assert_eq!(
-            tp_policy_builder_build(
-                builder,
-                &raw mut policy,
-                err_buf.as_mut_ptr(),
-                err_buf.len(),
-                &raw mut err_len
-            ),
-            TP_STATUS_POLICY_ERROR
-        );
-        assert!(policy.is_null());
-        assert_eq!(&err_buf, b"select a");
-        assert!(err_len > err_buf.len());
         assert_eq!(
             tp_policy_builder_build(
                 ptr::null(),

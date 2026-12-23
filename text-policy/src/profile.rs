@@ -74,7 +74,6 @@ pub enum BuildError {
     ConflictingLimits(Unit),
     LimitOutOfRange(Unit),
     EmptyPacks,
-    MissingRepertoire,
     AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
@@ -106,9 +105,6 @@ impl fmt::Display for BuildError {
                 crate::MAX_POLICY_INT
             ),
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
-            Self::MissingRepertoire => {
-                out.write_str("select a repertoire: unrestricted, or one or more packs")
-            }
             Self::AllocationFailed => out.write_str("memory allocation failed"),
             Self::FeatureDisabled { feature, id } => write!(
                 out,

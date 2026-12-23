@@ -357,7 +357,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             (
                 {"preset": "prose@1", "repertoire": []},
                 refused,
-                "select a repertoire: unrestricted, or one or more packs",
+                "select at least one repertoire pack",
             ),
             ({"repertoire": "any", "actions": {"emoji@1": "repair"}}, refused, "emoji@1 has no repair"),
             (

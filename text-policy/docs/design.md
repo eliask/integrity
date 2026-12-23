@@ -43,11 +43,10 @@ Every range is half-open and zero-based. Ranges into the text the caller holds a
 Each repair rule runs as its own pass, in a fixed order from `cr@1` to `non-nfc@1`, and adjacent edits of one pass are one repair. Here `label@1` gets a name pasted after a no-break space, a zero-width space and another no-break space, with a no-break space inside the name:
 
 ```rust
-use text_policy::{Admission, Attribution, Edition, Options, PolicyBuilder, PresetId, Repertoire};
+use text_policy::{Admission, Attribution, Edition, Options, PolicyBuilder, PresetId};
 
 let label = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 let original = "\u{00A0}\u{200B}\u{00A0}Ada\u{00A0}Lovelace";
 let Admission::Pass(accepted) = label.admit(original, &Options::for_max_input(1024))? else {
@@ -85,11 +84,10 @@ Replay the passes in order, applying each pass's `before` ranges to that pass's 
 Pass JavaScript, Java or Windows strings as `Input::utf16_units`. Original locations then count UTF-16 code units, and each code unit counts two bytes against the input cap:
 
 ```rust
-use text_policy::{Admission, Attribution, Edition, Input, Location, OffsetUnit, Options, PolicyBuilder, PresetId, Repertoire};
+use text_policy::{Admission, Attribution, Edition, Input, Location, OffsetUnit, Options, PolicyBuilder, PresetId};
 
 let label = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 // The emoji takes two code units, the no-break space one.
 let units: Vec<u16> = "\u{1F600}\u{00A0}Ada".encode_utf16().collect();
@@ -122,11 +120,10 @@ An unpaired surrogate is refused at decoding with `Reason::InvalidEncoding(Encod
 A refusal holds every violation at the check that failed: exact counts for each rule, the repertoire, each limit and the encoding, and the first 64 violations (`WITNESSES`) in order of their location in the original input. The refused text is kept only when `Options::with_diagnostic(true)` asks for it:
 
 ```rust
-use text_policy::{Admission, CheckPoint, Edition, Location, Options, PolicyBuilder, PresetId, Repertoire, RuleId, Subject};
+use text_policy::{Admission, CheckPoint, Edition, Location, Options, PolicyBuilder, PresetId, RuleId, Subject};
 
 let prose = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::PROSE_V1)
-    .repertoire(Repertoire::unrestricted())
     .build()?;
 let draft = "Total: 12\u{0003} EUR\r\n"; // END OF TEXT, a control, pasted into a draft
 let caps = Options::for_max_input(4096).with_diagnostic(true);
