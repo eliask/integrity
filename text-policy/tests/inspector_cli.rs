@@ -1545,6 +1545,27 @@ fn usage_errors_name_the_real_problem() {
         stderr.contains("edition \"u99.0.0-e99.0-cldr99-r1\" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)"),
         "{stderr}"
     );
+    // A line feed or byte-order mark copied with the pin is named once, without its escape.
+    let end = pinned.len();
+    for (copied, message) in [
+        (
+            format!("{pinned}\n"),
+            format!(
+                "expected no line feed at the end; pass the string without it (bytes {end}..{})",
+                end + 1
+            ),
+        ),
+        (
+            format!("\u{FEFF}{pinned}"),
+            "expected no byte-order mark; pass the string without it (bytes 0..3)".to_owned(),
+        ),
+    ] {
+        let stderr = usage_error(&["--policy-string", &copied, file]);
+        assert!(
+            stderr.contains(&format!("invalid policy string: {message}\n")),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

@@ -14,8 +14,8 @@ use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
 use text_policy::{
-    Action, Admission, Edition, Input, LimitBounds, OperationError, Options, PackId,
-    PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
+    Action, Admission, Edition, Input, LimitBounds, OperationError, Options, PackId, PackSet,
+    Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
     Resource, RuleId, Unit,
 };
 
@@ -573,6 +573,15 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> St
             span.start,
             span.end
         ),
+        // The message names the whitespace or byte-order mark itself.
+        kind @ PolicyStringErrorKind::InvalidSyntax { .. }
+            if matches!(token, b"\n" | b"\r" | b" " | b"\xEF\xBB\xBF") =>
+        {
+            format!(
+                "invalid {what}: {kind} (bytes {}..{})",
+                span.start, span.end
+            )
+        }
         kind => format!("invalid {what}: {kind} {}", at(token)),
     }
 }
