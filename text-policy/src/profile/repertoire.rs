@@ -7,9 +7,9 @@ use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::context::CJK_PUNCTUATION;
 use crate::matchers::{Emit, Event};
 #[cfg(any(
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text"
 ))]
 use crate::range_value;
 use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
@@ -78,10 +78,10 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     pub(crate) fn contains(self, edition: Edition, scalar: char) -> bool {
         self.as_pack().contains(edition.tables(), scalar)
@@ -90,10 +90,10 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     pub(crate) fn marked_spellings(self, edition: Edition) -> Vec<String> {
         self.as_pack().decode_marked_spellings(edition.tables())
@@ -140,7 +140,7 @@ enum Pack {
     EastAsian,
 }
 
-#[cfg(feature = "pack-cjk")]
+#[cfg(feature = "pack-east-asian-text")]
 fn cjk_letter_contains(tables: &PolicyTables, scalar: char) -> bool {
     let cp = u32::from(scalar);
     let Some(&id) = tables.east_asian_letters_index.get((cp >> 9) as usize) else {
@@ -156,10 +156,10 @@ fn cjk_letter_contains(tables: &PolicyTables, scalar: char) -> bool {
 }
 
 #[cfg(any(
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 fn mark_to_id(tables: &PolicyTables, mark: char) -> Option<u8> {
     let cp = u16::try_from(u32::from(mark)).ok()?;
@@ -168,10 +168,10 @@ fn mark_to_id(tables: &PolicyTables, mark: char) -> Option<u8> {
 }
 
 #[cfg(not(any(
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 )))]
 fn mark_to_id(_tables: &PolicyTables, _mark: char) -> Option<u8> {
     None
@@ -181,44 +181,44 @@ impl Pack {
     fn contains_letter(self, tables: &PolicyTables, scalar: char) -> bool {
         match self {
             Self::Latin => {
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 {
                     range_value(tables.latin_letters, scalar)
                 }
-                #[cfg(not(feature = "pack-latin"))]
+                #[cfg(not(feature = "pack-latin-text"))]
                 {
                     let _ = (tables, scalar);
                     false
                 }
             }
             Self::Greek => {
-                #[cfg(feature = "pack-greek")]
+                #[cfg(feature = "pack-greek-text")]
                 {
                     range_value(tables.greek_letters, scalar)
                 }
-                #[cfg(not(feature = "pack-greek"))]
+                #[cfg(not(feature = "pack-greek-text"))]
                 {
                     let _ = (tables, scalar);
                     false
                 }
             }
             Self::Cyrillic => {
-                #[cfg(feature = "pack-cyrillic")]
+                #[cfg(feature = "pack-cyrillic-text")]
                 {
                     range_value(tables.cyrillic_letters, scalar)
                 }
-                #[cfg(not(feature = "pack-cyrillic"))]
+                #[cfg(not(feature = "pack-cyrillic-text"))]
                 {
                     let _ = (tables, scalar);
                     false
                 }
             }
             Self::EastAsian => {
-                #[cfg(feature = "pack-cjk")]
+                #[cfg(feature = "pack-east-asian-text")]
                 {
                     cjk_letter_contains(tables, scalar)
                 }
-                #[cfg(not(feature = "pack-cjk"))]
+                #[cfg(not(feature = "pack-east-asian-text"))]
                 {
                     let _ = (tables, scalar);
                     false
@@ -239,44 +239,44 @@ impl Pack {
     fn marked_keys(self, tables: &'static PolicyTables) -> &'static [u32] {
         match self {
             Self::Latin => {
-                #[cfg(feature = "pack-latin")]
+                #[cfg(feature = "pack-latin-text")]
                 {
                     tables.latin_marked
                 }
-                #[cfg(not(feature = "pack-latin"))]
+                #[cfg(not(feature = "pack-latin-text"))]
                 {
                     let _ = tables;
                     &[]
                 }
             }
             Self::Greek => {
-                #[cfg(feature = "pack-greek")]
+                #[cfg(feature = "pack-greek-text")]
                 {
                     tables.greek_marked
                 }
-                #[cfg(not(feature = "pack-greek"))]
+                #[cfg(not(feature = "pack-greek-text"))]
                 {
                     let _ = tables;
                     &[]
                 }
             }
             Self::Cyrillic => {
-                #[cfg(feature = "pack-cyrillic")]
+                #[cfg(feature = "pack-cyrillic-text")]
                 {
                     tables.cyrillic_marked
                 }
-                #[cfg(not(feature = "pack-cyrillic"))]
+                #[cfg(not(feature = "pack-cyrillic-text"))]
                 {
                     let _ = tables;
                     &[]
                 }
             }
             Self::EastAsian => {
-                #[cfg(feature = "pack-cjk")]
+                #[cfg(feature = "pack-east-asian-text")]
                 {
                     tables.east_asian_marked
                 }
-                #[cfg(not(feature = "pack-cjk"))]
+                #[cfg(not(feature = "pack-east-asian-text"))]
                 {
                     let _ = tables;
                     &[]
@@ -300,10 +300,10 @@ impl Pack {
     #[cfg(all(
         test,
         feature = "edition-u18",
-        feature = "pack-latin",
-        feature = "pack-greek",
-        feature = "pack-cyrillic",
-        feature = "pack-cjk"
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
     ))]
     fn decode_marked_spellings(self, tables: &'static PolicyTables) -> Vec<String> {
         self.marked_keys(tables)
@@ -414,7 +414,7 @@ impl PackSet {
         self.mask.is_empty()
     }
 
-    #[cfg(feature = "pack-latin")]
+    #[cfg(feature = "pack-latin-text")]
     pub(crate) fn is_latin_only(self) -> bool {
         self == Self::single(PackId::LATIN_TEXT_V1)
     }
@@ -460,27 +460,27 @@ impl From<PackSet> for Repertoire {
 
 pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
     match pack {
-        PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin") => {
+        PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin-text") => {
             Err(BuildError::FeatureDisabled {
-                feature: "pack-latin",
+                feature: "pack-latin-text",
                 id: pack.as_str(),
             })
         }
-        PackId::GREEK_TEXT_V1 if !cfg!(feature = "pack-greek") => {
+        PackId::GREEK_TEXT_V1 if !cfg!(feature = "pack-greek-text") => {
             Err(BuildError::FeatureDisabled {
-                feature: "pack-greek",
+                feature: "pack-greek-text",
                 id: pack.as_str(),
             })
         }
-        PackId::CYRILLIC_TEXT_V1 if !cfg!(feature = "pack-cyrillic") => {
+        PackId::CYRILLIC_TEXT_V1 if !cfg!(feature = "pack-cyrillic-text") => {
             Err(BuildError::FeatureDisabled {
-                feature: "pack-cyrillic",
+                feature: "pack-cyrillic-text",
                 id: pack.as_str(),
             })
         }
-        PackId::EAST_ASIAN_TEXT_V1 if !cfg!(feature = "pack-cjk") => {
+        PackId::EAST_ASIAN_TEXT_V1 if !cfg!(feature = "pack-east-asian-text") => {
             Err(BuildError::FeatureDisabled {
-                feature: "pack-cjk",
+                feature: "pack-east-asian-text",
                 id: pack.as_str(),
             })
         }
@@ -555,11 +555,11 @@ const fn is_kept_typography(scalar: char) -> bool {
 }
 
 fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {
-    #[cfg(feature = "pack-cjk")]
+    #[cfg(feature = "pack-east-asian-text")]
     {
         cjk_letter_contains(tables, scalar) || CJK_PUNCTUATION.contains(scalar)
     }
-    #[cfg(not(feature = "pack-cjk"))]
+    #[cfg(not(feature = "pack-east-asian-text"))]
     {
         let _ = (tables, scalar);
         false
@@ -571,7 +571,7 @@ fn admitted_hangul_pair(
     first: char,
     next: Option<(usize, char)>,
 ) -> Result<Option<char>, Exhaustion> {
-    #[cfg(feature = "pack-cjk")]
+    #[cfg(feature = "pack-east-asian-text")]
     {
         let Some((_, second)) = next else {
             return Ok(None);
@@ -581,7 +581,7 @@ fn admitted_hangul_pair(
             .compose_hangul(first, second)?
             .filter(|&ch| cjk_letter_contains(edition.tables(), ch)))
     }
-    #[cfg(not(feature = "pack-cjk"))]
+    #[cfg(not(feature = "pack-east-asian-text"))]
     {
         let _ = (edition, first, next);
         Ok(None)

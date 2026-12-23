@@ -602,10 +602,10 @@ pub(crate) fn admit<'a>(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 pub(crate) fn admit_unbounded<'a>(
     policy: &Policy,
@@ -633,10 +633,10 @@ impl Modes {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
@@ -1354,10 +1354,10 @@ pub(crate) fn consumed_signature_on_invalid_encoding(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 mod tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]

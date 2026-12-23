@@ -219,7 +219,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     assert len(states) == checks["word_script_states"], len(states)
 
     # Emit 512-bit paged bitmap for LATIN clean singletons (~1 KB).
-    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='feature = "pack-latin"')
+    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='feature = "pack-latin-text"')
 
     # Emit 16x32 two-level paged table for all-4-packs clean singletons (~21.0 KB).
     # Bits 0..4: pack mask (EAST_ASIAN=1, CYRILLIC=2, GREEK=4, LATIN=8), 4..10: family_bits, 10: is_letter.
@@ -440,10 +440,10 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
         return tuple(run)
 
     pack_features = {
-        "LATIN": 'feature = "pack-latin"',
-        "GREEK": 'feature = "pack-greek"',
-        "CYRILLIC": 'feature = "pack-cyrillic"',
-        "EAST_ASIAN": 'feature = "pack-cjk"',
+        "LATIN": 'feature = "pack-latin-text"',
+        "GREEK": 'feature = "pack-greek-text"',
+        "CYRILLIC": 'feature = "pack-cyrillic-text"',
+        "EAST_ASIAN": 'feature = "pack-east-asian-text"',
     }
     spellings_by_pack = {}
     for name, members in letters.items():
@@ -495,8 +495,8 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
         return (word[0] << 15) | sum(mark_ids[m] << (10 - 5 * i) for i, m in enumerate(word[1:]))
 
     marked_any_cfg = (
-        'any(feature = "pack-latin", feature = "pack-greek", '
-        'feature = "pack-cyrillic", feature = "pack-cjk")'
+        'any(feature = "pack-latin-text", feature = "pack-greek-text", '
+        'feature = "pack-cyrillic-text", feature = "pack-east-asian-text")'
     )
     chunked_table(
         out,

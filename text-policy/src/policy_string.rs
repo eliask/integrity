@@ -869,10 +869,10 @@ impl Policy {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
 ))]
 mod tests {
     #![allow(

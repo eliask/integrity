@@ -203,7 +203,7 @@ pub(super) static UNSPACED_SCRIPTS: &[&str] = &[
     "Yiii",
 ];
 
-#[cfg(feature = "pack-latin")]
+#[cfg(feature = "pack-latin-text")]
 #[rustfmt::skip]
 pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[
     (0x41, 0x5A, true),
@@ -242,7 +242,7 @@ pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[
     (0x1DF90, 0x1DF96, true),
 ];
 
-#[cfg(feature = "pack-greek")]
+#[cfg(feature = "pack-greek-text")]
 #[rustfmt::skip]
 pub(super) static GREEK_LETTERS: &[(u32, u32, bool)] = &[
     (0x386, 0x386, true),
@@ -283,7 +283,7 @@ pub(super) static GREEK_LETTERS: &[(u32, u32, bool)] = &[
     (0x1FFC, 0x1FFC, true),
 ];
 
-#[cfg(feature = "pack-cyrillic")]
+#[cfg(feature = "pack-cyrillic-text")]
 #[rustfmt::skip]
 pub(super) static CYRILLIC_LETTERS: &[(u32, u32, bool)] = &[
     (0x2BC, 0x2BC, true),
@@ -299,7 +299,7 @@ pub(super) static CYRILLIC_LETTERS: &[(u32, u32, bool)] = &[
     (0x524, 0x525, true),
 ];
 
-#[cfg(feature = "pack-cjk")]
+#[cfg(feature = "pack-east-asian-text")]
 #[rustfmt::skip]
 pub(super) static EAST_ASIAN_LETTERS_INDEX: &[u8] = &[
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -328,7 +328,7 @@ pub(super) static EAST_ASIAN_LETTERS_INDEX: &[u8] = &[
     0, 0, 163,
 ];
 
-#[cfg(feature = "pack-cjk")]
+#[cfg(feature = "pack-east-asian-text")]
 #[rustfmt::skip]
 pub(super) static EAST_ASIAN_LETTERS_PAGES: &[[u8; 64]] = &[
     [
@@ -1317,7 +1317,7 @@ pub(super) static EAST_ASIAN_LETTERS_PAGES: &[[u8; 64]] = &[
     ],
 ];
 
-#[cfg(any(feature = "pack-latin", feature = "pack-greek", feature = "pack-cyrillic", feature = "pack-cjk"))]
+#[cfg(any(feature = "pack-latin-text", feature = "pack-greek-text", feature = "pack-cyrillic-text", feature = "pack-east-asian-text"))]
 #[rustfmt::skip]
 pub(super) static MARKED_MARKS: &[u16] = &[
     0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x0306, 0x0307, 0x0308,
@@ -1326,7 +1326,7 @@ pub(super) static MARKED_MARKS: &[u16] = &[
     0x032E, 0x0330, 0x0331, 0x0342, 0x0345, 0x3099, 0x309A,
 ];
 
-#[cfg(feature = "pack-latin")]
+#[cfg(feature = "pack-latin-text")]
 #[rustfmt::skip]
 pub(super) static LATIN_MARKED: &[u32] = &[
     0x00208400, 0x00208800, 0x00208C00, 0x00208C20, 0x00208C40, 0x00208C80, 0x00208D20, 0x00208E40,
@@ -1417,7 +1417,7 @@ pub(super) static LATIN_MARKED: &[u32] = &[
     0x0F66C400, 0x0F674400, 0x0F67C400, 0x0F724400, 0x0F72C400, 0x0F734400, 0x0F73C400,
 ];
 
-#[cfg(feature = "pack-greek")]
+#[cfg(feature = "pack-greek-text")]
 #[rustfmt::skip]
 pub(super) static GREEK_MARKED: &[u32] = &[
     0x01C88400, 0x01C88800, 0x01C89400, 0x01C89800, 0x01C8BC00, 0x01C8BC20, 0x01C8BC3D, 0x01C8BC40,
@@ -1499,7 +1499,7 @@ pub(super) static GREEK_MARKED: &[u32] = &[
     0x0FFE3C20, 0x0FFE3C40, 0x0FFE3F80, 0x0FFE4000, 0x0FFE4020, 0x0FFE4040, 0x0FFE4380,
 ];
 
-#[cfg(feature = "pack-cyrillic")]
+#[cfg(feature = "pack-cyrillic-text")]
 #[rustfmt::skip]
 pub(super) static CYRILLIC_MARKED: &[u32] = &[
     0x02032000, 0x02080800, 0x02081800, 0x02082000, 0x02098800, 0x020A8400, 0x020A8800, 0x020A9800,
@@ -1512,7 +1512,7 @@ pub(super) static CYRILLIC_MARKED: &[u32] = &[
     0x02268800, 0x02270800, 0x02278800, 0x022B2000,
 ];
 
-#[cfg(feature = "pack-cjk")]
+#[cfg(feature = "pack-east-asian-text")]
 #[rustfmt::skip]
 pub(super) static EAST_ASIAN_MARKED: &[u32] = &[
     0x18237800, 0x1825F800, 0x1826F800, 0x1827F800, 0x1828F800, 0x1829F800, 0x182AF800, 0x182BF800,
@@ -1525,7 +1525,7 @@ pub(super) static EAST_ASIAN_MARKED: &[u32] = &[
     0x18797800, 0x187EF800,
 ];
 
-#[cfg(feature = "pack-latin")]
+#[cfg(feature = "pack-latin-text")]
 #[rustfmt::skip]
 pub(super) static LATIN_CLEAN_INDEX: &[u8] = &[
     0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4,
@@ -1545,7 +1545,7 @@ pub(super) static LATIN_CLEAN_INDEX: &[u8] = &[
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 11,
 ];
 
-#[cfg(feature = "pack-latin")]
+#[cfg(feature = "pack-latin-text")]
 #[rustfmt::skip]
 pub(super) static LATIN_CLEAN_PAGES: &[[u8; 64]] = &[
     [

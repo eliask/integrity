@@ -19,19 +19,19 @@ default = [
     "anatomy",
     "scalar-names",
     "emoji-data",
-    "pack-latin",
-    "pack-greek",
-    "pack-cyrillic",
-    "pack-cjk",
+    "pack-latin-text",
+    "pack-greek-text",
+    "pack-cyrillic-text",
+    "pack-east-asian-text",
 ]
 edition-u18 = ["bounded-unicode/edition-u18"]
 anatomy = ["bounded-unicode/anatomy"]
 scalar-names = ["bounded-unicode/scalar-names"]
 emoji-data = ["bounded-unicode/emoji"]
-pack-latin = []
-pack-greek = []
-pack-cyrillic = []
-pack-cjk = []
+pack-latin-text = []
+pack-greek-text = []
+pack-cyrillic-text = []
+pack-east-asian-text = []
 # Integration with the co-shipped debugger, outside the compatibility promise:
 # `Admission::retained_heap_bytes`, which follows this release's storage layout.
 unstable-retained-heap = []
@@ -53,76 +53,76 @@ required-features = ["edition-u18"]
 
 [[example]]
 name = "ingress_guard_demo"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 # The Rust agent of the edition matrix, built under each installation it tests, so it needs no
 # edition feature. tests/edition-matrix/run.py
 [[example]]
 name = "edition_matrix_agent"
 path = "tests/edition-matrix/agent.rs"
-required-features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 # The offline rule, pack and preset battery's evaluator. tools/battery/run.py
 [[example]]
 name = "battery_runner"
 path = "tools/battery/runner.rs"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[example]]
 name = "resource_profile"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "allocation_accounting"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "conformance"
-required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "conformance_vectors"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "core_rules"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "evaluation_types"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "field_profiles"
-required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "coverage_inventory"
-required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "facts_cli"
-required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "inspection"
-required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "ingress"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "inspector_cli"
-required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "locations_and_provenance"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "multilingual_orthography"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "edition_manifest"
@@ -130,27 +130,27 @@ required-features = ["edition-u18"]
 
 [[test]]
 name = "profile_invariants"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "properties"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "repair_ledger"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "policy_string_examples"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "catalogue_locations"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 
 [[test]]
 name = "policy_builder"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "scripts"
@@ -158,12 +158,12 @@ required-features = ["edition-u18", "anatomy"]
 
 [[test]]
 name = "versioned_ids"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "behaviour_digests"
-required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
 name = "worst_case"
-required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin"]
+required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin-text"]

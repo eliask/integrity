@@ -60,7 +60,7 @@ ROOT = HERE.parents[2]
 WORK = ROOT / "target/edition-matrix"
 FIXTURE = WORK / "fixture"
 BINDINGS = ("rust", "c", "python", "js")
-POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-latin,pack-greek,pack-cyrillic,pack-cjk"
+POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
 # What each installation compiles: its target directory, its cfg flag and whether it keeps the
 # crates' default features, which install edition 1.
 BUILDS = {
@@ -517,7 +517,7 @@ def check_cli(cases, pins, installs) -> None:
     target = WORK / "build/definitions"
     env = cargo_env(target, "edition_fixture")
     run(["cargo", "build", "--locked", "--offline", "-p", "text-policy", "--bin", "text-inspect", "--no-default-features",
-         "--features", "edition-u18,anatomy,scalar-names,pack-latin,pack-cyrillic,pack-cjk"], env)
+         "--features", "edition-u18,anatomy,scalar-names,pack-latin-text,pack-cyrillic-text,pack-east-asian-text"], env)
     cli = str(target / "debug/text-inspect")
     left_out = cases["definitions_left_out"]
     refused = 0
