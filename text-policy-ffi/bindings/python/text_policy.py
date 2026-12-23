@@ -11,9 +11,10 @@ implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the for
 calling the library's inspection.
 
 The records inside the results (counts, repairs, violations, occurrences, characters, scalars)
-are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies.
+are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies, typed
+as the TypedDicts below; a refusal's violations are a `KeptList`.
 Ranges into the input count bytes for `bytes` input (UTF-16 code units for bytes declared
-`utf-16-native`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
+`utf-16`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
 `surviving` is a code-point range of the accepted text; its `before` counts UTF-8 bytes of the
 repair pass's input.
 """
@@ -25,13 +26,13 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
-ABI_VERSION = 4
+ABI_VERSION = 5
 """The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
 INSPECTION_ABI_VERSION = 1
 """The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
@@ -133,7 +134,11 @@ class TextPolicyError(Exception):
     """Error raised when a text-policy ABI call fails or a handle is misused.
 
     A policy string `Policy.parse` refuses also gives its `kind`, a `PolicyErrorKind`, and
-    `span`, the `(start, end)` byte range of the string that shows the defect.
+    `span`, the `(start, end)` byte range of the string that shows the defect;
+    `is_unavailable()` says whether the pin is unavailable in this library rather than invalid.
+    An error about an edition, the one a refused pin names or one that `Policy.build`,
+    `Policy.with_edition` or `inspect` was given but the library does not install, gives it as
+    `requested_edition` and the installed edition IDs as `installed_editions`.
     """
 
     def __init__(
@@ -142,11 +147,332 @@ class TextPolicyError(Exception):
         message: str,
         kind: PolicyErrorKind | None = None,
         span: tuple[int, int] | None = None,
+        *,
+        unavailable: bool = False,
+        requested_edition: str | None = None,
+        installed_editions: list[str] | None = None,
     ) -> None:
         self.status = Status(status) if status in Status._value2member_map_ else status
         self.kind = kind
         self.span = span
+        self.requested_edition = requested_edition
+        self.installed_editions = installed_editions
+        self._unavailable = unavailable
         super().__init__(message)
+
+    def is_unavailable(self) -> bool:
+        """True when `Policy.parse` refused the pin because it names a later format version, or
+        an edition or definition this library does not have: keep the pin, and change the
+        library or migrate the pin. False for an invalid pin and for every other error."""
+        return self._unavailable
+
+
+# Records ---------------------------------------------------------------------------------------
+# The records inside the results, as the library's JSON gives them and the FFI guide specifies
+# them: TypedDicts, so they stay the JSON dicts every binding shares, cost nothing to build, and
+# keep a member a later release adds. Each union is told apart by its `kind`, or by `stage` for
+# a stage. bindings/record_types.py writes the JavaScript declarations from these and checks
+# records from C, Python and JavaScript against them.
+
+Unit = Literal["bytes", "scalars", "utf16", "graphemes"]
+"""A length unit of a limit. `utf16` counts UTF-16 code units, as `Counts["utf16_units"]` does."""
+
+
+class Counts(TypedDict):
+    """A text's lengths: UTF-8 bytes, extended grapheme clusters, scalars and UTF-16 code units."""
+
+    bytes: int
+    graphemes: int
+    scalars: int
+    utf16_units: int
+
+
+class Ingress(TypedDict):
+    """The input's form: the byte-order mark `bom="strip"` removed, if any, the encoding read, and
+    the unit of every range into the input."""
+
+    consumed_signature: list[int] | None
+    encoding: Literal["utf-8", "utf-16le", "utf-16be", "utf-16"]
+    offset_unit: Literal["bytes", "utf16_units", "code_points"]
+
+
+class ExactLocation(TypedDict):
+    """The range `span`, `[start, end]`."""
+
+    kind: Literal["exact"]
+    span: list[int]
+
+
+class DisjointLocation(TypedDict):
+    """Two or more exact ranges, ascending, with gaps between them."""
+
+    kind: Literal["disjoint"]
+    spans: list[list[int]]
+
+
+class CoveringLocation(TypedDict):
+    """A conservative range covering everything that contributed."""
+
+    kind: Literal["covering"]
+    span: list[int]
+
+
+class WholeFieldLocation(TypedDict):
+    """The whole field, as for a length limit."""
+
+    kind: Literal["whole_field"]
+
+
+Location = ExactLocation | DisjointLocation | CoveringLocation | WholeFieldLocation
+"""Where a violation is, in the units of the input as passed."""
+
+Source = ExactLocation | DisjointLocation | CoveringLocation
+"""Where a repair's replaced text came from in the input."""
+
+
+class Repair(TypedDict):
+    """One coalesced edit of a repair pass. `before` counts UTF-8 bytes of the pass's input, and
+    `surviving` is the range of the accepted text the replacement survives in, when it is one."""
+
+    before: list[int]
+    replacement: str
+    rule: str
+    source: Source
+    surviving: list[int] | None
+
+
+class _MatchKindAndName(TypedDict):
+    kind: Literal[
+        "scalar",
+        "styled_compatibility",
+        "tag_payload",
+        "emoji",
+        "non_nfc",
+        "crlf",
+        "cr",
+        "hard_break",
+        "line_end_whitespace",
+        "outer_whitespace",
+        "repeated_spaces",
+        "outside_repertoire",
+        "invalid_mark_sequence",
+        "excessive_marks",
+        "blank_field",
+        "ideographic_space_context",
+        "mixed_script_word",
+    ]
+    name: str
+
+
+class Match(_MatchKindAndName, total=False):
+    """What a rule or the repertoire found. `scalar` and `name` name one scalar; `name` otherwise
+    describes the match. `classes` comes with kind `scalar`, `tag` with `styled_compatibility`."""
+
+    classes: list[str]
+    scalar: int
+    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>"]
+
+
+class RuleReason(TypedDict):
+    """A rejected rule matched."""
+
+    kind: Literal["rule"]
+    match: Match
+    rule: str
+
+
+class RepertoireReason(TypedDict):
+    """A character outside the repertoire."""
+
+    kind: Literal["repertoire"]
+    match: Match
+
+
+class RepairConflictReason(TypedDict):
+    """A repair would change grapheme boundaries, or its rule still matches the repaired value."""
+
+    cause: Literal["changes_grapheme_segmentation", "still_matches"]
+    kind: Literal["repair_conflict"]
+    rule: str
+
+
+class LimitReason(TypedDict):
+    """The repaired value's length `actual` is outside the policy's `bound`."""
+
+    actual: int
+    bound: int
+    direction: Literal["max", "min"]
+    kind: Literal["limit"]
+    unit: Unit
+
+
+class InvalidEncodingReason(TypedDict):
+    """The input is malformed in its encoding at the location."""
+
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
+    kind: Literal["invalid_encoding"]
+
+
+Reason = RuleReason | RepertoireReason | RepairConflictReason | LimitReason | InvalidEncodingReason
+"""Why a violation fails its stage."""
+
+
+class CheckStage(TypedDict):
+    """The stage that failed: the input's encoding, the candidate or the output."""
+
+    stage: Literal["ingress", "candidate", "output"]
+
+
+class RepairStage(TypedDict):
+    """A repair pass that failed."""
+
+    rule: str
+    stage: Literal["repair"]
+
+
+Stage = CheckStage | RepairStage
+
+
+class RuleSubject(TypedDict):
+    kind: Literal["rule"]
+    rule: str
+
+
+class RepertoireSubject(TypedDict):
+    kind: Literal["repertoire"]
+
+
+class LimitSubject(TypedDict):
+    direction: Literal["max", "min"]
+    kind: Literal["limit"]
+    unit: Unit
+
+
+class EncodingSubject(TypedDict):
+    kind: Literal["encoding"]
+
+
+Subject = RuleSubject | RepertoireSubject | LimitSubject | EncodingSubject
+"""What violations count against."""
+
+
+class SubjectCount(TypedDict):
+    """The exact number of violations of one subject."""
+
+    count: int
+    subject: Subject
+
+
+class Violation(TypedDict):
+    """One violation: the stage, where it is and why."""
+
+    at: Stage
+    location: Location
+    reason: Reason
+
+
+class Diagnostic(TypedDict):
+    """The refused text at the failing stage: evidence for a reviewer, never accepted text."""
+
+    at: Stage
+    text: str
+
+
+class Feature(TypedDict):
+    """An inspection feature with a nonzero count."""
+
+    count: int
+    feature: str
+
+
+class Occurrence(TypedDict):
+    """Where an inspection feature occurs; `match` is None for an exemption."""
+
+    feature: str
+    location: ExactLocation
+    match: Match | None
+
+
+class Character(TypedDict):
+    """A scalar with one of the classes a match can name."""
+
+    classes: list[str]
+    location: ExactLocation
+    name: str
+    scalar: int
+
+
+class ScalarFact(TypedDict):
+    """The facts of one distinct scalar; `script_set` indexes `Inspection.scripts`."""
+
+    category: str
+    scalar: int
+    script_set: int | None
+    white_space: bool
+
+
+class Script(TypedDict):
+    code: str
+    name: str
+
+
+class ScriptSet(TypedDict):
+    """The scalars counted under one Script_Extensions value."""
+
+    scalars: int
+    scripts: list[Script]
+
+
+class KeptOccurrences(TypedDict):
+    """The occurrences an inspection kept, with how many there are in all."""
+
+    items: list[Occurrence]
+    total: int
+    truncated: bool
+
+
+class KeptCharacters(TypedDict):
+    """The characters an inspection kept, with how many there are in all."""
+
+    items: list[Character]
+    total: int
+    truncated: bool
+
+
+class KeptScalars(TypedDict):
+    """The distinct scalars an inspection kept, with how many there are in all."""
+
+    items: list[ScalarFact]
+    total: int
+    truncated: bool
+
+
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class KeptList(Generic[_T]):
+    """The first items of a list, in order, and how many there are in all: a refusal's
+    violations. Iterating, indexing and `len` give the kept items; `total` counts all of them,
+    and `truncated` is True when some are left out, so a short list is never taken for the
+    whole."""
+
+    items: list[_T]
+    total: int
+    truncated: bool
+
+    def __iter__(self) -> Iterator[_T]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, index: int) -> _T:
+        return self.items[index]
+
+
+def _kept(record: dict[str, Any]) -> KeptList[Any]:
+    return KeptList(record["items"], record["total"], record["truncated"])
 
 
 @dataclass(frozen=True)
@@ -155,22 +481,22 @@ class Accepted:
 
     outcome: ClassVar[Outcome] = Outcome.PASS
     text: str
-    counts: dict[str, int]
-    ingress: dict[str, Any]
-    repairs: list[dict[str, Any]]
+    counts: Counts
+    ingress: Ingress
+    repairs: list[Repair]
 
 
 @dataclass(frozen=True)
 class Refused:
     """A refusal: the stage that failed (`at`), the exact number of violations of each subject
-    (`counts`), the first violations in order (`violations`: `items`, `total`, `truncated`), and
+    (`counts`), the first violations in order (`violations`, with `total` and `truncated`), and
     the refused text at the failing stage when asked for and kept (`diagnostic`)."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
-    at: dict[str, str]
-    counts: list[dict[str, Any]]
-    violations: dict[str, Any]
-    diagnostic: dict[str, Any] | None
+    at: Stage
+    counts: list[SubjectCount]
+    violations: KeptList[Violation]
+    diagnostic: Diagnostic | None
 
 
 @dataclass(frozen=True)
@@ -182,14 +508,14 @@ class Inspection:
     the result's `format`, `INSPECTION_FORMAT`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.COMPLETE
-    characters: dict[str, Any]
-    counts: dict[str, int]
-    features: list[dict[str, Any]]
+    characters: KeptCharacters
+    counts: Counts
+    features: list[Feature]
     format: str
-    ingress: dict[str, Any]
-    occurrences: dict[str, Any]
-    scalars: dict[str, Any] | None
-    scripts: list[dict[str, Any]]
+    ingress: Ingress
+    occurrences: KeptOccurrences
+    scalars: KeptScalars | None
+    scripts: list[ScriptSet]
 
 
 @dataclass(frozen=True)
@@ -198,9 +524,26 @@ class InvalidEncoding:
     of the first malformed subsequence and the result's `format`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.INVALID_ENCODING
-    error: str
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
-    location: dict[str, Any]
+    location: ExactLocation
+
+
+class Bounds(TypedDict, total=False):
+    """Inclusive bounds on one unit, counted on the accepted text; a bound left out is open."""
+
+    max: int
+    min: int
+
+
+class PolicySettings(TypedDict):
+    """What a policy is made of, as `Policy.settings` gives it and `Policy.build` takes it."""
+
+    edition: str
+    repertoire: Literal["any"] | list[str]
+    actions: dict[str, Literal["reject", "repair"]]
+    limits: dict[Unit, Bounds]
+    bom: Literal["text", "strip"]
 
 
 class _TpPolicy(ctypes.Structure):
@@ -225,12 +568,13 @@ _TpAdmissionPtr = ctypes.POINTER(_TpAdmission)
 _TpInspectionPtr = ctypes.POINTER(_TpInspection)
 
 
-class tp_options_t(ctypes.Structure):
-    """C ABI `tp_options_t` (24 bytes): caps in bytes for one call's input, output and storage.
+class Options(ctypes.Structure):
+    """Caps in bytes for one call's input, output and storage: the C ABI's `tp_options_t`.
 
     The input cap counts the bytes passed, 2 per UTF-16 code unit. Zero caps refuse every
-    non-empty input. Setting any other attribute, or a cap outside 0 to 2**64 - 1, raises
-    `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, in the constructor too.
+    non-empty input. A cap that is not an `int` raises `TypeError`, and one outside 0 to
+    2**64 - 1 `TextPolicyError` with `STATUS_INVALID_ARGUMENT`; setting any other attribute
+    raises `AttributeError`.
     """
 
     _fields_ = [
@@ -239,22 +583,30 @@ class tp_options_t(ctypes.Structure):
         ("storage_bytes", ctypes.c_uint64),
     ]
 
+    def __init__(self, *, input_bytes: int = 0, output_bytes: int = 0, storage_bytes: int = 0) -> None:
+        super().__init__()
+        self.input_bytes = input_bytes
+        self.output_bytes = output_bytes
+        self.storage_bytes = storage_bytes
+
     def __setattr__(self, name: str, value: object) -> None:
         # ctypes would keep an unknown name as a plain attribute the library never reads, and
         # wrap a negative or oversized cap.
         members = [field for field, _ in self._fields_]
         if name not in members:
-            raise TextPolicyError(
-                STATUS_INVALID_ARGUMENT, f"tp_options_t has no member {name!r}; its members are {', '.join(members)}"
-            )
+            raise AttributeError(f"Options has no attribute {name!r}; its attributes are {', '.join(members)}")
         super().__setattr__(name, _check_u64(value, name))  # type: ignore[arg-type]
+
+    def __repr__(self) -> str:
+        caps = ", ".join(f"{name}={getattr(self, name)}" for name, _ in self._fields_)
+        return f"Options({caps})"
 
     @classmethod
     def for_max_input(
         cls,
         max_input_bytes: int,
         lib_path: str | os.PathLike[str] | None = None,
-    ) -> tp_options_t:
+    ) -> Options:
         """The default caps for inputs up to `max_input_bytes`, which every such input fits.
 
         Size it from what the application accepts, never from an untrusted input's own length.
@@ -267,14 +619,14 @@ class tp_options_t(ctypes.Structure):
         return out
 
 
-Options = tp_options_t
-
 
 class _tp_policy_error_t(ctypes.Structure):
     _fields_ = [
         ("kind", ctypes.c_uint32),
         ("start", ctypes.c_uint64),
         ("end", ctypes.c_uint64),
+        ("edition_start", ctypes.c_uint64),
+        ("edition_end", ctypes.c_uint64),
     ]
 
 
@@ -297,14 +649,16 @@ class _tp_inspection_request_t(ctypes.Structure):
 
 def _check_u64(value: int, name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
-        raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer")
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
     if value < 0 or value > _U64_MAX:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} out of u64 range")
     return value
 
 
 def _check_u32(value: int, name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= _U32_MAX:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    if not 0 <= value <= _U32_MAX:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer from 0 to {_U32_MAX}")
     return value
 
@@ -381,7 +735,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     u8_ptr = ctypes.POINTER(u8)
     u16_ptr = ctypes.POINTER(ctypes.c_uint16)
     size_ptr = ctypes.POINTER(size)
-    options_ptr = ctypes.POINTER(tp_options_t)
+    options_ptr = ctypes.POINTER(Options)
     request_ptr = ctypes.POINTER(_tp_inspection_request_t)
 
     def declare(name: str, restype: Any, *argtypes: Any) -> None:
@@ -411,8 +765,21 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size,
         size_ptr,
     )
+    declare("tp_policy_error_is_unavailable", u8, u32)
     declare("tp_policy_free", None, _TpPolicyPtr)
     declare("tp_policy_string", u32, _TpPolicyPtr, ctypes.POINTER(u8_ptr), size_ptr)
+    declare("tp_policy_settings_json", u32, _TpPolicyPtr, u8_ptr, size, size_ptr)
+    declare(
+        "tp_policy_with_edition",
+        u32,
+        _TpPolicyPtr,
+        u8_ptr,
+        size,
+        ctypes.POINTER(_TpPolicyPtr),
+        u8_ptr,
+        size,
+        size_ptr,
+    )
 
     declare("tp_policy_builder_new", u32, u8_ptr, size, ctypes.POINTER(_TpPolicyBuilderPtr))
     declare("tp_policy_builder_preset", u32, _TpPolicyBuilderPtr, u8_ptr, size)
@@ -432,6 +799,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size,
         size_ptr,
     )
+    declare("tp_policy_builder_message", u32, _TpPolicyBuilderPtr, u8_ptr, size, size_ptr)
     declare("tp_policy_builder_free", None, _TpPolicyBuilderPtr)
 
     out_admission = ctypes.POINTER(_TpAdmissionPtr)
@@ -503,35 +871,50 @@ def _read_borrowed_bytes(call: Any, context: str) -> bytes:
     return ctypes.string_at(ptr, length.value)
 
 
+# The input encodings by name: the names an admission record's `ingress["encoding"]` uses.
+_ENCODINGS = {
+    "utf-8": Encoding.UTF8,
+    "utf-16le": Encoding.UTF16_LE,
+    "utf-16be": Encoding.UTF16_BE,
+    "utf-16": Encoding.UTF16_NATIVE,
+}
+
+
 def _normalize_encoding(encoding: str | int | None) -> Encoding:
     if encoding is None:
         return Encoding.UTF8
-    if isinstance(encoding, int) and not isinstance(encoding, bool):
-        try:
-            return Encoding(encoding)
-        except ValueError as exc:
-            raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"unknown encoding {encoding!r}") from exc
-    if isinstance(encoding, str):
-        mapping = {
-            "utf-8": Encoding.UTF8,
-            "utf8": Encoding.UTF8,
-            "utf-16-native": Encoding.UTF16_NATIVE,
-            "utf-16-le": Encoding.UTF16_LE,
-            "utf-16le": Encoding.UTF16_LE,
-            "utf-16-be": Encoding.UTF16_BE,
-            "utf-16be": Encoding.UTF16_BE,
-        }
-        norm = mapping.get(encoding.lower())
-        if norm is not None:
-            return norm
-    raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"unknown encoding {encoding!r}")
+    if not isinstance(encoding, (str, int)) or isinstance(encoding, bool):
+        raise TypeError(f"encoding must be str, int or None, got {type(encoding).__name__}")
+    found = _ENCODINGS.get(encoding) if isinstance(encoding, str) else Encoding._value2member_map_.get(encoding)
+    if found is None:
+        names = ", ".join(repr(name) for name in _ENCODINGS)
+        raise TextPolicyError(
+            STATUS_INVALID_ARGUMENT, f"encoding must be one of {names} or an ENCODING_ constant, got {encoding!r}"
+        )
+    return Encoding(found)
 
 
 def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, str]]:
-    """Return the editions this library installs, oldest first, as `{id, digest}` dicts."""
-    lib = _get_library(lib_path)
-    raw = _read_sized_bytes(lib.tp_editions_json, "tp_editions_json")
-    return json.loads(raw.decode("utf-8"))
+    """Return the editions this library installs, oldest first, as `{id, digest}` dicts.
+
+    The last one is the newest only until the library is upgraded: pin an edition ID in your
+    code or configuration and change it deliberately, never `editions()[-1]`."""
+    return _editions(_get_library(lib_path))
+
+
+def _editions(lib: ctypes.CDLL) -> list[dict[str, str]]:
+    return json.loads(_read_sized_bytes(lib.tp_editions_json, "tp_editions_json").decode("utf-8"))
+
+
+def _edition_error(lib: ctypes.CDLL, status: int, edition: str) -> TextPolicyError:
+    """The error for an edition `lib` does not install, with the editions it does."""
+    installed = [entry["id"] for entry in _editions(lib)]
+    return TextPolicyError(
+        status,
+        f"this library does not install edition {edition!r}; it installs {', '.join(installed)}",
+        requested_edition=edition,
+        installed_editions=installed,
+    )
 
 
 def _bytes_arg(data: bytes) -> tuple[Any, int]:
@@ -546,40 +929,63 @@ def _id_arg(value: object, kind: str) -> tuple[Any, int]:
 
 
 def _choice(table: dict[str, int], value: object, kind: str) -> int:
-    if not isinstance(value, str) or value not in table:
+    if not isinstance(value, str):
+        raise TypeError(f"{kind} must be str, got {type(value).__name__}")
+    if value not in table:
         names = ", ".join(repr(name) for name in table)
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{kind} must be one of {names}, got {value!r}")
     return table[value]
 
 
-def _check_builder(status: int, context: str, what: str) -> None:
+def _check_setter(lib: ctypes.CDLL, builder: Any, status: int, context: str, what: str) -> None:
+    """Raise for a builder setter that refused `what`: an ID the library does not know, or a
+    setting that makes no policy even alone, with the library's reason."""
     if status == STATUS_UNSUPPORTED:
         raise TextPolicyError(status, f"this library does not know {what}")
+    if status == STATUS_POLICY_ERROR:
+        message = _read_sized_bytes(
+            lambda buf, cap, out_len: lib.tp_policy_builder_message(builder, buf, cap, out_len),
+            "tp_policy_builder_message",
+        )
+        raise TextPolicyError(status, message.decode("utf-8", "replace"))
     _check_status(status, context, what)
 
 
 def _make_policy(
+    lib: ctypes.CDLL,
     call: Callable[[Any, Any, int, Any], int],
     context: str,
-    error: _tp_policy_error_t | None = None,
+    pinned: bytes | None = None,
 ) -> _TpPolicyPtr:
-    """Run a call that makes a policy, raising its full diagnostic on a policy error, with the
-    kind and span `error` receives."""
+    """Run a call that makes a policy, raising its full diagnostic on a policy error. For the
+    refused pin `pinned`, the error has the kind, the span and the edition the pin names."""
+    error = _tp_policy_error_t()
+    if pinned is not None:
+        run = call
+        call = lambda out, buf, cap, out_len: run(out, ctypes.byref(error), buf, cap, out_len)  # noqa: E731
     err_cap = 4096
     err_buf = (ctypes.c_uint8 * err_cap)()
     err_len = ctypes.c_size_t(0)
     out_policy = _TpPolicyPtr()
     status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status == STATUS_POLICY_ERROR and err_len.value > err_cap:
+    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > err_cap:
         err_cap = err_len.value
         err_buf = (ctypes.c_uint8 * err_cap)()
         status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status == STATUS_POLICY_ERROR:
-        shown = min(err_len.value, err_cap)
-        detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
-        if error is None:
+    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > 0:
+        detail = ctypes.string_at(err_buf, min(err_len.value, err_cap)).decode("utf-8", errors="replace")
+        if pinned is None or status != STATUS_POLICY_ERROR:
             raise TextPolicyError(status, detail)
-        raise TextPolicyError(status, detail, PolicyErrorKind(error.kind), (error.start, error.end))
+        named = pinned[error.edition_start : error.edition_end].decode("ascii")
+        raise TextPolicyError(
+            status,
+            detail,
+            PolicyErrorKind(error.kind),
+            (error.start, error.end),
+            unavailable=bool(lib.tp_policy_error_is_unavailable(error.kind)),
+            requested_edition=named or None,
+            installed_editions=[entry["id"] for entry in _editions(lib)] if named else None,
+        )
     _check_status(status, context)
     if not out_policy:
         raise TextPolicyError(STATUS_INTERNAL_ERROR, f"{context} returned NULL policy")
@@ -587,12 +993,27 @@ def _make_policy(
 
 
 class Policy:
-    """Immutable policy handle. Its pinned `tp1:` string, `policy_string`, is the whole policy."""
+    """Immutable policy handle. Its pinned `tp1:` string, `policy_string`, is the whole policy:
+    two policies are equal, and hash alike, when their pinned strings are equal."""
 
     def __init__(self, lib: ctypes.CDLL, ptr: _TpPolicyPtr) -> None:
         self._lib = lib
         self._free_fn = lib.tp_policy_free
         self._ptr: _TpPolicyPtr | None = ptr
+        self._pinned = _read_borrowed_bytes(
+            lambda out_p, out_l: lib.tp_policy_string(ptr, out_p, out_l), "tp_policy_string"
+        ).decode("ascii")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Policy):
+            return NotImplemented
+        return self._pinned == other._pinned
+
+    def __hash__(self) -> int:
+        return hash(self._pinned)
+
+    def __repr__(self) -> str:
+        return f"Policy.parse({self._pinned!r})"
 
     @classmethod
     def parse(
@@ -615,15 +1036,15 @@ class Policy:
             raise TypeError(f"policy string must be str or bytes, got {type(pinned).__name__}")
         lib = _get_library(lib_path)
         buf, length = _bytes_arg(data)
-        error = _tp_policy_error_t()
         return cls(
             lib,
             _make_policy(
-                lambda out, err_buf, err_cap, err_len: lib.tp_policy_parse(
-                    buf, length, out, ctypes.byref(error), err_buf, err_cap, err_len
+                lib,
+                lambda out, error, err_buf, err_cap, err_len: lib.tp_policy_parse(
+                    buf, length, out, error, err_buf, err_cap, err_len
                 ),
                 "tp_policy_parse",
-                error,
+                data,
             ),
         )
 
@@ -635,7 +1056,7 @@ class Policy:
         repertoire: str | Iterable[str],
         preset: str | None = None,
         actions: Mapping[str, str] | None = None,
-        limits: Mapping[str, Mapping[str, int | None]] | None = None,
+        limits: Mapping[str, Bounds | Mapping[str, int | None]] | None = None,
         bom: str = "text",
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
@@ -655,20 +1076,23 @@ class Policy:
                 raise TypeError(f"{unit} bounds must be a mapping, got {type(bounds).__name__}")
         lib = _get_library(lib_path)
         builder = _TpPolicyBuilderPtr()
-        _check_builder(
-            lib.tp_policy_builder_new(*_id_arg(edition, "edition"), ctypes.byref(builder)),
-            "tp_policy_builder_new",
-            f"edition {edition!r}",
-        )
+        status = lib.tp_policy_builder_new(*_id_arg(edition, "edition"), ctypes.byref(builder))
+        if status == STATUS_UNSUPPORTED:
+            raise _edition_error(lib, status, edition)
+        _check_status(status, "tp_policy_builder_new")
+
+        def check(status: int, context: str, what: str) -> None:
+            _check_setter(lib, builder, status, context, what)
+
         try:
             if preset is not None:
-                _check_builder(
+                check(
                     lib.tp_policy_builder_preset(builder, *_id_arg(preset, "preset")),
                     "tp_policy_builder_preset",
                     f"preset {preset!r}",
                 )
             for rule, action in (actions or {}).items():
-                _check_builder(
+                check(
                     lib.tp_policy_builder_action(
                         builder, *_id_arg(rule, "rule"), _choice(_ACTIONS, action, "action")
                     ),
@@ -676,7 +1100,7 @@ class Policy:
                     f"rule {rule!r}",
                 )
             if repertoire == "any":
-                _check_status(lib.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any")
+                check(lib.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "")
             elif isinstance(repertoire, str):
                 raise TextPolicyError(
                     STATUS_INVALID_ARGUMENT,
@@ -684,7 +1108,7 @@ class Policy:
                 )
             else:
                 for pack in repertoire:
-                    _check_builder(
+                    check(
                         lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
                         "tp_policy_builder_repertoire_pack",
                         f"pack {pack!r}",
@@ -696,7 +1120,7 @@ class Policy:
                         STATUS_INVALID_ARGUMENT, f"{unit} bounds take min and max, got {sorted(unknown)}"
                     )
                 low, high = bounds.get("min"), bounds.get("max")
-                _check_status(
+                check(
                     lib.tp_policy_builder_limit(
                         builder,
                         _choice(_UNITS, unit, "unit"),
@@ -706,13 +1130,13 @@ class Policy:
                         0 if high is None else _check_u64(high, f"{unit} max"),
                     ),
                     "tp_policy_builder_limit",
+                    f"{unit} bounds",
                 )
-            _check_status(
-                lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom"
-            )
+            check(lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom", "")
             return cls(
                 lib,
                 _make_policy(
+                    lib,
                     lambda out, err_buf, err_cap, err_len: lib.tp_policy_builder_build(
                         builder, out, err_buf, err_cap, err_len
                     ),
@@ -748,16 +1172,51 @@ class Policy:
     @property
     def policy_string(self) -> str:
         """The pinned `tp1:` string, with edition and checksum. Equal strings mean equal policies."""
+        self._require_ptr()
+        return self._pinned
+
+    @property
+    def settings(self) -> PolicySettings:
+        """What the policy is made of, as the keyword arguments `Policy.build` takes: `edition`,
+        `repertoire`, `actions` (the rules that reject or repair), `limits` (the units with a
+        bound) and `bom`. `Policy.build(**policy.settings)` makes the same policy again."""
         ptr = self._require_ptr()
-        return _read_borrowed_bytes(
-            lambda out_p, out_l: self._lib.tp_policy_string(ptr, out_p, out_l),
-            "tp_policy_string",
-        ).decode("ascii")
+        return _read_json(
+            lambda buf, cap, out_len: self._lib.tp_policy_settings_json(ptr, buf, cap, out_len),
+            "tp_policy_settings_json",
+        )
+
+    def with_edition(self, edition: str) -> Policy:
+        """A new policy with these settings under the installed `edition`, with its own pin.
+
+        Another edition's Unicode data can change decisions, so admit your stored values under the
+        new policy before storing its pin. Nothing chooses an edition for you: an edition the
+        library does not install raises `UNSUPPORTED` with `requested_edition` and
+        `installed_editions`.
+        """
+        ptr = self._require_ptr()
+        lib = self._lib
+        buf, length = _id_arg(edition, "edition")
+        try:
+            return Policy(
+                lib,
+                _make_policy(
+                    lib,
+                    lambda out, err_buf, err_cap, err_len: lib.tp_policy_with_edition(
+                        ptr, buf, length, out, err_buf, err_cap, err_len
+                    ),
+                    "tp_policy_with_edition",
+                ),
+            )
+        except TextPolicyError as error:
+            if error.status == STATUS_UNSUPPORTED:
+                raise _edition_error(lib, error.status, edition) from None
+            raise
 
     def admit(
         self,
         input_data: str | bytes | bytearray | memoryview,
-        options: tp_options_t,
+        options: Options,
         *,
         encoding: str | int | None = None,
         diagnostic: bool = False,
@@ -770,7 +1229,7 @@ class Policy:
         surrogate, even when a low one follows a high one. Ranges into a `str` (violation
         locations, repair `source`) are code-point indices of `input_data`, with
         `ingress["offset_unit"]` set to `"code_points"`. Bytes are UTF-8 unless `encoding` says otherwise, located in bytes (in
-        code units for `"utf-16-native"`). Repair `surviving` is a code-point range of the
+        code units for `"utf-16"`). Repair `surviving` is a code-point range of the
         accepted text whatever the input; `before` counts UTF-8 bytes of the repair pass's
         input. `diagnostic=True` asks a refusal at the candidate or the output to keep the
         refused text at that stage, as evidence, never as accepted text. A call that needs more
@@ -800,7 +1259,12 @@ class Policy:
                 _locate_surviving_in_code_points(record["repairs"], accepted)
                 return Accepted(text=accepted, **record)
             if outcome == OUTCOME_REFUSE:
-                return Refused(diagnostic=record.pop("diagnostic", None), **record)
+                return Refused(
+                    at=record["at"],
+                    counts=record["counts"],
+                    violations=_kept(record["violations"]),
+                    diagnostic=record.get("diagnostic"),
+                )
             raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
         finally:
             lib.tp_admission_free(out)
@@ -809,7 +1273,7 @@ class Policy:
 def inspect(
     edition: str,
     input_data: str | bytes | bytearray | memoryview,
-    options: tp_options_t,
+    options: Options,
     *,
     encoding: str | int | None = None,
     rules: Sequence[str] | None = None,
@@ -876,9 +1340,9 @@ def inspect(
             ctypes.byref(out),
         )
     if status == STATUS_UNSUPPORTED:
-        raise TextPolicyError(
-            status, f"this library does not install edition {edition!r} or know a rule in {list(rules or ())!r}"
-        )
+        if edition not in (entry["id"] for entry in _editions(lib)):
+            raise _edition_error(lib, status, edition)
+        raise TextPolicyError(status, f"this library does not know a rule in {list(rules or ())!r}")
     _check_status(status, "tp_inspect")
     try:
         record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
@@ -993,8 +1457,10 @@ def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: st
 
 
 def _check_options(options: Any) -> None:
-    if not isinstance(options, tp_options_t):
-        raise TypeError(f"options must be tp_options_t, got {type(options).__name__}")
+    if not isinstance(options, Options):
+        raise TypeError(
+            f"options must be an Options, such as Options.for_max_input(max_input_bytes), got {type(options).__name__}"
+        )
 
 
 def _input_size(input_data: str | memoryview) -> int:
@@ -1045,7 +1511,7 @@ def _input_buffer(
         if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
-                "a str passes as UTF-16 code units; encode it to bytes for another encoding",
+                'a str passes as UTF-16 code units, encoding "utf-16"; encode it to bytes for another encoding',
             )
         enc = Encoding.UTF16_NATIVE
         data = input_data
@@ -1067,7 +1533,7 @@ def _input_buffer(
         if len(raw) % 2 != 0:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
-                "utf-16-native byte input must have an even byte length",
+                '"utf-16" bytes must have an even length',
             )
         return True, enc, _copy_input(raw, True), len(raw) // 2
     return False, enc, _copy_input(raw, False), len(raw)
@@ -1075,13 +1541,13 @@ def _input_buffer(
 
 __all__ = [
     "ABI_VERSION",
-    "INSPECTION_ABI_VERSION",
-    "INSPECTION_FORMAT",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
+    "INSPECTION_ABI_VERSION",
     "INSPECTION_COMPLETE",
+    "INSPECTION_FORMAT",
     "INSPECTION_INVALID",
     "INSPECTION_INVALID_ENCODING",
     "OUTCOME_INVALID",
@@ -1098,18 +1564,57 @@ __all__ = [
     "STATUS_STORAGE_CAPACITY",
     "STATUS_UNSUPPORTED",
     "Accepted",
+    "Bounds",
+    "Character",
+    "CheckStage",
+    "Counts",
+    "CoveringLocation",
+    "Diagnostic",
+    "DisjointLocation",
     "Encoding",
+    "EncodingSubject",
+    "ExactLocation",
+    "Feature",
+    "Ingress",
     "Inspection",
     "InspectionOutcome",
     "InvalidEncoding",
+    "InvalidEncodingReason",
+    "KeptCharacters",
+    "KeptList",
+    "KeptOccurrences",
+    "KeptScalars",
+    "LimitReason",
+    "LimitSubject",
+    "Location",
+    "Match",
+    "Occurrence",
     "Options",
     "Outcome",
     "Policy",
     "PolicyErrorKind",
+    "PolicySettings",
+    "Reason",
     "Refused",
+    "Repair",
+    "RepairConflictReason",
+    "RepairStage",
+    "RepertoireReason",
+    "RepertoireSubject",
+    "RuleReason",
+    "RuleSubject",
+    "ScalarFact",
+    "Script",
+    "ScriptSet",
+    "Source",
+    "Stage",
     "Status",
+    "Subject",
+    "SubjectCount",
     "TextPolicyError",
+    "Unit",
+    "Violation",
+    "WholeFieldLocation",
     "editions",
     "inspect",
-    "tp_options_t",
 ]

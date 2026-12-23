@@ -1,0 +1,433 @@
+// Type declarations for text-policy.mjs. The records between the RECORDS markers are written from
+// the Python binding's TypedDicts by ../record_types.py; the rest is kept by hand, and test.mjs
+// checks that it declares every export and every member of the API object and of a policy.
+
+export declare const ABI_VERSION: 5;
+export declare const INSPECTION_ABI_VERSION: 1;
+export declare const INSPECTION_FORMAT: "inspection-experimental-2";
+
+export declare const STATUS_OK: 0;
+export declare const STATUS_INVALID_ARGUMENT: 1;
+export declare const STATUS_POLICY_ERROR: 2;
+export declare const STATUS_ALLOCATION_FAILED: 3;
+export declare const STATUS_BUFFER_TOO_SMALL: 4;
+export declare const STATUS_UNSUPPORTED: 5;
+export declare const STATUS_INTERNAL_ERROR: 6;
+export declare const STATUS_INPUT_TOO_LARGE: 7;
+export declare const STATUS_OUTPUT_CAPACITY: 8;
+export declare const STATUS_STORAGE_CAPACITY: 9;
+
+export declare const OUTCOME_INVALID: 0;
+export declare const OUTCOME_PASS: 1;
+export declare const OUTCOME_REFUSE: 2;
+
+export declare const INSPECTION_INVALID: 0;
+export declare const INSPECTION_COMPLETE: 1;
+export declare const INSPECTION_INVALID_ENCODING: 2;
+
+export declare const ENCODING_UTF8: 1;
+export declare const ENCODING_UTF16_NATIVE: 2;
+export declare const ENCODING_UTF16_LE: 3;
+export declare const ENCODING_UTF16_BE: 4;
+
+export declare const POLICY_ERROR_INVALID_SYNTAX: 1;
+export declare const POLICY_ERROR_UNSUPPORTED_VERSION: 2;
+export declare const POLICY_ERROR_UNSUPPORTED_EDITION: 3;
+export declare const POLICY_ERROR_UNKNOWN_ID: 4;
+export declare const POLICY_ERROR_DUPLICATE: 5;
+export declare const POLICY_ERROR_REDUNDANT_SETTING: 6;
+export declare const POLICY_ERROR_NONCANONICAL: 7;
+export declare const POLICY_ERROR_CHECKSUM_MISMATCH: 8;
+export declare const POLICY_ERROR_UNEXPECTED_CHECKSUM: 9;
+export declare const POLICY_ERROR_NO_REPAIR: 10;
+export declare const POLICY_ERROR_CONFLICTING_LIMITS: 11;
+export declare const POLICY_ERROR_INTEGER_OUT_OF_RANGE: 12;
+export declare const POLICY_ERROR_FEATURE_DISABLED: 13;
+
+/** One of the STATUS_ constants. */
+export type Status = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+/** One of the POLICY_ERROR_ constants. */
+export type PolicyErrorKind = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+
+// BEGIN RECORDS: written by record_types.py from text_policy.py; do not edit by hand.
+export type Unit = "bytes" | "scalars" | "utf16" | "graphemes";
+/** A text's lengths: UTF-8 bytes, extended grapheme clusters, scalars and UTF-16 code units. */
+export interface Counts {
+  bytes: number;
+  graphemes: number;
+  scalars: number;
+  utf16_units: number;
+}
+/** The input's form: the byte-order mark `bom="strip"` removed, if any, the encoding read, and the unit of every range into the input. */
+export interface Ingress {
+  consumed_signature: number[] | null;
+  encoding: "utf-8" | "utf-16le" | "utf-16be" | "utf-16";
+  offset_unit: "bytes" | "utf16_units" | "code_points";
+}
+/** The range `span`, `[start, end]`. */
+export interface ExactLocation {
+  kind: "exact";
+  span: number[];
+}
+/** Two or more exact ranges, ascending, with gaps between them. */
+export interface DisjointLocation {
+  kind: "disjoint";
+  spans: number[][];
+}
+/** A conservative range covering everything that contributed. */
+export interface CoveringLocation {
+  kind: "covering";
+  span: number[];
+}
+/** The whole field, as for a length limit. */
+export interface WholeFieldLocation {
+  kind: "whole_field";
+}
+export type Location = ExactLocation | DisjointLocation | CoveringLocation | WholeFieldLocation;
+export type Source = ExactLocation | DisjointLocation | CoveringLocation;
+/** One coalesced edit of a repair pass. `before` counts UTF-8 bytes of the pass's input, and `surviving` is the range of the accepted text the replacement survives in, when it is one. */
+export interface Repair {
+  before: number[];
+  replacement: string;
+  rule: string;
+  source: Source;
+  surviving: number[] | null;
+}
+/** What a rule or the repertoire found. `scalar` and `name` name one scalar; `name` otherwise describes the match. `classes` comes with kind `scalar`, `tag` with `styled_compatibility`. */
+export interface Match {
+  classes?: string[];
+  kind: "scalar" | "styled_compatibility" | "tag_payload" | "emoji" | "non_nfc" | "crlf" | "cr" | "hard_break" | "line_end_whitespace" | "outer_whitespace" | "repeated_spaces" | "outside_repertoire" | "invalid_mark_sequence" | "excessive_marks" | "blank_field" | "ideographic_space_context" | "mixed_script_word";
+  name: string;
+  scalar?: number;
+  tag?: "<font>" | "<super>" | "<sub>" | "<circle>" | "<square>";
+}
+/** A rejected rule matched. */
+export interface RuleReason {
+  kind: "rule";
+  match: Match;
+  rule: string;
+}
+/** A character outside the repertoire. */
+export interface RepertoireReason {
+  kind: "repertoire";
+  match: Match;
+}
+/** A repair would change grapheme boundaries, or its rule still matches the repaired value. */
+export interface RepairConflictReason {
+  cause: "changes_grapheme_segmentation" | "still_matches";
+  kind: "repair_conflict";
+  rule: string;
+}
+/** The repaired value's length `actual` is outside the policy's `bound`. */
+export interface LimitReason {
+  actual: number;
+  bound: number;
+  direction: "max" | "min";
+  kind: "limit";
+  unit: Unit;
+}
+/** The input is malformed in its encoding at the location. */
+export interface InvalidEncodingReason {
+  error: "invalid_utf8" | "unpaired_high_surrogate" | "unpaired_low_surrogate" | "odd_utf16_byte_length";
+  kind: "invalid_encoding";
+}
+export type Reason = RuleReason | RepertoireReason | RepairConflictReason | LimitReason | InvalidEncodingReason;
+/** The stage that failed: the input's encoding, the candidate or the output. */
+export interface CheckStage {
+  stage: "ingress" | "candidate" | "output";
+}
+/** A repair pass that failed. */
+export interface RepairStage {
+  rule: string;
+  stage: "repair";
+}
+export type Stage = CheckStage | RepairStage;
+export interface RuleSubject {
+  kind: "rule";
+  rule: string;
+}
+export interface RepertoireSubject {
+  kind: "repertoire";
+}
+export interface LimitSubject {
+  direction: "max" | "min";
+  kind: "limit";
+  unit: Unit;
+}
+export interface EncodingSubject {
+  kind: "encoding";
+}
+export type Subject = RuleSubject | RepertoireSubject | LimitSubject | EncodingSubject;
+/** The exact number of violations of one subject. */
+export interface SubjectCount {
+  count: number;
+  subject: Subject;
+}
+/** One violation: the stage, where it is and why. */
+export interface Violation {
+  at: Stage;
+  location: Location;
+  reason: Reason;
+}
+/** The refused text at the failing stage: evidence for a reviewer, never accepted text. */
+export interface Diagnostic {
+  at: Stage;
+  text: string;
+}
+/** An inspection feature with a nonzero count. */
+export interface Feature {
+  count: number;
+  feature: string;
+}
+/** Where an inspection feature occurs; `match` is None for an exemption. */
+export interface Occurrence {
+  feature: string;
+  location: ExactLocation;
+  match: Match | null;
+}
+/** A scalar with one of the classes a match can name. */
+export interface Character {
+  classes: string[];
+  location: ExactLocation;
+  name: string;
+  scalar: number;
+}
+/** The facts of one distinct scalar; `script_set` indexes `Inspection.scripts`. */
+export interface ScalarFact {
+  category: string;
+  scalar: number;
+  script_set: number | null;
+  white_space: boolean;
+}
+export interface Script {
+  code: string;
+  name: string;
+}
+/** The scalars counted under one Script_Extensions value. */
+export interface ScriptSet {
+  scalars: number;
+  scripts: Script[];
+}
+/** The occurrences an inspection kept, with how many there are in all. */
+export interface KeptOccurrences {
+  items: Occurrence[];
+  total: number;
+  truncated: boolean;
+}
+/** The characters an inspection kept, with how many there are in all. */
+export interface KeptCharacters {
+  items: Character[];
+  total: number;
+  truncated: boolean;
+}
+/** The distinct scalars an inspection kept, with how many there are in all. */
+export interface KeptScalars {
+  items: ScalarFact[];
+  total: number;
+  truncated: boolean;
+}
+/** Inclusive bounds on one unit, counted on the accepted text; a bound left out is open. */
+export interface Bounds {
+  max?: number;
+  min?: number;
+}
+/** What a policy is made of, as `Policy.settings` gives it and `Policy.build` takes it. */
+export interface PolicySettings {
+  actions: Record<string, "reject" | "repair">;
+  bom: "text" | "strip";
+  edition: string;
+  limits: Partial<Record<Unit, Bounds>>;
+  repertoire: "any" | string[];
+}
+// END RECORDS
+
+/**
+ * The first items of a list, in order, with how many there are in all, as a refusal's
+ * violations: `total` counts all of them, and `truncated` is true when some are left out.
+ * `JSON.stringify` gives the record's form, `{ items, total, truncated }`.
+ */
+export interface KeptList<T> extends Array<T> {
+  readonly total: number;
+  readonly truncated: boolean;
+}
+
+/** A pass: the accepted text, its counts, the input's form and every repair. */
+export interface Pass {
+  outcome: typeof OUTCOME_PASS;
+  text: string;
+  counts: Counts;
+  ingress: Ingress;
+  repairs: Repair[];
+}
+
+/** A refusal: the stage that failed, the count of each subject and the first violations. */
+export interface Refusal {
+  outcome: typeof OUTCOME_REFUSE;
+  at: Stage;
+  counts: SubjectCount[];
+  violations: KeptList<Violation>;
+  diagnostic: Diagnostic | null;
+}
+
+export type Admission = Pass | Refusal;
+
+/** Experimental: what a text contains under one edition. */
+export interface Inspection {
+  outcome: typeof INSPECTION_COMPLETE;
+  characters: KeptCharacters;
+  counts: Counts;
+  features: Feature[];
+  format: string;
+  ingress: Ingress;
+  occurrences: KeptOccurrences;
+  scalars: KeptScalars | null;
+  scripts: ScriptSet[];
+}
+
+/** Experimental: an input malformed in its encoding, so nothing was counted. */
+export interface InvalidEncoding {
+  outcome: typeof INSPECTION_INVALID_ENCODING;
+  error: InvalidEncodingReason["error"];
+  format: string;
+  location: ExactLocation;
+}
+
+/** `"utf-8"`, `"utf-16le"`, `"utf-16be"` or `"utf-16"` (native code units), or an ENCODING_ constant. */
+export type EncodingName = Ingress["encoding"] | 1 | 2 | 3 | 4;
+
+/** Bytes: a `Uint8Array` or an `ArrayBuffer`. */
+export type Bytes = Uint8Array | ArrayBuffer;
+
+/** A non-negative safe integer or a BigInt up to 2^64 - 1. */
+export type U64 = number | bigint;
+
+/** A failed call. */
+export declare class TextPolicyError extends Error {
+  constructor(status: Status, message: string, kind?: PolicyErrorKind | null, span?: [number, number] | null);
+  readonly name: "TextPolicyError";
+  /** One of the STATUS_ constants. */
+  readonly status: Status;
+  /** The constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; `tp[error.statusName] === error.status`. */
+  readonly statusName: string | null;
+  /** For a refused policy string, what is wrong with it; null otherwise. */
+  readonly kind: PolicyErrorKind | null;
+  /** For a refused policy string, the `[start, end]` byte range that shows the defect. */
+  readonly span: [number, number] | null;
+  /** The edition a refused pin names, or one a call was given that the module does not install. */
+  readonly requestedEdition: string | null;
+  /** The installed edition IDs, beside `requestedEdition`. */
+  readonly installedEditions: string[] | null;
+  /** Whether a refused pin is unavailable in this module rather than invalid. */
+  isUnavailable(): boolean;
+}
+
+/** Caps for one call, in bytes. */
+export declare class Options {
+  constructor(fields?: { inputBytes?: U64; outputBytes?: U64; storageBytes?: U64 });
+  inputBytes: U64;
+  outputBytes: U64;
+  storageBytes: U64;
+}
+
+/** The members `Policy.build` takes; `policy.settings()` gives them back. */
+export interface BuildSettings {
+  edition: string;
+  repertoire: "any" | string[];
+  preset?: string;
+  actions?: Record<string, "reject" | "repair" | "permit">;
+  limits?: Partial<Record<Unit, { min?: U64 | null; max?: U64 | null }>>;
+  bom?: "text" | "strip";
+}
+
+/** An immutable policy. Free it with `dispose()`, or declare it with `using`. */
+export interface Policy {
+  /** The pinned `tp1:` string. */
+  policyString(): string;
+  /** Whether `other` is a policy with the same pinned string. */
+  equals(other: Policy): boolean;
+  /** What the policy is made of, as `Policy.build` takes it. */
+  settings(): PolicySettings;
+  /** The same settings under another installed edition, as a new policy. */
+  withEdition(edition: string): Policy;
+  admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  dispose(): void;
+  [Symbol.dispose](): void;
+}
+
+/** The API object `loadTextPolicy` returns: every constant, and these. */
+export interface TextPolicy {
+  abiVersion: typeof ABI_VERSION;
+  ABI_VERSION: typeof ABI_VERSION;
+  INSPECTION_ABI_VERSION: typeof INSPECTION_ABI_VERSION;
+  INSPECTION_FORMAT: typeof INSPECTION_FORMAT;
+  STATUS_OK: typeof STATUS_OK;
+  STATUS_INVALID_ARGUMENT: typeof STATUS_INVALID_ARGUMENT;
+  STATUS_POLICY_ERROR: typeof STATUS_POLICY_ERROR;
+  STATUS_ALLOCATION_FAILED: typeof STATUS_ALLOCATION_FAILED;
+  STATUS_BUFFER_TOO_SMALL: typeof STATUS_BUFFER_TOO_SMALL;
+  STATUS_UNSUPPORTED: typeof STATUS_UNSUPPORTED;
+  STATUS_INTERNAL_ERROR: typeof STATUS_INTERNAL_ERROR;
+  STATUS_INPUT_TOO_LARGE: typeof STATUS_INPUT_TOO_LARGE;
+  STATUS_OUTPUT_CAPACITY: typeof STATUS_OUTPUT_CAPACITY;
+  STATUS_STORAGE_CAPACITY: typeof STATUS_STORAGE_CAPACITY;
+  OUTCOME_INVALID: typeof OUTCOME_INVALID;
+  OUTCOME_PASS: typeof OUTCOME_PASS;
+  OUTCOME_REFUSE: typeof OUTCOME_REFUSE;
+  INSPECTION_INVALID: typeof INSPECTION_INVALID;
+  INSPECTION_COMPLETE: typeof INSPECTION_COMPLETE;
+  INSPECTION_INVALID_ENCODING: typeof INSPECTION_INVALID_ENCODING;
+  ENCODING_UTF8: typeof ENCODING_UTF8;
+  ENCODING_UTF16_NATIVE: typeof ENCODING_UTF16_NATIVE;
+  ENCODING_UTF16_LE: typeof ENCODING_UTF16_LE;
+  ENCODING_UTF16_BE: typeof ENCODING_UTF16_BE;
+  POLICY_ERROR_INVALID_SYNTAX: typeof POLICY_ERROR_INVALID_SYNTAX;
+  POLICY_ERROR_UNSUPPORTED_VERSION: typeof POLICY_ERROR_UNSUPPORTED_VERSION;
+  POLICY_ERROR_UNSUPPORTED_EDITION: typeof POLICY_ERROR_UNSUPPORTED_EDITION;
+  POLICY_ERROR_UNKNOWN_ID: typeof POLICY_ERROR_UNKNOWN_ID;
+  POLICY_ERROR_DUPLICATE: typeof POLICY_ERROR_DUPLICATE;
+  POLICY_ERROR_REDUNDANT_SETTING: typeof POLICY_ERROR_REDUNDANT_SETTING;
+  POLICY_ERROR_NONCANONICAL: typeof POLICY_ERROR_NONCANONICAL;
+  POLICY_ERROR_CHECKSUM_MISMATCH: typeof POLICY_ERROR_CHECKSUM_MISMATCH;
+  POLICY_ERROR_UNEXPECTED_CHECKSUM: typeof POLICY_ERROR_UNEXPECTED_CHECKSUM;
+  POLICY_ERROR_NO_REPAIR: typeof POLICY_ERROR_NO_REPAIR;
+  POLICY_ERROR_CONFLICTING_LIMITS: typeof POLICY_ERROR_CONFLICTING_LIMITS;
+  POLICY_ERROR_INTEGER_OUT_OF_RANGE: typeof POLICY_ERROR_INTEGER_OUT_OF_RANGE;
+  POLICY_ERROR_FEATURE_DISABLED: typeof POLICY_ERROR_FEATURE_DISABLED;
+  TextPolicyError: typeof TextPolicyError;
+  Options: typeof Options & {
+    /** The default caps for inputs up to `maxInputBytes` bytes. */
+    forMaxInput(maxInputBytes: U64): Options;
+  };
+  Policy: {
+    parse(pinned: string | Bytes): Policy;
+    build(settings: BuildSettings): Policy;
+  };
+  editions(): { id: string; digest: string }[];
+  inspect(
+    edition: string,
+    input: string | Bytes,
+    options: Options,
+    request?: {
+      encoding?: EncodingName;
+      rules?: string[] | null;
+      packs?: boolean;
+      occurrences?: number;
+      occurrencesPerFeature?: number;
+      characters?: number;
+      skipPlainWhitespace?: boolean;
+      scalars?: number;
+    },
+  ): Inspection | InvalidEncoding;
+  /** The module's memory, raw exports and allocator, for measurement and tests only. */
+  wasm: {
+    memory: WebAssembly.Memory;
+    exports: WebAssembly.Exports;
+    alloc(size: number): number;
+    dealloc(ptr: number, size: number): void;
+  };
+}
+
+/** Load the WebAssembly module and return the API. */
+export declare function loadTextPolicy(
+  source?: Uint8Array | ArrayBuffer | Response | WebAssembly.Module | string | URL,
+): Promise<TextPolicy>;
