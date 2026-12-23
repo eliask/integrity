@@ -2,7 +2,7 @@
 // Everything is built with textContent; copied text never reaches innerHTML, and every
 // excerpt is drawn in its own left-to-right isolated run with unsafe characters as code points.
 import { asTextareaValue, spliceKeepingLineEndings, textToCheck } from "./paste.mjs";
-import { codePointLabel, itemName, readerName } from "./present.mjs";
+import { codePointLabel, itemName } from "./present.mjs";
 
 const PASTE_DELAY_MS = 150;
 
@@ -53,7 +53,7 @@ function headlineNode(text, loud) {
   return el("h1", { class: loud ? "loud" : "", title: text }, text);
 }
 
-/** "U+00A0 no-break space ×4", or the drawn characters themselves, each kind once. */
+/** "U+00A0 NO-BREAK SPACE ×4", or the drawn characters themselves, each kind once. */
 function samplesNode(samples) {
   const line = el("div", { class: "samples" });
   for (const sample of samples) {
@@ -62,7 +62,7 @@ function samplesNode(samples) {
       sample.drawn !== null
         ? el("span", { class: "drawn", dir: "ltr" }, sample.drawn)
         : el("span", { class: "code" }, sample.label),
-      sample.name ? ` ${readerName(sample.name)}` : "",
+      sample.name ? ` ${sample.name}` : "",
       count,
       " ",
     );
@@ -80,7 +80,7 @@ function itemNode(item) {
   for (const word of item.words ?? []) {
     node.append(segmentsNode(word.segments));
     for (const odd of word.odd) {
-      const name = odd.name ? ` ${readerName(odd.name)}` : "";
+      const name = odd.name ? ` ${odd.name}` : "";
       node.append(el("div", { class: "muted" }, `${odd.label}${name} · ${odd.scripts.join(" or ")}`));
     }
   }
@@ -88,7 +88,7 @@ function itemNode(item) {
     node.append(segmentsNode(tags.segments));
     const shown = tags.truncated ? `${tags.text}\u2026` : tags.text;
     node.append(
-      el("div", {}, `Hidden text (${tags.length.toLocaleString("en")} tag characters): \u201C${shown}\u201D`),
+      el("div", {}, `Hidden text (do not follow): \u201C${shown}\u201D, in ${tags.length.toLocaleString("en")} tag characters`),
     );
   }
   for (const bytes of item.bytes ?? []) {
@@ -159,15 +159,17 @@ function detailsNode(view) {
 
 function differencesNode(differences) {
   const box = el("div");
-  const place = { end: "at the end", start: "at the start", middle: `after character ${differences.at.toLocaleString("en")}` }[
-    differences.where
-  ];
+  const place = {
+    end: "at the end",
+    start: "at the start",
+    middle: `after the first ${differences.at.toLocaleString("en")} code points`,
+  }[differences.where];
   if (differences.removed) {
-    const more = differences.removed.more > 0 ? ` (and ${differences.removed.more.toLocaleString("en")} more characters)` : "";
+    const more = differences.removed.more > 0 ? ` (and ${differences.removed.more.toLocaleString("en")} more code points)` : "";
     box.append(el("p", { class: "muted" }, `Left out ${place}${more}:`), segmentsNode(differences.removed.segments));
   }
   if (differences.added) {
-    const more = differences.added.more > 0 ? ` (and ${differences.added.more.toLocaleString("en")} more characters)` : "";
+    const more = differences.added.more > 0 ? ` (and ${differences.added.more.toLocaleString("en")} more code points)` : "";
     box.append(el("p", { class: "muted" }, `Added ${place}${more}:`), segmentsNode(differences.added.segments));
   }
   return box;
@@ -177,7 +179,12 @@ function selectionNode(selection) {
   if (selection.length === null) {
     return null;
   }
-  const length = `${selection.length.toLocaleString("en")} character${selection.length === 1 ? "" : "s"}`;
+  // A reader's characters are grapheme clusters; a selection that could not be read has only its
+  // length in UTF-16 units, so the unit is always named.
+  const length =
+    selection.characters === null
+      ? `${selection.length.toLocaleString("en")} UTF-16 units`
+      : `${selection.characters.toLocaleString("en")} character${selection.characters === 1 ? "" : "s"} (grapheme clusters)`;
   if (selection.opening === null) {
     return el("p", { class: "muted" }, `You selected ${length}.`);
   }

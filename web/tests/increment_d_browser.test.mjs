@@ -75,7 +75,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
         const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
         const appOwnedParts = Array.from(
           document.querySelectorAll('[data-part="decision"], [data-part="policy-head"], [data-part="policy-rules"], [data-part="policy-other-rules"], [data-part="character-detail"], [data-role="marked-list"], footer')
-        ).map((n) => n.textContent.replaceAll(policyString, '')).join('\\n');
+        ).map((n) => [...document.querySelectorAll('[data-role$="command"] code')].reduce((t, n) => t.replaceAll(n.textContent, ''), n.textContent.replaceAll(policyString, ''))).join('\\n');
         const hiddenNonNone = Array.from(document.querySelectorAll('[hidden]'))
           .filter((el) => getComputedStyle(el).display !== 'none')
           .map((el) => el.getAttribute('data-role') || el.className);

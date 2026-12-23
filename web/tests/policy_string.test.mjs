@@ -110,6 +110,8 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
       bom: "Checked as text",
       edition: vector.edition,
       pinned: vector.string,
+      // A preset changed by a pack and a limit is named exactly, by its pinned string.
+      command: `text-inspect --policy-string '${vector.string}' FILE`,
     },
   );
   const strip = await session.applyLinkPolicy(VECTORS.valid["bom-strip"].string);
