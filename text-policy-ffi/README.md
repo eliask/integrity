@@ -2,11 +2,13 @@
 
 Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.1, which later releases only add to; a refusal's findings grouped by location, inspection, review and cleaning are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
-The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline. Nothing is published to a registry yet: the install commands below take the files that [Build the packages](#build-the-packages) writes, and [Use a build without packages](#use-a-build-without-packages) needs only `cargo build`.
+The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline.
 
 ## Quick start
 
-Build a policy once, when you configure the field, and store its pinned `tp1:` string with the field. For each value, parse the stored string and admit the value. A string pinned in one binding parses in every other.
+Build a policy once, when you configure the field, and store its pinned `tp1:` string with the field. For each value, parse the stored string and admit the value. A string pinned in one binding parses in every other. The string ends in its checksum, with no line feed: if you keep it in a file that an editor saved with a final line feed, remove that before you parse.
+
+Nothing is published to a registry yet, so the install commands below take the files that [Build the packages](#build-the-packages) writes. To try a binding first, [use a build without packages](#use-a-build-without-packages), which needs only `cargo build`.
 
 ### Python
 
@@ -61,7 +63,7 @@ inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
 
-`with` frees a policy when the block ends, as `policy.close()` does. The override is refused by two rules, `bidi-controls@1` and `invisibles@1`, which the record lists as two violations and the findings as one character.
+`with` frees a policy when the block ends, as `policy.close()` does. The override is refused by two rules, `bidi-controls@1` and `invisibles@1`, which the record lists as two violations and the findings as one character. The span `[4, 5]` counts code points of the `str`, the indices `value[4:5]` takes. A browser counts UTF-16 code units, so convert a range with `tp.utf16_range(value, start, end)` before a page selects it ([Where ranges point](#where-ranges-point)).
 
 ### JavaScript
 
@@ -270,7 +272,9 @@ The refused value is located at UTF-8 bytes 5 to 8 in C and at index 4 in Python
 
 ## Make a policy
 
-A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set each rule you change to `reject`, `repair` or `permit` with `actions` in Python and JavaScript, or `tp_policy_builder_action` in C. A CommonMark body, for example, permits `line-end-whitespace@1`: `actions={"line-end-whitespace@1": "permit"}` in Python, `actions: { "line-end-whitespace@1": "permit" }` in JavaScript. Allow `any` character, the default, or one or more packs: `latin-text@1`, `greek-text@1`, `cyrillic-text@1` and `east-asian-text@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes` with `limits`. `bom=strip` removes an exact initial signature of a byte encoding. Each binding's reference below gives every parameter. [Field profiles and rules](../text-policy/docs/policies.md) · [Python reference](#python-reference) · [JavaScript reference](#javascript-reference)
+A policy is an edition, a repertoire, each rule's action, length limits and byte-order-mark handling. Start from a preset, `label@1` for names and titles or `prose@1` for free text, and set each rule you change to `reject`, `repair` or `permit` with `actions` in Python and JavaScript, or `tp_policy_builder_action` in C. A CommonMark body, for example, permits `line-end-whitespace@1`: `actions={"line-end-whitespace@1": "permit"}` in Python, `actions: { "line-end-whitespace@1": "permit" }` in JavaScript. Allow `any` character, the default, or one or more packs: `latin-text@1`, `greek-text@1`, `cyrillic-text@1` and `east-asian-text@1`. Bound lengths in `bytes`, `scalars`, `utf16` units or `graphemes` with `limits`, in the unit the receiving field counts: [Choose a count](../text-policy/docs/design.md#choose-a-count) gives it for each database column type and language, such as `scalars` for PostgreSQL `varchar(n)` and `utf16` for HTML `maxlength`. `bom=strip` removes an exact initial signature of a byte encoding. Each binding's reference below gives every parameter. [Field profiles and rules](../text-policy/docs/policies.md) · [Python reference](#python-reference) · [JavaScript reference](#javascript-reference)
+
+No preset or pack is an account-name check. Check a username's exact grammar, length and uniqueness in your own code: [Account names and identifiers](../text-policy/docs/policies.md#account-names-and-identifiers) shows it for an ASCII name and lists what an international identifier needs besides.
 
 Parsing reads only the pinned string, with its edition and checksum, and refuses every other spelling, including a short form such as `label@1:any`. A refusal returns `POLICY_ERROR` with the kind of defect and its byte range: `tp_policy_error_t` in C, `TextPolicyError.kind` and `.span` in the bindings. The kind says whether the pin is unavailable in this build or invalid ([below](#tell-unavailable-from-invalid)); `tp_editions_json()` (`tp.editions()` in both bindings) lists the installed editions. Two policies are equal when their pinned strings are equal: Python's `==` and `hash()` compare them, and so does JavaScript's `policy.equals(other)`. [Policy string specification](../text-policy/spec/policy-string-1.md)
 
