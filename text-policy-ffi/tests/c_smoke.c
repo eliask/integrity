@@ -554,7 +554,8 @@ int main(void) {
     check(text_len == 22 && memcmp(text, "echo hi && rm -rf foo\n", 22) == 0, "accepted text");
     char *record = cleaning_json(cleaned);
     check(
-        strstr(record, "{\"changes\":[{\"operations\":[0],\"original\":[7,8],\"output\":[7,7],"
+        strstr(record, "{\"changes\":[{\"may_stand_for_character\":true,\"operations\":[0],"
+                       "\"original\":[7,8],\"output\":[7,7],"
                        "\"precision\":\"exact\",\"removed\":\"\\u0003\",\"replacement\":\"\",\"rules\":[]}],")
             == record,
         "the change, in input bytes"

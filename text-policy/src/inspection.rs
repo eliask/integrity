@@ -171,6 +171,7 @@ impl InvisibleExemption {
             Self::WordBreakZwsp => 2,
             Self::RegisteredVariation => 3,
             Self::EmojiSequence => 4,
+            Self::JoiningFormZwj => 5,
         }
     }
 }
@@ -756,7 +757,7 @@ struct Layout {
     /// Each rule and pack this build can run, in catalogue order.
     rules: [Option<(RuleId, usize)>; RuleId::ALL.len()],
     packs: [Option<(PackId, usize)>; PackId::ALL.len()],
-    exemptions: [Option<usize>; 5],
+    exemptions: [Option<usize>; InvisibleExemption::ALL.len()],
     len: usize,
 }
 
@@ -807,7 +808,7 @@ impl Layout {
                 len += 1;
             }
         }
-        let mut exemptions = [None; 5];
+        let mut exemptions = [None; InvisibleExemption::ALL.len()];
         if check_rule_feature(RuleId::INVISIBLES_V1).is_ok() {
             for exemption in InvisibleExemption::ALL {
                 if let Some(slot) = exemptions.get_mut(exemption.index()) {

@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 30] = [
+pub(crate) static RULES: [RuleText; 29] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character. Retyping the word removes it.",
@@ -77,17 +77,6 @@ pub(crate) static RULES: [RuleText; 30] = [
         summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
         content_label: Some("Control characters"),
-        repair_effect: None,
-        next_step: "Remove the control character. Retyping the text removes it.",
-        noun: "a control character",
-        found: "contains a control character",
-    },
-    RuleText {
-        id: "controls-except-tab-lf-cr@1",
-        title: "Control characters except tabs and line endings",
-        summary: "Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings.",
-        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D)",
-        content_label: None,
         repair_effect: None,
         next_step: "Remove the control character. Retyping the text removes it.",
         noun: "a control character",
@@ -162,11 +151,11 @@ pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "non-nfc@1",
         title: "Combining accent normalization",
-        summary: "Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text.",
+        summary: "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
-        content_label: Some("Letters with separate accents"),
-        repair_effect: Some("rewrites each in its composed form (NFC)"),
-        next_step: "Retype the accented letter as one character.",
+        content_label: Some("Characters in a nonstandard spelling"),
+        repair_effect: Some("rewrites each in Unicode's standard form (NFC)"),
+        next_step: "Retype the character with your usual keyboard, which gives the standard spelling.",
         noun: "a character in a nonstandard spelling",
         found: "spells a character in a nonstandard way",
     },
@@ -217,8 +206,8 @@ pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "space-variants@1",
         title: "Look-alike spaces",
-        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison.",
-        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)",
+        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type.",
+        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007",
         content_label: None,
         repair_effect: Some("replaces each with an ordinary space"),
         next_step: "Replace the special space with an ordinary space.",
@@ -276,7 +265,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         description: "Runs of two or more consecutive horizontal whitespace characters",
         content_label: None,
         repair_effect: None,
-        next_step: "Put a single space between words.",
+        next_step: "Keep one space where there are several in a row.",
         noun: "repeated spaces",
         found: "has more than one space in a row",
     },
@@ -284,7 +273,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         id: "detached-marks@1",
         title: "Detached combining marks",
         summary: "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.",
-        description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence",
+        description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the stray mark, or put it right after the letter it belongs to.",
@@ -328,7 +317,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         id: "mixed-script-words@1",
         title: "Mixed-script words",
         summary: "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.",
-        description: "Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script",
+        description: "Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too",
         content_label: None,
         repair_effect: None,
         next_step: "Retype the word in one writing system.",
@@ -354,8 +343,8 @@ pub(crate) static PRESETS: [PresetText; 3] = [
     PresetText {
         id: "source@1",
         title: "Literal source text",
-        summary: "For source code, configuration and other files checked as they are stored. Refuses hidden and direction-changing characters and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls, unexplained invisible characters, hidden tag text and control characters other than tab, line feed and carriage return. No repairs, normalization, trimming, repertoire or length limit.",
+        summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks, except one at the very start or end of the text; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 
@@ -392,7 +381,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 15] = [
+pub(crate) static REASONS: [Explanation; 16] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -403,7 +392,7 @@ pub(crate) static REASONS: [Explanation; 15] = [
     Explanation {
         id: "repertoire:unsupported_spelling",
         explanation: "A letter with accents spelled in a way the field's character set does not support.",
-        next_step: "Type the accented letter as one character if there is one, or leave the accent out.",
+        next_step: "This field's character set does not cover this spelling, which some languages, such as Yoruba, need; the field must accept any writing system to take it.",
         noun: "a spelling this field does not cover",
         found: "spells a letter in a way this field does not cover",
     },
@@ -498,6 +487,13 @@ pub(crate) static REASONS: [Explanation; 15] = [
         noun: "too much text to check in the memory allowed",
         found: "needs more memory to check than this application allows",
     },
+    Explanation {
+        id: "signature:byte_order_mark",
+        explanation: "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text.",
+        next_step: "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it.",
+        noun: "a byte-order mark at the start",
+        found: "starts with a byte-order mark",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -515,6 +511,7 @@ pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 11;
 pub(crate) const RESOURCE_INPUT: usize = 12;
 pub(crate) const RESOURCE_OUTPUT: usize = 13;
 pub(crate) const RESOURCE_STORAGE: usize = 14;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
 
 /// In `review::Reason::ALL` order.
 pub(crate) static REVIEW_REASONS: [Explanation; 36] = [

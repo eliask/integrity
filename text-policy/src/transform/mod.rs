@@ -1,7 +1,8 @@
 //! Cleaning: transformations a caller chooses, kept apart from admission. Experimental tier.
 //!
 //! [`transform`] decodes the input strictly, runs a [`Recipe`]'s operations in order, each once
-//! over the text the previous one left, and gives the proposed text with its history.
+//! over the text the previous one left, with `collapse-spaces` after all the others, and gives
+//! the proposed text with its history. A recipe with no operations proposes the input.
 //! [`clean`] then admits the whole proposed text under a policy the caller chose. Admission keeps
 //! its own record: a transform is the caller's content decision, never a repair the policy
 //! authorized, and a proposed text the policy refuses is never accepted output.
@@ -100,6 +101,8 @@ struct EditRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StepRecord {
+    /// The operation's position in the recipe.
+    index: usize,
     edits: Vec<EditRecord>,
     text: String,
 }
@@ -132,18 +135,17 @@ impl TransformHistory {
         &self.recipe
     }
 
-    /// Each operation's step, in the order they ran, including those that changed nothing.
+    /// Each operation's step, in the order they ran, including those that changed nothing:
+    /// `collapse-spaces` after every other operation, the others in recipe order.
     pub fn steps(&self) -> impl ExactSizeIterator<Item = Step<'_>> + '_ {
-        self.recipe
-            .operations()
-            .iter()
-            .zip(&self.steps)
-            .enumerate()
-            .map(|(index, (operation, record))| Step {
-                index,
-                operation,
-                record,
-            })
+        let operations = self.recipe.operations();
+        // Every record's index is a position in the recipe that made it.
+        #[allow(clippy::indexing_slicing)]
+        self.steps.iter().map(move |record| Step {
+            index: record.index,
+            operation: &operations[record.index],
+            record,
+        })
     }
 
     /// The number of edits across all steps.
@@ -271,7 +273,8 @@ impl<'a> Cleaned<'a> {
 /// Run `recipe` over `input` and give the proposed text with its history.
 ///
 /// The input is decoded strictly, with a leading U+FEFF kept as text. Each operation runs once,
-/// in order, over the text the previous one left. Each text the call makes counts against the
+/// in order, over the text the previous one left, except that [`Operation::CollapseSpaces`] runs
+/// after all the others. Each text the call makes counts against the
 /// output cap of `options`, and the texts and history held at once against its storage cap.
 ///
 /// # Errors
@@ -358,12 +361,22 @@ fn run<'a>(
         .try_reserve_exact(recipe.operations().len())
         .map_err(|_| fail(Exhaustion::AllocationFailed))?;
     let mut current: Option<TrackedString> = None;
-    for operation in recipe.operations() {
+    // collapse-spaces runs after every other operation, so the order a recipe lists them in
+    // gives the same text.
+    let collapse =
+        |(_, operation): &(usize, &Operation)| matches!(operation, Operation::CollapseSpaces);
+    let operations = recipe.operations().iter().enumerate();
+    let in_order = operations
+        .clone()
+        .filter(|op| !collapse(op))
+        .chain(operations.filter(collapse));
+    for (index, operation) in in_order {
         let text = current
             .as_ref()
             .map_or(&*original, |text| text.inner.as_str());
-        let (next, record) =
+        let (next, mut record) =
             apply(edition, operation, text, options.output_bytes(), &mut acct).map_err(fail)?;
+        record.index = index;
         let changed = !record.edits.is_empty();
         steps.push(record);
         let mut next = Some(next);
@@ -484,11 +497,30 @@ impl<'i> Builder<'i> {
         let tail = self.input.get(self.at..).ok_or(Exhaustion::Internal)?;
         self.push_out(tail, acct)?;
         let record = StepRecord {
+            index: 0,
             edits: std::mem::take(&mut self.edits.inner),
             text: std::mem::take(&mut self.text.inner),
         };
         Ok((self.out, record))
     }
+}
+
+/// The spaces `collapse-spaces` counts: U+0020, the width spaces `space-variants@1` turns into
+/// one, and U+3000 IDEOGRAPHIC SPACE.
+const fn is_collapsed_space(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// What `collapse-spaces` takes into a run of spaces: the invisible characters that
+/// `paste-debris@1` and `soft-hyphens@1` delete beside a space.
+const fn is_deleted_beside_spaces(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}'
+    )
 }
 
 fn apply(
@@ -505,22 +537,33 @@ fn apply(
             select(edition, selector, text, &mut b, replacement, acct)?;
         }
         Operation::CollapseSpaces => {
-            let bytes = text.as_bytes();
-            let mut at = 0;
-            while let Some(offset) = bytes
-                .get(at..)
-                .and_then(|rest| rest.iter().position(|&b| b == b' '))
-            {
-                let start = at + offset;
-                let run = bytes
-                    .get(start..)
-                    .map_or(0, |rest| rest.iter().take_while(|&&b| b == b' ').count());
-                if run > 1 {
-                    b.replace(start, start + run, acct)?;
+            // A run of spaces and of what a policy's repairs delete or turn into a space
+            // between them, holding at least two spaces, becomes one space: the repairs would
+            // otherwise leave two.
+            let mut run: Option<(usize, usize, usize)> = None; // (start, end, spaces)
+            let flush = |run: &mut Option<(usize, usize, usize)>,
+                         b: &mut Builder<'_>,
+                         acct: &mut Accounting<'_>|
+             -> Result<(), Exhaustion> {
+                if let Some((start, end, spaces)) = run.take()
+                    && spaces > 1
+                {
+                    b.replace(start, end, acct)?;
                     b.write(" ", acct)?;
                 }
-                at = start + run;
+                Ok(())
+            };
+            for (at, c) in text.char_indices() {
+                let end = at + c.len_utf8();
+                let space = is_collapsed_space(c);
+                if space || is_deleted_beside_spaces(c) {
+                    let (start, _, spaces) = run.unwrap_or((at, at, 0));
+                    run = Some((start, end, spaces + usize::from(space)));
+                } else {
+                    flush(&mut run, &mut b, acct)?;
+                }
             }
+            flush(&mut run, &mut b, acct)?;
         }
         Operation::AsciiPunctuation => {
             for (at, c) in text.char_indices() {
@@ -648,6 +691,7 @@ fn then_nfc(
     }
     composed.release(acct.storage.as_deref_mut());
     let step = StepRecord {
+        index: 0,
         edits: std::mem::take(&mut edits.inner),
         text: std::mem::take(&mut replacements.inner),
     };

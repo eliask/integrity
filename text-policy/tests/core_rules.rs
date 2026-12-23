@@ -371,6 +371,24 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
+/// The width spaces, and each U+3000 that `nonstandard-separators@1` reports outside CJK text.
+fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
+    let mut spans = independent_scalar_matches(input, |c| {
+        matches!(
+            c,
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+        )
+    });
+    spans.extend(
+        inspected_matches(RuleId::NONSTANDARD_SEPARATORS_V1, input)
+            .into_iter()
+            .filter(|(_, kind)| *kind == MatchKind::IdeographicSpaceContext)
+            .map(|(span, _)| span),
+    );
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
 fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, MatchKind)> {
         input
@@ -424,12 +442,13 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect();
     }
     if rule == RuleId::SPACE_VARIANTS_V1 {
-        return scalar_findings(|c| {
-            matches!(
-                c,
-                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-            )
-        });
+        return independent_space_variants(input)
+            .into_iter()
+            .map(|r| {
+                let ch = input[r.clone()].chars().next().unwrap();
+                (r, scalar_kind(ch))
+            })
+            .collect();
     }
     if rule == RuleId::HYPHEN_VARIANTS_V1 {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
@@ -503,12 +522,6 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .filter(|&(i, &(_, c))| mark(c) && (only_marks || (i != 0 && i + 1 != scalars.len())))
             .map(|(_, &(at, c))| (at..at + c.len_utf8(), scalar_kind(c)))
             .collect();
-    }
-    if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 {
-        return scalar_findings(|c| {
-            Edition::U18_0_2026.classes(c).contains(Class::Control)
-                && !matches!(c, '\t' | '\n' | '\r')
-        });
     }
     if rule == RuleId::OBJECT_REPLACEMENTS_V1 {
         return scalar_findings(|c| c == '\u{FFFC}');
@@ -659,12 +672,7 @@ impl ReferenceField {
         } else if rule == RuleId::PASTE_DEBRIS_V1 {
             independent_paste_debris_matches(input)
         } else if rule == RuleId::SPACE_VARIANTS_V1 {
-            independent_scalar_matches(input, |c| {
-                matches!(
-                    c,
-                    '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-                )
-            })
+            independent_space_variants(input)
         } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
             independent_scalar_matches(input, |c| matches!(c, '\u{2010}' | '\u{2011}'))
         } else if rule == RuleId::SOFT_HYPHENS_V1 {
@@ -1518,9 +1526,10 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 
     let acc = accept(
         &profile,
-        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
+        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
     );
-    assert_eq!(acc.as_str(), "55-12\n\u{3000}Start");
+    // Beside CJK text the ideographic spaces stay for line-end and outer trimming.
+    assert_eq!(acc.as_str(), "55-12\n\u{3000}\u{958B}\u{59CB}");
     let ledger_rules: Vec<RuleId> = acc.repairs().iter().map(|r| r.rule()).collect();
     assert_eq!(
         ledger_rules,
@@ -1771,6 +1780,8 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "کار\u{200C}ها",
         "تائینو\u{200C}ها",
         "ا\u{200C}ب",
+        // A Persian suffix after a number.
+        "۱۲\u{200C}ب",
         "ب\u{200C}\u{0640}ب",
         // Syriac is cursive too.
         "\u{0710}\u{200C}\u{0712}",
@@ -1788,7 +1799,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("ب\u{200C}a", 2..5, scalar_kind('\u{200C}')),
         ("\u{0710}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
         ("ب\u{200C}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
-        ("۱۲\u{200C}ب", 4..7, scalar_kind('\u{200C}')),
         // Beside a space, punctuation or an end of the text, U+200C is paste debris, which
         // this rule refuses too.
         ("ب\u{200C}\u{0650}", 2..5, scalar_kind('\u{200C}')),
@@ -3346,23 +3356,6 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
     for scalar in ['\u{FF00}', '\u{FFEF}', '\u{2460}', '\u{FB01}'] {
         assert!(passes(&width, format!("a{scalar}").as_str()), "{scalar:?}");
     }
-
-    // TAB, LF, CRLF and a lone CR pass; every other control is refused.
-    let source_controls =
-        unrestricted_policy([(RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Action::Reject)]);
-    assert!(passes(&source_controls, "a\tb\nc\r\nd\re"));
-    assert_eq!(
-        witnesses(&refuse(
-            &source_controls,
-            "\u{0000}\u{001B}[0m\u{007F}\u{0085}"
-        )),
-        [
-            "controls-except-tab-lf-cr@1 E[0,1)",
-            "controls-except-tab-lf-cr@1 E[1,2)",
-            "controls-except-tab-lf-cr@1 E[5,6)",
-            "controls-except-tab-lf-cr@1 E[6,8)",
-        ]
-    );
 }
 
 #[test]
@@ -3372,13 +3365,14 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    // Layout, line endings, NFD, typography, direction marks and placeholders pass unchanged.
+    // Layout, LF and CRLF line endings, NFD, typography, Braille, joiners that spelling needs
+    // and a direction mark at the very end pass unchanged.
     for text in [
         "fn main() {\r\n\tlet x = 1;   \r\n}\n\n",
         "cafe\u{0301} \u{00A0} a  b \u{2011}",
-        "s = \"\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}\"",
-        "\u{FFFC}\u{2800}\u{FF41}",
+        "\u{2801}\u{2800}\u{2803} \u{FF41} \u{3042}\u{3000}\u{3044}",
         "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}",
     ] {
         let accepted = accept(&source, text);
         assert_eq!(accepted.as_str(), text);
@@ -3388,10 +3382,21 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
         ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
         ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
-        (
-            "print(\"\u{001B}[31m\")",
-            "controls-except-tab-lf-cr@1 E[7,8)",
-        ),
+        ("print(\"\u{001B}[31m\")", "controls-except-tab-lf@1 E[7,8)"),
+        // Everything a reviewer calls hidden: direction marks, soft hyphens, the JavaScript line
+        // terminators, object placeholders, Braille blanks, unassigned code points and
+        // noncharacters, and a lone CR.
+        ("a\u{200E}b", "direction-marks@1 E[1,4)"),
+        ("a\u{200F}b", "direction-marks@1 E[1,4)"),
+        ("a\u{061C}b", "direction-marks@1 E[1,3)"),
+        ("a\u{00AD}b", "soft-hyphens@1 E[1,3)"),
+        ("a\u{2028}b", "nonstandard-separators@1 E[1,4)"),
+        ("a\u{2029}b", "nonstandard-separators@1 E[1,4)"),
+        ("a\u{FFFC}b", "object-replacements@1 E[1,4)"),
+        ("a\u{2800}b", "blank-substitutes@1 E[1,4)"),
+        ("a\u{0378}b", "unassigned@1 E[1,3)"),
+        ("a\u{FFFE}b", "unassigned@1 E[1,4)"),
+        ("ok\rfailed", "controls-except-tab-lf@1 E[2,3)"),
     ] {
         assert!(
             witnesses(&refuse(&source, text)).contains(&refused.to_owned()),
@@ -3423,4 +3428,108 @@ fn detached_marks_pass_over_format_extenders() {
     ] {
         assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
     }
+}
+
+#[test]
+fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
+    let invisibles = unrestricted_policy([
+        (RuleId::INVISIBLES_V1, Action::Reject),
+        (RuleId::DETACHED_MARKS_V1, Action::Reject),
+    ]);
+    for text in [
+        // Bengali ra-phala, and ZWJ before the virama after another consonant.
+        "\u{09B0}\u{200D}\u{09CD}\u{09AF}",
+        "\u{09AC}\u{200D}\u{09CD}\u{09AF}",
+        // A Persian suffix after Extended Arabic-Indic and Arabic-Indic digits.
+        "\u{06F1}\u{06F2}\u{200C}\u{0645}\u{0627}\u{0647}",
+        "\u{0661}\u{200C}\u{0645}",
+        // ZWJ after a dual-joining letter at the end of a word or the text.
+        "\u{06A9}\u{200D}",
+        "\u{06A9}\u{200D} \u{0628}",
+        "\u{0628}\u{064E}\u{200D}.",
+    ] {
+        assert!(passes(&invisibles, text), "{text:?}");
+    }
+    for (text, refused) in [
+        // ZWJ before a Bengali consonant, before another script's virama, or after a Latin
+        // letter.
+        ("\u{09B0}\u{200D}\u{09AF}", "invisibles@1 E[3,6)"),
+        ("a\u{200D}\u{09CD}", "invisibles@1 E[1,4)"),
+        // ZWNJ after an ASCII digit, or after an Arabic digit before a Latin letter.
+        ("12\u{200C}ab", "invisibles@1 E[2,5)"),
+        ("\u{0661}\u{200C}a", "invisibles@1 E[2,5)"),
+        // ZWJ between letters, after a right-joining letter, or after a Latin letter.
+        ("\u{06A9}\u{200D}\u{062A}", "invisibles@1 E[2,5)"),
+        ("\u{062F}\u{200D}", "invisibles@1 E[2,5)"),
+        ("pay\u{200D}", "invisibles@1 E[3,6)"),
+    ] {
+        assert_eq!(witnesses(&refuse(&invisibles, text)), [refused], "{text:?}");
+    }
+}
+
+#[test]
+fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols() {
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
+    for (text, refused) in [
+        ("a1\u{0430}", "mixed-script-words@1 E[0,4)"),
+        ("abc2\u{0430} x", "mixed-script-words@1 E[0,6)"),
+        ("v_\u{0430}", "mixed-script-words@1 E[0,4)"),
+        // The word ends at its last letter, not after the digits that follow it.
+        ("\u{0430}b12 x", "mixed-script-words@1 E[0,3)"),
+        // Omicron looks like o.
+        ("g\u{03BF}ogle", "mixed-script-words@1 E[0,7)"),
+        // A listed Greek letter counts as Latin, not as Cyrillic.
+        ("\u{0394}\u{0434}", "mixed-script-words@1 E[0,4)"),
+    ] {
+        assert_eq!(witnesses(&refuse(&mixed, text)), [refused], "{text:?}");
+    }
+    for text in [
+        "5\u{03BC}s",
+        "\u{0394}t = 5",
+        "3\u{03A9}m",
+        "2\u{03C0}r",
+        "\u{03BB}max",
+        "COVID19",
+        "\u{0414}\u{043E}\u{043C}2",
+        "x_1",
+        "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
+    ] {
+        assert!(passes(&mixed, text), "{text:?}");
+    }
+}
+
+#[test]
+fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    for (text, accepted) in [
+        ("John\u{3000}Smith", "John Smith"),
+        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A} \u{FF33}"),
+        // Beside CJK text it stays.
+        (
+            "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
+            "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
+        ),
+        (
+            "Taro\u{3000}\u{7530}\u{4E2D}",
+            "Taro\u{3000}\u{7530}\u{4E2D}",
+        ),
+    ] {
+        assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
+    }
+    // Two of them leave two spaces, which label@1 refuses.
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{3000}\u{3000}b")),
+        ["repeated-spaces@1 E[1,7)"]
+    );
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(&prose, "John\u{3000}Smith")),
+        ["nonstandard-separators@1 E[4,7)"]
+    );
 }

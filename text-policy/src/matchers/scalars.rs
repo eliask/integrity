@@ -31,11 +31,6 @@ pub(super) fn scalar_rule(
             {
                 Event::complete(span, kind)
             }
-            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1
-                if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n' | '\r') =>
-            {
-                Event::complete(span, kind)
-            }
             RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
                 Event::complete(span, kind)
             }
@@ -63,14 +58,6 @@ pub(super) fn scalar_rule(
                 Event::complete(span, kind)
             }
             RuleId::OBJECT_REPLACEMENTS_V1 if scalar == '\u{FFFC}' => Event::complete(span, kind),
-            RuleId::SPACE_VARIANTS_V1
-                if matches!(
-                    scalar,
-                    '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-                ) =>
-            {
-                Event::repair(span, kind, " ")
-            }
             RuleId::HYPHEN_VARIANTS_V1 if matches!(scalar, '\u{2010}' | '\u{2011}') => {
                 Event::repair(span, kind, "-")
             }

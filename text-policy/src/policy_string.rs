@@ -124,6 +124,43 @@ pub struct PolicyStringError {
     kind: PolicyStringErrorKind,
     start: usize,
     end: usize,
+    /// For an unsupported edition, its ID, which the message names.
+    edition: EditionName,
+}
+
+/// An edition ID kept for a message, cut at [`EditionName::CAPACITY`] bytes. Edition IDs are
+/// ASCII, so any cut is at a character boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EditionName {
+    bytes: [u8; Self::CAPACITY],
+    len: u8,
+    cut: bool,
+}
+
+impl EditionName {
+    const CAPACITY: usize = 32;
+    const NONE: Self = Self {
+        bytes: [0; Self::CAPACITY],
+        len: 0,
+        cut: false,
+    };
+
+    fn new(id: &str) -> Self {
+        let mut name = Self::NONE;
+        for (slot, &byte) in name.bytes.iter_mut().zip(id.as_bytes()) {
+            *slot = byte;
+            name.len += 1;
+        }
+        name.cut = id.len() > Self::CAPACITY;
+        name
+    }
+
+    fn as_str(&self) -> &str {
+        self.bytes
+            .get(..usize::from(self.len))
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
 }
 
 impl PolicyStringError {
@@ -132,6 +169,7 @@ impl PolicyStringError {
             kind,
             start: span.start,
             end: span.end,
+            edition: EditionName::NONE,
         }
     }
 
@@ -147,7 +185,22 @@ impl PolicyStringError {
 
 impl fmt::Display for PolicyStringError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} (bytes {}..{})", self.kind, self.start, self.end)
+        write!(out, "{}", self.kind)?;
+        if self.edition.len > 0 {
+            let cut = if self.edition.cut { "..." } else { "" };
+            write!(out, ": {}{cut}; it installs ", self.edition.as_str())?;
+            let installed = Edition::installed();
+            if installed.is_empty() {
+                out.write_str("no edition")?;
+            }
+            for (i, edition) in installed.iter().enumerate() {
+                if i > 0 {
+                    out.write_str(", ")?;
+                }
+                out.write_str(edition.id())?;
+            }
+        }
+        write!(out, " (bytes {}..{})", self.start, self.end)
     }
 }
 
@@ -523,7 +576,9 @@ fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
     if let Some((id, feature)) = editions::disabled_feature(token.text) {
         return Err(token.error(PolicyStringErrorKind::FeatureDisabled { feature, id }));
     }
-    Err(token.error(PolicyStringErrorKind::UnsupportedEdition))
+    let mut error = token.error(PolicyStringErrorKind::UnsupportedEdition);
+    error.edition = EditionName::new(token.text);
+    Err(error)
 }
 
 fn parse_preset(token: Token<'_>) -> Result<PresetId, PolicyStringError> {
@@ -1019,6 +1074,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_unsupported_edition_names_itself_and_the_installed_ones() {
+        // The vector edition-unsupported in vectors.json.
+        let input = "tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1:bb12dd2d1a8a7744";
+        let error = crate::Policy::parse(input).unwrap_err();
+        assert_eq!(error.kind(), PolicyStringErrorKind::UnsupportedEdition);
+        let installed: Vec<&str> = Edition::installed().iter().map(|e| e.id()).collect();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "edition is not supported by this build: u19.0.0-e19.0-cldr50-r1; it installs {} \
+                 (bytes 4..27)",
+                installed.join(", ")
+            )
+        );
     }
 
     #[test]

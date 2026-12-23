@@ -340,3 +340,29 @@ fn the_ffi_guide_rust_workflow_runs() -> Result<(), Box<dyn std::error::Error>> 
     assert_eq!(stored, ["alice"]);
     Ok(())
 }
+
+#[test]
+fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
+    let source = PolicyBuilder::new(edition())
+        .preset(PresetId::SOURCE_V1)
+        .build()
+        .unwrap();
+    let refused = refuse(&source, "\u{FEFF}# readme\n");
+    let findings = refused.findings(source.edition());
+    let explanation = findings.get(0).unwrap().explanation().unwrap();
+    assert_eq!(explanation.id, "signature:byte_order_mark");
+    assert!(
+        explanation
+            .next_step
+            .contains("--bom strip-encoded-signature"),
+        "{}",
+        explanation.next_step
+    );
+    // Anywhere else U+FEFF is an invisible character like any other.
+    let refused = refuse(&source, "a\u{FEFF}b");
+    let findings = refused.findings(source.edition());
+    assert_eq!(
+        findings.get(0).unwrap().explanation().unwrap().id,
+        "invisibles@1"
+    );
+}

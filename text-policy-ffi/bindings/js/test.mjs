@@ -1582,6 +1582,7 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
     assert.equal(cleaned.proposed, "echo hi && rm -rf foo\n");
     assert.deepEqual(cleaned.changes, [
       {
+        may_stand_for_character: true,
         operations: [0],
         original: [7, 8],
         output: [7, 7],

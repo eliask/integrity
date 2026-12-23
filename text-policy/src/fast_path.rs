@@ -7,8 +7,9 @@
 
 use crate::accounting::require_output_bytes;
 use crate::editions::PolicyTables;
+use crate::matchers::joins_word;
 use crate::profile::CompiledPlan;
-use crate::{Counts, Exhaustion, PackId, PackSet, PresetId, Unit};
+use crate::{Counts, Edition, Exhaustion, PackId, PackSet, PresetId, Unit};
 
 const BLOCK: usize = 256;
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
@@ -32,7 +33,6 @@ pub(crate) fn try_clean_fast_path(
     let Some(field) = plan.clean_field_kind else {
         return Ok(None);
     };
-    let tables = plan.edition.tables();
 
     let total_bytes = u64::try_from(decoded.len()).unwrap_or(u64::MAX);
     if plan
@@ -68,7 +68,8 @@ pub(crate) fn try_clean_fast_path(
             AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
             AsciiScan::DirectRunCore => return Ok(None),
             AsciiScan::Fallback(clean_end) => {
-                let Some(pair) = scan_singleton_from(tables, decoded, clean_end, is_label, packs)?
+                let Some(pair) =
+                    scan_singleton_from(plan.edition, decoded, clean_end, is_label, packs)?
                 else {
                     return Ok(None);
                 };
@@ -76,7 +77,7 @@ pub(crate) fn try_clean_fast_path(
             }
         }
     } else {
-        let Some(pair) = scan_singleton_from(tables, decoded, 0, is_label, packs)? else {
+        let Some(pair) = scan_singleton_from(plan.edition, decoded, 0, is_label, packs)? else {
             return Ok(None);
         };
         pair
@@ -275,12 +276,13 @@ pub(crate) fn singleton_clean_row(tables: &PolicyTables, scalar: char) -> u16 {
 }
 
 fn scan_singleton_from(
-    tables: &PolicyTables,
+    edition: Edition,
     text: &str,
     clean_end: usize,
     is_label: bool,
     packs: Option<&PackSet>,
 ) -> Result<Option<(usize, usize)>, Exhaustion> {
+    let tables = edition.tables();
     let Some(tail) = text.get(clean_end..) else {
         return Err(Exhaustion::Internal);
     };
@@ -321,7 +323,19 @@ fn scan_singleton_from(
             selected_mask |= 1 << bit;
         }
     }
-    let mut family_mask = if prev_byte.is_some_and(|b| b.is_ascii_alphabetic()) {
+    // Digits and underscores stay inside a word (`mixed-script-words@1`), so the clean prefix
+    // continues a Latin word when its last byte before them is a letter.
+    let word_byte = text
+        .as_bytes()
+        .get(..clean_end)
+        .and_then(|prefix| {
+            prefix
+                .iter()
+                .rev()
+                .find(|b| !(b.is_ascii_digit() || **b == b'_'))
+        })
+        .copied();
+    let mut family_mask = if word_byte.is_some_and(|b| b.is_ascii_alphabetic()) {
         LATIN_FAMILY_MASK
     } else {
         0x3F
@@ -343,7 +357,7 @@ fn scan_singleton_from(
             if family_mask == 0 {
                 return Ok(None);
             }
-        } else {
+        } else if !joins_word(edition, ch) {
             family_mask = 0x3F;
         }
         prev_char = Some(ch);

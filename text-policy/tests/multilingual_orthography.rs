@@ -59,6 +59,27 @@ const CASES: &[OrthographyCase] = &[
     ),
     same!("tamil_script", "தமிழ் வணக்கம்"),
     same!("bengali_script", "বাংলা নমস্কার"),
+    // Ra-phala: RA, ZWJ, VIRAMA, YA keeps the RA from becoming a reph (The Unicode Standard,
+    // section 12.2, "Interaction of Repha and Ya-phalaa").
+    same!(
+        "bengali_ra_phala_zwj",
+        "\u{09B0}\u{200D}\u{09CD}\u{09AF}\u{09BE}\u{09AC}"
+    ),
+    // A Persian suffix after a number, kept apart by ZWNJ as after a word.
+    same!(
+        "persian_number_suffix_zwnj",
+        "\u{06F1}\u{06F2}\u{200C}\u{0645}\u{0627}\u{0647}"
+    ),
+    // ZWJ after a letter that joins on both sides shows its joined form, as in an abbreviation.
+    same!(
+        "persian_joining_form_zwj",
+        "\u{06A9}\u{200D} \u{0645}\u{200D}."
+    ),
+    // Greek letters that look like no Latin letter, in technical text.
+    same!(
+        "greek_in_technical_text",
+        "5\u{03BC}s \u{0394}t 3\u{03A9}m 2\u{03C0}r \u{03BB}max"
+    ),
     same!(
         "thai_lao_khmer_myanmar_zwsp_and_vs",
         "ภาษา\u{200B}ไทย กำ ກຳ ខ្មែរ \u{1000}\u{1031}\u{FE00}"

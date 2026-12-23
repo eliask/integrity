@@ -1213,6 +1213,7 @@ class TestCleaning(unittest.TestCase):
             cleaned.changes,
             [
                 {
+                    "may_stand_for_character": True,
                     "operations": [0],
                     "original": [7, 8],
                     "output": [7, 7],

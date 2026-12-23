@@ -547,15 +547,7 @@ class Findings(TypedDict):
     truncated: bool
 
 
-class Change(TypedDict):
-    """Experimental: one net change of a transform or cleaning. `original` is the range of the
-    input it replaced, counted as an admission counts the input, and `output` the range of the
-    result its `replacement` fills, in code points (UTF-16 code units in JavaScript); `removed`
-    is the input text it replaced. `operations` are the positions in the recipe, and `rules` the
-    admission repairs, that contributed. `precision` is `exact` for one edit, `composed` for
-    overlapping edits of several steps, and `coarse` for the text from the first difference to
-    the last when the precise list did not fit the storage cap."""
-
+class _ChangeFields(TypedDict):
     operations: list[int]
     original: list[int]
     output: list[int]
@@ -563,6 +555,20 @@ class Change(TypedDict):
     removed: str
     replacement: str
     rules: list[str]
+
+
+class Change(_ChangeFields, total=False):
+    """Experimental: one net change of a transform or cleaning. `original` is the range of the
+    input it replaced, counted as an admission counts the input, and `output` the range of the
+    result its `replacement` fills, in code points (UTF-16 code units in JavaScript); `removed`
+    is the input text it replaced. `operations` are the positions in the recipe, and `rules` the
+    admission repairs, that contributed. `precision` is `exact` for one edit, `composed` for
+    overlapping edits of several steps, and `coarse` for the text from the first difference to
+    the last when the precise list did not fit the storage cap. `may_stand_for_character` is
+    present, and true, when the change removed control characters inside a line that may have
+    stood for a character, such as END OF TEXT for a `]` or a tab between columns."""
+
+    may_stand_for_character: bool
 
 
 class TransformEdit(TypedDict):

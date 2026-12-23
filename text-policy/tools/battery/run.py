@@ -40,6 +40,8 @@ PRESETS = {
     "prose": "prose@1:any",
     "label": "label@1:any",
     "source": "source@1:any",
+    # source@1 for right-to-left text, as policies.md recommends: direction marks pass.
+    "source-rtl": "source@1:any:direction-marks@1=permit",
     "label-latin": "label@1:latin-text@1",
 }
 # The packs a field for each language selects, where packs cover the language.

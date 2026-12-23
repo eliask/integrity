@@ -380,6 +380,36 @@ impl<'t> Change<'t> {
     pub const fn precision(&self) -> Precision {
         self.item.precision
     }
+
+    /// Whether this change removed control characters that stood inside a line, touching a
+    /// character other than a space or a control: there a control often stood for a character, such as
+    /// U+0003 for a `]` in text copied from a PDF, BEL between spreadsheet cells or a tab
+    /// between columns, so removing it can glue words or lose a character. A replacement, such
+    /// as a space for a tab, keeps what it stood for. Line feeds and carriage returns are not
+    /// counted, and a control beside a line break or an end of the text is not inside a line.
+    pub fn may_stand_for_character(&self) -> bool {
+        // General_Category Cc, which Unicode's stability policy fixes.
+        let control = |c: char| matches!(c, '\0'..='\u{1F}' | '\u{7F}'..='\u{9F}');
+        let removed = self.removed();
+        let line_break = |c: char| matches!(c, '\n' | '\r');
+        let range = self.original_range();
+        let before = self
+            .original
+            .get(..range.start)
+            .and_then(|t| t.chars().next_back());
+        let after = self
+            .original
+            .get(range.end..)
+            .and_then(|t| t.chars().next());
+        let inside_line = |c: Option<char>| c.is_some_and(|c| !line_break(c));
+        let visible = |c: Option<char>| c.is_some_and(|c| c != ' ' && !control(c));
+        self.replacement().is_empty()
+            && !removed.is_empty()
+            && removed.chars().all(|c| control(c) && !line_break(c))
+            && inside_line(before)
+            && inside_line(after)
+            && (visible(before) || visible(after))
+    }
 }
 
 /// The net changes admission's repairs made: `original` is the decoded text that was admitted,

@@ -6,7 +6,7 @@ An edition ID names one immutable set of Unicode, Emoji and CLDR data and algori
 
 | Edition ID | Manifest digest | Required capabilities | Definitions available | Introduced | Status | Earliest removal | Final supporting release |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `u18.0.0-e18.0-cldr49-r1` | `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` | Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy` | Every rule, pack and preset of the first release's catalogue: 25 rules, 4 packs, 2 presets | First release | Supported, newest | Three years after its successor ships | None yet |
+| `u18.0.0-e18.0-cldr49-r1` | `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` | Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy` | Every rule, pack and preset of the first release's catalogue: 29 rules, 4 packs, 3 presets | First release | Supported, newest | Three years after its successor ships | None yet |
 
 The registry lists editions oldest first, and that order, not a comparison of version numbers, decides which installed edition is newest. In this release every catalogue definition is available under the installed edition; a later edition's row says which definitions it supports. [Policy catalogue](../docs/policies.md)
 

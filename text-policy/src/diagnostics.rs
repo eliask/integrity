@@ -322,8 +322,21 @@ impl<'a> Finding<'a> {
         self.primary_violation().map(Violation::at)
     }
 
-    /// The primary reason's explanation and next step from the shared catalogue.
+    /// The primary reason's explanation and next step from the shared catalogue. A rule's match
+    /// of U+FEFF at the very start of the input is the byte-order mark that marks a file's
+    /// encoding, so it gets [`catalogue::byte_order_mark`], which says to strip it as one.
     pub fn explanation(&self) -> Option<Explanation> {
-        self.primary().map(catalogue::reason)
+        let primary = self.primary()?;
+        let at_start = match self.location() {
+            Location::Exact(range) | Location::Covering(range) => range.start == 0,
+            _ => false,
+        };
+        if at_start
+            && let Reason::Rule { kind, .. } = primary
+            && kind.scalar() == Some('\u{FEFF}')
+        {
+            return Some(*catalogue::byte_order_mark());
+        }
+        Some(catalogue::reason(primary))
     }
 }

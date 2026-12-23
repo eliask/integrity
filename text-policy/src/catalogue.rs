@@ -212,6 +212,14 @@ pub fn reason(reason: &Reason) -> Explanation {
     text::REASONS[index]
 }
 
+/// The explanation of a byte-order mark at the very start of an input, which a rule matched
+/// because the policy reads it as text: what [`Finding::explanation`](crate::Finding::explanation)
+/// gives instead of the rule's own.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn byte_order_mark() -> &'static Explanation {
+    &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK]
+}
+
 /// The stable ID a reason's explanation is keyed by: the rule ID for a rule, otherwise
 /// `kind:member`, such as `limit:max`.
 pub fn reason_id(reason: &Reason) -> &'static str {
@@ -368,19 +376,10 @@ fn field(out: &mut dyn fmt::Write, key: &str, value: &str) -> fmt::Result {
     string(out, value)
 }
 
-/// A JSON string as RFC 8785 writes it. Catalogue text is printable, but IDs and text are escaped
-/// all the same.
+/// A JSON string as RFC 8785 writes it. Catalogue text holds no control character; one would be
+/// escaped all the same, DEL and the C1 controls included, so none reaches a terminal raw.
 fn string(out: &mut dyn fmt::Write, value: &str) -> fmt::Result {
-    out.write_char('"')?;
-    for c in value.chars() {
-        match c {
-            '"' => out.write_str("\\\"")?,
-            '\\' => out.write_str("\\\\")?,
-            c if u32::from(c) < 0x20 => write!(out, "\\u{:04x}", u32::from(c))?,
-            c => out.write_char(c)?,
-        }
-    }
-    out.write_char('"')
+    crate::json::write_report_string(out, value, false)
 }
 
 #[cfg(test)]
@@ -388,6 +387,13 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use super::*;
+
+    #[test]
+    fn strings_escape_del_and_the_c1_controls_as_well_as_c0() {
+        let mut out = String::new();
+        string(&mut out, "a\u{1B}\u{7F}\u{85}\u{9B}b").unwrap();
+        assert_eq!(out, "\"a\\u001b\\u007f\\u0085\\u009bb\"");
+    }
 
     #[test]
     fn every_id_has_its_own_entry_in_id_order() {

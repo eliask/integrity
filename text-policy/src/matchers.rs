@@ -25,6 +25,7 @@ mod whitespace;
 mod words;
 
 pub use invisibles::InvisibleExemption;
+pub(crate) use words::joins_word;
 
 /// What a matcher reports.
 pub(crate) enum Event<'a> {
@@ -130,14 +131,12 @@ fn rule_matches(
         RuleId::BIDI_CONTROLS_V1
         | RuleId::CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-        | RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1
         | RuleId::CONTROLS_EXCEPT_LF_V1
         | RuleId::STYLED_ALPHANUMERICS_V1
         | RuleId::WIDTH_FORMS_V1
         | RuleId::PRIVATE_USE_V1
         | RuleId::UNASSIGNED_V1
         | RuleId::OBJECT_REPLACEMENTS_V1
-        | RuleId::SPACE_VARIANTS_V1
         | RuleId::HYPHEN_VARIANTS_V1
         | RuleId::SOFT_HYPHENS_V1 => scalars::scalar_rule(edition, text, rule, emit),
         RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
@@ -145,6 +144,7 @@ fn rule_matches(
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             separators::nonstandard_separators(edition, text, emit)
         }
+        RuleId::SPACE_VARIANTS_V1 => separators::space_variants(edition, text, emit),
         RuleId::LINE_END_WHITESPACE_V1 => whitespace::line_end_whitespace(edition, text, emit),
         RuleId::OUTER_WHITESPACE_V1 => whitespace::outer_whitespace(edition, text, emit),
         RuleId::REPEATED_SPACES_V1 => whitespace::repeated_spaces(edition, text, emit),

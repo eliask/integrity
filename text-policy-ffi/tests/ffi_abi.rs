@@ -3459,7 +3459,7 @@ fn cleaning_result(
 /// edit is at `before` and `after`, UTF-8 bytes of the texts the operation read and wrote.
 fn etx_record(original: [usize; 2], output: [usize; 2], before: [usize; 2]) -> String {
     format!(
-        "{{\"changes\":[{{\"operations\":[0],\"original\":[{},{}],\"output\":[{},{}],\
+        "{{\"changes\":[{{\"may_stand_for_character\":true,\"operations\":[0],\"original\":[{},{}],\"output\":[{},{}],\
          \"precision\":\"exact\",\"removed\":\"\\u0003\",\"replacement\":\"\",\"rules\":[]}}],\
          \"history\":{{\"recipe\":\"{REMOVE_ETX}\",\"steps\":[{{\"edits\":[{{\"after\":[{},{}],\
          \"before\":[{},{}],\"replacement\":\"\"}}],\"index\":0,\"operation\":\"remove=U+0003\"}}]}}}}",

@@ -273,7 +273,6 @@ const CATALOGUE_RULES = {
     "invisibles@1": false,
     "controls@1": false,
     "controls-except-tab-lf@1": false,
-    "controls-except-tab-lf-cr@1": false,
     "controls-except-lf@1": false,
     "styled-alphanumerics@1": false,
     "width-forms@1": false,

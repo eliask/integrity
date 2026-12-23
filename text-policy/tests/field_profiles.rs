@@ -664,8 +664,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         "A漢한",
         "aʼ",
         "ʼа",
-        "a1а",
         "a-α",
+        // A Greek letter that looks like no Latin letter counts as Latin too.
+        "aλ",
+        "5μs",
         "aʻ",
         // A script written without spaces between words changes words where it meets another.
         "ต้องwfhรับ",
@@ -682,7 +684,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         ("aʼа", 0..5),
         // The Highly Restrictive combinations still judge mixes among their own scripts.
         ("한カ", 0..6),
-        ("aλ", 0..3),
+        ("aα", 0..3),
+        // Numbers and underscores stay inside a word.
+        ("a1а", 0..4),
+        ("v_а", 0..4),
         // A Latin i for the final YEH of a Persian word.
         ("اضافi", 0..9),
         // A lookalike word inside unspaced text or after tatweel is still one word.
@@ -1067,9 +1072,15 @@ fn frozen_profiles_have_exact_ordered_rules() {
     let source_rules = PresetId::SOURCE_V1.expansion().to_vec();
     let expected_source = vec![
         (RuleId::BIDI_CONTROLS_V1, Reject),
-        (RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Reject),
+        (RuleId::BLANK_SUBSTITUTES_V1, Reject),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Reject),
+        (RuleId::DIRECTION_MARKS_V1, Reject),
         (RuleId::INVISIBLES_V1, Reject),
+        (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
+        (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
+        (RuleId::SOFT_HYPHENS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
+        (RuleId::UNASSIGNED_V1, Reject),
     ];
     assert_eq!(source_rules, expected_source, "source@1");
 }
@@ -1210,6 +1221,8 @@ fn multilingual_display_name_and_prose_corpus() {
         ("\u{3000}\u{3000}日", "日"),
         ("  \u{3000}\u{3000}abc", "abc"),
         ("   ", ""),
+        // An ideographic space with no CJK text beside it becomes an ordinary space.
+        ("a\u{3000}b", "a b"),
     ] {
         let acc = accepted(&label_unrestricted, input);
         assert_eq!(acc.as_str(), expected_out, "label@1 on {input:?}");
@@ -1225,8 +1238,7 @@ fn multilingual_display_name_and_prose_corpus() {
         ("p\u{1D41A}ypal", RuleId::STYLED_ALPHANUMERICS_V1),
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("a\u{3000}\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("a\u{3000}\u{3000}b", RuleId::REPEATED_SPACES_V1),
         ("a\u{2028}b", RuleId::LINE_BREAKS_V1),
         (
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
@@ -1384,7 +1396,7 @@ fn multilingual_display_name_and_prose_corpus() {
         (
             RuleId::BLANK_SUBSTITUTES_V1,
             "a\u{2800}b",
-            "a\u{3000}b",
+            "a\u{1680}b",
             RuleId::NONSTANDARD_SEPARATORS_V1,
         ),
     ] {

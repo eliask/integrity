@@ -70,7 +70,6 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/invisibles@1` | 4,202 | 23 | Cn 3,769, Mn 263, Cf 166, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
-| `rule/controls-except-tab-lf-cr@1` | 62 | 4 | Cc 62 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
 | `rule/styled-alphanumerics@1` | 2,107 | 125 | Ll 505, So 505, Lu 467, Lm 325 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
@@ -82,7 +81,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/line-breaks@1` | 7 | 3 | Cc 5, Zl 1, Zp 1 |
 | `rule/soft-hyphens@1` | 1 | 1 | Cf 1 |
 | `rule/paste-debris@1` | 4 | 3 | Cf 4 |
-| `rule/space-variants@1` | 14 | 4 | Zs 14 |
+| `rule/space-variants@1` | 15 | 5 | Zs 15 |
 | `rule/hyphen-variants@1` | 2 | 1 | Pd 2 |
 | `rule/nonstandard-separators@1` | 4 | 3 | Zs 2, Zl 1, Zp 1 |
 | `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
@@ -102,6 +101,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
 | `exempt/invisibles@1/registered-variation` | 0 | 0 |  |
 | `exempt/invisibles@1/emoji-sequence` | 0 | 0 |  |
+| `exempt/invisibles@1/joining-form-zwj` | 0 | 0 |  |
 <!-- END TABLE: coverage-singletons -->
 
 ## Dispositions
@@ -119,14 +119,13 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-lf@1` | superset | LF passes. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | superset | TAB and LF pass; CR passes inside CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | conditional: [crlf](#mechanisms) |  |
-| `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf-cr@1` | superset | TAB, LF and CR pass, a lone CR included. |
 | `prop/gc/Cc@1` | 65 | rule | `cr@1` | superset | CR alone or in CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `line-breaks@1` | overlap | LF, VT, FF, CR and NEL; CRLF counts once. |
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |
 | `prop/gc/Zl@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
 | `prop/gc/Zp@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
 | `prop/gc/Zs@1` | 17 | rule | `nonstandard-separators@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+1680 and U+3000 pass beside Ogham or CJK letters. |
-| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020, U+1680 and U+3000 are not variants. |
+| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it. |
 | `prop/gc/Pd@1` | 27 | rule | `hyphen-variants@1` | superset | Only U+2010 and U+2011. |
 | `prop/White_Space@1` | 25 | rule | `outer-whitespace@1` | exact |  |
 | `prop/White_Space@1` | 25 | rule | `line-end-whitespace@1` | superset | Horizontal whitespace only: White_Space without the hard-break scalars. |
@@ -144,7 +143,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cf@1` | 170 | rule | `soft-hyphens@1` | superset | Only U+00AD. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+200B, U+200C, U+2060 and U+FEFF. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text. |
-| `exempt/invisibles@1/*` | 5 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
+| `exempt/invisibles@1/*` | 6 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | exact |  |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | conditional: [tag-runs](#mechanisms) |  |
 | `scalar/language-tag@1` | 1 | rule | `invisibles@1` | subset |  |

@@ -70,7 +70,6 @@ rule/direction-marks@1 scalars=1c5c219531b9 contexts=1bac52eced83 texts=ced6de02
 rule/invisibles@1 scalars=ba05fac54cdd contexts=a9ef3dc608fa texts=2dc45456426d the direction marks moved to direction-marks@1
 rule/controls@1 texts=fc0af67c7dd7 catalogue examples for the new rules joined the probe texts
 rule/controls-except-tab-lf@1 texts=2bba814a053c catalogue examples for the new rules joined the probe texts
-rule/controls-except-tab-lf-cr@1 scalars=b26d68bcf621 contexts=08f35654689d texts=be80a99a62b7 new rule: controls other than TAB, LF and CR, for source text
 rule/controls-except-lf@1 texts=959e0d7a88b0 catalogue examples for the new rules joined the probe texts
 rule/width-forms@1 scalars=9f1d190fed7e contexts=c23deffe8d11 texts=30c966cddfed new rule: <wide> and <narrow> forms other than U+3000
 rule/object-replacements@1 scalars=c24933aee673 contexts=39def6b4706e texts=025948e2ac64 new rule: U+FFFC
@@ -107,3 +106,59 @@ field/prose@1:latin-text@1 texts=ceee124d77c1 a catalogue example with U+3012 an
 refusal/prose@1:latin-text@1 texts=3d4afc585bf8 a catalogue example with U+3012 and U+266A joined the probe texts
 field/source@1:latin-text@1 texts=8670f0224d6a a catalogue example with U+3012 and U+266A joined the probe texts
 refusal/source@1:latin-text@1 texts=1010e39e60e5 a catalogue example with U+3012 and U+266A joined the probe texts
+rule/controls@1 texts=533ded9f00d5 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/controls-except-tab-lf@1 texts=5ffdb2764912 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/controls-except-lf@1 texts=882914e11314 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/cr@1 texts=e4aecc6bad15 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+rule/line-breaks@1 texts=6fe33d8da95d the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/cyrillic-text@1 texts=9677ebfd002a the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/east-asian-text@1 texts=4a0146415be4 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/greek-text@1 texts=fc6ae177bbf6 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+repertoire/latin-text@1 texts=ac9bbad413aa the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/label@1:any texts=1fab9e556e24 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/label@1:any texts=e8ae323ffce0 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/label@1:latin-text@1 texts=62e63122f57b the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/label@1:latin-text@1 texts=14f78bfcfc28 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/prose@1:any texts=4b496bab7b38 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/prose@1:any texts=9b935c9d81a1 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/prose@1:latin-text@1 texts=8972184a9e19 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+refusal/prose@1:latin-text@1 texts=60c889c94f29 the deleted controls-except-tab-lf-cr@1's catalogue examples left the probe texts, and source@1's examples changed
+field/source@1:any scalars=c1ec1be35276 contexts=eab3cbbaa3dc texts=ad718956472e source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+refusal/source@1:any scalars=de24147f936e contexts=ddf1d17f8c85 texts=f1edfbcf7da6 source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+field/source@1:latin-text@1 scalars=b41782c7b2f6 contexts=5a8f2926b5ed texts=c4baac21c32d source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+refusal/source@1:latin-text@1 scalars=10640cc38358 contexts=fc1e6f9aa8cd texts=a4722227710e source@1 also refuses direction marks, soft hyphens, U+2028, U+2029, Ogham and ideographic spaces outside their scripts, U+FFFC, U+2800 outside Braille, unassigned code points, noncharacters and a lone CR
+rule/invisibles@1 contexts=e4e2a22584c4 texts=f4f17bc76fee ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+rule/detached-marks@1 contexts=87725a43ea7d passes over U+200D, so a mark after base, ZWJ attaches to the base
+rule/mixed-script-words@1 contexts=b387f07e468e texts=dcd111ab51e2 numbers and underscores stay inside a word, Greek letters with no Latin lookalike count as Latin too; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+repertoire/cyrillic-text@1 texts=a50b39346271 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+repertoire/east-asian-text@1 texts=d0bfbf388113 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+repertoire/greek-text@1 texts=5776b190286e catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+repertoire/latin-text@1 texts=3f1c6b056538 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+field/label@1:any contexts=0eb54f567edb texts=f6489ad9fb49 invisibles@1, detached-marks@1 and mixed-script-words@1 changes: ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter; numbers and underscores stay inside a word, Greek letters with no Latin lookalike count as Latin too; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/label@1:any contexts=c1a05532d471 texts=d0d5b1c9fe4d invisibles@1, detached-marks@1 and mixed-script-words@1 changes: ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter; numbers and underscores stay inside a word, Greek letters with no Latin lookalike count as Latin too; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+field/label@1:latin-text@1 texts=b181dab7d24f catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/label@1:latin-text@1 contexts=b0eef9fefc3b texts=15e69811a6eb invisibles@1, detached-marks@1 and mixed-script-words@1 changes; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/prose@1:any contexts=5d308cbed9bc invisibles@1 and detached-marks@1 changes: ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter
+field/prose@1:latin-text@1 texts=ded3b5782681 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/prose@1:latin-text@1 contexts=261be7c81aa2 texts=3deffa06b74f invisibles@1 and detached-marks@1 changes; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/source@1:any contexts=4df35c125166 invisibles@1 changes: ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter
+field/source@1:latin-text@1 texts=855483fc1503 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+refusal/source@1:latin-text@1 contexts=e2c1ce9997e8 texts=95784aba6523 invisibles@1 changes; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+rule/space-variants@1 scalars=87aa94b86f34 contexts=c648b6f1c00e texts=4d6b0306ceeb space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+rule/nonstandard-separators@1 texts=5cf29cd22dd8 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/cyrillic-text@1 texts=5d12e6ed0b55 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/east-asian-text@1 texts=125d1c3889c5 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/greek-text@1 texts=9726fa8429fb a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/latin-text@1 texts=ecd05fec3cfd a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/label@1:any contexts=8f2601b294f4 texts=a7a14b807c03 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/label@1:any contexts=b55858293f58 texts=e468932d5ad8 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/label@1:latin-text@1 contexts=ecb01024aed8 texts=b01b4097bd57 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/label@1:latin-text@1 contexts=6ad2ff72f5a0 texts=c6cc73042299 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/prose@1:any texts=0ecf3bf4fb8a a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/prose@1:any texts=c1e6e7548559 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/prose@1:latin-text@1 texts=5a9a33ee7a48 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/prose@1:latin-text@1 texts=f0da27eb59dc a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/source@1:any texts=829e3916c0bc a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/source@1:any texts=30b39df6fb30 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/source@1:latin-text@1 texts=2c1fdda88ce8 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/source@1:latin-text@1 texts=a1d8b12fa365 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts

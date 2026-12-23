@@ -68,14 +68,16 @@ text-inspect --policy prose@1 --limit graphemes=..10000 -o comment.txt comment-d
 
 ## Check text for a language model
 
-Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. Refuse them, with direction controls and terminal controls, and leave everything else as it is:
+Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. `source@1` refuses every hidden character, with direction controls and marks and terminal controls, and leaves everything else as it is; for right-to-left text, which uses direction marks between words, permit them:
 
 ```sh
-text-inspect --policy-string 'any:invisibles@1=reject,tag-payloads@1=reject' \
-  --reject bidi-controls@1 --reject controls-except-tab-lf-cr@1 prompt.txt
+text-inspect --policy source@1 prompt.txt
+text-inspect --policy source@1 --permit direction-marks@1 prompt-rtl.txt
 ```
 
-Those four rules are the rules of `source@1`, so the headline names it. To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
+It refuses invisible characters that no writing system or emoji needs, soft hyphens, hidden tag text, U+2028 and U+2029, object placeholders, Braille blanks, unassigned code points and control characters other than tab, line feed and CRLF. [What source@1 refuses](policies.md#field-profiles)
+
+To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 
 ```text
 prompt.txt: review recommended: 1 warning location

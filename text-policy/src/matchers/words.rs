@@ -1,10 +1,59 @@
 //! `mixed-script-words@1`: words whose letters no single script, or allowed combination of
 //! scripts, covers.
 
-use bounded_unicode::{JoiningType, ScriptSet};
+use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
 
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
+
+/// Greek letters that look like no Latin letter, which technical text writes inside Latin words,
+/// as in `5μs`, `Δt` or `λmax`. Each one's Unicode Security Mechanisms (UTS #39, 18.0.0)
+/// confusable skeleton equals the skeleton of no ASCII letter or digit and of no Latin letter
+/// that UTS #39 identifier status allows. GREEK SMALL LETTER KAPPA, TAU, CHI, OMEGA and FINAL
+/// SIGMA also meet that test, but resemble k, t, x, w and c in common fonts, so they stay out.
+/// Each counts as Latin as well
+/// as Greek, so a Latin word may hold one; a letter with a Latin lookalike, such as the omicron
+/// of `gοogle`, still makes a mixed-script word.
+pub(crate) const GREEK_WITHOUT_LATIN_LOOKALIKE: &[char] = &[
+    '\u{0393}', // Γ GREEK CAPITAL LETTER GAMMA
+    '\u{0394}', // Δ GREEK CAPITAL LETTER DELTA
+    '\u{0398}', // Θ GREEK CAPITAL LETTER THETA
+    '\u{039B}', // Λ GREEK CAPITAL LETTER LAMDA
+    '\u{039E}', // Ξ GREEK CAPITAL LETTER XI
+    '\u{03A0}', // Π GREEK CAPITAL LETTER PI
+    '\u{03A3}', // Σ GREEK CAPITAL LETTER SIGMA
+    '\u{03A6}', // Φ GREEK CAPITAL LETTER PHI
+    '\u{03A8}', // Ψ GREEK CAPITAL LETTER PSI
+    '\u{03A9}', // Ω GREEK CAPITAL LETTER OMEGA
+    '\u{03B4}', // δ GREEK SMALL LETTER DELTA
+    '\u{03B6}', // ζ GREEK SMALL LETTER ZETA
+    '\u{03B8}', // θ GREEK SMALL LETTER THETA
+    '\u{03BB}', // λ GREEK SMALL LETTER LAMDA
+    '\u{03BC}', // μ GREEK SMALL LETTER MU
+    '\u{03BE}', // ξ GREEK SMALL LETTER XI
+    '\u{03C0}', // π GREEK SMALL LETTER PI
+    '\u{03C6}', // φ GREEK SMALL LETTER PHI
+    '\u{03C8}', // ψ GREEK SMALL LETTER PSI
+];
+
+/// The scripts a letter counts for in a word: its own, with Latin added for a Greek letter that
+/// looks like no Latin letter.
+fn word_scripts(edition: Edition, latin: ScriptSet, scalar: char) -> Option<ScriptSet> {
+    let scripts = edition.unicode().letter_scripts(scalar)?;
+    Some(if GREEK_WITHOUT_LATIN_LOOKALIKE.contains(&scalar) {
+        scripts.union(latin)
+    } else {
+        scripts
+    })
+}
+
+/// Whether `scalar` stays inside a word that has begun: a number or an underscore, as in `a1`
+/// or `v_x`. A letter after it is judged with the letters before it, so `a1` followed by a
+/// Cyrillic letter is one mixed-script word.
+pub(crate) fn joins_word(edition: Edition, scalar: char) -> bool {
+    matches!(scalar, '_' | '\u{FF3F}')
+        || edition.unicode().major_category(scalar) == MajorCategory::Number
+}
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
 /// one is written without spaces between words, and the Highly Restrictive combinations do not
@@ -57,10 +106,14 @@ pub(super) fn mixed_script_words(
     // Cursive scripts, in which U+200C ZERO WIDTH NON-JOINER keeps letters apart in ordinary
     // spelling: at least one of their letters has `Joining_Type` Dual, Left or Right.
     let cursive = tables.joining_scripts;
+    let latin = super::context::resolve_script_set(edition, &["Latn"]);
     let mut possible_scripts: Option<ScriptSet> = None;
     let mut possible_groups = all_word_script_groups;
     let mut failed = false;
     let mut start = None;
+    // Where the latest letter or mark of the word ends: a word ends there, not after numbers or
+    // underscores that follow it.
+    let mut last_end = 0;
     // Scripts of the latest letter in this run of letters that has a script of its own and does
     // not cause joining.
     let mut latest: Option<ScriptSet> = None;
@@ -68,11 +121,11 @@ pub(super) fn mixed_script_words(
     // a word of another script.
     let mut insertion_end: Option<usize> = None;
     macro_rules! end_word {
-        ($at:expr) => {
+        () => {
             if let Some(start) = start.take()
                 && failed
             {
-                emit(Event::complete(start..$at, MatchKind::MixedScriptWord))?;
+                emit(Event::complete(start..last_end, MatchKind::MixedScriptWord))?;
             }
             possible_scripts = None;
             possible_groups = all_word_script_groups;
@@ -80,9 +133,12 @@ pub(super) fn mixed_script_words(
         };
     }
     for (at, scalar) in text.char_indices() {
-        let scripts = edition.unicode().letter_scripts(scalar);
+        let scripts = word_scripts(edition, latin, scalar);
         if scripts.is_none() && !edition.unicode().is_mark(scalar) {
-            end_word!(at);
+            if start.is_some() && joins_word(edition, scalar) {
+                continue;
+            }
+            end_word!();
             latest = None;
             insertion_end = None;
             continue;
@@ -94,7 +150,7 @@ pub(super) fn mixed_script_words(
             // Tatweel after a cursive letter ends a prefix such as Arabic LAM, which can come
             // before a word in any script. Elsewhere it stays inside the word.
             if latest.is_some_and(|previous| previous.intersects(cursive)) {
-                end_word!(at);
+                end_word!();
                 continue;
             }
         } else if let (Some(next), Some(previous)) = (concrete, latest) {
@@ -115,7 +171,7 @@ pub(super) fn mixed_script_words(
                     false
                 };
                 if !enclosed {
-                    end_word!(at);
+                    end_word!();
                 }
             }
             if insertion_end.is_some_and(|end| at >= end) {
@@ -123,6 +179,7 @@ pub(super) fn mixed_script_words(
             }
         }
         start.get_or_insert(at);
+        last_end = at + scalar.len_utf8();
         if let Some(next) = concrete
             && !joins
         {
@@ -153,10 +210,7 @@ pub(super) fn mixed_script_words(
     if let Some(start) = start
         && failed
     {
-        emit(Event::complete(
-            start..text.len(),
-            MatchKind::MixedScriptWord,
-        ))?;
+        emit(Event::complete(start..last_end, MatchKind::MixedScriptWord))?;
     }
     Ok(())
 }
