@@ -55,6 +55,13 @@ required-features = ["edition-u18"]
 name = "ingress_guard_demo"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
+# The Rust agent of the edition matrix, built under each installation it tests, so it needs no
+# edition feature. tests/edition-matrix/run.py
+[[example]]
+name = "edition_matrix_agent"
+path = "tests/edition-matrix/agent.rs"
+required-features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
 [[example]]
 name = "resource_profile"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
