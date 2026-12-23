@@ -48,11 +48,11 @@ The limits are part of the policy, so `"   "` is refused: once trimmed, it has n
 
 - **Admission is stable.** Editions, `PolicyBuilder`, `Policy::parse` and `Policy::admit`, `Options`, `Input`, and everything an admission returns: `Accepted`, `Refused`, the repair ledger and the locations. These are the first release's compatibility promise. The C library's admission interface, ABI version 4, offers the same operations to C, Python and JavaScript. [Operations by tier](docs/guarantees.md#stability-tiers) · [C, Python and WebAssembly](../text-policy-ffi/README.md)
 - **Inspection is experimental.** `text_policy::inspection` counts what a text contains, with no policy. Its vocabulary, counting rules and result shape are versioned together by the format tag `inspection-experimental-2` (`INSPECTION_FORMAT`), which can change in any release; check it before reading a result. [Inspect a text](docs/design.md#inspect-a-text-experimental)
-- **Integrations carry no promise.** `Edition::unicode()` hands out the bounded-unicode tables that the inspector's `anatomy` and the debugger read, and the Cargo feature `unstable-retained-heap` adds `Admission::retained_heap_bytes` for the debugger's retention budget. Both follow this release's internals.
+- **Integrations carry no promise.** `Edition::unicode()` hands out the bounded-unicode tables that the inspector's `anatomy` and the debugger read, the Cargo feature `unstable-retained-heap` adds `Admission::retained_heap_bytes` for the debugger's retention budget, and `escape` writes the inspector's escaped notation. They follow this release's internals.
 
 ## Check a file from the command line
 
-Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root to list unusual characters with their byte ranges. Add `--field prose@1 --unrestricted` to check the file as a prose field, or run `cargo run --locked -p text-policy --bin text-inspect -- --print-policy-string --policy-string prose@1:any` to get a configuration's pinned string. [Inspector guide](docs/inspector.md)
+The inspector, `text-inspect`, is built from the source repository. Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the root of a checkout to list unusual characters with their byte ranges. Add `--field prose@1 --unrestricted` to check the file as a prose field, or run `cargo run --locked -p text-policy --bin text-inspect -- --print-policy-string --policy-string prose@1:any` to get a configuration's pinned string. [Inspector guide](docs/inspector.md)
 
 ## Choose a field profile
 
