@@ -307,7 +307,23 @@ impl Reason {
     }
 
     /// The reason in words, naming characters with `edition`'s data: the policy's edition.
-    pub const fn describe(&self, edition: Edition) -> impl fmt::Display + '_ {
+    /// `{}` writes the words and `{:?}` the same words quoted, so a list of them prints with
+    /// `{:?}`.
+    ///
+    /// ```
+    /// use text_policy::{Admission, Edition, Policy};
+    ///
+    /// let edition = Edition::from_id("u18.0.0-e18.0-cldr49-r1").unwrap();
+    /// let policy = Policy::parse_or_expand("label@1:any", edition).unwrap();
+    /// let options = policy.options_for_input(64);
+    /// let Ok(Admission::Refuse(refused)) = policy.admit("Jo\u{202E}hn", &options) else {
+    ///     panic!("a direction override is refused");
+    /// };
+    /// let reasons = refused.violations().iter().map(|v| v.reason().describe(edition));
+    /// let words = format!("{:?}", reasons.collect::<Vec<_>>());
+    /// assert!(words.starts_with("[\"bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE"));
+    /// ```
+    pub const fn describe(&self, edition: Edition) -> impl fmt::Display + fmt::Debug + '_ {
         DescribedReason {
             reason: self,
             edition,
@@ -318,6 +334,12 @@ impl Reason {
 struct DescribedReason<'a> {
     reason: &'a Reason,
     edition: Edition,
+}
+
+impl fmt::Debug for DescribedReason<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.to_string(), out)
+    }
 }
 
 impl fmt::Display for DescribedReason<'_> {
