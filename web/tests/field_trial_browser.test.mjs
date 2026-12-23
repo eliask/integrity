@@ -9,7 +9,7 @@ import { buildSite, launchChromiumCdp, requireChromiumBinary, startStaticServer 
 
 // What `text-inspect --print-policy-string --policy-string label@1:any:graphemes=1..` prints.
 const LABEL_MIN_ONE =
-  "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:3e954de5e1966e7e";
+  "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:40482104a6c33c44";
 
 const tagCharacters = (text) => Array.from(text, (ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0))).join("");
 

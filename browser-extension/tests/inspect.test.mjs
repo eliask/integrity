@@ -562,19 +562,19 @@ test("exempt zero-width spaces fill the detail but are not rule matches", async 
   assert.ok(popup.includes("Thai and Latin text"));
 });
 
-test("a Persian non-joiner after a comma is three rule matches and one quiet spot", async () => {
-  // invisibles@1, paste-debris@1 and detached-marks@1 all match it; 65,533 tabs fill the rest.
+test("a Persian non-joiner after a comma is two rule matches and one quiet spot", async () => {
+  // invisibles@1 and paste-debris@1 both match it; 65,534 tabs fill the rest.
   const persian = "سلام،‌ دوست a";
-  const full = await copied(`${persian}${"\ta".repeat(65_533)}`);
+  const full = await copied(`${persian}${"\ta".repeat(65_534)}`);
   assert.equal(full.badge, "•");
-  assert.equal(full.tooltip, "Latin and Arabic text · 1 zero width non-joiner · Tabs (65,533)");
+  assert.equal(full.tooltip, "Latin and Arabic text · 1 zero width non-joiner · Tabs (65,534)");
 
   // One more tab stops the check. Whether the non-joiner is ordinary typography needs every
   // match, so the rules that matched it are listed as they are.
-  const over = await copied(`${persian}${"\ta".repeat(65_534)}`);
+  const over = await copied(`${persian}${"\ta".repeat(65_535)}`);
   assert.equal(over.badge, "!");
   assert.equal(over.tooltip, STOPPED);
-  for (const line of ["Invisible characters", "Hidden paste characters", "Detached combining marks", "Control characters"]) {
+  for (const line of ["Invisible characters", "Hidden paste characters", "Control characters"]) {
     assert.ok(over.popup.includes(line), line);
   }
   assert.equal(over.popup.at(-1), beyondLimit("65,537"));
@@ -805,7 +805,7 @@ test("a right-to-left override says how the file name displays", async () => {
     popup.join("\n"),
   );
   // Another direction control gets no such sentence.
-  assert.equal(check("a\u200Fb").view.items[0].displaysAs, null);
+  assert.equal(check("a\u202Ab").view.items[0].displaysAs, null);
 });
 
 test("the paste box keeps the line endings of what was pasted", async () => {

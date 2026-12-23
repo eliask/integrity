@@ -757,7 +757,8 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
             "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,\
              bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
-             non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,\
+             non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
+             paste-debris@1=repair,\
              private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject"
         )
     );

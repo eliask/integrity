@@ -74,6 +74,7 @@ const VALID_MATCH_KINDS = Object.freeze([
   "outer_whitespace",
   "repeated_spaces",
   "outside_repertoire",
+  "unsupported_spelling",
   "invalid_mark_sequence",
   "excessive_marks",
   "blank_field",

@@ -55,10 +55,11 @@ const NAMES_KEPT = 256;
 
 /**
  * Rules the extension does not inspect, since nothing they add would be shown: controls@1
- * matches the characters controls-except-lf@1 matches plus line feeds, and line-breaks@1 the
- * line breaks themselves.
+ * matches the characters controls-except-lf@1 matches plus line feeds,
+ * controls-except-tab-lf-cr@1 those of controls-except-tab-lf@1 less a lone carriage return,
+ * and line-breaks@1 the line breaks themselves.
  */
-export const SKIPPED_RULES = new Set(["controls@1", "line-breaks@1"]);
+export const SKIPPED_RULES = new Set(["controls@1", "controls-except-tab-lf-cr@1", "line-breaks@1"]);
 /** Control-character rules the extension inspects, the stricter first. The later admits tabs. */
 export const CONTROLS_LADDER = ["controls-except-lf@1", "controls-except-tab-lf@1"];
 export const MIXED_SCRIPT_WORDS = "mixed-script-words@1";
@@ -88,6 +89,8 @@ export const LOUD_RULES = new Set([
   "bidi-controls@1",
   "invisibles@1",
   "paste-debris@1",
+  "blank-substitutes@1",
+  "object-replacements@1",
   "controls-except-tab-lf@1",
   "styled-alphanumerics@1",
   "unassigned@1",
@@ -98,6 +101,8 @@ export const LOUD_RULES = new Set([
 ]);
 export const QUIET_RULES = new Set([
   "emoji@1",
+  "direction-marks@1",
+  "width-forms@1",
   "controls-except-lf@1",
   "private-use@1",
   "non-nfc@1",
