@@ -354,7 +354,7 @@ Admission is a stable ABI with a major and a minor version, now 1.0; findings, i
 
 **Open constants.** A later minor version can add a status, a policy error kind, a reason kind, a location kind or a check. Treat a status you do not know as a failure with no result; a policy error kind as invalid unless `tp_policy_error_is_unavailable()` says otherwise; and a reason or location kind as part of the refusal, showing its range and its `reason_id` as given. A pinned policy string's record never changes, so a value its reader does not know, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown.
 
-**Library names.** The shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
+**Library names.** The packaged shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the package's library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. A library from a plain `cargo build` has no SONAME: a program linked against it loads it as `libtext_policy_ffi.so`, whatever its major version, so ship the package. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
 
 **Threads.** A `TpPolicy` is immutable: share one between threads, and free it once every call using it has returned. The calls that take no handle, such as `tp_abi_version`, `tp_status_name`, `tp_explain`, `tp_editions_json` and `tp_catalogue_json`, and the strings the library lends are safe from any thread. A builder, an admission, an inspection, a review and a cleaning belong to one thread at a time: use your own lock, or hand one to another thread between calls. [`one_policy_serves_many_threads_at_once` in ffi_abi.rs](tests/ffi_abi.rs)
 
@@ -793,7 +793,7 @@ Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [
 
 - **Python:** put `text_policy.py` where your code imports it, and name the library: `TEXT_POLICY_LIB=/path/to/target/release/libtext_policy_ffi.so python app.py`. Without `TEXT_POLICY_LIB`, the binding looks beside itself and then, while it is still in this repository, in its `target/`.
 - **JavaScript:** import `text-policy.mjs` by its path and pass the module, as `await loadTextPolicy("/path/to/text_policy_ffi.wasm")` in Node.js; or copy the `.wasm` beside the `.mjs`.
-- **C:** compile with `-I text-policy-ffi/include` and link `target/release/libtext_policy_ffi.so`.
+- **C:** compile and link against the build, as in `gcc -std=c11 -I text-policy-ffi/include app.c -L target/release -ltext_policy_ffi -Wl,-rpath,"$PWD/target/release"`. This library has no SONAME, so the program loads it by its own name, `libtext_policy_ffi.so`; only the packaged library has one ([Library names](#what-stays-fixed)).
 
 ### Build the packages
 

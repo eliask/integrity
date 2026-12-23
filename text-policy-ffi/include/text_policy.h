@@ -46,10 +46,12 @@ extern "C" {
  * check `tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION`, and for
  * inspection `tp_inspection_format()`.
  *
- * Library names: the shared library's name carries the major version, so two
- * majors can be installed side by side and a program never loads one it was
- * not built for. On Linux the file is `libtext_policy_ffi.so.1`, its SONAME,
- * with `libtext_policy_ffi.so` a link to it for the linker. The plan for macOS
+ * Library names: the packaged shared library's name carries the major
+ * version, so two majors can be installed side by side and a program never
+ * loads one it was not built for. On Linux the package's file is
+ * `libtext_policy_ffi.so.1`, its SONAME, with `libtext_policy_ffi.so` a link
+ * to it for the linker. A plain `cargo build` library has no SONAME and loads
+ * by its own name, `libtext_policy_ffi.so`. The plan for macOS
  * is `libtext_policy_ffi.1.dylib` with that install name, and for Windows
  * `text_policy_ffi-1.dll` with its import library.
  *

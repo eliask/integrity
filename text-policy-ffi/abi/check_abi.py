@@ -9,8 +9,8 @@ version). A removed symbol, a changed offset or size, a member inserted before t
 or member the tables do not list, an edited frozen entry, or an entry newer than the header's
 TP_ABI_VERSION_MINOR fails. A new symbol or a struct grown at its end passes when its entries carry
 a version above every frozen one and the header's minor version is raised to it. The header must
-compile as C11 and C++17 with -Wall -Wextra -Werror -pedantic, and on Linux the library's SONAME
-must carry the header's major version.
+compile as C11 and C++17 with -Wall -Wextra -Werror -pedantic. The SONAME, which carries the major
+version, is set and checked by scripts/package-release.py, since only the packaged library has one.
 """
 
 from __future__ import annotations
@@ -206,10 +206,6 @@ def check_library(library: Path) -> list[str]:
     reported = lib.tp_abi_version()
     if reported != (version.major << 16 | version.minor):
         errors.append(f"the library reports ABI {reported >> 16}.{reported & 0xFFFF}, the header {version}")
-    if sys.platform.startswith("linux"):
-        soname = f"libtext_policy_ffi.so.{version.major}"
-        if f"[{soname}]" not in run(["readelf", "-d", str(library)]):
-            errors.append(f"the library's SONAME is not {soname}")
     with tempfile.TemporaryDirectory() as scratch:
         check_header_compiles(Path(scratch))
         errors += compare(load_tables(), exported_symbols(library), observed_layout(Path(scratch)), version)
