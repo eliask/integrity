@@ -18,22 +18,18 @@ export declare const STATUS_INPUT_TOO_LARGE: 7;
 export declare const STATUS_OUTPUT_CAPACITY: 8;
 export declare const STATUS_STORAGE_CAPACITY: 9;
 
-export declare const OUTCOME_INVALID: 0;
-export declare const OUTCOME_PASS: 1;
-export declare const OUTCOME_REFUSE: 2;
+export declare const OUTCOME_PASS: "pass";
+export declare const OUTCOME_REFUSE: "refuse";
 
-export declare const INSPECTION_INVALID: 0;
-export declare const INSPECTION_COMPLETE: 1;
-export declare const INSPECTION_INVALID_ENCODING: 2;
+export declare const INSPECTION_COMPLETE: "complete";
+export declare const INSPECTION_INVALID_ENCODING: "invalid_encoding";
 
-export declare const CLEANING_INVALID: 0;
-export declare const CLEANING_COMPLETE: 1;
-export declare const CLEANING_INVALID_ENCODING: 2;
+export declare const CLEANING_COMPLETE: "complete";
+export declare const CLEANING_INVALID_ENCODING: "invalid_encoding";
 
-export declare const REVIEW_INVALID: 0;
-export declare const REVIEW_CLEAR: 1;
-export declare const REVIEW_ATTENTION: 2;
-export declare const REVIEW_INVALID_ENCODING: 3;
+export declare const REVIEW_CLEAR: "clear";
+export declare const REVIEW_ATTENTION: "attention";
+export declare const REVIEW_INVALID_ENCODING: "invalid";
 
 export declare const ENCODING_UTF8: 1;
 export declare const ENCODING_UTF16_NATIVE: 2;
@@ -629,16 +625,12 @@ export interface TextPolicy {
   STATUS_INPUT_TOO_LARGE: typeof STATUS_INPUT_TOO_LARGE;
   STATUS_OUTPUT_CAPACITY: typeof STATUS_OUTPUT_CAPACITY;
   STATUS_STORAGE_CAPACITY: typeof STATUS_STORAGE_CAPACITY;
-  OUTCOME_INVALID: typeof OUTCOME_INVALID;
   OUTCOME_PASS: typeof OUTCOME_PASS;
   OUTCOME_REFUSE: typeof OUTCOME_REFUSE;
-  INSPECTION_INVALID: typeof INSPECTION_INVALID;
   INSPECTION_COMPLETE: typeof INSPECTION_COMPLETE;
   INSPECTION_INVALID_ENCODING: typeof INSPECTION_INVALID_ENCODING;
-  CLEANING_INVALID: typeof CLEANING_INVALID;
   CLEANING_COMPLETE: typeof CLEANING_COMPLETE;
   CLEANING_INVALID_ENCODING: typeof CLEANING_INVALID_ENCODING;
-  REVIEW_INVALID: typeof REVIEW_INVALID;
   REVIEW_CLEAR: typeof REVIEW_CLEAR;
   REVIEW_ATTENTION: typeof REVIEW_ATTENTION;
   REVIEW_INVALID_ENCODING: typeof REVIEW_INVALID_ENCODING;

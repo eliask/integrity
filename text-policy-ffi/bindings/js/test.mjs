@@ -185,7 +185,7 @@ test("inspect counts each Script_Extensions value once", () => {
     format: INSPECTION_FORMAT,
     location: { kind: "exact", span: [1, 2] },
   });
-  assert.throws(() => tp.inspect(EDITION_ID, text, {}), TextPolicyError);
+  assert.throws(() => tp.inspect(EDITION_ID, text, {}), TypeError);
   assert.throws(
     () => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
@@ -462,10 +462,9 @@ test("a policy reads back its settings, compares by its pin and migrates only to
   });
 });
 
-test("every options object refuses a member it does not take", () => {
+test("every options object refuses a member it does not take with a TypeError, as Python refuses a keyword", () => {
   const COMMONMARK = { edition: EDITION_ID, preset: "prose@1", repertoire: "any" };
-  const invalid = (message) => (err) =>
-    err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT && err.message === message;
+  const invalid = (message) => (err) => err instanceof TypeError && err.message === message;
   const buildMembers = "its members are edition, repertoire, preset, actions, limits, bom";
   // `rules` for `actions` used to build the plain prose policy without a word.
   assert.throws(
@@ -479,16 +478,37 @@ test("every options object refuses a member it does not take", () => {
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
     invalid(`the Policy.build argument has no member "limts"; ${buildMembers}`),
   );
-  for (const notObject of [null, undefined, "prose@1", [COMMONMARK], new Map(Object.entries(COMMONMARK))]) {
-    assert.throws(() => tp.Policy.build(notObject), invalid("the Policy.build argument must be a plain object"));
+  const notObjects = [
+    [null, "null"],
+    [undefined, "undefined"],
+    ["prose@1", '"prose@1"'],
+    [[COMMONMARK], "an array"],
+    [new Map(Object.entries(COMMONMARK)), "a Map"],
+  ];
+  for (const [notObject, shown] of notObjects) {
+    assert.throws(
+      () => tp.Policy.build(notObject),
+      invalid(`the Policy.build argument must be a plain object, got ${shown}`),
+    );
   }
   const actionMap = new Map([["line-end-whitespace@1", "permit"]]);
-  assert.throws(() => tp.Policy.build({ ...COMMONMARK, actions: actionMap }), invalid("actions must be a plain object"));
-  assert.throws(() => tp.Policy.build({ ...COMMONMARK, actions: null }), invalid("actions must be a plain object"));
-  assert.throws(() => tp.Policy.build({ ...COMMONMARK, limits: [80] }), invalid("limits must be a plain object"));
+  assert.throws(
+    () => tp.Policy.build({ ...COMMONMARK, actions: actionMap }),
+    invalid("actions must be a plain object, got a Map"),
+  );
+  assert.throws(() => tp.Policy.build({ ...COMMONMARK, actions: null }), invalid("actions must be a plain object, got null"));
+  assert.throws(() => tp.Policy.build({ ...COMMONMARK, limits: [80] }), invalid("limits must be a plain object, got an array"));
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limits: { graphemes: 80 } }),
-    invalid("the graphemes bounds object must be a plain object"),
+    invalid("the graphemes bounds object must be a plain object, got 80"),
+  );
+  // A bounds object is data, as Python's dict is, so a member it does not have is a wrong value.
+  assert.throws(
+    () => tp.Policy.build({ ...COMMONMARK, limits: { graphemes: { maximum: 80 } } }),
+    (err) =>
+      err instanceof TextPolicyError &&
+      err.status === STATUS_INVALID_ARGUMENT &&
+      err.message === 'the graphemes bounds object has no member "maximum"; its members are min, max',
   );
 
   const optionMembers = "its members are inputBytes, outputBytes, storageBytes";
@@ -496,7 +516,7 @@ test("every options object refuses a member it does not take", () => {
     () => new tp.Options({ input_bytes: 64 }),
     invalid(`the Options argument has no member "input_bytes"; ${optionMembers}`),
   );
-  assert.throws(() => new tp.Options(4096), invalid("the Options argument must be a plain object"));
+  assert.throws(() => new tp.Options(4096), invalid("the Options argument must be a plain object, got 4096"));
   const options = tp.Options.forMaxInput(64);
   withPolicy(COMMONMARK, (policy) => {
     assert.equal(policy.admit("a", options, { encoding: "utf-16", diagnostic: true }).text, "a");
@@ -504,7 +524,10 @@ test("every options object refuses a member it does not take", () => {
       () => policy.admit("a", options, { diagnostics: true }),
       invalid('admit\'s third argument has no member "diagnostics"; its members are encoding, diagnostic'),
     );
-    assert.throws(() => policy.admit("a", options, "utf-8"), invalid("admit's third argument must be a plain object"));
+    assert.throws(
+      () => policy.admit("a", options, "utf-8"),
+      invalid('admit\'s third argument must be a plain object, got "utf-8"'),
+    );
     const changed = tp.Options.forMaxInput(64);
     changed.output_bytes = 1;
     assert.throws(
@@ -658,10 +681,7 @@ test("Policy.parse reads the bytes of a policy file, UTF-8 or not", () => {
       err.span[0] === 4 &&
       err.span[1] === 5,
   );
-  assert.throws(
-    () => tp.Policy.parse(new Uint16Array(4)),
-    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
-  );
+  assert.throws(() => tp.Policy.parse(new Uint16Array(4)), TypeError);
 });
 
 test("a built policy round-trips through its pinned string, and dispose is idempotent", () => {
@@ -1268,8 +1288,10 @@ test("caps stop at the most the library addresses", () => {
   });
 });
 
-test("wrong arguments throw STATUS_INVALID_ARGUMENT with a status name, and bytes may be an ArrayBuffer", () => {
+test("a wrong type throws TypeError, a wrong value STATUS_INVALID_ARGUMENT with a status name, and bytes may be an ArrayBuffer", () => {
   const options = tp.Options.forMaxInput(64);
+  const wrongType = (message) => (err) =>
+    err instanceof TypeError && !(err instanceof TextPolicyError) && err.message === message;
   const invalid = (message) => (err) =>
     err instanceof TextPolicyError &&
     err.status === STATUS_INVALID_ARGUMENT &&
@@ -1279,16 +1301,26 @@ test("wrong arguments throw STATUS_INVALID_ARGUMENT with a status name, and byte
   withPolicy(LABEL_ANY, (policy) => {
     assert.throws(
       () => policy.admit("a", { inputBytes: 64 }),
-      invalid("admit takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got a plain object"),
+      wrongType("admit takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got a plain object"),
     );
     assert.throws(
       () => policy.admit("a", 4096),
-      invalid("admit takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got 4096"),
+      wrongType("admit takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got 4096"),
     );
+    // The field application's cases: a JS app that catches TypeError for a programming slip gets it.
+    for (const [input, shown] of [[123, "123"], [null, "null"], [new String("abc"), "a String"]]) {
+      assert.throws(
+        () => policy.admit(input, options),
+        wrongType(`the input must be a string, a Uint8Array or an ArrayBuffer, got ${shown}`),
+      );
+    }
+    assert.throws(() => policy.optionsForText("5"), wrongType('maxUnits must be a number or BigInt, got "5"'));
     assert.throws(
-      () => policy.admit(123, options),
-      invalid("the input must be a string, a Uint8Array or an ArrayBuffer, got 123"),
+      () => policy.optionsForText(-1),
+      invalid("maxUnits must be a non-negative safe integer or BigInt"),
     );
+    assert.throws(() => policy.admit(new Uint8Array([0x61]), options, { encoding: true }), TypeError);
+    assert.throws(() => tp.explain(5), wrongType("the ID must be a string, got 5"));
     // One spelling per encoding: the one the record's `ingress.encoding` uses.
     for (const alias of ["utf-16-le", "UTF-8", "utf8", "utf-16-native"]) {
       assert.throws(
@@ -1314,6 +1346,27 @@ test("wrong arguments throw STATUS_INVALID_ARGUMENT with a status name, and byte
   assert.throws(
     () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
+  );
+});
+
+test("every result names its outcome, as a log line shows it", () => {
+  const options = tp.Options.forMaxInput(64);
+  withPolicy(LABEL_ANY, (policy) => {
+    assert.equal(policy.admit("a", options).outcome, "pass");
+    assert.equal(policy.admit("a\u202Eb", options).outcome, "refuse");
+    assert.equal(JSON.parse(JSON.stringify(policy.admit("a", options))).outcome, tp.OUTCOME_PASS);
+    assert.equal(policy.clean(REMOVE_ETX, "a\u0003", options).outcome, "complete");
+    assert.equal(policy.clean(REMOVE_ETX, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
+  });
+  assert.equal(tp.inspect(EDITION_ID, "a", options).outcome, "complete");
+  assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
+  assert.deepEqual(
+    ["a", "a\u202Eb", new Uint8Array([0xff])].map((text) => tp.review(EDITION_ID, text, options).outcome),
+    [tp.REVIEW_CLEAR, tp.REVIEW_ATTENTION, tp.REVIEW_INVALID_ENCODING],
+  );
+  assert.deepEqual(
+    [tp.REVIEW_CLEAR, tp.REVIEW_ATTENTION, tp.REVIEW_INVALID_ENCODING],
+    ["clear", "attention", "invalid"],
   );
 });
 
@@ -1361,10 +1414,8 @@ test("review gives the review@1 document, located in the input's units", () => {
     () => tp.review(EDITION_ID, "a", caps, { medium: "paper" }),
     (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
   );
-  assert.throws(
-    () => tp.review(EDITION_ID, "a", caps, { shwn: 3 }),
-    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
-  );
+  assert.throws(() => tp.review(EDITION_ID, "a", caps, { shwn: 3 }), TypeError);
+  assert.throws(() => tp.review(EDITION_ID, "a", caps, { medium: 1 }), TypeError);
   assert.throws(
     () => tp.review("u99.0.0-e99.0-cldr99-r1", "a", caps),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
@@ -1641,9 +1692,6 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
     () => tp.transform("tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc", "a", options),
     (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
   );
-  assert.throws(
-    () => tp.transform(42, "a", options),
-    (err) => err.status === STATUS_INVALID_ARGUMENT,
-  );
+  assert.throws(() => tp.transform(42, "a", options), TypeError);
   assert.throws(() => tp.transform(REMOVE_ETX, "abc", tp.Options.forMaxInput(4)), tooLarge);
 });
