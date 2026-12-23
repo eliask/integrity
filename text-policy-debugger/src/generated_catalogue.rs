@@ -19,47 +19,18 @@ pub struct ExampleDoc {
     pub note: &'static str,
 }
 
+/// A preset, pack or rule's documentation link and examples.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FieldDoc {
+pub struct EntryDoc {
     pub id: &'static str,
-    pub title: &'static str,
-    pub summary: &'static str,
-    pub description: &'static str,
     pub doc_target: &'static str,
     pub examples: &'static [ExampleDoc],
 }
 
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PackDoc {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub short_label: &'static str,
-    pub summary: &'static str,
-    pub description: &'static str,
-    pub doc_target: &'static str,
-    pub examples: &'static [ExampleDoc],
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RuleDoc {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub summary: &'static str,
-    pub description: &'static str,
-    pub doc_target: &'static str,
-    pub repair_effect: Option<&'static str>,
-    pub examples: &'static [ExampleDoc],
-}
-
-pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
-    FieldDoc {
+pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
+    EntryDoc {
         id: "prose@1",
-        title: "Multiline prose",
-        summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
-        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants and soft hyphens. For CommonMark bodies, permit line-end whitespace.",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -109,11 +80,8 @@ pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
             },
         ],
     },
-    FieldDoc {
+    EntryDoc {
         id: "label@1",
-        title: "Single-line label",
-        summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille, object placeholders and direction marks inside the text. An empty result passes unless a minimum length is set.",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -163,11 +131,8 @@ pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
             },
         ],
     },
-    FieldDoc {
+    EntryDoc {
         id: "source@1",
-        title: "Literal source text",
-        summary: "For source code, configuration and other files checked as they are stored. Refuses hidden and direction-changing characters and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls, unexplained invisible characters, hidden tag text and control characters other than tab, line feed and carriage return. No repairs, normalization, trimming, repertoire or length limit.",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -234,13 +199,9 @@ pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
     },
 ];
 
-pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
-    PackDoc {
+pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
+    EntryDoc {
         id: "latin-text@1",
-        title: "Latin text",
-        short_label: "Latin text",
-        summary: "Latin-script letters with precomposed spellings, ASCII digits, shared punctuation and ordinary symbols.",
-        description: "Admits precomposed-canonical Latin letters plus shared ASCII digits, symbols, curly quotes, ordinary symbols such as the multiplication sign and the euro, and typographic spaces and hyphens; excludes non-Latin letters, emoji, fullwidth forms and multi-scalar Latin spellings such as Yoruba e\\u0323\\u0301.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -275,12 +236,8 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
             },
         ],
     },
-    PackDoc {
+    EntryDoc {
         id: "greek-text@1",
-        title: "Greek text",
-        short_label: "Greek text",
-        summary: "Modern and polytonic Greek letters and their decomposed spellings, plus shared punctuation and symbols.",
-        description: "Admits Greek letters allowed under the UTS #39 general security profile, the polytonic letters of the Greek Extended block, the decomposed spellings of both, and shared punctuation; excludes archaic letters such as U+03DD digamma and compatibility forms such as U+03D0.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -332,12 +289,8 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
             },
         ],
     },
-    PackDoc {
+    EntryDoc {
         id: "cyrillic-text@1",
-        title: "Cyrillic text",
-        short_label: "Cyrillic text",
-        summary: "Modern Cyrillic letters including Bulgarian and Macedonian grave accents and Russian stress marks, plus shared punctuation and symbols.",
-        description: "Admits allowed Cyrillic letters, Bulgarian and Macedonian grave-accented letters, a Russian vowel followed by a combining acute stress mark, and shared ASCII digits, punctuation and symbols; excludes non-Cyrillic letters and Restricted archaic forms.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -389,12 +342,8 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
             },
         ],
     },
-    PackDoc {
+    EntryDoc {
         id: "east-asian-text@1",
-        title: "East Asian text: Han, kana and Hangul",
-        short_label: "East Asian text",
-        summary: "Han, Hiragana, Katakana, Hangul letters, U+3007, listed CJK punctuation, fullwidth forms and halfwidth katakana.",
-        description: "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables and jamo, U+3007, listed CJK punctuation, U+3012 and U+266A, the fullwidth forms of ASCII (U+FF01..=U+FF5E) and halfwidth katakana with their valid voiced spellings; excludes unlisted rare variants such as U+20BB7.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -480,14 +429,10 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
     },
 ];
 
-pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
-    RuleDoc {
+pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
+    EntryDoc {
         id: "tag-payloads@1",
-        title: "Tag payload sequences",
-        summary: "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass.",
-        description: "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences",
         doc_target: "text-policy/docs/policies.md#hidden-tag-payloads",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "tag-scotland-flag-pass",
@@ -538,13 +483,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "emoji@1",
-        title: "Emoji",
-        summary: "Emoji such as faces and flags, which look different on each system and can hide several characters behind one picture.",
-        description: "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs",
         doc_target: "text-policy/docs/policies.md#emoji-matching",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "emoji-copyright-pass",
@@ -593,13 +534,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "bidi-controls@1",
-        title: "Direction controls",
-        summary: "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule.",
-        description: "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C",
         doc_target: "text-policy/docs/policies.md#bidirectional-controls",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "bidi-arabic-pass",
@@ -648,13 +585,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "direction-marks@1",
-        title: "Direction marks",
-        summary: "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text.",
-        description: "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters",
         doc_target: "text-policy/docs/policies.md#direction-marks",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "direction-marks-name-final-pass",
@@ -703,13 +636,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "invisibles@1",
-        title: "Invisible characters",
-        summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts",
         doc_target: "text-policy/docs/policies.md#invisibles-and-format-characters",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "invisibles-persian-zwnj-pass",
@@ -775,13 +704,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "controls@1",
-        title: "Control characters and line feeds",
-        summary: "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands.",
-        description: "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-plain-pass",
@@ -815,13 +740,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "controls-except-tab-lf@1",
-        title: "Control characters except tabs",
-        summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
-        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-tab-lf-pass",
@@ -855,13 +776,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "controls-except-tab-lf-cr@1",
-        title: "Control characters except tabs and line endings",
-        summary: "Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings.",
-        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D)",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-except-tab-lf-cr-pass",
@@ -895,13 +812,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "controls-except-lf@1",
-        title: "Control characters",
-        summary: "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.",
-        description: "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-except-lf-pass",
@@ -935,13 +848,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "styled-alphanumerics@1",
-        title: "Styled letters and digits",
-        summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
-        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>",
         doc_target: "text-policy/docs/policies.md#styled-alphanumerics",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "styled-tm-pass",
@@ -975,13 +884,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "width-forms@1",
-        title: "Fullwidth and halfwidth forms",
-        summary: "Fullwidth and halfwidth letters, digits, punctuation and katakana, which look like their ordinary forms but compare as different text. Everyday in Japanese and Chinese writing, so refuse them only in identifier-like fields.",
-        description: "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE",
         doc_target: "text-policy/docs/policies.md#width-forms",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "width-forms-ideographic-space-pass",
@@ -1015,13 +920,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "private-use@1",
-        title: "Private-use characters",
-        summary: "Characters whose look depends on a particular font or app, so readers elsewhere see something else.",
-        description: "Unicode Private_Use scalars (General_Category=Co)",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "pua-none-pass",
@@ -1055,13 +956,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "unassigned@1",
-        title: "Unassigned and noncharacter codes",
-        summary: "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.",
-        description: "Unassigned scalars (General_Category=Cn), including Unicode noncharacters",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "unassigned-plain-pass",
@@ -1095,13 +992,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "object-replacements@1",
-        title: "Object placeholders",
-        summary: "Placeholders for an embedded object, such as an image, that copying left behind without the object.",
-        description: "Each U+FFFC OBJECT REPLACEMENT CHARACTER",
         doc_target: "text-policy/docs/policies.md#object-placeholders",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "object-replacements-plain-pass",
@@ -1135,13 +1028,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "non-nfc@1",
-        title: "Combining accent normalization",
-        summary: "Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text.",
-        description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        repair_effect: Some("rewrites each in its composed form (NFC)"),
         examples: &[
             ExampleDoc {
                 id: "non-nfc-repaired-pass",
@@ -1175,13 +1064,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "cr@1",
-        title: "Windows line endings",
-        summary: "Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds.",
-        description: "Carriage return (U+000D) alone or paired with line feed as CRLF",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        repair_effect: Some("converts each to a line feed (LF)"),
         examples: &[
             ExampleDoc {
                 id: "cr-repair-pass",
@@ -1215,13 +1100,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "line-breaks@1",
-        title: "Line breaks",
-        summary: "Line breaks, which a one-line label cannot show and which can make one entry look like several.",
-        description: "Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS)",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "line-breaks-single-pass",
@@ -1255,13 +1136,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "soft-hyphens@1",
-        title: "Soft hyphens",
-        summary: "Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison.",
-        description: "Each U+00AD SOFT HYPHEN",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("removes them"),
         examples: &[
             ExampleDoc {
                 id: "soft-hyphens-repair-pass",
@@ -1295,13 +1172,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "paste-debris@1",
-        title: "Hidden paste characters",
-        summary: "Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass.",
-        description: "Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("removes them"),
         examples: &[
             ExampleDoc {
                 id: "paste-debris-thai-preserve-pass",
@@ -1365,13 +1238,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "space-variants@1",
-        title: "Look-alike spaces",
-        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison.",
-        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("replaces each with an ordinary space"),
         examples: &[
             ExampleDoc {
                 id: "space-variants-repair-pass",
@@ -1405,13 +1274,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "hyphen-variants@1",
-        title: "Look-alike hyphens",
-        summary: "Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line.",
-        description: "Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("replaces each with an ordinary hyphen (-)"),
         examples: &[
             ExampleDoc {
                 id: "hyphen-variants-repair-pass",
@@ -1445,13 +1310,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "nonstandard-separators@1",
-        title: "Nonstandard separators",
-        summary: "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.",
-        description: "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007",
         doc_target: "text-policy/docs/policies.md#hidden-channels-in-whitespace",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "nonstandard-cjk-indent-pass",
@@ -1485,13 +1346,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "line-end-whitespace@1",
-        title: "Trailing spaces at line ends",
-        summary: "Spaces or tabs at line ends, which the display hides and which can carry hidden data.",
-        description: "Horizontal whitespace runs immediately before a hard line break or at field end",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("trims them"),
         examples: &[
             ExampleDoc {
                 id: "line-end-ws-repair-pass",
@@ -1525,13 +1382,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "outer-whitespace@1",
-        title: "Outer leading and trailing spaces",
-        summary: "Spaces and line breaks around a label, which the display discards and which can carry hidden data.",
-        description: "Leading and trailing White_Space runs at the edges of a field",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: Some("trims them"),
         examples: &[
             ExampleDoc {
                 id: "outer-ws-repair-pass",
@@ -1565,13 +1418,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "repeated-spaces@1",
-        title: "Repeated interior spaces",
-        summary: "Runs of two or more spaces inside a label, which display as one space and can carry hidden data.",
-        description: "Runs of two or more consecutive horizontal whitespace characters",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "repeated-spaces-single-pass",
@@ -1605,13 +1454,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "detached-marks@1",
-        title: "Detached combining marks",
-        summary: "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.",
-        description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "detached-marks-attached-pass",
@@ -1675,13 +1520,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "excessive-marks@1",
-        title: "Excessive combining marks",
-        summary: "Stacks of seven or more marks on one letter, which can spill over neighboring lines.",
-        description: "Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "excessive-marks-six-pass",
@@ -1715,13 +1556,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "blank@1",
-        title: "Blank-only text",
-        summary: "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match.",
-        description: "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "blank-empty-pass",
@@ -1785,13 +1622,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "blank-substitutes@1",
-        title: "Braille blanks outside Braille",
-        summary: "The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space.",
-        description: "U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side",
         doc_target: "text-policy/docs/policies.md#braille-blanks",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "blank-substitutes-braille-pass",
@@ -1827,13 +1660,9 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
             },
         ],
     },
-    RuleDoc {
+    EntryDoc {
         id: "mixed-script-words@1",
-        title: "Mixed-script words",
-        summary: "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.",
-        description: "Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script",
         doc_target: "text-policy/docs/policies.md#mixed-script-words",
-        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "mixed-script-kpop-pass",
@@ -1901,14 +1730,14 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     },
 ];
 
-pub fn field_doc(id: &str) -> Option<&'static FieldDoc> {
-    CATALOGUE_FIELD_DOCS.iter().find(|item| item.id == id)
-}
-
-pub fn pack_doc(id: &str) -> Option<&'static PackDoc> {
-    CATALOGUE_PACK_DOCS.iter().find(|item| item.id == id)
-}
-
-pub fn rule_doc(id: &str) -> Option<&'static RuleDoc> {
-    CATALOGUE_RULE_DOCS.iter().find(|item| item.id == id)
+/// The documentation link and examples of a preset, pack or rule.
+pub fn entry_doc(id: &str) -> Option<&'static EntryDoc> {
+    [
+        CATALOGUE_FIELD_DOCS,
+        CATALOGUE_PACK_DOCS,
+        CATALOGUE_RULE_DOCS,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|item| item.id == id)
 }

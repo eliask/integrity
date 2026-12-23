@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use crate::Edition;
 use crate::profile::CompiledPlan;
 use crate::profile::repertoire::check_repertoire_features;
-use crate::{BuildError, Input, PackSet, Repertoire, RuleId, Unit, UnknownId};
+use crate::{BuildError, Input, Options, PackSet, Repertoire, RuleId, Unit, UnknownId};
 
 /// The largest bound a policy accepts (`2^53 - 1`), which every binding represents exactly.
 pub const MAX_POLICY_INT: u64 = (1u64 << 53) - 1;
@@ -194,6 +194,14 @@ impl PresetId {
 
     /// Every preset, in ASCII ID order.
     pub const ALL: &'static [Self] = &[Self::LABEL_V1, Self::PROSE_V1, Self::SOURCE_V1];
+
+    pub(crate) const fn index(self) -> usize {
+        match self.0 {
+            PresetIdInner::LabelV1 => 0,
+            PresetIdInner::ProseV1 => 1,
+            PresetIdInner::SourceV1 => 2,
+        }
+    }
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
@@ -595,6 +603,22 @@ impl Policy {
         )
     }
 
+    /// Caps for an entry point that admits inputs of at most `max_input_bytes` under this policy:
+    /// [`Options::for_max_input`], whose output cap this policy lowers when it repairs nothing,
+    /// since every text such an admission produces is then the decoded input, at most one and a
+    /// half times as long as UTF-16 bytes. Pass the largest input the entry point accepts, never
+    /// the length of the input at hand; an input over it gives
+    /// [`OperationError::InputTooLarge`](crate::OperationError::InputTooLarge) without being
+    /// read.
+    pub fn options_for_input(&self, max_input_bytes: u64) -> Options {
+        let options = Options::for_max_input(max_input_bytes);
+        if self.rules().any(|(_, action)| action == Action::Repair) {
+            return options;
+        }
+        let input = options.input_bytes();
+        options.with_output_bytes(input.saturating_add(input / 2))
+    }
+
     /// A builder that starts from this policy.
     pub fn into_builder(self) -> PolicyBuilder {
         PolicyBuilder {
@@ -624,7 +648,7 @@ impl Policy {
     pub fn admit<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        options: &crate::Options,
+        options: &Options,
     ) -> Result<crate::admission::Admission<'a>, crate::OperationError> {
         crate::admission::admit(self, input.into(), options)
     }

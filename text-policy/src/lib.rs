@@ -6,7 +6,9 @@ use std::fmt;
 
 mod accounting;
 mod admission;
+pub mod catalogue;
 mod coordinates;
+mod diagnostics;
 mod editions;
 mod execution;
 mod fast_path;
@@ -21,6 +23,8 @@ mod generated_properties_fixture {
         "/text-policy/generated_properties.rs"
     ));
 }
+#[allow(clippy::indexing_slicing)] // Generated tables that catalogue.rs indexes.
+mod generated_catalogue;
 mod ids;
 mod ingress;
 pub mod inspection;
@@ -43,6 +47,7 @@ pub use admission::{
     Reason, Refused, Subject, Violation, WITNESSES,
 };
 pub use coordinates::{Attribution, Location, Spans, SpansIter};
+pub use diagnostics::{Check, Checks, Finding, Findings};
 pub(crate) use execution::Exhaustion;
 pub use execution::Options;
 pub(crate) use ids::PolicyMatcher;
@@ -80,19 +85,44 @@ const fn str_eq(a: &str, b: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum Resource {
+    /// Bytes of input supplied, two per UTF-16 code unit.
+    Input,
     /// Bytes of UTF-8 text the call materializes.
     Output,
     /// Mandatory working storage held at once.
     Storage,
 }
 
-impl fmt::Display for Resource {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(match self {
+impl Resource {
+    /// `input`, `output` or `storage`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Input => "input",
             Self::Output => "output",
             Self::Storage => "storage",
-        })
+        }
     }
+}
+
+impl fmt::Display for Resource {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.id())
+    }
+}
+
+/// A cap that stopped a call, so that an application can say "too large to check, maximum
+/// 64 KiB" without inventing a length violation. Every amount is in bytes: supplied bytes for the
+/// input, two per UTF-16 code unit, and UTF-8 or storage bytes otherwise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[non_exhaustive]
+pub struct ResourceFailure {
+    /// The capacity that ran out.
+    pub resource: Resource,
+    /// The configured maximum, the cap.
+    pub limit: u64,
+    /// A lower bound on what the call needed: more than the cap. The caller who holds the input
+    /// knows its exact length.
+    pub at_least: u64,
 }
 
 /// Why an operation gave no result.
@@ -129,6 +159,22 @@ impl fmt::Display for OperationError {
 }
 
 impl std::error::Error for OperationError {}
+
+impl OperationError {
+    /// The cap that stopped the call, or `None` for an allocation or internal failure.
+    pub const fn resource_failure(&self) -> Option<ResourceFailure> {
+        let (resource, limit) = match *self {
+            Self::InputTooLarge { limit } => (Resource::Input, limit),
+            Self::Capacity { resource, limit } => (resource, limit),
+            Self::AllocationFailed | Self::Internal => return None,
+        };
+        Some(ResourceFailure {
+            resource,
+            limit,
+            at_least: limit.saturating_add(1),
+        })
+    }
+}
 
 /// Measurements of one valid UTF-8 spelling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

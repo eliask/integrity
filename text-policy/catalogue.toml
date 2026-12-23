@@ -1,11 +1,14 @@
-# Single-source keyed policy catalogue for documentation tables, the Rust/WASM
-# engine metadata catalogue, executable engine examples, and debugger UI text.
+# Single-source keyed policy catalogue: the library's catalogue text, which every
+# binding, the inspector, the debugger and the browser extension show
+# (text-policy/src/catalogue.rs), the documentation tables, and the debugger's
+# executable examples.
 #
 # Rule text: `summary` says in plain words what the characters are and why they
-# matter, never what an action does to them; debugger cards, the docs field table
-# and the browser extension show it. `description` is the precise definition for
-# the docs and the card's "Examples & docs". `repair_effect`, required exactly
-# when the rule can repair, completes "Repair ..." (for example "removes them").
+# matter, never what an action does to them; it is the rule's one-line
+# explanation. `next_step` says in one sentence what the person who entered the
+# text can do about a finding. `description` is the precise definition for the
+# docs and the card's "Examples & docs". `repair_effect`, required exactly when
+# the rule can repair, completes "Repair ..." (for example "removes them").
 # Titles must differ in more than "all", "other" and a parenthetical, which
 # readers skim past.
 #
@@ -28,7 +31,8 @@
 # Field rules and actions live in `text-policy/src/policy.rs`. The docs field
 # table reads them from there; the spec vectors restate them to check the engine.
 #
-# Regenerate Markdown tables in `text-policy/docs/policies.md` and
+# Regenerate the Markdown tables in `text-policy/docs/policies.md`,
+# `text-policy/src/generated_catalogue.rs` and
 # `text-policy-debugger/src/generated_catalogue.rs` with:
 #   uv run --offline --no-project python -I scripts/check-policy-catalogue.py --write
 
@@ -341,6 +345,7 @@ id = "tag-payloads@1"
 title = "Tag payload sequences"
 content_label = "Hidden tag text"
 summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass."
+next_step = "Remove the hidden tag characters. If you copied the text, retype the visible part instead."
 description = "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences"
 location = "Each run of tag payload scalars, whole"
 witness = 'a\u{E0061}\u{E0062}'
@@ -383,6 +388,7 @@ note = "A language tag no longer excuses its payload: it can spell any hidden te
 id = "emoji@1"
 title = "Emoji"
 summary = "Emoji such as faces and flags, which look different on each system and can hide several characters behind one picture."
+next_step = "Remove the emoji, or describe it in words."
 description = "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs"
 location = "A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling"
 witness = 'a\u{1F469}\u{200D}\u{1F4BB}'
@@ -423,6 +429,7 @@ note = "Rejects RGI emoji."
 id = "bidi-controls@1"
 title = "Direction controls"
 summary = "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule."
+next_step = "Remove the direction control. Right-to-left text displays correctly without it."
 description = "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C"
 location = "Each matched scalar"
 witness = 'a\u{202E}b'
@@ -463,6 +470,7 @@ note = "Refuses U+202E override."
 id = "direction-marks@1"
 title = "Direction marks"
 summary = "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text."
+next_step = "Remove the direction mark from inside the text; one at the very start or end is fine."
 description = "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters"
 location = "Each matched scalar"
 witness = 'a\u{200F}b'
@@ -505,6 +513,7 @@ note = "A mark that marks no text is an invisible value."
 id = "invisibles@1"
 title = "Invisible characters"
 summary = "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule."
+next_step = "Remove the invisible character. Retyping the word removes it."
 description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts"
 location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
 witness = 'a\u{200B}b'
@@ -556,6 +565,7 @@ note = "Unjustified U+200B outside SEA word-break context is refused."
 id = "controls@1"
 title = "Control characters and line feeds"
 summary = "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands."
+next_step = "Remove the control characters, including tabs and line breaks."
 description = "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR"
 location = "Each matched scalar"
 witness = 'a\tb'
@@ -588,6 +598,7 @@ id = "controls-except-tab-lf@1"
 title = "Control characters except tabs"
 content_label = "Control characters"
 summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass."
+next_step = "Remove the control character. Retyping the text removes it."
 description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF"
 location = "Each matched scalar"
 witness = 'a\rb'
@@ -619,6 +630,7 @@ note = "Refuses standalone CR unless Windows line-ending normalization is enable
 id = "controls-except-tab-lf-cr@1"
 title = "Control characters except tabs and line endings"
 summary = "Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings."
+next_step = "Remove the control character. Retyping the text removes it."
 description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D)"
 location = "Each matched scalar"
 witness = 'a\u{001B}b'
@@ -651,6 +663,7 @@ id = "controls-except-lf@1"
 title = "Control characters"
 content_label = "Tabs"
 summary = "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass."
+next_step = "Remove the control character, and replace each tab with spaces."
 description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C"
 location = "Each matched scalar"
 witness = 'a\tb'
@@ -682,6 +695,7 @@ note = "Refuses terminal control characters such as U+0003 and U+001B."
 id = "styled-alphanumerics@1"
 title = "Styled letters and digits"
 summary = "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly."
+next_step = "Replace the styled letters and digits with ordinary ones."
 description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>"
 location = "Each matched scalar"
 witness = '\u{1D400}b'
@@ -713,6 +727,7 @@ note = "Refuses styled math bold U+1D400."
 id = "width-forms@1"
 title = "Fullwidth and halfwidth forms"
 summary = "Fullwidth and halfwidth letters, digits, punctuation and katakana, which look like their ordinary forms but compare as different text. Everyday in Japanese and Chinese writing, so refuse them only in identifier-like fields."
+next_step = "Replace the fullwidth or halfwidth characters with their ordinary forms."
 description = "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE"
 location = "Each matched scalar"
 witness = 'a\u{FF41}'
@@ -744,6 +759,7 @@ note = "Looks like paypal but compares as different text."
 id = "private-use@1"
 title = "Private-use characters"
 summary = "Characters whose look depends on a particular font or app, so readers elsewhere see something else."
+next_step = "Remove the character, or replace it with a standard one."
 description = "Unicode Private_Use scalars (General_Category=Co)"
 location = "Each matched scalar"
 witness = 'a\u{E000}'
@@ -775,6 +791,7 @@ note = "Refuses font-dependent Co private-use code points."
 id = "unassigned@1"
 title = "Unassigned and noncharacter codes"
 summary = "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text."
+next_step = "Remove the character. It has no meaning as text."
 description = "Unassigned scalars (General_Category=Cn), including Unicode noncharacters"
 location = "Each matched scalar"
 witness = 'a\u{0378}'
@@ -806,6 +823,7 @@ note = "Refuses noncharacters and unassigned Cn scalars."
 id = "object-replacements@1"
 title = "Object placeholders"
 summary = "Placeholders for an embedded object, such as an image, that copying left behind without the object."
+next_step = "Remove the placeholder, and add the missing object separately if it matters."
 description = "Each U+FFFC OBJECT REPLACEMENT CHARACTER"
 location = "Each matched scalar"
 witness = 'a\u{FFFC}b'
@@ -838,6 +856,7 @@ id = "non-nfc@1"
 title = "Combining accent normalization"
 content_label = "Letters with separate accents"
 summary = "Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text."
+next_step = "Retype the accented letter as one character."
 description = "Text segments that differ from their Unicode Normalization Form C (NFC) spelling"
 location = "Each normalization segment whose NFC differs, its unchanged edges included"
 witness = 'ae\u{0301}'
@@ -872,6 +891,7 @@ note = "When configured to Refuse, flags non-NFC segment starting at base scalar
 id = "cr@1"
 title = "Windows line endings"
 summary = "Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds."
+next_step = "Save the text with plain line feeds (LF) as line endings."
 description = "Carriage return (U+000D) alone or paired with line feed as CRLF"
 location = "Each CRLF pair or lone CR"
 witness = 'a\r\nb'
@@ -906,6 +926,7 @@ note = "When set to Refuse, flags the CRLF sequence."
 id = "line-breaks@1"
 title = "Line breaks"
 summary = "Line breaks, which a one-line label cannot show and which can make one entry look like several."
+next_step = "Put the text on one line."
 description = "Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS)"
 location = "Each CRLF pair or other hard-break scalar"
 witness = 'a\r\nb'
@@ -937,6 +958,7 @@ note = "Refuses newline in one-line fields."
 id = "soft-hyphens@1"
 title = "Soft hyphens"
 summary = "Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison."
+next_step = "Remove the soft hyphens."
 description = "Each U+00AD SOFT HYPHEN"
 location = "Each matched scalar"
 witness = 'a\u{00AD}b'
@@ -971,6 +993,7 @@ note = "Refuses the soft hyphen at its original UTF-8 byte range."
 id = "paste-debris@1"
 title = "Hidden paste characters"
 summary = "Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass."
+next_step = "Remove the hidden character. Retyping the word removes it."
 description = "Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text"
 location = "Each matched scalar"
 witness = 'a\u{2060}b'
@@ -1025,6 +1048,7 @@ note = "Refuses the zero-width space inside a Latin word at its original UTF-8 b
 id = "space-variants@1"
 title = "Look-alike spaces"
 summary = "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison."
+next_step = "Replace the special space with an ordinary space."
 description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)"
 location = "Each matched scalar"
 witness = 'a\u{00A0}b'
@@ -1059,6 +1083,7 @@ note = "Flags non-ASCII space variant at its byte span."
 id = "hyphen-variants@1"
 title = "Look-alike hyphens"
 summary = "Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line."
+next_step = "Replace the typographic hyphen with an ordinary hyphen (-)."
 description = "Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN"
 location = "Each matched scalar"
 witness = 'a\u{2010}b'
@@ -1093,6 +1118,7 @@ note = "Flags U+2010 when set to Refuse."
 id = "nonstandard-separators@1"
 title = "Nonstandard separators"
 summary = "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data."
+next_step = "Replace the separator with an ordinary space or line break."
 description = "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007"
 location = "Each matched scalar, each U+3000 of a run on its own"
 witness = 'a\u{2028}b'
@@ -1124,6 +1150,7 @@ note = "Refuses ideographic space lacking adjacent CJK context."
 id = "line-end-whitespace@1"
 title = "Trailing spaces at line ends"
 summary = "Spaces or tabs at line ends, which the display hides and which can carry hidden data."
+next_step = "Remove the spaces or tabs at the ends of lines."
 description = "Horizontal whitespace runs immediately before a hard line break or at field end"
 location = "Each maximal horizontal whitespace run before a hard break or the end of the text"
 witness = 'a \t\nb'
@@ -1158,6 +1185,7 @@ note = "Permit line-end whitespace in CommonMark bodies so the parser receives t
 id = "outer-whitespace@1"
 title = "Outer leading and trailing spaces"
 summary = "Spaces and line breaks around a label, which the display discards and which can carry hidden data."
+next_step = "Remove the spaces and line breaks at the start and end."
 description = "Leading and trailing White_Space runs at the edges of a field"
 location = "The leading run and the trailing run; a text of only whitespace is one run"
 witness = '  a'
@@ -1192,6 +1220,7 @@ note = "Flags outer whitespace run when set to Refuse."
 id = "repeated-spaces@1"
 title = "Repeated interior spaces"
 summary = "Runs of two or more spaces inside a label, which display as one space and can carry hidden data."
+next_step = "Put a single space between words."
 description = "Runs of two or more consecutive horizontal whitespace characters"
 location = "Each maximal run of two or more horizontal whitespace scalars"
 witness = 'a  b'
@@ -1223,6 +1252,7 @@ note = "Catches multi-character horizontal whitespace runs across ASCII and non-
 id = "detached-marks@1"
 title = "Detached combining marks"
 summary = "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols."
+next_step = "Remove the stray mark, or put it right after the letter it belongs to."
 description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence"
 location = "From the first mark or extender with no base to the end of its run of marks and extenders"
 witness = '\u{0301}\u{0302}a'
@@ -1272,6 +1302,7 @@ note = "A non-joiner is a format character; the invisible-character and paste ru
 id = "excessive-marks@1"
 title = "Excessive combining marks"
 summary = "Stacks of seven or more marks on one letter, which can spill over neighboring lines."
+next_step = "Remove the extra marks."
 description = "Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD"
 location = "The whole run of marks, from the scalar that holds its first mark to the end of the scalar that holds its last, so a precomposed letter whose decomposition starts the run is included"
 witness = 'a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}'
@@ -1303,6 +1334,7 @@ note = "Flags the consecutive combining-mark run [1, 15) when seven or more mark
 id = "blank@1"
 title = "Blank-only text"
 summary = "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match."
+next_step = "Enter visible text, or leave the field empty."
 description = "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match"
 location = "The whole text"
 witness = ' \u{3000}'
@@ -1356,6 +1388,7 @@ note = "Combine outer whitespace trimming with a minimum length limit to reject 
 id = "blank-substitutes@1"
 title = "Braille blanks outside Braille"
 summary = "The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space."
+next_step = "Remove the blank Braille pattern, and put an ordinary space between words."
 description = "U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side"
 location = "Each matched scalar"
 witness = 'a\u{2800}b'
@@ -1387,6 +1420,7 @@ note = "Looks empty, is not whitespace, so trimming does not remove it."
 id = "mixed-script-words@1"
 title = "Mixed-script words"
 summary = "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a."
+next_step = "Retype the word in one writing system."
 description = "Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script"
 location = "The whole word"
 witness = 'p\u{0430}ypal pay'
@@ -1433,3 +1467,320 @@ expect_refusal = "rule"
 expect_rule = "mixed-script-words@1"
 expect_span = [0, 7]
 note = "Refuses whole word at its span [0, 7) when Cyrillic and Latin mix in one word."
+
+# ---------------------------------------------------------------------------
+# Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own
+# `summary` and `next_step`. Each `id` joins the record's `kind` and its discriminating member:
+# a repertoire match's `match.kind`, a repair conflict's `cause`, a limit's `direction`, an
+# encoding error's `error`, and the resource of a call that stopped. An application keys its own
+# translations by these IDs and fills in the record's numbers.
+# ---------------------------------------------------------------------------
+
+[[reasons]]
+id = "repertoire:outside_repertoire"
+explanation = "A character from a writing system or symbol set this field does not accept."
+next_step = "Remove the character, or replace it with one the field accepts."
+
+[[reasons]]
+id = "repertoire:unsupported_spelling"
+explanation = "A letter with accents spelled in a way the field's character set does not support."
+next_step = "Type the accented letter as one character if there is one, or leave the accent out."
+
+[[reasons]]
+id = "repertoire:invalid_mark_sequence"
+explanation = "An accent or other combining mark with no letter to attach to."
+next_step = "Remove the stray mark, or put it right after the letter it belongs to."
+
+[[reasons]]
+id = "repertoire:ideographic_space_context"
+explanation = "A wide ideographic space with no Chinese, Japanese or Korean text beside it."
+next_step = "Replace it with an ordinary space."
+
+[[reasons]]
+id = "repair_conflict:still_matches"
+explanation = "The automatic fix for this would not remove the problem, so the text is refused instead."
+next_step = "Remove the character yourself."
+
+[[reasons]]
+id = "repair_conflict:changes_grapheme_segmentation"
+explanation = "Removing this character automatically would join or split the letters around it, which would change what was written."
+next_step = "Remove the character yourself and check the letters beside it."
+
+[[reasons]]
+id = "limit:max"
+explanation = "The text is longer than this field allows."
+next_step = "Shorten the text."
+
+[[reasons]]
+id = "limit:min"
+explanation = "The text is shorter than this field requires."
+next_step = "Enter more text."
+
+[[reasons]]
+id = "invalid_encoding:invalid_utf8"
+explanation = "The text contains bytes that are not valid UTF-8, so it cannot be read reliably."
+next_step = "Send the text as UTF-8. If another program made it, find out which encoding it used."
+
+[[reasons]]
+id = "invalid_encoding:unpaired_high_surrogate"
+explanation = "The text contains the first half of a character that UTF-16 writes in two parts, without the second half."
+next_step = "Copy or type the character again; the program that produced the text cut it in half."
+
+[[reasons]]
+id = "invalid_encoding:unpaired_low_surrogate"
+explanation = "The text contains the second half of a character that UTF-16 writes in two parts, without the first half."
+next_step = "Copy or type the character again; the program that produced the text cut it in half."
+
+[[reasons]]
+id = "invalid_encoding:odd_utf16_byte_length"
+explanation = "The UTF-16 text has an odd number of bytes, so its last character is cut off."
+next_step = "Check that the whole text was sent."
+
+[[reasons]]
+id = "resource:input"
+explanation = "The text is too large to check."
+next_step = "Send a shorter text."
+
+[[reasons]]
+id = "resource:output"
+explanation = "Checking the text would produce more text than this application allows."
+next_step = "Send a shorter text."
+
+[[reasons]]
+id = "resource:storage"
+explanation = "Checking the text needs more memory than this application allows."
+next_step = "Send a shorter text."
+
+# ---------------------------------------------------------------------------
+# Checks a refusal can leave unrun, in the order admission runs them. A refusal reports only the
+# first stage that fails, so a form can say which requirements it has not checked yet.
+# ---------------------------------------------------------------------------
+
+[[checks]]
+id = "repairs"
+title = "Later repairs"
+explanation = "The automatic fixes that come after the one that failed were not tried."
+
+[[checks]]
+id = "rules"
+title = "Character rules"
+explanation = "The text was not checked against the field's character rules and allowed characters."
+
+[[checks]]
+id = "normalization"
+title = "Normalization"
+explanation = "Accented letters were not normalized, so the final text was not checked."
+
+[[checks]]
+id = "limits"
+title = "Length limits"
+explanation = "The text was not checked against the field's length limits."
+
+# ---------------------------------------------------------------------------
+# Length units, in the order of the policy string's limits.
+# ---------------------------------------------------------------------------
+
+[[units]]
+id = "bytes"
+title = "UTF-8 bytes"
+explanation = "Counts bytes as stored in UTF-8: an accented letter counts twice or more."
+
+[[units]]
+id = "scalars"
+title = "code points"
+explanation = "Counts Unicode code points: a letter with a separate accent mark counts twice."
+
+[[units]]
+id = "utf16"
+title = "UTF-16 units"
+explanation = "Counts the units JavaScript and Java strings use: an emoji counts twice."
+
+[[units]]
+id = "graphemes"
+title = "graphemes"
+explanation = "Graphemes (grapheme clusters) are what a reader sees as one character: an emoji, or a letter with its accents, counts once."
+
+# ---------------------------------------------------------------------------
+# The review@1 reasons (text-policy/src/inspection/review.rs), in rank order. The label is the
+# classification's own; these say what a reader is looking at and what to do.
+# ---------------------------------------------------------------------------
+
+[[review_reasons]]
+id = "direction-override"
+explanation = "Reverses the order in which the text after it is displayed, so what you see is not what is stored."
+next_step = "Remove it. The text then displays in the order it is stored."
+
+[[review_reasons]]
+id = "direction-embedding"
+explanation = "Changes the direction in which the text after it is displayed."
+next_step = "Remove it unless the text was formatted this way on purpose."
+
+[[review_reasons]]
+id = "direction-isolate"
+explanation = "Displays the text after it in a direction of its own, which can reorder what you see."
+next_step = "Remove it unless the text was formatted this way on purpose."
+
+[[review_reasons]]
+id = "direction-terminator"
+explanation = "Ends direction formatting. On its own it suggests the text was cut from something longer."
+next_step = "Remove it."
+
+[[review_reasons]]
+id = "escape"
+explanation = "Starts a terminal command. Pasted into a terminal, it can change the screen or act as keys."
+next_step = "Remove the escape character before pasting the text into a terminal."
+
+[[review_reasons]]
+id = "control"
+explanation = "An invisible control character. Pasted into a terminal or another program, it can act as a key such as Ctrl+C."
+next_step = "Remove the control character before pasting or storing the text."
+
+[[review_reasons]]
+id = "tag-payload"
+explanation = "Invisible tag characters that spell hidden text, which some programs and AI tools read."
+next_step = "Remove the hidden tag characters, or retype the visible text."
+
+[[review_reasons]]
+id = "variation-selectors"
+explanation = "Invisible selectors that no registered character variant explains. A run of them can hide data."
+next_step = "Remove the selectors, or retype the text."
+
+[[review_reasons]]
+id = "joiner"
+explanation = "An invisible joiner where no writing system needs one."
+next_step = "Remove the joiner."
+
+[[review_reasons]]
+id = "zero-width-space"
+explanation = "Invisible spacing that splits words for search and filters without showing."
+next_step = "Remove the hidden spacing. Retyping the word removes it."
+
+[[review_reasons]]
+id = "invisible"
+explanation = "An invisible character."
+next_step = "Remove the invisible character."
+
+[[review_reasons]]
+id = "mixed-script-word"
+explanation = "A word mixes letters from different alphabets, as look-alike web addresses do."
+next_step = "Check the odd letter, and retype the word in one alphabet."
+
+[[review_reasons]]
+id = "direction-mark-in-word"
+explanation = "A direction mark between letters or digits. In right-to-left text it can reorder what is displayed, so a file name can seem to end differently."
+next_step = "Remove the mark from between the letters or digits."
+
+[[review_reasons]]
+id = "styled-letter"
+explanation = "A styled letter that looks like an ordinary one but is a different character."
+next_step = "Replace it with the ordinary letter."
+
+[[review_reasons]]
+id = "blank-substitute"
+explanation = "A character that looks blank but is not a space, used to fake an empty name."
+next_step = "Remove it, or replace it with an ordinary space."
+
+[[review_reasons]]
+id = "object-placeholder"
+explanation = "A placeholder for an embedded object that is missing; it is usually left over from copying."
+next_step = "Remove the placeholder."
+
+[[review_reasons]]
+id = "detached-mark"
+explanation = "An accent with no letter to sit on."
+next_step = "Remove the stray accent, or put it right after its letter."
+
+[[review_reasons]]
+id = "excessive-marks"
+explanation = "Many accents stacked on one letter, which can spill over other lines."
+next_step = "Remove the extra marks."
+
+[[review_reasons]]
+id = "unassigned"
+explanation = "A code point that has no character in this edition of Unicode."
+next_step = "Remove it, unless the text comes from a newer Unicode version."
+
+[[review_reasons]]
+id = "separator"
+explanation = "A line or paragraph separator, or a space outside the writing system it belongs to."
+next_step = "Replace it with an ordinary space or line break."
+
+[[review_reasons]]
+id = "direction-mark"
+explanation = "An invisible direction mark. Names and quotations use it; it can change how nearby right-to-left text displays."
+next_step = "Usually nothing. Remove it if nobody put it there on purpose."
+
+[[review_reasons]]
+id = "typography"
+explanation = "Ordinary typography, such as a superscript, a symbol or a letterlike form."
+next_step = "Nothing, unless the destination accepts only plain letters."
+
+[[review_reasons]]
+id = "emoji"
+explanation = "An emoji, which looks different on each system."
+next_step = "Nothing, unless the destination cannot show emoji."
+
+[[review_reasons]]
+id = "boundary-non-joiner"
+explanation = "A zero width non-joiner at the edge of a word, as Persian writing uses it."
+next_step = "Nothing; it is normal in Persian text."
+
+[[review_reasons]]
+id = "not-nfc"
+explanation = "A letter and its accents spelled in a form that compares differently from the usual spelling."
+next_step = "Nothing for reading. Normalize the text to NFC before comparing or storing it."
+
+[[review_reasons]]
+id = "private-use"
+explanation = "A private-use character, whose look depends on a particular font or app."
+next_step = "Check that whoever reads the text has the font or app that defines it."
+
+[[review_reasons]]
+id = "space-variant"
+explanation = "A space that differs in width or keeps the words beside it on one line."
+next_step = "Nothing, unless the destination needs ordinary spaces."
+
+[[review_reasons]]
+id = "hyphen-variant"
+explanation = "A typographic hyphen, such as the nonbreaking hyphen."
+next_step = "Nothing, unless the destination needs an ordinary hyphen."
+
+[[review_reasons]]
+id = "soft-hyphen"
+explanation = "An invisible point where a word may break with a hyphen."
+next_step = "Nothing, unless the text is searched or compared."
+
+[[review_reasons]]
+id = "tab"
+explanation = "A tab character."
+next_step = "Nothing, unless the destination needs spaces."
+
+[[review_reasons]]
+id = "line-ending"
+explanation = "A carriage return line ending, from Windows or old Mac text."
+next_step = "Convert the line endings to LF if the destination expects them."
+
+[[review_reasons]]
+id = "repeated-spaces"
+explanation = "Two or more spaces in a row, which most displays show as one."
+next_step = "Put one space, unless the spacing matters."
+
+[[review_reasons]]
+id = "outer-whitespace"
+explanation = "Spaces or line breaks at the start or end, which displays often discard."
+next_step = "Trim them, unless they matter."
+
+[[review_reasons]]
+id = "line-end-whitespace"
+explanation = "Spaces or tabs at the ends of lines, which displays hide. In Markdown, two spaces there make a line break."
+next_step = "Remove them, unless they are a Markdown line break."
+
+[[review_reasons]]
+id = "blank-text"
+explanation = "Text made only of spaces or blank-looking characters, which looks empty."
+next_step = "Enter visible text, or leave the text empty."
+
+[[review_reasons]]
+id = "file-signature"
+explanation = "A byte-order mark at the start of a file, which marks its encoding."
+next_step = "Nothing. Remove it only if a program misreads the file."

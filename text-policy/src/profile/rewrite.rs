@@ -15,6 +15,9 @@ use crate::{Exhaustion, Offset, RuleId};
 pub(crate) struct ConflictSources {
     pub(crate) vec: Vec<Range<Offset>>,
     pub(crate) cap: usize,
+    /// The pass's edits beside or inside the conflict, in the pass input: the change that causes
+    /// it, such as a deleted U+200B between a letter and its accent.
+    pub(crate) edited: Option<Range<Offset>>,
 }
 
 impl ConflictSources {
@@ -22,6 +25,7 @@ impl ConflictSources {
         Self {
             vec: Vec::new(),
             cap: 0,
+            edited: None,
         }
     }
 
@@ -419,6 +423,10 @@ fn check_segmentation(
                         return Err(ex.into());
                     }
                     let covered = sources.vec.iter().map(|range| range.end).max();
+                    let first = sources.vec.iter().map(|range| range.start).min();
+                    sources.edited = first
+                        .zip(covered)
+                        .and_then(|(from, to)| touching_edits(edits, from..to));
                     reported_until = covered
                         .and_then(|end| usize::try_from(end).ok())
                         .unwrap_or(offset)
@@ -467,6 +475,23 @@ fn source_edge(offset: Offset, start: bool, edits: Edits<'_>) -> (At, Offset) {
             .map_or(offset, |b| b.before().end + (offset - b.after().end))
     };
     (index, mapped)
+}
+
+/// The range covering the edits whose input ranges lie in or touch `extent`.
+fn touching_edits(edits: Edits<'_>, extent: Range<Offset>) -> Option<Range<Offset>> {
+    let mut at = edits.first();
+    let mut found: Option<Range<Offset>> = None;
+    while let Some(block) = edits.get(at) {
+        let before = block.before();
+        if before.start > extent.end {
+            break;
+        }
+        if before.end >= extent.start {
+            found = Some(found.map_or(before.clone(), |first| first.start..before.end));
+        }
+        at = edits.next(at);
+    }
+    found
 }
 
 fn visit_sources(

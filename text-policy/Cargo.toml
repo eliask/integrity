@@ -125,6 +125,10 @@ name = "multilingual_orthography"
 required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"]
 
 [[test]]
+name = "diagnostics"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text"]
+
+[[test]]
 name = "edition_manifest"
 required-features = ["edition-u18"]
 

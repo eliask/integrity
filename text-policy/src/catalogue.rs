@@ -1,0 +1,413 @@
+//! The shared catalogue: what each preset, pack, rule, reason, check and unit is called, what it
+//! means in plain English, and what a person can do about a finding.
+//!
+//! This is integration tier: the English text can change in any release, so never store it or
+//! compare it. Store and compare the IDs, which are stable, and key your own translations by
+//! them: a rule's ID, such as `bidi-controls@1`, and for every other reason
+//! `kind:member` as the admission record spells it, such as `limit:max` or
+//! `repertoire:unsupported_spelling` ([`reason_id`]). The record's numbers and characters fill in
+//! the rest. Every entry comes from `text-policy/catalogue.toml`, which also writes the policy
+//! documentation's tables, so the C, Python and JavaScript bindings, the inspector, the debugger
+//! and the browser extension all show the same words.
+
+use std::fmt;
+
+use crate::generated_catalogue as text;
+use crate::inspection::review;
+use crate::{
+    Check, ConflictCause, Direction, Edition, EncodingErrorKind, MatchKind, PackId, PresetId,
+    Reason, Resource, RuleId, Unit,
+};
+
+/// A rule's name and explanation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RuleText {
+    pub id: &'static str,
+    /// A short heading, such as `Direction controls`.
+    pub title: &'static str,
+    /// What the characters are and why they matter, in plain words: the one-line explanation.
+    pub summary: &'static str,
+    /// The precise definition, for documentation.
+    pub description: &'static str,
+    /// What a finding contains, for a reader told what they copied, where the title names the
+    /// rule rather than the characters.
+    pub content_label: Option<&'static str>,
+    /// For a rule that can repair, what its repair does, completing "Repair ...": `removes them`.
+    pub repair_effect: Option<&'static str>,
+    /// What the person who entered the text can do about a finding.
+    pub next_step: &'static str,
+}
+
+/// A preset's name and explanation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PresetText {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub description: &'static str,
+}
+
+/// A pack's name and explanation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PackText {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// The name in a list of packs, such as `Latin text`.
+    pub short_label: &'static str,
+    pub summary: &'static str,
+    pub description: &'static str,
+}
+
+/// What a reason means and what to do about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Explanation {
+    /// The reason's stable ID: a rule ID, a `kind:member` reason ID or a `review@1` reason.
+    pub id: &'static str,
+    /// What was found, in one sentence.
+    pub explanation: &'static str,
+    /// What the person who entered the text can do, in one sentence.
+    pub next_step: &'static str,
+}
+
+/// A check a refusal left unrun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckText {
+    pub id: &'static str,
+    /// A short heading, such as `Length limits`.
+    pub title: &'static str,
+    /// What was not checked, in one sentence.
+    pub explanation: &'static str,
+}
+
+/// A length unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnitText {
+    /// The unit as a policy string names it: `bytes`, `scalars`, `utf16` or `graphemes`.
+    pub id: &'static str,
+    /// The unit in running text, such as `UTF-16 units`.
+    pub title: &'static str,
+    pub explanation: &'static str,
+}
+
+const _: () = {
+    assert!(text::RULES.len() == RuleId::ALL.len());
+    assert!(text::PRESETS.len() == PresetId::ALL.len());
+    assert!(text::PACKS.len() == PackId::ALL.len());
+    assert!(text::REVIEW_REASONS.len() == review::Reason::ALL.len());
+    assert!(text::CHECKS.len() == Check::ALL.len());
+    assert!(text::UNITS.len() == Unit::ALL.len());
+};
+
+/// A rule's text.
+#[allow(clippy::indexing_slicing)] // The arrays have one entry per ID, checked above.
+pub fn rule(id: RuleId) -> &'static RuleText {
+    &text::RULES[id.index()]
+}
+
+/// A preset's text.
+#[allow(clippy::indexing_slicing)]
+pub fn preset(id: PresetId) -> &'static PresetText {
+    &text::PRESETS[id.index()]
+}
+
+/// A pack's text.
+#[allow(clippy::indexing_slicing)]
+pub fn pack(id: PackId) -> &'static PackText {
+    &text::PACKS[id.index()]
+}
+
+/// A length unit's text.
+#[allow(clippy::indexing_slicing)]
+pub fn unit(unit: Unit) -> &'static UnitText {
+    &text::UNITS[unit as usize]
+}
+
+/// The text of a check a refusal can leave unrun.
+#[allow(clippy::indexing_slicing)]
+pub fn check(check: Check) -> &'static CheckText {
+    &text::CHECKS[check as usize]
+}
+
+/// A `review@1` reason's explanation. Its short heading is [`review::Reason::label`].
+#[allow(clippy::indexing_slicing)]
+pub fn review_reason(reason: review::Reason) -> &'static Explanation {
+    &text::REVIEW_REASONS[reason as usize]
+}
+
+/// The explanation of a resource whose cap stopped a call.
+#[allow(clippy::indexing_slicing)] // Each index is a generated name for an entry.
+pub fn resource(resource: Resource) -> &'static Explanation {
+    &text::REASONS[match resource {
+        Resource::Input => text::RESOURCE_INPUT,
+        Resource::Output => text::RESOURCE_OUTPUT,
+        Resource::Storage => text::RESOURCE_STORAGE,
+    }]
+}
+
+/// The explanation of a refusal's reason: a rule's summary and next step for a rule, and the
+/// entry [`reason_id`] names otherwise.
+pub fn reason(reason: &Reason) -> Explanation {
+    let index = match *reason {
+        Reason::Rule { id, .. } => {
+            let rule = rule(id);
+            return Explanation {
+                id: rule.id,
+                explanation: rule.summary,
+                next_step: rule.next_step,
+            };
+        }
+        Reason::OutsideRepertoire { kind } => match kind {
+            MatchKind::UnsupportedSpelling => text::REPERTOIRE_UNSUPPORTED_SPELLING,
+            MatchKind::InvalidMarkSequence => text::REPERTOIRE_INVALID_MARK_SEQUENCE,
+            MatchKind::IdeographicSpaceContext => text::REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT,
+            _ => text::REPERTOIRE_OUTSIDE_REPERTOIRE,
+        },
+        Reason::RepairConflict { cause, .. } => match cause {
+            ConflictCause::StillMatches => text::REPAIR_CONFLICT_STILL_MATCHES,
+            ConflictCause::ChangesGraphemeSegmentation => {
+                text::REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION
+            }
+        },
+        Reason::Limit { direction, .. } => match direction {
+            Direction::Max => text::LIMIT_MAX,
+            Direction::Min => text::LIMIT_MIN,
+        },
+        Reason::InvalidEncoding(kind) => match kind {
+            EncodingErrorKind::InvalidUtf8 => text::INVALID_ENCODING_INVALID_UTF8,
+            EncodingErrorKind::UnpairedHighSurrogate => {
+                text::INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE
+            }
+            EncodingErrorKind::UnpairedLowSurrogate => {
+                text::INVALID_ENCODING_UNPAIRED_LOW_SURROGATE
+            }
+            EncodingErrorKind::OddUtf16ByteLength => text::INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH,
+        },
+    };
+    #[allow(clippy::indexing_slicing)] // Each index is a generated name for an entry.
+    text::REASONS[index]
+}
+
+/// The stable ID a reason's explanation is keyed by: the rule ID for a rule, otherwise
+/// `kind:member`, such as `limit:max`.
+pub fn reason_id(reason: &Reason) -> &'static str {
+    self::reason(reason).id
+}
+
+/// The explanation of any ID this catalogue explains: a rule, a `kind:member` reason or a
+/// `review@1` reason. `None` for an ID it does not know, such as one from a later release: show
+/// the ID as it is.
+pub fn explain(id: &str) -> Option<Explanation> {
+    if let Some(rule) = text::RULES.iter().find(|rule| rule.id == id) {
+        return Some(Explanation {
+            id: rule.id,
+            explanation: rule.summary,
+            next_step: rule.next_step,
+        });
+    }
+    text::REASONS
+        .iter()
+        .chain(text::REVIEW_REASONS.iter())
+        .find(|entry| entry.id == id)
+        .copied()
+}
+
+/// Write the whole catalogue, with the editions this build installs, as canonical JSON (RFC 8785):
+///
+/// `{"checks":[{"explanation","id","title"}],"editions":[{"digest","id"}],
+/// "packs":[{"description","id","short_label","summary","title"}],
+/// "presets":[{"description","id","rules":{"cr@1":"repair",...},"summary","title"}],
+/// "reasons":[{"explanation","id","next_step"}],"review_reasons":[{"class","explanation","id",
+/// "label","next_step"}],"rules":[{"can_repair","content_label"?,"description","id","next_step",
+/// "repair_effect"?,"summary","title"}],"units":[{"explanation","id","title"}]}`.
+///
+/// Every list is in catalogue order, the order of the policy documentation.
+pub fn write_json(out: &mut dyn fmt::Write) -> fmt::Result {
+    out.write_str("{\"checks\":[")?;
+    for (i, entry) in text::CHECKS.iter().enumerate() {
+        comma(out, i)?;
+        field(out, "{\"explanation\":", entry.explanation)?;
+        field(out, ",\"id\":", entry.id)?;
+        field(out, ",\"title\":", entry.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"editions\":[")?;
+    for (i, edition) in Edition::installed().iter().enumerate() {
+        comma(out, i)?;
+        field(out, "{\"digest\":", edition.digest())?;
+        field(out, ",\"id\":", edition.id())?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"packs\":[")?;
+    for (i, entry) in text::PACKS.iter().enumerate() {
+        comma(out, i)?;
+        field(out, "{\"description\":", entry.description)?;
+        field(out, ",\"id\":", entry.id)?;
+        field(out, ",\"short_label\":", entry.short_label)?;
+        field(out, ",\"summary\":", entry.summary)?;
+        field(out, ",\"title\":", entry.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"presets\":[")?;
+    for (i, &preset_id) in PresetId::ALL.iter().enumerate() {
+        comma(out, i)?;
+        let entry = preset(preset_id);
+        field(out, "{\"description\":", entry.description)?;
+        field(out, ",\"id\":", entry.id)?;
+        out.write_str(",\"rules\":{")?;
+        // JCS orders keys by UTF-16 code units, which for ASCII IDs is byte order.
+        let mut rules = preset_id.expansion().to_vec();
+        rules.sort_by_key(|(rule, _)| rule.as_str());
+        for (j, (rule, action)) in rules.iter().enumerate() {
+            comma(out, j)?;
+            string(out, rule.as_str())?;
+            out.write_char(':')?;
+            string(out, action.as_str())?;
+        }
+        out.write_char('}')?;
+        field(out, ",\"summary\":", entry.summary)?;
+        field(out, ",\"title\":", entry.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"reasons\":[")?;
+    for (i, entry) in text::REASONS.iter().enumerate() {
+        comma(out, i)?;
+        explanation(out, entry, None)?;
+    }
+    out.write_str("],\"review_reasons\":[")?;
+    for (i, &reason) in review::Reason::ALL.iter().enumerate() {
+        comma(out, i)?;
+        explanation(out, review_reason(reason), Some(reason))?;
+    }
+    out.write_str("],\"rules\":[")?;
+    for (i, &rule_id) in RuleId::ALL.iter().enumerate() {
+        comma(out, i)?;
+        let entry = rule(rule_id);
+        write!(
+            out,
+            "{{\"can_repair\":{}",
+            rule_id.repair_impact().is_some()
+        )?;
+        if let Some(label) = entry.content_label {
+            field(out, ",\"content_label\":", label)?;
+        }
+        field(out, ",\"description\":", entry.description)?;
+        field(out, ",\"id\":", entry.id)?;
+        field(out, ",\"next_step\":", entry.next_step)?;
+        if let Some(effect) = entry.repair_effect {
+            field(out, ",\"repair_effect\":", effect)?;
+        }
+        field(out, ",\"summary\":", entry.summary)?;
+        field(out, ",\"title\":", entry.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"units\":[")?;
+    for (i, entry) in text::UNITS.iter().enumerate() {
+        comma(out, i)?;
+        field(out, "{\"explanation\":", entry.explanation)?;
+        field(out, ",\"id\":", entry.id)?;
+        field(out, ",\"title\":", entry.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("]}")
+}
+
+fn explanation(
+    out: &mut dyn fmt::Write,
+    entry: &Explanation,
+    review: Option<review::Reason>,
+) -> fmt::Result {
+    if let Some(reason) = review {
+        write!(out, "{{\"class\":{}", reason.class().number())?;
+        field(out, ",\"explanation\":", entry.explanation)?;
+    } else {
+        field(out, "{\"explanation\":", entry.explanation)?;
+    }
+    field(out, ",\"id\":", entry.id)?;
+    if let Some(reason) = review {
+        field(out, ",\"label\":", reason.label())?;
+    }
+    field(out, ",\"next_step\":", entry.next_step)?;
+    out.write_char('}')
+}
+
+fn comma(out: &mut dyn fmt::Write, index: usize) -> fmt::Result {
+    if index > 0 {
+        out.write_char(',')?;
+    }
+    Ok(())
+}
+
+fn field(out: &mut dyn fmt::Write, key: &str, value: &str) -> fmt::Result {
+    out.write_str(key)?;
+    string(out, value)
+}
+
+/// A JSON string as RFC 8785 writes it. Catalogue text is printable, but IDs and text are escaped
+/// all the same.
+fn string(out: &mut dyn fmt::Write, value: &str) -> fmt::Result {
+    out.write_char('"')?;
+    for c in value.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            c if u32::from(c) < 0x20 => write!(out, "\\u{:04x}", u32::from(c))?,
+            c => out.write_char(c)?,
+        }
+    }
+    out.write_char('"')
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use super::*;
+
+    #[test]
+    fn every_id_has_its_own_entry_in_id_order() {
+        for (i, &id) in RuleId::ALL.iter().enumerate() {
+            assert_eq!(id.index(), i);
+            assert_eq!(rule(id).id, id.as_str());
+        }
+        for &id in PresetId::ALL {
+            assert_eq!(preset(id).id, id.as_str());
+        }
+        for &id in PackId::ALL {
+            assert_eq!(pack(id).id, id.as_str());
+        }
+        for &reason in review::Reason::ALL {
+            assert_eq!(review_reason(reason).id, reason.id());
+        }
+        for check_id in Check::ALL {
+            assert_eq!(check(check_id).id, check_id.id());
+        }
+        for u in Unit::ALL {
+            assert_eq!(unit(u).id, u.id());
+        }
+    }
+
+    #[test]
+    fn explain_finds_rules_reasons_and_review_reasons() {
+        assert_eq!(
+            explain("bidi-controls@1").unwrap().next_step,
+            rule(RuleId::BIDI_CONTROLS_V1).next_step
+        );
+        assert_eq!(explain("limit:max").unwrap().id, "limit:max");
+        assert_eq!(explain("tag-payload").unwrap().id, "tag-payload");
+        assert_eq!(explain("cr@2"), None);
+        let limit = Reason::Limit {
+            unit: Unit::Graphemes,
+            direction: Direction::Min,
+            bound: 1,
+            actual: 0,
+        };
+        assert_eq!(reason_id(&limit), "limit:min");
+        assert_eq!(resource(Resource::Input).id, "resource:input");
+    }
+}

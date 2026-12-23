@@ -1,5 +1,6 @@
 """Verify the single-source policy catalogue and the coverage dispositions, and regenerate docs
-tables, the Rust catalogue data and the coverage audit tables."""
+tables, the library's catalogue text, the debugger's catalogue examples and the coverage audit
+tables."""
 
 import argparse
 import json
@@ -16,7 +17,9 @@ CATALOGUE_TOML = ROOT / "text-policy/catalogue.toml"
 POLICIES_MD = ROOT / "text-policy/docs/policies.md"
 RUST_IDS = ROOT / "text-policy/src/ids.rs"
 RUST_PACKS = ROOT / "text-policy/src/profile/repertoire.rs"
-GENERATED_RS = ROOT / "text-policy-debugger/src/generated_catalogue.rs"
+LIBRARY_RS = "text-policy/src/generated_catalogue.rs"
+DEBUGGER_RS = "text-policy-debugger/src/generated_catalogue.rs"
+REVIEW_RS = "text-policy/src/inspection/review.rs"
 COMMAND = "uv run --offline --no-project python -I scripts/check-policy-catalogue.py"
 
 TABLE_MARKER = re.compile(
@@ -36,6 +39,7 @@ RULE_KEYS = {
     "title",
     "content_label",
     "summary",
+    "next_step",
     "description",
     "repair_effect",
     "docs_data",
@@ -51,7 +55,36 @@ LOCATION_KEYS = ("location", "witness", "witness_span")
 WITNESS_ESCAPE = re.compile(r'\\u\{([0-9A-F]{4,6})\}|\\([nrt"\\])')
 # The repertoire is a field parameter rather than a rule in the field lists, so the catalogue
 # states its action in the field table.
-REPERTOIRE_DOC_KEYS = RULE_KEYS | {"docs_field_action"}
+REPERTOIRE_DOC_KEYS = (RULE_KEYS - {"next_step"}) | {"docs_field_action"}
+
+# The reasons that are not a rule, each `kind:member` as the record spells it; the library maps every
+# reason, resource and check it reports to one of these, so a missing entry fails its build.
+REASON_IDS = [
+    "repertoire:outside_repertoire",
+    "repertoire:unsupported_spelling",
+    "repertoire:invalid_mark_sequence",
+    "repertoire:ideographic_space_context",
+    "repair_conflict:still_matches",
+    "repair_conflict:changes_grapheme_segmentation",
+    "limit:max",
+    "limit:min",
+    "invalid_encoding:invalid_utf8",
+    "invalid_encoding:unpaired_high_surrogate",
+    "invalid_encoding:unpaired_low_surrogate",
+    "invalid_encoding:odd_utf16_byte_length",
+    "resource:input",
+    "resource:output",
+    "resource:storage",
+]
+# Checks in the order admission runs them, and units in the order of a policy string's limits.
+CHECK_IDS = ["repairs", "rules", "normalization", "limits"]
+UNIT_IDS = ["bytes", "scalars", "utf16", "graphemes"]
+SECTION_KEYS = {
+    "reasons": {"id", "explanation", "next_step"},
+    "review_reasons": {"id", "explanation", "next_step"},
+    "checks": {"id", "title", "explanation"},
+    "units": {"id", "title", "explanation"},
+}
 
 # Row order of the "Field profiles" table in policies.md: every rule some field selects, and the
 # repertoire. The actions come from the field rule lists in policy.rs.
@@ -340,6 +373,47 @@ def rust_opt_str(val) -> str:
     return f"Some({rust_str(val)})" if val is not None else "None"
 
 
+def parse_rust_review_reasons(review_src: str) -> list[str]:
+    """The review@1 reason IDs in rank order, from the `reasons!` table in review.rs."""
+    block = review_src.split("reasons! {", 1)[1].split("\n}", 1)[0]
+    ids = re.findall(r'^\s*\w+ => \w+, "([a-z0-9-]+)", "[^"]+";$', block, re.M)
+    if not ids:
+        raise ValueError("review.rs: no reasons in the reasons! table")
+    return ids
+
+
+def check_sentence(val, ctx: str) -> str:
+    """Explanations and next steps are sentences a person reads: capitalized, ending in a period."""
+    text = check_plain_ui_text(val, ctx)
+    if not text[0].isupper() or not text.endswith("."):
+        raise ValueError(f"{ctx}: write a sentence that starts with a capital and ends with a period: {text!r}")
+    return text
+
+
+def validate_sections(data: dict, review_ids: list[str]) -> None:
+    """The reasons, checks, units and review reasons: exactly the expected IDs, in order, with text."""
+    expected = {
+        "reasons": REASON_IDS,
+        "review_reasons": review_ids,
+        "checks": CHECK_IDS,
+        "units": UNIT_IDS,
+    }
+    for section, ids in expected.items():
+        entries = data.get(section, [])
+        found = [entry.get("id") for entry in entries]
+        if found != ids:
+            raise ValueError(f"{section}: expected the IDs {ids} in this order, found {found}")
+        for entry in entries:
+            ctx = f"{section}.{entry['id']}"
+            if set(entry) != SECTION_KEYS[section]:
+                raise ValueError(f"{ctx}: expected the keys {sorted(SECTION_KEYS[section])}, found {sorted(entry)}")
+            for key in sorted(SECTION_KEYS[section] - {"id"}):
+                if key == "title":
+                    check_plain_ui_text(entry[key], f"{ctx}.{key}")
+                else:
+                    check_sentence(entry[key], f"{ctx}.{key}")
+
+
 def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
     """The field table's action for a rule: "Refuses" or "Repairs", scoped to the fields that select
     it when not all do."""
@@ -395,7 +469,100 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
     return "\n".join(field_rows), "\n".join(fp_rows)
 
 
-def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
+def render_library_catalogue(
+    data: dict, rule_order: list[str], preset_order: list[str], pack_order: list[str]
+) -> str:
+    """The library's catalogue text, in the order of `RuleId::ALL`, `PresetId::ALL`, `PackId::ALL`,
+    the review@1 reasons, the checks and the units, so text-policy/src/catalogue.rs indexes it."""
+    rules = {r["id"]: r for r in data["rules"]}
+    fields = {f["id"]: f for f in data["fields"]}
+    packs = {p["id"]: p for p in data["packs"]}
+    lines = [
+        "// GENERATED BY scripts/check-policy-catalogue.py FROM text-policy/catalogue.toml.",
+        "// DO NOT EDIT BY HAND.",
+        "",
+        "use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};",
+        "",
+        "/// In `RuleId::ALL` order.",
+        f"pub(crate) static RULES: [RuleText; {len(rule_order)}] = [",
+    ]
+    for rid in rule_order:
+        r = rules[rid]
+        lines.extend([
+            "    RuleText {",
+            f"        id: {rust_str(rid)},",
+            f"        title: {rust_str(r['title'])},",
+            f"        summary: {rust_str(r['summary'])},",
+            f"        description: {rust_str(r['description'])},",
+            f"        content_label: {rust_opt_str(r.get('content_label'))},",
+            f"        repair_effect: {rust_opt_str(r.get('repair_effect'))},",
+            f"        next_step: {rust_str(r['next_step'])},",
+            "    },",
+        ])
+    lines.extend(["];", "", "/// In `PresetId::ALL` order.", f"pub(crate) static PRESETS: [PresetText; {len(preset_order)}] = ["])
+    for fid in preset_order:
+        f = fields[fid]
+        lines.extend([
+            "    PresetText {",
+            f"        id: {rust_str(fid)},",
+            f"        title: {rust_str(f['title'])},",
+            f"        summary: {rust_str(f['summary'])},",
+            f"        description: {rust_str(f['description'])},",
+            "    },",
+        ])
+    lines.extend(["];", "", "/// In `PackId::ALL` order.", f"pub(crate) static PACKS: [PackText; {len(pack_order)}] = ["])
+    for pid in pack_order:
+        p = packs[pid]
+        lines.extend([
+            "    PackText {",
+            f"        id: {rust_str(pid)},",
+            f"        title: {rust_str(p['title'])},",
+            f"        short_label: {rust_str(p['short_label'])},",
+            f"        summary: {rust_str(p['summary'])},",
+            f"        description: {rust_str(p['description'])},",
+            "    },",
+        ])
+    lines.append("];")
+
+    def explanations(name: str, doc: str, entries: list[dict]) -> None:
+        lines.extend(["", f"/// {doc}", f"pub(crate) static {name}: [Explanation; {len(entries)}] = ["])
+        for entry in entries:
+            lines.extend([
+                "    Explanation {",
+                f"        id: {rust_str(entry['id'])},",
+                f"        explanation: {rust_str(entry['explanation'])},",
+                f"        next_step: {rust_str(entry['next_step'])},",
+                "    },",
+            ])
+        lines.append("];")
+
+    explanations("REASONS", "The reasons that are not a rule; each index has a name below.", data["reasons"])
+    lines.append("")
+    for index, entry in enumerate(data["reasons"]):
+        name = re.sub(r"[^A-Z0-9]+", "_", entry["id"].upper())
+        lines.append(f"pub(crate) const {name}: usize = {index};")
+    explanations("REVIEW_REASONS", "In `review::Reason::ALL` order.", data["review_reasons"])
+
+    def titled(name: str, doc: str, kind: str, entries: list[dict]) -> None:
+        lines.extend(["", f"/// {doc}", f"pub(crate) static {name}: [{kind}; {len(entries)}] = ["])
+        for entry in entries:
+            lines.extend([
+                f"    {kind} {{",
+                f"        id: {rust_str(entry['id'])},",
+                f"        title: {rust_str(entry['title'])},",
+                f"        explanation: {rust_str(entry['explanation'])},",
+                "    },",
+            ])
+        lines.append("];")
+
+    titled("CHECKS", "In `Check::ALL` order.", "CheckText", data["checks"])
+    titled("UNITS", "In the order of a policy string's limits.", "UnitText", data["units"])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_debugger_examples(data: dict) -> str:
+    """The debugger's executable examples and documentation links; their text is the library's."""
     lines = [
         "// GENERATED BY scripts/check-policy-catalogue.py FROM text-policy/catalogue.toml.",
         "// DO NOT EDIT BY HAND.",
@@ -418,38 +585,12 @@ def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
         "    pub note: &'static str,",
         "}",
         "",
+        "/// A preset, pack or rule's documentation link and examples.",
         "#[allow(dead_code)]",
         "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
-        "pub struct FieldDoc {",
+        "pub struct EntryDoc {",
         "    pub id: &'static str,",
-        "    pub title: &'static str,",
-        "    pub summary: &'static str,",
-        "    pub description: &'static str,",
         "    pub doc_target: &'static str,",
-        "    pub examples: &'static [ExampleDoc],",
-        "}",
-        "",
-        "#[allow(dead_code)]",
-        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
-        "pub struct PackDoc {",
-        "    pub id: &'static str,",
-        "    pub title: &'static str,",
-        "    pub short_label: &'static str,",
-        "    pub summary: &'static str,",
-        "    pub description: &'static str,",
-        "    pub doc_target: &'static str,",
-        "    pub examples: &'static [ExampleDoc],",
-        "}",
-        "",
-        "#[allow(dead_code)]",
-        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
-        "pub struct RuleDoc {",
-        "    pub id: &'static str,",
-        "    pub title: &'static str,",
-        "    pub summary: &'static str,",
-        "    pub description: &'static str,",
-        "    pub doc_target: &'static str,",
-        "    pub repair_effect: Option<&'static str>,",
         "    pub examples: &'static [ExampleDoc],",
         "}",
         "",
@@ -494,67 +635,30 @@ def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
         out.append("        ],")
         return out
 
-    lines.append("pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[")
-    for f in data["fields"]:
-        ex_lines = emit_examples(f["examples"])
-        lines.extend([
-            "    FieldDoc {",
-            f"        id: {rust_str(f['id'])},",
-            f"        title: {rust_str(f['title'])},",
-            f"        summary: {rust_str(f['summary'])},",
-            f"        description: {rust_str(f['description'])},",
-            f"        doc_target: {rust_str(f['doc_target'])},",
-            f"        examples: {ex_lines[0]}",
-            *ex_lines[1:],
-            "    },",
-        ])
-    lines.extend(["];", ""])
-
-    lines.append("pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[")
-    for p in data["packs"]:
-        ex_lines = emit_examples(p["examples"])
-        lines.extend([
-            "    PackDoc {",
-            f"        id: {rust_str(p['id'])},",
-            f"        title: {rust_str(p['title'])},",
-            f"        short_label: {rust_str(p['short_label'])},",
-            f"        summary: {rust_str(p['summary'])},",
-            f"        description: {rust_str(p['description'])},",
-            f"        doc_target: {rust_str(p['doc_target'])},",
-            f"        examples: {ex_lines[0]}",
-            *ex_lines[1:],
-            "    },",
-        ])
-    lines.extend(["];", ""])
-
-    lines.append("pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[")
-    for r in data["rules"]:
-        ex_lines = emit_examples(r["examples"])
-        lines.extend([
-            "    RuleDoc {",
-            f"        id: {rust_str(r['id'])},",
-            f"        title: {rust_str(r['title'])},",
-            f"        summary: {rust_str(r['summary'])},",
-            f"        description: {rust_str(r['description'])},",
-            f"        doc_target: {rust_str(r['doc_target'])},",
-            f"        repair_effect: {rust_opt_str(r.get('repair_effect'))},",
-            f"        examples: {ex_lines[0]}",
-            *ex_lines[1:],
-            "    },",
-        ])
+    for name, section in (("FIELD", "fields"), ("PACK", "packs"), ("RULE", "rules")):
+        lines.append(f"pub static CATALOGUE_{name}_DOCS: &[EntryDoc] = &[")
+        for entry in data[section]:
+            ex_lines = emit_examples(entry["examples"])
+            lines.extend([
+                "    EntryDoc {",
+                f"        id: {rust_str(entry['id'])},",
+                f"        doc_target: {rust_str(entry['doc_target'])},",
+                f"        examples: {ex_lines[0]}",
+                *ex_lines[1:],
+                "    },",
+            ])
+        lines.extend(["];", ""])
     lines.extend([
-        "];",
-        "",
-        "pub fn field_doc(id: &str) -> Option<&'static FieldDoc> {",
-        "    CATALOGUE_FIELD_DOCS.iter().find(|item| item.id == id)",
-        "}",
-        "",
-        "pub fn pack_doc(id: &str) -> Option<&'static PackDoc> {",
-        "    CATALOGUE_PACK_DOCS.iter().find(|item| item.id == id)",
-        "}",
-        "",
-        "pub fn rule_doc(id: &str) -> Option<&'static RuleDoc> {",
-        "    CATALOGUE_RULE_DOCS.iter().find(|item| item.id == id)",
+        "/// The documentation link and examples of a preset, pack or rule.",
+        "pub fn entry_doc(id: &str) -> Option<&'static EntryDoc> {",
+        "    [",
+        "        CATALOGUE_FIELD_DOCS,",
+        "        CATALOGUE_PACK_DOCS,",
+        "        CATALOGUE_RULE_DOCS,",
+        "    ]",
+        "    .into_iter()",
+        "    .flatten()",
+        "    .find(|item| item.id == id)",
         "}",
         "",
     ])
@@ -571,9 +675,12 @@ def validate_and_render(root: Path = ROOT):
     with toml_path.open("rb") as f:
         data = tomllib.load(f)
 
-    rust_fields = set(parse_rust_presets(policy_src))
-    rust_packs = set(parse_rust_packs(packs_src))
+    preset_order = parse_rust_presets(policy_src)
+    pack_order = parse_rust_packs(packs_src)
+    rust_fields = set(preset_order)
+    rust_packs = set(pack_order)
     rust_rules = parse_rust_rules(ids_src)
+    review_ids = parse_rust_review_reasons((root / REVIEW_RS).read_text(encoding="utf-8"))
 
     fields_by_id = {f["id"]: f for f in data.get("fields", [])}
     packs_by_id = {p["id"]: p for p in data.get("packs", [])}
@@ -585,6 +692,8 @@ def validate_and_render(root: Path = ROOT):
         raise ValueError(f"packs mismatch: toml={sorted(packs_by_id)} vs rust={sorted(rust_packs)}")
     if set(rules_by_id) != set(rust_rules):
         raise ValueError(f"rules mismatch: toml={sorted(rules_by_id)} vs rust={sorted(rust_rules)}")
+
+    validate_sections(data, review_ids)
 
     for fid, f in fields_by_id.items():
         check_plain_ui_text(f.get("title", ""), f"fields.{fid}.title")
@@ -614,6 +723,7 @@ def validate_and_render(root: Path = ROOT):
         meta = rust_rules[rid]
         check_plain_ui_text(r.get("title", ""), f"rules.{rid}.title")
         check_plain_ui_text(r.get("summary", ""), f"rules.{rid}.summary")
+        check_sentence(r.get("next_step", ""), f"rules.{rid}.next_step")
         check_plain_ui_text(r.get("description", ""), f"rules.{rid}.description")
         check_plain_ui_text(r.get("docs_data", ""), f"rules.{rid}.docs_data")
         check_doc_target(r.get("doc_target", ""), f"rules.{rid}", root)
@@ -662,14 +772,16 @@ def validate_and_render(root: Path = ROOT):
     if set(found_markers) != set(tables):
         raise ValueError(f"policies.md table markers mismatch: found={found_markers}")
 
-    new_rust = render_rust_catalogue(data, rust_rules)
+    def current(rel: str) -> str:
+        path = root / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    library = render_library_catalogue(data, list(rust_rules), preset_order, pack_order)
+    examples = render_debugger_examples(data)
     return (
         (root / "text-policy/docs/policies.md", policies_src, new_policies),
-        (root / "text-policy-debugger/src/generated_catalogue.rs",
-         (root / "text-policy-debugger/src/generated_catalogue.rs").read_text(encoding="utf-8")
-         if (root / "text-policy-debugger/src/generated_catalogue.rs").is_file()
-         else "",
-         new_rust),
+        (root / LIBRARY_RS, current(LIBRARY_RS), library),
+        (root / DEBUGGER_RS, current(DEBUGGER_RS), examples),
     )
 
 
