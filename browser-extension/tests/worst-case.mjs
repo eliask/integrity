@@ -100,7 +100,7 @@ const AT_CAP = {
   "spaces-before-crs": "too-many-findings controls-except-tab-lf@1 controls-except-lf@1 cr@1 line-end-whitespace@1",
   "distinct-ideographs": "complete",
   "distinct-common":
-    "too-many-findings bidi-controls@1 invisibles@1 styled-alphanumerics@1 unassigned@1 paste-debris@1 nonstandard-separators@1 detached-marks@1 excessive-marks@1 emoji@1 non-nfc@1 space-variants@1 hyphen-variants@1 outer-whitespace@1 repeated-spaces@1",
+    "too-many-findings bidi-controls@1 invisibles@1 styled-alphanumerics@1 unassigned@1 paste-debris@1 nonstandard-separators@1 detached-marks@1 excessive-marks@1 emoji@1 direction-marks@1 non-nfc@1 space-variants@1 hyphen-variants@1 outer-whitespace@1 repeated-spaces@1",
   "distinct-supplementary":
     "too-many-findings invisibles@1 styled-alphanumerics@1 unassigned@1 detached-marks@1 excessive-marks@1 mixed-script-words@1 emoji@1 non-nfc@1",
   "distinct-marks": "too-many-findings invisibles@1 unassigned@1 non-nfc@1",
