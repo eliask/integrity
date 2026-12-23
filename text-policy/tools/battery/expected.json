@@ -1542,11 +1542,6 @@
    "flores200/dev/tha_Thai/0075": "refuse\tinvisibles@1",
    "flores200/dev/tha_Thai/0236": "refuse\tinvisibles@1"
   },
-  "japanese label@1:cjk-limited@1+latin@1": {
-   "10 fullwidth digits address": "refuse\trepertoire:OutsideRepertoire",
-   "16 ASCII digits address": "refuse\trepertoire:OutsideRepertoire",
-   "48 FF5E decoration": "refuse\trepertoire:OutsideRepertoire"
-  },
   "names label@1:any": {
    "Armenian Latin mix": "refuse\tmixed-script-words@1",
    "Cherokee lookalike": "refuse\tmixed-script-words@1",

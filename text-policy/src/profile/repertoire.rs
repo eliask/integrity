@@ -230,7 +230,9 @@ impl Pack {
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
         shared(scalar)
             || (self == Self::CjkLimited
-                && (CJK_PUNCTUATION.contains(scalar) || is_east_asian_width_form(scalar)))
+                && (CJK_PUNCTUATION.contains(scalar)
+                    || EAST_ASIAN_SYMBOLS.contains(scalar)
+                    || is_east_asian_width_form(scalar)))
             || self.contains_letter(tables, scalar)
     }
 
@@ -505,6 +507,10 @@ fn shared(scalar: char) -> bool {
 /// characters stay out: U+2212 MINUS SIGN, the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
 /// the superscript digits U+00B2, U+00B3 and U+00B9.
 const ORDINARY_SYMBOLS: &str = "×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶";
+
+/// Symbols the East Asian pack adds to the shared ones, reviewed for Japanese labels: U+3012
+/// POSTAL MARK, which starts a postal code, and U+266A EIGHTH NOTE, a common decoration.
+const EAST_ASIAN_SYMBOLS: &str = "\u{3012}\u{266A}";
 
 /// The East Asian pack's width forms: the fullwidth forms of ASCII U+FF01..=U+FF5E and the
 /// halfwidth katakana and their punctuation U+FF61..=U+FF9D. The halfwidth voicing marks

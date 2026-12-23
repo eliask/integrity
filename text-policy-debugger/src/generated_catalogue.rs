@@ -394,7 +394,7 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
         title: "CJK writing systems (limited)",
         short_label: "CJK (limited)",
         summary: "Han, Hiragana, Katakana, Hangul letters, U+3007, listed CJK punctuation, fullwidth forms and halfwidth katakana.",
-        description: "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables and jamo, U+3007, listed CJK punctuation, the fullwidth forms of ASCII (U+FF01..=U+FF5E) and halfwidth katakana with their valid voiced spellings; excludes unlisted rare variants such as U+20BB7.",
+        description: "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables and jamo, U+3007, listed CJK punctuation, U+3012 and U+266A, the fullwidth forms of ASCII (U+FF01..=U+FF5E) and halfwidth katakana with their valid voiced spellings; excludes unlisted rare variants such as U+20BB7.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -430,6 +430,21 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
                 expect_rule: None,
                 expect_span: None,
                 note: "Fullwidth digits, the fullwidth tilde of a range and halfwidth katakana are everyday Japanese text.",
+            },
+            ExampleDoc {
+                id: "cjk-postal-mark-pass",
+                label: "Positive: a postal code and a decorated name",
+                kind: "positive",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "\u{3012}100-0001 \u{3086}\u{3046}\u{304D}\u{266A}",
+                expect_verdict: "pass",
+                expect_accepted: Some("\u{3012}100-0001 \u{3086}\u{3046}\u{304D}\u{266A}"),
+                expect_refusal: None,
+                expect_rule: None,
+                expect_span: None,
+                note: "The postal mark starts a Japanese postal code, and the eighth note is a common decoration in names.",
             },
             ExampleDoc {
                 id: "cjk-halfwidth-voicing-refuse",

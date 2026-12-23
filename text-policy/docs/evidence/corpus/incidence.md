@@ -285,8 +285,8 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits (2)` |
 | `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical italic small x` |
 | `braille/two-words` | passes | passes | names: `Braille text` |
-| `braille/blank-only` | passes | refuses: `blank@1`, `blank-substitutes@1` | names: `Braille text` |
-| `braille/inside-latin` | passes | refuses: `blank-substitutes@1` | names: `Latin and Braille text · 1 braille pattern blank` |
+| `braille/blank-only` | passes | refuses: `blank@1`, `blank-substitutes@1` | warns: `Braille blanks outside Braille: braille pattern blank · U+2800` |
+| `braille/inside-latin` | passes | refuses: `blank-substitutes@1` | warns: `Braille blanks outside Braille: braille pattern blank · U+2800` |
 | `joining/persian-zwnj` | passes | passes | names: `Arabic text` |
 | `joining/persian-plural` | passes | passes | names: `Arabic text` |
 | `joining/hindi-zwj` | passes | passes | names: `Devanagari text` |
@@ -307,7 +307,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
 | `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
 | `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction controls: right-to-left override · U+202E` |
-| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | names: `Latin text · 1 bell` |
+| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
 | `altered/mixed-digits` | passes | passes | names: `Latin and Arabic/Thaana/Yezidi text` |
 | `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0065 U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `Latin text` |

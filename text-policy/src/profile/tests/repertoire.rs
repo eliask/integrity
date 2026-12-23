@@ -260,9 +260,12 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     for ch in CJK_PUNCTUATION.chars() {
         members[3][ch as usize] = true;
     }
-    // Fullwidth ASCII forms and halfwidth katakana; the halfwidth voicing marks U+FF9E and
-    // U+FF9F count only after a kana that takes them.
-    for cp in (0xFF01..=0xFF5E).chain(0xFF61..=0xFF9D) {
+    // Fullwidth ASCII forms, halfwidth katakana, the postal mark and the eighth note; the
+    // halfwidth voicing marks U+FF9E and U+FF9F count only after a kana that takes them.
+    for cp in (0xFF01..=0xFF5E)
+        .chain(0xFF61..=0xFF9D)
+        .chain([0x3012, 0x266A])
+    {
         members[3][cp] = true;
     }
     let mut reference = Reference {
