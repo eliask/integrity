@@ -106,7 +106,7 @@ The ingress map projects decoded `x` back to the original input scalar by scalar
 
 ### Executed refusal examples
 
-Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--field prose@1 --allow latin-text@1`. `L` is `--field label@1 --allow latin-text@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
+Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--policy prose@1 --allow latin-text@1`. `L` is `--policy label@1 --allow latin-text@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
 
 The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Row 17 fails at the output check, after NFC reorders the virama; row 18 at the candidate check, before NFC could put the virama last.
 
@@ -143,7 +143,7 @@ Row 15 refuses because U+0600 is a prepended concatenation mark: deleting the no
 ```sh
 cargo build --locked --offline -p text-policy --bin text-inspect
 printf '%b' '\x03a\u202e' |
-  target/debug/text-inspect --json --detail --reject controls@1 --reject bidi-controls@1 -
+  target/debug/text-inspect --format json --detail --reject controls@1 --reject bidi-controls@1 -
 ```
 
 With `paste-debris@1` and `non-nfc@1` repaired, U+200B in `"a\u{0303}\u{200B}\u{0E01}"` survives the paste repair but matches it again after NFC, so the output check refuses with `StillMatches`. Repair postconditions run in the same output check as rejected rules.
@@ -270,7 +270,7 @@ None of this is part of the contract. Each pass streams its records into the led
 
 ## Worked ledgers
 
-Each table is the ledger `text-inspect --json --detail` reports, and all but one are also semantic vectors, named after the table. `P` and `L` are as in the refusal table. All ranges count UTF-8 bytes. `before` counts from the start of that pass's input. In the source column `E` means `Exact` and `D` `Disjoint`; a dash means no `surviving` range.
+Each table is the ledger `text-inspect --format json --detail` reports, and all but one are also semantic vectors, named after the table. `P` and `L` are as in the refusal table. All ranges count UTF-8 bytes. `before` counts from the start of that pass's input. In the source column `E` means `Exact` and `D` `Disjoint`; a dash means no `surviving` range.
 
 **`P`, `"a\u{200B}\r \n"` → `"a\n\n"`.** The line-end deletion measures its range after the paste deletion. Vector `ledger-1-prose-zwsp-cr-space-lf`.
 

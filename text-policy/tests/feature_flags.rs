@@ -405,11 +405,12 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
     use support::inspector::{Json, pipe};
 
     let input = "e\u{0301}가".as_bytes();
-    let out = pipe(&["anatomy", "--json"], input);
+    let out = pipe(&["anatomy", "--format=json"], input);
     if !cfg!(feature = "edition-u18") {
-        // With no edition installed, nothing names characters: the CLI refuses rather than guess.
-        assert_eq!(out.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("installs no Unicode edition"));
+        // With no edition installed, nothing names characters: the CLI refuses rather than guess,
+        // with the exit status of an edition this build lacks and a JSON error.
+        assert_eq!(out.status.code(), Some(4));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("installs no Unicode edition"));
         return;
     }
     assert_eq!(out.status.code(), Some(0));
@@ -489,7 +490,7 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
 
 /// Inspection needs the anatomy tables: a build without them refuses the request with the
 /// disabled-feature error that names `anatomy`, and the inspector exits with a usage error
-/// naming it, rather than failing as an internal error.
+/// naming it in its JSON error, rather than failing as an internal error.
 #[cfg(feature = "edition-u18")]
 #[test]
 fn inspection_without_anatomy_fails_as_a_disabled_feature() {
@@ -497,7 +498,7 @@ fn inspection_without_anatomy_fails_as_a_disabled_feature() {
     use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
 
     let request = InspectionRequest::new(Edition::U18_0_2026);
-    let cli = pipe(&["--json", "-"], b"a\xE2\x80\x8Bb");
+    let cli = pipe(&["--format=json", "-"], b"a\xE2\x80\x8Bb");
     if cfg!(feature = "anatomy") {
         let outcome = inspect("a", &request.unwrap(), &Options::for_max_input(16)).unwrap();
         assert!(matches!(outcome, InspectionOutcome::Complete(_)));
@@ -512,5 +513,5 @@ fn inspection_without_anatomy_fails_as_a_disabled_feature() {
         }
     );
     assert_eq!(cli.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&cli.stderr).contains("anatomy"));
+    assert!(String::from_utf8_lossy(&cli.stdout).contains("anatomy"));
 }

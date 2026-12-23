@@ -82,7 +82,7 @@ def run_component(suite, name, text):
     component = suite["component"][name]
     if component["kind"] != "text-policy":
         return {"outcome": "pass", "output": PYTHON_COMPONENTS[name](text)}
-    process = subprocess.run([INSPECTOR, *component["args"], "--json", "--detail", "-"],
+    process = subprocess.run([INSPECTOR, *component["args"], "--format=json", "--detail", "-"],
                              input=text.encode("utf-8"), capture_output=True, check=False)
     if process.returncode not in (0, 1):
         return {"outcome": "error", "exit": process.returncode,
