@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import * as binding from "./text-policy.mjs";
 import {
   ABI_VERSION,
   INSPECTION_ABI_VERSION,
@@ -24,6 +25,7 @@ import {
 const REPO_ROOT = new URL("../../../", import.meta.url);
 const WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
 const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REPO_ROOT);
+const README_URL = new URL("text-policy-ffi/README.md", REPO_ROOT);
 const POLICY_STRING_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
 
 const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
@@ -370,7 +372,7 @@ test("Policy.build refuses what it cannot make", () => {
     [
       { repertoire: "any", limits: { bytes: { maximum: 1 } } },
       STATUS_INVALID_ARGUMENT,
-      'bytes bounds take min and max, got ["maximum"]',
+      'the bytes bounds object has no member "maximum"; its members are min, max',
     ],
     [
       { repertoire: "any", limits: { bytes: { max: -1 } } },
@@ -393,6 +395,202 @@ test("Policy.build refuses what it cannot make", () => {
   assert.throws(
     () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
+  );
+});
+
+test("every options object refuses a member it does not take", () => {
+  const COMMONMARK = { edition: EDITION_ID, preset: "prose@1", repertoire: "any" };
+  const invalid = (message) => (err) =>
+    err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT && err.message === message;
+  const buildMembers = "its members are edition, repertoire, preset, actions, limits, bom";
+  // `rules` for `actions` used to build the plain prose policy without a word.
+  assert.throws(
+    () => tp.Policy.build({ ...COMMONMARK, rules: { "line-end-whitespace@1": "permit" } }),
+    invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
+  );
+  withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
+    assert.ok(policy.policyString().endsWith(":b6fc11c21839b916"));
+  });
+  assert.throws(
+    () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
+    invalid(`the Policy.build argument has no member "limts"; ${buildMembers}`),
+  );
+  for (const notObject of [null, undefined, "prose@1", [COMMONMARK], new Map(Object.entries(COMMONMARK))]) {
+    assert.throws(() => tp.Policy.build(notObject), invalid("the Policy.build argument must be a plain object"));
+  }
+  const actionMap = new Map([["line-end-whitespace@1", "permit"]]);
+  assert.throws(() => tp.Policy.build({ ...COMMONMARK, actions: actionMap }), invalid("actions must be a plain object"));
+  assert.throws(() => tp.Policy.build({ ...COMMONMARK, actions: null }), invalid("actions must be a plain object"));
+  assert.throws(() => tp.Policy.build({ ...COMMONMARK, limits: [80] }), invalid("limits must be a plain object"));
+  assert.throws(
+    () => tp.Policy.build({ ...COMMONMARK, limits: { graphemes: 80 } }),
+    invalid("the graphemes bounds object must be a plain object"),
+  );
+
+  const optionMembers = "its members are inputBytes, outputBytes, storageBytes";
+  assert.throws(
+    () => new tp.Options({ input_bytes: 64 }),
+    invalid(`the Options argument has no member "input_bytes"; ${optionMembers}`),
+  );
+  assert.throws(() => new tp.Options(4096), invalid("the Options argument must be a plain object"));
+  const options = tp.Options.forMaxInput(64);
+  withPolicy(COMMONMARK, (policy) => {
+    assert.equal(policy.admit("a", options, { encoding: "utf-16-native", diagnostic: true }).text, "a");
+    assert.throws(
+      () => policy.admit("a", options, { diagnostics: true }),
+      invalid('admit\'s third argument has no member "diagnostics"; its members are encoding, diagnostic'),
+    );
+    assert.throws(() => policy.admit("a", options, "utf-8"), invalid("admit's third argument must be a plain object"));
+    const changed = tp.Options.forMaxInput(64);
+    changed.output_bytes = 1;
+    assert.throws(
+      () => policy.admit("a", changed),
+      invalid(`an Options object has no member "output_bytes"; ${optionMembers}`),
+    );
+  });
+  assert.throws(
+    () => tp.inspect(EDITION_ID, "a", options, { occurrences_per_feature: 1 }),
+    invalid(
+      'inspect\'s fourth argument has no member "occurrences_per_feature"; its members are encoding, rules, packs, ' +
+        "occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars",
+    ),
+  );
+});
+
+/** The tables of the README section under `heading`, each as rows of cells without its header. */
+async function referenceTables(heading) {
+  const text = await readFile(README_URL, "utf8");
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.ok(start >= 0, heading);
+  const end = text.indexOf("\n## ", start + 1);
+  const tables = [];
+  let current = null;
+  for (const line of text.slice(start, end).split("\n")) {
+    if (!line.startsWith("|")) {
+      current = null;
+    } else if (current === null) {
+      current = [];
+      tables.push(current); // the header
+    } else if (!/^[|\- ]+$/.test(line)) {
+      current.push(line.slice(1, -1).split(" | ").map((cell) => cell.trim()));
+    }
+  }
+  return tables;
+}
+
+const codeSpans = (cell) => [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+
+/** `policy.admit(input, options, { encoding, diagnostic })` as its path and parameters: names,
+ * and member lists for an options object; no parameters for a property. */
+function jsSignature(shown) {
+  const match = /^((?:new )?[\w.]+)(?:\((.*)\))?$/.exec(shown);
+  assert.ok(match, shown);
+  const [, path, params] = match;
+  if (params === undefined) return [path, null];
+  const found = [...params.matchAll(/\{([^}]*)\}|(\w+)/g)].map(([, group, name]) =>
+    group === undefined ? name : group.split(",").map((member) => member.trim()),
+  );
+  return [path, found];
+}
+
+test("the README's JavaScript reference names every call with its real parameters", async () => {
+  const [calls, parameters] = await referenceTables("## JavaScript reference");
+  const shown = calls.flatMap((row) => codeSpans(row[0]).map(jsSignature));
+  const documented = new Map(shown);
+  assert.equal(documented.size, shown.length, "a call is listed twice");
+
+  const policy = tp.Policy.build(LABEL_ANY);
+  const resolve = {
+    loadTextPolicy: binding.loadTextPolicy,
+    "tp.editions": tp.editions,
+    "new tp.Options": tp.Options,
+    "tp.Options.forMaxInput": tp.Options.forMaxInput,
+    "tp.Policy.parse": tp.Policy.parse,
+    "tp.Policy.build": tp.Policy.build,
+    "policy.policyString": policy.policyString,
+    "policy.admit": policy.admit,
+    "policy.dispose": policy.dispose,
+    "tp.inspect": tp.inspect,
+  };
+  const publicCalls = new Set();
+  for (const [name, value] of Object.entries(binding)) {
+    if (typeof value === "function" && /^[a-z]/.test(name)) publicCalls.add(name);
+  }
+  for (const [name, value] of Object.entries(tp)) {
+    if (typeof value === "function" && /^[a-z]/.test(name)) publicCalls.add(`tp.${name}`);
+  }
+  for (const [name, value] of Object.entries(tp.Policy)) {
+    if (typeof value === "function") publicCalls.add(`tp.Policy.${name}`);
+  }
+  publicCalls.add("new tp.Options");
+  for (const name of Object.getOwnPropertyNames(tp.Options)) {
+    if (typeof tp.Options[name] === "function") publicCalls.add(`tp.Options.${name}`);
+  }
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(policy))) {
+    if (name !== "constructor") publicCalls.add(`policy.${name}`);
+  }
+  for (const name of Object.keys(tp.wasm)) publicCalls.add(`tp.wasm.${name}`);
+  assert.deepEqual([...documented.keys()].sort(), [...publicCalls].sort());
+
+  // An options object's members are the ones its call takes: a probe member is refused with the
+  // list of the members, which must be the documented list.
+  const probes = {
+    "new tp.Options": (group) => new tp.Options(group),
+    "tp.Policy.build": (group) => tp.Policy.build(group),
+    "policy.admit": (group) => policy.admit("a", tp.Options.forMaxInput(8), group),
+    "tp.inspect": (group) => tp.inspect(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
+  };
+  for (const [path, params] of documented) {
+    if (params === null) continue;
+    const fn = resolve[path];
+    if (fn !== undefined) {
+      const optionalGroup = Array.isArray(params.at(-1)) && fn.length === params.length - 1;
+      assert.ok(fn.length === params.length || optionalGroup, `${path} takes ${fn.length} parameters`);
+    }
+    const groups = params.filter(Array.isArray);
+    if (groups.length === 0) continue;
+    assert.ok(probes[path] !== undefined, `no probe for the members of ${path}`);
+    let message = "";
+    try {
+      probes[path]({ probeMember: 1 });
+    } catch (error) {
+      message = error.message;
+    }
+    const taken = /its members are (.*)$/.exec(message);
+    assert.ok(taken, `${path}: ${message}`);
+    assert.deepEqual(groups[0], taken[1].split(", "), path);
+  }
+  policy.dispose();
+
+  const named = new Set([...documented.values()].flatMap((params) => (params ?? []).flat()));
+  const listedNames = parameters.flatMap((row) => codeSpans(row[0]));
+  const listed = new Set(listedNames);
+  assert.equal(listed.size, listedNames.length, "a parameter is listed twice");
+  assert.deepEqual([...listed].sort(), [...named].sort());
+});
+
+test("Policy.parse reads the bytes of a policy file, UTF-8 or not", () => {
+  const pinned = withPolicy(LABEL_ANY, (policy) => policy.policyString());
+  const parsed = tp.Policy.parse(new TextEncoder().encode(pinned));
+  try {
+    assert.equal(parsed.policyString(), pinned);
+  } finally {
+    parsed.dispose();
+  }
+  // The grammar is bytes: a byte that is not UTF-8 is refused there, as the specification says.
+  const file = new Uint8Array([...new TextEncoder().encode("tp1:"), 0xff, ...new TextEncoder().encode(pinned.slice(4))]);
+  assert.throws(
+    () => tp.Policy.parse(file),
+    (err) =>
+      err instanceof TextPolicyError &&
+      err.status === STATUS_POLICY_ERROR &&
+      err.kind === tp.POLICY_ERROR_INVALID_SYNTAX &&
+      err.span[0] === 4 &&
+      err.span[1] === 5,
+  );
+  assert.throws(
+    () => tp.Policy.parse(new Uint16Array(4)),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
   );
 });
 

@@ -50,6 +50,9 @@ export const ENCODING_UTF16_LE = 3;
 export const ENCODING_UTF16_BE = 4;
 
 // What is wrong with a policy string `Policy.parse` refuses: a `TextPolicyError`'s `kind`.
+// UNSUPPORTED_EDITION, UNKNOWN_ID and FEATURE_DISABLED say the string is well formed but names
+// something this module does not have: the policy is unavailable here, so keep the pin and change
+// the module or migrate the pin. Every other kind says the string is not a policy.
 export const POLICY_ERROR_INVALID_SYNTAX = 1;
 export const POLICY_ERROR_UNSUPPORTED_VERSION = 2;
 export const POLICY_ERROR_UNSUPPORTED_EDITION = 3;
@@ -192,6 +195,43 @@ function choice(table, value, kind) {
   return table[value];
 }
 
+// The members each options object takes. Any other member throws STATUS_INVALID_ARGUMENT, so a
+// misspelled or guessed name, such as `rules` for `actions`, is never silently ignored.
+const BUILD_MEMBERS = ["edition", "repertoire", "preset", "actions", "limits", "bom"];
+const OPTIONS_MEMBERS = ["inputBytes", "outputBytes", "storageBytes"];
+const ADMIT_MEMBERS = ["encoding", "diagnostic"];
+const INSPECT_MEMBERS = [
+  "encoding",
+  "rules",
+  "packs",
+  "occurrences",
+  "occurrencesPerFeature",
+  "characters",
+  "skipPlainWhitespace",
+  "scalars",
+];
+const BOUND_MEMBERS = ["min", "max"];
+
+/** Throw STATUS_INVALID_ARGUMENT unless `value` is a plain object. */
+function plainObject(value, what) {
+  if (Object.prototype.toString.call(value) !== "[object Object]") {
+    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${what} must be a plain object`);
+  }
+  return value;
+}
+
+/** Throw STATUS_INVALID_ARGUMENT unless every own member of `value` is in `allowed`. */
+function checkMembers(value, allowed, what) {
+  const unknown = Object.keys(value).find((key) => !allowed.includes(key));
+  if (unknown !== undefined) {
+    throw new TextPolicyError(
+      STATUS_INVALID_ARGUMENT,
+      `${what} has no member ${JSON.stringify(unknown)}; its members are ${allowed.join(", ")}`,
+    );
+  }
+  return value;
+}
+
 function checkBuilder(status, context, what) {
   if (status === STATUS_UNSUPPORTED) {
     throw new TextPolicyError(status, `this library does not know ${what}`);
@@ -237,10 +277,12 @@ function normalizeEncoding(encoding) {
 /**
  * Caps for one call, matching `tp_options_t` (24 bytes): the input (2 bytes per UTF-16 code
  * unit), the output text and the working storage, in bytes. Zero caps refuse every non-empty
- * input.
+ * input. Any member but `inputBytes`, `outputBytes` and `storageBytes`, given to the
+ * constructor or added later, throws STATUS_INVALID_ARGUMENT.
  */
 export class Options {
   constructor(fields = {}) {
+    checkMembers(plainObject(fields, "the Options argument"), OPTIONS_MEMBERS, "the Options argument");
     this.inputBytes = toU64BigInt(fields.inputBytes ?? 0, "inputBytes");
     this.outputBytes = toU64BigInt(fields.outputBytes ?? 0, "outputBytes");
     this.storageBytes = toU64BigInt(fields.storageBytes ?? 0, "storageBytes");
@@ -254,6 +296,7 @@ function requireOptions(options, context) {
       `${context} requires explicit Options (never size them from an untrusted input)`,
     );
   }
+  checkMembers(options, OPTIONS_MEMBERS, "an Options object");
 }
 
 /**
@@ -549,27 +592,36 @@ class WasmRuntime {
     }
   }
 
+  /** Parse a pinned string, given as a string or as the bytes of a policy file. */
   parsePolicy(pinned) {
-    if (typeof pinned !== "string") {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string");
+    let bytes;
+    if (typeof pinned === "string") {
+      bytes = utf8Encoder.encode(pinned);
+    } else if (pinned instanceof Uint8Array) {
+      bytes = pinned;
+    } else {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string or Uint8Array");
     }
-    return this.withAlloc(POLICY_ERROR_STRUCT_SIZE, (errorPtr) =>
-      this.withId(pinned, "policy string", (ptr, len) =>
-        this.#makePolicy(
+    return this.withAlloc(POLICY_ERROR_STRUCT_SIZE, (errorPtr) => {
+      const { ptr, len } = this.copyBytesToWasm(bytes);
+      try {
+        return this.#makePolicy(
           (outPolicy, errBuf, errCap, errLen) =>
             this.exports.tp_policy_parse(ptr, len, outPolicy, errorPtr, errBuf, errCap, errLen),
           "tp_policy_parse",
           errorPtr,
-        ),
-      ),
-    );
+        );
+      } finally {
+        this.dealloc(ptr, len);
+      }
+    });
   }
 
   buildPolicy(options) {
-    if (!options || typeof options !== "object") {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "Policy.build takes an options object");
-    }
+    checkMembers(plainObject(options, "the Policy.build argument"), BUILD_MEMBERS, "the Policy.build argument");
     const { edition, preset, actions = {}, repertoire, limits = {}, bom = "text" } = options;
+    plainObject(actions, "actions");
+    plainObject(limits, "limits");
     const builder = this.withAlloc(4, (slot) => {
       const status = this.withId(edition, "edition", (ptr, len) =>
         this.exports.tp_policy_builder_new(ptr, len, slot),
@@ -611,13 +663,7 @@ class WasmRuntime {
       }
       for (const [unit, bounds] of Object.entries(limits)) {
         const code = choice(UNITS, unit, "unit");
-        const unknown = Object.keys(bounds).filter((key) => key !== "min" && key !== "max");
-        if (unknown.length > 0) {
-          throw new TextPolicyError(
-            STATUS_INVALID_ARGUMENT,
-            `${unit} bounds take min and max, got ${JSON.stringify(unknown)}`,
-          );
-        }
+        checkMembers(plainObject(bounds, `the ${unit} bounds object`), BOUND_MEMBERS, `the ${unit} bounds object`);
         const min = bounds.min ?? null;
         const max = bounds.max ?? null;
         const status = this.exports.tp_policy_builder_limit(
@@ -678,6 +724,7 @@ class WasmRuntime {
 
   admit(policyPtr, input, options, args) {
     requireOptions(options, "admit");
+    checkMembers(plainObject(args, "admit's third argument"), ADMIT_MEMBERS, "admit's third argument");
     const { encoding, diagnostic = false } = args;
     const { units, enc } = inputForm(input, encoding, options);
     const keep = diagnostic ? 1 : 0;
@@ -718,6 +765,7 @@ class WasmRuntime {
   inspect(edition, input, options, request) {
     this.checkInspection();
     requireOptions(options, "inspect");
+    checkMembers(plainObject(request, "inspect's fourth argument"), INSPECT_MEMBERS, "inspect's fourth argument");
     const {
       encoding,
       rules = null,
@@ -957,9 +1005,10 @@ export async function loadTextPolicy(wasmSource) {
     Options: BoundOptions,
     Policy: {
       /**
-       * Parse a pinned `tp1:` string, as `policyString()` gives it. Every other spelling is
-       * refused, including a short form such as `prose@1:any`, with a TextPolicyError whose
-       * `kind` says what is wrong and `span` which bytes show it; make a new policy with `build`.
+       * Parse a pinned `tp1:` string, as `policyString()` gives it, from a string or from the
+       * bytes of a policy file as a Uint8Array. Every other spelling is refused, including a
+       * short form such as `prose@1:any`, with a TextPolicyError whose `kind` says what is wrong
+       * and `span` which bytes show it; make a new policy with `build`.
        */
       parse(pinned) {
         return rt.parsePolicy(pinned);
@@ -970,7 +1019,8 @@ export async function loadTextPolicy(wasmSource) {
        * gives the starting rules; `actions` then sets each named rule to "reject", "repair" or
        * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
        * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" (the default)
-       * or "strip", which removes an exact initial signature of the declared encoding.
+       * or "strip", which removes an exact initial signature of the declared encoding. Any other
+       * member, here or in a bounds object, throws STATUS_INVALID_ARGUMENT.
        */
       build(options) {
         return rt.buildPolicy(options);

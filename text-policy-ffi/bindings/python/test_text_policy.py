@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import array
+import ast
 import ctypes
+import inspect
 import json
 import mmap
 import os
@@ -437,6 +439,17 @@ class TestTextPolicyBindings(unittest.TestCase):
                     bom=entry["bom"],
                 ) as policy:
                     self.assertEqual(policy.policy_string, entry["string"])
+                # Defaults spelled out describe the same policy: Vectors in policy-string-1.
+                spelled = {"emoji@1": "permit"} if "emoji@1" not in entry["rules"] else {}
+                unbounded = {} if "utf16" in entry["limits"] else {"utf16": {"min": None, "max": None}}
+                with tp.Policy.build(
+                    edition=entry["edition"],
+                    repertoire=entry["repertoire"],
+                    actions={**entry["rules"], **spelled},
+                    limits={**entry["limits"], **unbounded},
+                    bom=entry["bom"],
+                ) as policy:
+                    self.assertEqual(policy.policy_string, entry["string"])
 
         # Each refused string gives the kind the vector names and the bytes its message ends with.
         for name, entry in POLICY_STRING_VECTORS["invalid"].items():
@@ -467,8 +480,51 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(
             (ctx.exception.kind, ctx.exception.span), (tp.PolicyErrorKind.CHECKSUM_MISMATCH, (start, start + 16))
         )
+
+    def test_parse_reads_the_bytes_of_a_policy_file_utf8_or_not(self) -> None:
+        prose = POLICY_STRING_VECTORS["valid"]["prose-any"]["string"]
+        for data in (prose.encode("ascii"), bytearray(prose.encode("ascii")), memoryview(prose.encode("ascii"))):
+            with self.subTest(type=type(data).__name__), tp.Policy.parse(data) as policy:
+                self.assertEqual(policy.policy_string, prose)
+        # The grammar is bytes: a byte that is not UTF-8 is refused there, as the specification says.
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.Policy.parse(b"tp1:\xff" + prose[4:].encode("ascii"))
+        self.assertEqual(
+            (ctx.exception.status, ctx.exception.kind, ctx.exception.span),
+            (tp.STATUS_POLICY_ERROR, tp.PolicyErrorKind.INVALID_SYNTAX, (4, 5)),
+        )
         with self.assertRaises(TypeError):
-            tp.Policy.parse(prose.encode("ascii"))  # type: ignore[arg-type]
+            tp.Policy.parse(4)  # type: ignore[arg-type]
+
+    def test_options_and_mappings_refuse_what_they_do_not_take(self) -> None:
+        def invalid(call: Callable[[], object], message: str) -> None:
+            with self.subTest(message), self.assertRaises(tp.TextPolicyError) as ctx:
+                call()
+            self.assertEqual((ctx.exception.status, str(ctx.exception)), (tp.STATUS_INVALID_ARGUMENT, message))
+
+        members = "its members are input_bytes, output_bytes, storage_bytes"
+        options = tp.Options.for_max_input(64)
+        invalid(lambda: setattr(options, "outputBytes", 1), f"tp_options_t has no member 'outputBytes'; {members}")
+        invalid(lambda: tp.Options(inputBytes=64), f"tp_options_t has no member 'inputBytes'; {members}")
+        invalid(lambda: setattr(options, "storage_bytes", -1), "storage_bytes out of u64 range")
+        invalid(lambda: setattr(options, "storage_bytes", 1 << 64), "storage_bytes out of u64 range")
+        invalid(lambda: setattr(options, "storage_bytes", True), "storage_bytes must be an integer")
+        invalid(lambda: tp.Options(-1), "input_bytes out of u64 range")
+        self.assertEqual((options.output_bytes, options.storage_bytes), (256, 72 * 64 + 65_536))
+
+        commonmark = {"edition": EDITION_ID, "preset": "prose@1", "repertoire": "any"}
+        # A keyword the signature does not have is Python's TypeError, as for any function.
+        with self.assertRaises(TypeError):
+            tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
+        with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
+            self.assertTrue(policy.policy_string.endswith(":b6fc11c21839b916"))
+        for kwargs in (
+            {"actions": [("line-end-whitespace@1", "permit")]},
+            {"limits": [("graphemes", {"max": 80})]},
+            {"limits": {"graphemes": 80}},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(TypeError):
+                tp.Policy.build(**commonmark, **kwargs)  # type: ignore[arg-type]
 
     def test_label_unrestricted_multilingual_and_prose(self) -> None:
         options = tp.Options.for_max_input(4096)
@@ -707,6 +763,104 @@ class TestTextPolicyBindings(unittest.TestCase):
                 verify(admit(policy, {"kind": "str", "text": first.text}), case["reentry"], f"{case['id']}.reentry")
 
 
+README = REPO_ROOT / "text-policy-ffi/README.md"
+
+
+def reference_tables(heading: str) -> list[list[list[str]]]:
+    """The tables of the README section under `heading`: each a list of rows of cells, header and
+    separator left out."""
+    text = README.read_text(encoding="utf-8")
+    start = text.index(f"\n{heading}\n")
+    end = text.find("\n## ", start + 1)
+    tables: list[list[list[str]]] = []
+    current: list[list[str]] | None = None
+    for line in text[start:end].splitlines():
+        if not line.startswith("|"):
+            current = None
+            continue
+        if current is None:
+            current = []
+            tables.append(current)
+            continue  # the header
+        if set(line) <= set("|- "):
+            continue
+        current.append([cell.strip() for cell in line.strip("|").split(" | ")])
+    return tables
+
+
+def code_spans(cell: str) -> list[str]:
+    return re.findall(r"`([^`]+)`", cell)
+
+
+def python_signature(shown: str) -> tuple[str, list[tuple[str, str, object]] | None]:
+    """`tp.Policy.build(*, edition, bom="text")` as its path and its parameters, each (name, kind,
+    default), with the default `inspect.Parameter.empty` when it has none; no parameters for a
+    property."""
+    match = re.fullmatch(r"([\w.]+)(?:\((.*)\))?", shown)
+    assert match, shown
+    path, params = match.groups()
+    if params is None:
+        return path, None
+    found: list[tuple[str, str, object]] = []
+    kind = "positional"
+    for param in filter(None, (part.strip() for part in params.split(","))):
+        if param == "*":
+            kind = "keyword"
+            continue
+        name, _, default = param.partition("=")
+        found.append((name, kind, ast.literal_eval(default) if default else inspect.Parameter.empty))
+    return path, found
+
+
+class TestReference(unittest.TestCase):
+    """The README's Python reference names every public call with its real parameters."""
+
+    def test_the_reference_lists_every_call_and_parameter(self) -> None:
+        calls, parameters = reference_tables("## Python reference")
+        shown = [python_signature(span) for row in calls for span in code_spans(row[0])]
+        documented = dict(shown)
+        self.assertEqual(len(documented), len(shown), "a call is listed twice")
+
+        public: set[str] = {f"tp.{name}" for name in tp.__all__ if inspect.isfunction(getattr(tp, name))}
+        public.add("tp.Options")
+        for cls, instance in ((tp.Policy, "policy"), (tp.Options, None)):
+            prefix = "tp.Policy" if cls is tp.Policy else "tp.Options"
+            for name, member in vars(cls).items():
+                if name.startswith("_"):
+                    continue
+                if isinstance(member, classmethod):
+                    public.add(f"{prefix}.{name}")
+                elif instance and (inspect.isfunction(member) or isinstance(member, property)):
+                    public.add(f"{instance}.{name}")
+        self.assertEqual(set(documented), public)
+
+        for path, params in documented.items():
+            with self.subTest(path):
+                head, *rest = path.split(".")
+                target: object = tp if head == "tp" else tp.Policy
+                for part in rest:
+                    target = vars(target)[part] if isinstance(target, type) and part in vars(target) else getattr(target, part)
+                if isinstance(target, property):
+                    self.assertIsNone(params)
+                    continue
+                if target is tp.Options:
+                    actual = [(name, "positional", 0) for name, _ in tp.Options._fields_]
+                else:
+                    function = target.__func__ if isinstance(target, classmethod) else target
+                    signature = list(inspect.signature(function).parameters.values())
+                    if signature and signature[0].name in ("self", "cls"):
+                        signature = signature[1:]
+                    actual = [
+                        (p.name, "keyword" if p.kind is p.KEYWORD_ONLY else "positional", p.default) for p in signature
+                    ]
+                self.assertEqual(params, actual)
+
+        named = {name for params in documented.values() for name, _, _ in params or ()}
+        listed = [name.strip() for row in parameters for span in code_spans(row[0]) for name in span.split(",")]
+        self.assertEqual(len(set(listed)), len(listed), "a parameter is listed twice")
+        self.assertEqual(set(listed), named)
+
+
 class _OtherAbiLibrary:
     """A library whose `tp_abi_version` returns `version` and which fails on any other lookup."""
 
@@ -894,6 +1048,19 @@ class TestCaps(unittest.TestCase):
             self.assertEqual(self._status(lambda: policy.admit("a", tp.Options())), tp.STATUS_INPUT_TOO_LARGE)
             result = policy.admit("", tp.Options())
             self.assertEqual((result.outcome, result.text), (tp.OUTCOME_PASS, ""))
+
+    def test_storage_goes_only_to_what_a_call_holds_besides_its_input(self) -> None:
+        no_storage = tp.Options.for_max_input(64)
+        no_storage.storage_bytes = 0
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", repertoire="any") as policy:
+            # Unchanged UTF-8 with no combining mark holds nothing besides the input.
+            self.assertEqual(policy.admit(b"abc", no_storage).text, "abc")
+            # A str arrives as UTF-16 and needs a decoded copy; NFC checks a mark in scratch.
+            for value in ("abc", "q\u0301".encode("utf-8")):
+                with self.subTest(value=ascii(value)):
+                    self.assertEqual(
+                        self._status(lambda: policy.admit(value, no_storage)), tp.STATUS_STORAGE_CAPACITY
+                    )
 
     def test_output_and_storage_caps_raise_their_own_status(self) -> None:
         crlf = "a\r\nb".encode("utf-8")
