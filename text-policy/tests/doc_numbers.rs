@@ -96,12 +96,38 @@ fn documented_versions_and_counts_match_their_sources() {
                 }
             }
         };
-        check("experimental ABI version ", &experimental);
         check("experimental ABI ", &experimental);
-        check("C ABI version ", &stable);
-        check("C ABI, version ", &stable);
-        check("admission interface, ABI version ", &stable);
         check("inspection-experimental-", format);
+        // Any other ABI version is the stable one.
+        let lower = text.to_ascii_lowercase();
+        for marker in ["abi version ", "abi, version "] {
+            for (at, _) in lower.match_indices(marker) {
+                if lower[..at].ends_with("experimental ") {
+                    let rest = &text[at + marker.len()..];
+                    let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                    if !number.is_empty() && number != experimental {
+                        let line = text[..at].lines().count();
+                        wrong.push(format!(
+                            "{name}:{line}: experimental ABI {number}, not {experimental}"
+                        ));
+                    }
+                    continue;
+                }
+                let rest = &text[at + marker.len()..];
+                let number: String = rest
+                    .char_indices()
+                    .take_while(|&(i, c)| {
+                        c.is_ascii_digit()
+                            || (c == '.' && rest[i + 1..].starts_with(|d: char| d.is_ascii_digit()))
+                    })
+                    .map(|(_, c)| c)
+                    .collect();
+                if !number.is_empty() && number != stable {
+                    let line = text[..at].lines().count();
+                    wrong.push(format!("{name}:{line}: ABI version {number}, not {stable}"));
+                }
+            }
+        }
         for (line, _) in numbers_after(&text, " rules, ") {
             let line_text = text.lines().nth(line - 1).unwrap();
             if line_text.contains(" packs, ") && !line_text.contains(&counts) {
