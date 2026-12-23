@@ -1623,6 +1623,15 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
+        // Accepted text is UTF-8, so it is never written over or beside a UTF-16 file.
+        (
+            &["--encoding", "utf16le", "--policy", "prose@1", "--in-place", file][..],
+            "-o and --in-place write UTF-8, but --encoding utf16le reads another encoding",
+        ),
+        (
+            &["--encoding", "utf16be", "--policy", "prose@1", "-o", "x.txt", file][..],
+            "convert the file first, as with iconv -f UTF-16BE -t UTF-8",
+        ),
         // A cap takes one value, as every other option does, never the last of several.
         (
             &["--input-bytes", "100", "--input-bytes", "1", file][..],

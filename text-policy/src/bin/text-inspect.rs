@@ -1528,6 +1528,20 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
+    // Accepted text is UTF-8; writing it over a UTF-16 file, or beside it, would change its
+    // encoding without a word.
+    if options.encoding != InputEncoding::Utf8
+        && matches!(options.writing, Writing::File { .. } | Writing::InPlace)
+    {
+        return Err(format!(
+            "-o and --in-place write UTF-8, but --encoding {} reads another encoding; convert \
+             the file first, as with iconv -f {} -t UTF-8, or use --write, which puts the \
+             accepted text on standard output as UTF-8",
+            options.encoding.id().replace('-', ""),
+            options.encoding.name()
+        )
+        .into());
+    }
     if writes && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(if operation.is_empty() {
             requires_policy("--write, -o and --in-place each")
