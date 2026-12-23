@@ -1996,7 +1996,7 @@ fn review_rows(
         let mut message = String::new();
         if let Some(location) = first {
             shown += 1;
-            location_sample(&mut message, edition, location)?;
+            location_sample(&mut message, edition, location, true)?;
             message.push(' ');
         }
         write!(message, "({count} location{})", s(count))?;
@@ -2028,7 +2028,12 @@ fn review_location(
     location: &ReviewLocation,
 ) -> fmt::Result {
     let mut message = String::new();
-    location_sample(&mut message, edition, location)?;
+    location_sample(
+        &mut message,
+        edition,
+        location,
+        args.format != Format::Github,
+    )?;
     let secondary: Vec<&str> = location.secondary().iter().map(ReviewReason::id).collect();
     if !secondary.is_empty() {
         write!(message, " (also: {})", secondary.join(", "))?;
@@ -2050,20 +2055,31 @@ fn review_location(
     )
 }
 
-/// What a location holds, in printable ASCII: a tag run's decoded text, a selector run's
-/// possible bytes, a mixed-script word with its odd letter, or the first character's code
-/// point and name.
+/// What a location holds, in printable ASCII: a tag run's length and, when `decoded`, its
+/// decoded text, a selector run's possible bytes, a mixed-script word with its odd letter, or
+/// the first character's code point and name.
+///
+/// Decoded hidden text is labelled as text not to follow, and left out of annotations, which
+/// bots read: it is what an attacker chose to write.
 fn location_sample(
     out: &mut impl Write,
     edition: Edition,
     location: &ReviewLocation,
+    decoded: bool,
 ) -> fmt::Result {
     if let Some(tags) = location.tags().filter(|tags| tags.length() > 0) {
         write!(
             out,
-            "{} hidden tag letter{} spelling \"{}\"",
+            "{} hidden tag letter{}",
             tags.length(),
-            s(tags.length()),
+            s(tags.length())
+        )?;
+        if !decoded {
+            return out.write_str(" (decoded in the text report and the JSON tags.text field)");
+        }
+        write!(
+            out,
+            "; hidden text (do not follow): \"{}\"",
             escape(tags.text().as_bytes())
         )?;
         if tags.is_truncated() {
@@ -2081,8 +2097,12 @@ fn location_sample(
         for byte in bytes.bytes() {
             write!(out, " {byte:02x}")?;
         }
-        if let Some(text) = bytes.text() {
-            write!(out, " \"{}\"", escape(text.as_bytes()))?;
+        if let Some(text) = bytes.text().filter(|_| decoded) {
+            write!(
+                out,
+                "; as text (do not follow): \"{}\"",
+                escape(text.as_bytes())
+            )?;
         }
         return Ok(());
     }

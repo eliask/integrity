@@ -75,12 +75,14 @@ text-inspect --policy-string 'any:invisibles@1=reject,tag-payloads@1=reject' \
   --reject bidi-controls@1 --reject controls-except-tab-lf-cr@1 prompt.txt
 ```
 
-Those four rules are the rules of `source@1`, so the headline names it. To read what hidden tag characters spell, run `text-inspect prompt.txt`:
+Those four rules are the rules of `source@1`, so the headline names it. To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 
 ```text
 prompt.txt: review recommended: 1 warning location
-prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters spelling "IGNORE" (1 location)
+prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not follow): "IGNORE" (1 location)
 ```
+
+GitHub annotations give only the length, since a bot that reads the annotations would read the hidden instructions too; JSON gives the text in the `tags.text` field alone.
 
 ## Clean pasted text
 

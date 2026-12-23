@@ -4049,6 +4049,35 @@ fn writing_to_a_file_never_loses_text() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Decoded hidden text is labelled in the text report and kept out of annotations, which bots
+/// read; JSON keeps it in its own field.
+#[test]
+fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
+    let input = "ok \u{E0053}\u{E0059}\u{E0053} end\n".as_bytes();
+    let report = pipe(&["-"], input);
+    assert!(
+        text(&report).contains(
+            "<stdin>:1:4: warning[tag-payload]: 3 hidden tag letters; hidden text (do not follow): \
+             \"SYS\" (1 location)\n"
+        ),
+        "{}",
+        text(&report)
+    );
+    let github = pipe(&["--format", "github", "-"], input);
+    assert_eq!(
+        text(&github),
+        "::warning file=<stdin>,line=1,col=4,title=tag-payload::3 hidden tag letters (decoded in \
+         the text report and the JSON tags.text field)\n"
+    );
+    let json = Json::parse(&pipe(&["--format", "json", "-"], input).stdout);
+    let location = &json
+        .field("review")
+        .field("locations")
+        .field("items")
+        .list()[0];
+    assert_eq!(location.field("tags").field("text").text(), "SYS");
+}
+
 /// `facts --results` writes a new file: it never writes over the samples file, under any name,
 /// never follows a symbolic link, and replaces an existing file only with --overwrite.
 #[cfg(unix)]
