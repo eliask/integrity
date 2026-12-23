@@ -2,7 +2,7 @@
 
 Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface (ABI 5); inspection, which counts what a text contains, is experimental and negotiated on its own.
 
-The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline. [Build from source](#build-from-source) for another platform.
+The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline. Nothing is published to a registry yet: the install commands below take the files that [Build the packages](#build-the-packages) writes, and [Use a build without packages](#use-a-build-without-packages) needs only `cargo build`.
 
 ## Quick start
 
@@ -115,7 +115,15 @@ inspection-experimental-2 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
 
-`loadTextPolicy()` loads the `text_policy_ffi.wasm` beside the module. In a browser, or for another copy, pass its bytes, a `Response`, a `WebAssembly.Module`, or a path or URL. Free each policy with `dispose()`; the binding frees admission and inspection results itself.
+`loadTextPolicy()` loads the `text_policy_ffi.wasm` beside the module, which it finds as `new URL("./text_policy_ffi.wasm", import.meta.url)`; for another copy, pass its bytes, a `Response`, a `WebAssembly.Module`, or a path or URL. Free each policy with `dispose()`, or declare it with `using policy = tp.Policy.parse(pinned)` where the runtime has explicit resource management, as Node.js 24 does: the policy is freed when the block ends. The binding frees admission and inspection results itself.
+
+In a browser, the bare name `text-policy` needs a bundler or an import map, and the WebAssembly file must be served beside the module, or its URL passed to `loadTextPolicy`. Without a bundler, map the name to the module:
+
+```html
+<script type="importmap">{ "imports": { "text-policy": "/node_modules/text-policy/text-policy.mjs" } }</script>
+```
+
+A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not follow `new URL(..., import.meta.url)`, copy the file to your static assets and call `loadTextPolicy(new URL("/assets/text_policy_ffi.wasm", location.href))`.
 
 ### C
 
@@ -246,6 +254,10 @@ Parsing reads only the pinned string, with its edition and checksum, and refuses
 
 Name the edition yourself, as the examples' `EDITION` constant does, and change it deliberately. `editions()[-1]` is the newest edition only until the library is upgraded, so pins built from it move to a new edition without anyone deciding to.
 
+### Tell the user instead of repairing
+
+A preset repairs some characters that nobody sees, and the accepted text simply lacks them. `label@1` deletes a zero width space, a word joiner or a byte-order mark (`paste-debris@1`) and a soft hyphen (`soft-hyphens@1`), and turns a no-break space into a space (`space-variants@1`); `prose@1` deletes the first three too. To refuse such a value and tell the user where the character is, set those rules to `reject`, as in `actions={"paste-debris@1": "reject", "soft-hyphens@1": "reject", "space-variants@1": "reject"}` for a display name. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`. A policy that keeps repairing lists every change in the pass's `repairs`, so the application can still show what changed.
+
 ### Read a policy back and move it to another edition
 
 A parsed policy gives back its settings in the form the builder takes: `policy.settings` in Python, `policy.settings()` in JavaScript and `tp_policy_settings_json()` in C, with `edition`, `repertoire`, `actions` (the rules that reject or repair), `limits` (the units with a bound) and `bom`. Building those settings again gives the same pin.
@@ -263,7 +275,7 @@ Every C call that can fail returns a `uint32_t` status. The bindings retry `BUFF
 | `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | The call needed a larger output or storage cap | Nothing |
 | `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped | Nothing |
 | `INVALID_ARGUMENT` | A null or misaligned pointer, an unknown constant, or a value out of range | Nothing; fix the call |
-| `UNSUPPORTED` | From a builder, a move to another edition or an inspection, an edition this build does not install or a rule, pack or preset ID it does not know; native UTF-16 passed to `*_bytes`; the accepted text or a violation of the wrong outcome; or an incompatible library or inspection | Nothing |
+| `UNSUPPORTED` | From a builder, a move to another edition or an inspection, an edition this build does not install or a rule, pack or preset ID it does not know; native UTF-16 passed to `*_bytes`; the accepted text of a refusal or a violation of a pass; or an incompatible library or inspection | Nothing |
 | `POLICY_ERROR` | A refused policy string, with its kind; or a builder setting that makes no policy, including a definition the build's features leave out | No policy was made |
 | `BUFFER_TOO_SMALL` | A JSON writer's buffer is too small; `*out_len` holds the size needed | Retry with that size |
 
@@ -279,7 +291,7 @@ A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and 
 | Python | `error.is_unavailable()` | `error.requested_edition`, with `error.installed_editions` |
 | JavaScript | `error.isUnavailable()` | `error.requestedEdition`, with `error.installedEditions` |
 
-The kind says more where the reader has evidence. `FEATURE_DISABLED` means the build knows the edition or definition but was compiled without it, so a build with the named feature reads the pin. `UNSUPPORTED_EDITION` and `UNKNOWN_ID` mean the build has never heard of the ID, and that is also what a mistyped ID gives: `cr@2` for `cr@1`, or a wrong digit in the edition. The reader checks the edition and the IDs before the checksum, so it cannot tell a typo from an ID a later release defines. Pins are written by a builder, never by hand, so treat these two as unavailable, log the ID the error names, and have someone compare the pin with the copy it was stored from before changing the build. The edition the pin names is known from the reader's edition step on: for every kind but `INVALID_SYNTAX` and `UNSUPPORTED_VERSION`.
+The kind says more where the reader has evidence. `FEATURE_DISABLED` means the build knows the edition or definition but was compiled without it, so a build with the named feature reads the pin. `UNSUPPORTED_EDITION` and `UNKNOWN_ID` mean the build has never heard of the ID, and that is also what a mistyped ID gives: `cr@2` for `cr@1`, or a wrong digit in the edition. The reader checks the edition and the IDs before the checksum, so it cannot tell a typo from an ID a later release defines. A pin comes from a builder, so a typo means someone edited it: treat these two as unavailable, log the ID the error names, and compare the pin with the copy it was stored from before you change the build. The edition the pin names is known from the reader's edition step on: for every kind but `INVALID_SYNTAX` and `UNSUPPORTED_VERSION`.
 
 ## What stays fixed
 
@@ -559,14 +571,46 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 
 A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
 
+## The same types in Rust
+
+The bindings give what text-policy's Rust API gives. `cargo doc -p text-policy --open` builds its documentation, which the release ships as `rust-docs/`. These are the types a binding user meets there:
+
+| In the bindings | In Rust |
+| --- | --- |
+| A policy, its pin and its settings | `Policy`: `parse`, `as_str`, `edition`, `rules`, `repertoire`, `limit`, `bom`, `into_builder` |
+| A builder | `PolicyBuilder` |
+| A refused pin | `PolicyStringError`, whose `kind()` is a `PolicyStringErrorKind` with `is_unavailable()` |
+| The installed editions | `Edition`: `installed`, `from_id` |
+| The caps | `Options` |
+| An admission | `Admission`: `Accepted` or `Refused` |
+| A violation | `Violation`, with its `Location` and `Reason` |
+| A repair | `Repair`, in a `RepairLedger` |
+| No decision | `OperationError`, and a builder's `BuildError` |
+
+Rust locations count UTF-8 bytes, or UTF-16 code units for `Input::Utf16Units`. [Check text fields in Rust](../text-policy/README.md) · [Rust API guide](../text-policy/docs/design.md)
+
 ## Build from source
 
+You need the Rust toolchain that [rust-toolchain.toml](../rust-toolchain.toml) pins, which rustup installs on the first `cargo` call, and what each binding runs on: a C11 compiler; Python 3.11 or newer; or Node.js 18 or newer and the WebAssembly target, `rustup target add wasm32-unknown-unknown`. The library uses no crates.io package, but Cargo reads the crates.io index for every package `Cargo.lock` lists, so build once with network access:
+
 ```sh
-cargo build -p text-policy-ffi --release --locked --offline
-cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
+cargo build -p text-policy-ffi --release --locked
+cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked
 ```
 
-The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. To build the release packages from them, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py) Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. Each binding is one file: [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs).
+The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Later builds can add `--offline`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data.
+
+### Use a build without packages
+
+Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs), with its types beside it: `py.typed` and `text-policy.d.ts`.
+
+- **Python:** put `text_policy.py` where your code imports it, and name the library: `TEXT_POLICY_LIB=/path/to/target/release/libtext_policy_ffi.so python app.py`. Without `TEXT_POLICY_LIB`, the binding looks beside itself and then, while it is still in this repository, in its `target/`.
+- **JavaScript:** import `text-policy.mjs` by its path and pass the module, as `await loadTextPolicy("/path/to/text_policy_ffi.wasm")` in Node.js; or copy the `.wasm` beside the `.mjs`.
+- **C:** compile with `-I text-policy-ffi/include` and link `target/release/libtext_policy_ffi.so`.
+
+### Build the packages
+
+To build the release packages, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It builds offline from the gate's Cargo cache, so [prepare the offline gate](../text-policy/tools/README.md#prepare-the-offline-gate) first. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py)
 
 To try the bindings in a browser, serve the repository root (for example `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html`.
 
