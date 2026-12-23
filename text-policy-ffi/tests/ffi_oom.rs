@@ -142,8 +142,8 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
         // memory too, and then reports it and changes nothing.
         let statuses = [
             tp_policy_builder_preset(builder, b"prose@1".as_ptr(), 7),
-            tp_policy_builder_repertoire_pack(builder, b"latin@1".as_ptr(), 7),
-            tp_policy_builder_repertoire_pack(builder, b"greek-limited@1".as_ptr(), 15),
+            tp_policy_builder_repertoire_pack(builder, b"latin-text@1".as_ptr(), 12),
+            tp_policy_builder_repertoire_pack(builder, b"greek-text@1".as_ptr(), 12),
             tp_policy_builder_action(builder, b"emoji@1".as_ptr(), 7, TP_ACTION_REJECT),
             tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80),
         ];

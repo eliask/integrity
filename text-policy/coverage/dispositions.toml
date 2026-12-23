@@ -536,7 +536,7 @@ note = "A word is a run of letters and marks that also ends at tatweel after a c
 [[mechanism]]
 id = "pack-spellings"
 status = "exercised"
-facts = ["repertoire/latin@1", "repertoire/greek-limited@1", "repertoire/cyrillic-limited@1", "repertoire/cjk-limited@1"]
+facts = ["repertoire/latin-text@1", "repertoire/greek-text@1", "repertoire/cyrillic-text@1", "repertoire/east-asian-text@1"]
 tests = ["generated_spellings_agree_with_pinned_inputs", "canonical_spellings_require_admitted_source_scalars"]
 
 [[mechanism]]

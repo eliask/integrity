@@ -244,7 +244,7 @@ pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[
 
 #[cfg(feature = "pack-greek")]
 #[rustfmt::skip]
-pub(super) static GREEK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
+pub(super) static GREEK_LETTERS: &[(u32, u32, bool)] = &[
     (0x386, 0x386, true),
     (0x388, 0x38A, true),
     (0x38C, 0x38C, true),
@@ -285,7 +285,7 @@ pub(super) static GREEK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
 
 #[cfg(feature = "pack-cyrillic")]
 #[rustfmt::skip]
-pub(super) static CYRILLIC_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
+pub(super) static CYRILLIC_LETTERS: &[(u32, u32, bool)] = &[
     (0x2BC, 0x2BC, true),
     (0x400, 0x45F, true),
     (0x490, 0x49B, true),
@@ -301,7 +301,7 @@ pub(super) static CYRILLIC_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
 
 #[cfg(feature = "pack-cjk")]
 #[rustfmt::skip]
-pub(super) static CJK_LIMITED_LETTERS_INDEX: &[u8] = &[
+pub(super) static EAST_ASIAN_LETTERS_INDEX: &[u8] = &[
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 5, 6, 7,
     8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
@@ -330,7 +330,7 @@ pub(super) static CJK_LIMITED_LETTERS_INDEX: &[u8] = &[
 
 #[cfg(feature = "pack-cjk")]
 #[rustfmt::skip]
-pub(super) static CJK_LIMITED_LETTERS_PAGES: &[[u8; 64]] = &[
+pub(super) static EAST_ASIAN_LETTERS_PAGES: &[[u8; 64]] = &[
     [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1419,7 +1419,7 @@ pub(super) static LATIN_MARKED: &[u32] = &[
 
 #[cfg(feature = "pack-greek")]
 #[rustfmt::skip]
-pub(super) static GREEK_LIMITED_MARKED: &[u32] = &[
+pub(super) static GREEK_MARKED: &[u32] = &[
     0x01C88400, 0x01C88800, 0x01C89400, 0x01C89800, 0x01C8BC00, 0x01C8BC20, 0x01C8BC3D, 0x01C8BC40,
     0x01C8BC5D, 0x01C8BF80, 0x01C8BF9D, 0x01C8BFA0, 0x01C8BFA1, 0x01C8BFA2, 0x01C8BFBC, 0x01C8C000,
     0x01C8C020, 0x01C8C03D, 0x01C8C040, 0x01C8C05D, 0x01C8C380, 0x01C8C39D, 0x01C8C3A0, 0x01C8C3A1,
@@ -1501,7 +1501,7 @@ pub(super) static GREEK_LIMITED_MARKED: &[u32] = &[
 
 #[cfg(feature = "pack-cyrillic")]
 #[rustfmt::skip]
-pub(super) static CYRILLIC_LIMITED_MARKED: &[u32] = &[
+pub(super) static CYRILLIC_MARKED: &[u32] = &[
     0x02032000, 0x02080800, 0x02081800, 0x02082000, 0x02098800, 0x020A8400, 0x020A8800, 0x020A9800,
     0x020AA000, 0x020B2000, 0x020BA000, 0x020C0400, 0x020C0800, 0x020C1400, 0x020C1800, 0x020C2000,
     0x020D0800, 0x020F0800, 0x020F2000, 0x02118800, 0x02119400, 0x02119800, 0x0211A000, 0x0211AC00,
@@ -1514,7 +1514,7 @@ pub(super) static CYRILLIC_LIMITED_MARKED: &[u32] = &[
 
 #[cfg(feature = "pack-cjk")]
 #[rustfmt::skip]
-pub(super) static CJK_LIMITED_MARKED: &[u32] = &[
+pub(super) static EAST_ASIAN_MARKED: &[u32] = &[
     0x18237800, 0x1825F800, 0x1826F800, 0x1827F800, 0x1828F800, 0x1829F800, 0x182AF800, 0x182BF800,
     0x182CF800, 0x182DF800, 0x182EF800, 0x182FF800, 0x1830F800, 0x18327800, 0x18337800, 0x18347800,
     0x1837F800, 0x1837FC00, 0x18397800, 0x18397C00, 0x183AF800, 0x183AFC00, 0x183C7800, 0x183C7C00,

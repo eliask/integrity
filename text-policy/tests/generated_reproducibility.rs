@@ -111,10 +111,10 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
             .filter(|line| line.contains("@1  "))
             .collect::<Vec<_>>(),
         [
-            "latin@1  +2 -0",
-            "greek-limited@1  +181 -0",
-            "cyrillic-limited@1  +4 -0",
-            "cjk-limited@1  +3484 -0",
+            "latin-text@1  +2 -0",
+            "greek-text@1  +181 -0",
+            "cyrillic-text@1  +4 -0",
+            "east-asian-text@1  +3484 -0",
         ]
     );
     assert!(

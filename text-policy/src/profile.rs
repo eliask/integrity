@@ -670,7 +670,7 @@ mod tests {
             }
             if next(5) == 0 {
                 has_repertoire = true;
-                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
+                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
             }
             if !has_repertoire {
                 builder = builder.repertoire(Repertoire::unrestricted());
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn compiled_plan_tracks_every_matcher_in_priority_order() {
         let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
         for &rule in RuleId::ALL {
             builder = builder.action(rule, Action::Reject);
         }

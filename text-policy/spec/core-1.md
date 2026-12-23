@@ -58,7 +58,7 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
 | `hard_break` | `scalar` | `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029 | The scalar's name. |
 | `cr` | `scalar` | `cr`, `line-breaks`, for a CR not followed by LF | The scalar's name. |
 | `crlf` | none | `cr`, `line-breaks`, for a CR LF pair | `CRLF` |
-| `ideographic_space_context` | `scalar` | `nonstandard-separators` for U+3000; the repertoire under `cjk-limited@1` | The scalar's name. |
+| `ideographic_space_context` | `scalar` | `nonstandard-separators` for U+3000; the repertoire under `east-asian-text@1` | The scalar's name. |
 | `outside_repertoire` | `scalar` | the repertoire, for a character outside every selected pack, located with the marks attached to it | The scalar's name. |
 | `unsupported_spelling` | none | the repertoire, for a combining sequence whose base the packs admit but whose spelling no pack supports | `spelling not supported by the selected packs` |
 | `tag_payload` | none | `tag-payloads`; `invisibles` for a run of tag scalars inside one grapheme cluster | `tag payload` |
@@ -84,7 +84,7 @@ The `name` strings are display text for people, not identifiers: decide on `kind
 
 At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, which the catalogue's Location column gives, and each occurrence is a violation.
 
-For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation (U+3001, U+3002, U+300C, U+300D, U+300E, U+300F, U+3010, U+3011, U+30FB, U+301C, U+FF01, U+FF1F, U+FF08, U+FF09, U+FF0C, U+FF1A, U+FF1B), or U+3007 are admitted (while `cjk-limited@1` under the repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings).
+For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation (U+3001, U+3002, U+300C, U+300D, U+300E, U+300F, U+3010, U+3011, U+30FB, U+301C, U+FF01, U+FF1F, U+FF08, U+FF09, U+FF0C, U+FF1A, U+FF1B), or U+3007 are admitted (while `east-asian-text@1` under the repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings).
 
 ### Length limits
 
@@ -106,7 +106,7 @@ The ingress map projects decoded `x` back to the original input scalar by scalar
 
 ### Executed refusal examples
 
-Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
+Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--field prose@1 --allow latin-text@1`. `L` is `--field label@1 --allow latin-text@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
 
 The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Row 17 fails at the output check, after NFC reorders the virama; row 18 at the candidate check, before NFC could put the virama last.
 
@@ -121,7 +121,7 @@ The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is 
 | 7 | `\ue000a\U0001d400` | `-R private-use -R styled-alphanumerics` | Candidate | `private-use@1` `[0,3)`; `styled-alphanumerics@1` `[4,8)` |
 | 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | Candidate | `unassigned@1` `[0,3)`; `private-use@1` `[4,7)` |
 | 9 | `p\u0430ypal` | `P` | Candidate | `repertoire@1` `[1,3)` |
-| 10 | `p\u0430ypal` | `L -A cyrillic-limited` | Candidate | `mixed-script-words@1` `[0,7)` |
+| 10 | `p\u0430ypal` | `L -A cyrillic-text` | Candidate | `mixed-script-words@1` `[0,7)` |
 | 11 | `\u0301a` | `P` | Candidate | `detached-marks@1` `[0,2)`; `repertoire@1` `[0,2)` |
 | 12 | `\u212a` | `P` | Candidate | `repertoire@1` `[0,3)` |
 | 13 | `a  b\nc` | `L` | Candidate | `repeated-spaces@1` `[1,3)`; `line-breaks@1` `[4,5)` |
@@ -387,13 +387,13 @@ Each field has a set of *deleted scalars*: U+2060 and U+FEFF for `prose@1`, and 
 - **`source@1`.** Equivalence is byte identity of the decoded text: the preset repairs nothing, so two accepted texts give the same output exactly when they are the same text.
 - **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
 
-Each pair below gives the stated result with `text-inspect --write` under both `latin@1` and `any`, except where the last column names a refusal.
+Each pair below gives the stated result with `text-inspect --write` under both `latin-text@1` and `any`, except where the last column names a refusal.
 
 | Field | Pair | Equivalent? |
 | --- | --- | --- |
 | Both | `"a\u{200B}b"` and `"ab"` | Yes. U+200B is declared paste debris. |
 | Both | `"a\u{200C} b"` and `"a b"` | Yes. U+200C beside a space is declared paste debris. |
-| Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with `any`; `latin@1` refuses both. |
+| Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with `any`; `latin-text@1` refuses both. |
 | Both | `"caf\u{00E9}"` and `"cafe\u{0301}"` | Yes. Canonically equivalent. |
 | Label | `"a\u{2011}b"` and `"a-b"` | Yes. A label spells the listed hyphen as a hyphen-minus. |
 | Prose | `"a\u{2011}b"` and `"a-b"` | No. Prose keeps the nonbreaking hyphen. |

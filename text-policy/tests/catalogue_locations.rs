@@ -3,7 +3,7 @@
 //!
 //! Each row of the generated rule table gives one example input and the UTF-8 range of its match.
 //! With only that rule rejected, under an unrestricted repertoire (the repertoire's own row under
-//! `latin@1`), the input must be refused with exactly that one violation, located exactly there.
+//! `latin-text@1`), the input must be refused with exactly that one violation, located exactly there.
 //! A rule with a repair must, repaired alone, pass the input with one record of that rule that
 //! replaces the same range of the decoded input and comes from the same range of the original.
 //!
@@ -142,7 +142,7 @@ fn every_rule_has_a_location_whose_example_the_engine_reproduces() {
             Some(rule) => builder
                 .repertoire(Repertoire::unrestricted())
                 .action(rule, Action::Reject),
-            None => builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into())),
+            None => builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into())),
         }
         .build()
         .unwrap();

@@ -93,10 +93,10 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
 | `rule/blank-substitutes@1` | 1 | 1 | So 1 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
-| `repertoire/cjk-limited@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
-| `repertoire/cyrillic-limited@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/greek-limited@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/latin@1` | 1,110,645 | 53 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
+| `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
+| `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/latin-text@1` | 1,110,645 | 53 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
@@ -190,7 +190,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | mark-runs | exercised | `rule/excessive-marks@1` | `an_excessive_mark_run_is_one_occurrence`, `excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity`. One occurrence per run, however far it exceeds six marks; the run length is not yet a fact. |
 | ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1` | `nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions`, `ideographic_space_context_agrees_for_every_admitted_scalar`. An ideographic space beside CJK text passes without a fact. |
 | mixed-script-words | exercised | `rule/mixed-script-words@1` | `a_mixed_script_word_is_one_occurrence_over_the_word`, `mixed_script_checks_letter_and_mark_words`. A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script. |
-| pack-spellings | exercised | `repertoire/latin@1`, `repertoire/greek-limited@1`, `repertoire/cyrillic-limited@1`, `repertoire/cjk-limited@1` | `generated_spellings_agree_with_pinned_inputs`, `canonical_spellings_require_admitted_source_scalars` |
+| pack-spellings | exercised | `repertoire/latin-text@1`, `repertoire/greek-text@1`, `repertoire/cyrillic-text@1`, `repertoire/east-asian-text@1` | `generated_spellings_agree_with_pinned_inputs`, `canonical_spellings_require_admitted_source_scalars` |
 | grapheme-boundaries | deferred |  | a grapheme-cluster count and length facts |
 | decimal-runs | deferred |  | decimal digit sets and a mixed-decimal-run signal |
 | sequence-registries | deferred |  | enumeration of every registered emoji, variation, IVD and flag tag sequence |

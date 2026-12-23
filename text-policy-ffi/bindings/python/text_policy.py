@@ -1063,7 +1063,7 @@ class Policy:
     ) -> Policy:
         """Build a policy under the installed `edition`.
 
-        `repertoire` is `"any"`, the default, or pack IDs such as `["latin@1"]`. `preset`, such as `"prose@1"`,
+        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]`. `preset`, such as `"prose@1"`,
         gives the starting rules; `actions` then sets each named rule to `"reject"`, `"repair"`
         or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or

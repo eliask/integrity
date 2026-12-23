@@ -257,7 +257,7 @@ test("inspect counts only the rules and packs it asks for", () => {
   const listed = tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"], packs: false });
   assert.deepEqual(matched(listed), ["rule/bidi-controls@1"]);
   const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"] }));
-  assert.ok(withPacks.includes("repertoire/latin@1") && !withPacks.includes("rule/invisibles@1"));
+  assert.ok(withPacks.includes("repertoire/latin-text@1") && !withPacks.includes("rule/invisibles@1"));
   assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles@1"));
   assert.throws(
     () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule@1"] }),
@@ -379,9 +379,9 @@ test("Policy.build refuses what it cannot make", () => {
       'action must be one of "permit", "reject", "repair", got "off"',
     ],
     [
-      { repertoire: "latin@1" },
+      { repertoire: "latin-text@1" },
       STATUS_INVALID_ARGUMENT,
-      'repertoire must be "any" or an array of pack IDs, got "latin@1"',
+      'repertoire must be "any" or an array of pack IDs, got "latin-text@1"',
     ],
     [
       { repertoire: "any", limits: { lines: { max: 1 } } },
@@ -430,7 +430,7 @@ test("a policy reads back its settings, compares by its pin and migrates only to
     bom: "strip",
     edition: EDITION_ID,
     limits: { bytes: { max: 64 }, graphemes: { max: 20, min: 3 } },
-    repertoire: ["greek-limited@1", "latin@1"],
+    repertoire: ["greek-text@1", "latin-text@1"],
   };
   withPolicy(settings, (built) => {
     const parsed = tp.Policy.parse(built.policyString());
@@ -661,7 +661,7 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     edition: EDITION_ID,
     preset: "prose@1",
     actions: { "emoji@1": "reject", "line-end-whitespace@1": "permit" },
-    repertoire: ["latin@1", "greek-limited@1"],
+    repertoire: ["latin-text@1", "greek-text@1"],
     limits: { graphemes: { max: 80 }, bytes: { min: 0, max: null } },
     bom: "strip",
   });
@@ -669,7 +669,7 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     const pinned = policy.policyString();
     assert.equal(
       pinned.slice(0, pinned.lastIndexOf(":")),
-      `tp1:${EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
+      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
         "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
         "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
         "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +

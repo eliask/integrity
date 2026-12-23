@@ -1,5 +1,5 @@
 //! Multilingual orthographic coverage under unrestricted `prose@1` and `label@1`,
-//! plus explicit `latin@1` vs `Repertoire::unrestricted()` boundary checks.
+//! plus explicit `latin-text@1` vs `Repertoire::unrestricted()` boundary checks.
 #![forbid(unsafe_code)]
 #![allow(clippy::panic, clippy::unwrap_used)]
 
@@ -146,7 +146,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
     for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
         let restricted = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(field_id)
-            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
             .build()
             .unwrap();
         let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
@@ -181,7 +181,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                     );
                 }
                 other @ Admission::Pass(_) => panic!(
-                    "expected Refusal under latin@1 for `{label}` (`{field_id}`), got {other:?}"
+                    "expected Refusal under latin-text@1 for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }
 

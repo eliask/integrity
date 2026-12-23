@@ -25,45 +25,45 @@ rule/detached-marks@1 scalars=d110f8662fbb contexts=ed5a85f91f15 texts=64f864cce
 rule/excessive-marks@1 scalars=e3b0c44298fc contexts=e3b0c44298fc texts=171912bff97b baseline
 rule/blank@1 scalars=348d1f2fa88a contexts=f4d065472168 texts=5b24aa920e7f baseline
 rule/mixed-script-words@1 scalars=e3b0c44298fc contexts=451e5f8a3a23 texts=5dc075990941 baseline
-repertoire/cjk-limited@1 scalars=60ff10804f26 contexts=950fb8bb5bd2 texts=4d77fce3a5a1 baseline
-repertoire/cyrillic-limited@1 scalars=bf32910e00da contexts=2a97561ab6b4 texts=519ee1c1c93d baseline
-repertoire/greek-limited@1 scalars=deb91d1e289b contexts=02718543d595 texts=feda56306450 baseline
-repertoire/latin@1 scalars=ff1ed886fc57 contexts=303ab7c46610 texts=0c7c2336fb8f baseline
+repertoire/east-asian-text@1 scalars=60ff10804f26 contexts=950fb8bb5bd2 texts=4d77fce3a5a1 baseline
+repertoire/cyrillic-text@1 scalars=bf32910e00da contexts=2a97561ab6b4 texts=519ee1c1c93d baseline
+repertoire/greek-text@1 scalars=deb91d1e289b contexts=02718543d595 texts=feda56306450 baseline
+repertoire/latin-text@1 scalars=ff1ed886fc57 contexts=303ab7c46610 texts=0c7c2336fb8f baseline
 field/label@1:any scalars=c52f169e32d4 contexts=081adb12e806 texts=e5ce3f3afdc9 baseline
-field/label@1:latin@1 scalars=e2f35cd0ddc7 contexts=e0c02705aeef texts=a3ee5feec630 baseline
+field/label@1:latin-text@1 scalars=e2f35cd0ddc7 contexts=e0c02705aeef texts=a3ee5feec630 baseline
 field/prose@1:any scalars=4cb68efc3a37 contexts=0a99c82dfe95 texts=8cb1b48a1c59 baseline
-field/prose@1:latin@1 scalars=28c4d0c563a1 contexts=06cd364f8a85 texts=7b178568db35 baseline
+field/prose@1:latin-text@1 scalars=28c4d0c563a1 contexts=06cd364f8a85 texts=7b178568db35 baseline
 field/label@1:any scalars=b46a08f601f1 contexts=1f3a3e0f1073 texts=b6a630834270 decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/label@1:any
 refusal/label@1:any scalars=23f90788c47a contexts=a2eaddaf3ee5 texts=18b2963aa3af S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
-field/label@1:latin@1 scalars=2e716fc449d6 contexts=a2a779b2d20a texts=26e5a93a734e decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/label@1:latin@1
-refusal/label@1:latin@1 scalars=6a055358a522 contexts=6057276b9295 texts=ec40038d0c91 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
+field/label@1:latin-text@1 scalars=2e716fc449d6 contexts=a2a779b2d20a texts=26e5a93a734e decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/label@1:latin-text@1
+refusal/label@1:latin-text@1 scalars=6a055358a522 contexts=6057276b9295 texts=ec40038d0c91 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
 field/prose@1:any scalars=7b89fef8fc16 contexts=256d34ea0ef7 texts=3143397b94bf decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/prose@1:any
 refusal/prose@1:any scalars=c38c0e36ce2c contexts=5f5e871faad3 texts=155f16c990bb S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
-field/prose@1:latin@1 scalars=b53b7aa9a432 contexts=cd12cb272a66 texts=847f484c3340 decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/prose@1:latin@1
-refusal/prose@1:latin@1 scalars=c5b12d98c738 contexts=2af04533e26c texts=f8f85fc63311 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
+field/prose@1:latin-text@1 scalars=b53b7aa9a432 contexts=cd12cb272a66 texts=847f484c3340 decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/prose@1:latin-text@1
+refusal/prose@1:latin-text@1 scalars=c5b12d98c738 contexts=2af04533e26c texts=f8f85fc63311 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
 rule/invisibles@1 scalars=d5565e7e4fb5 contexts=4daf0277597b texts=ee262531473e U+00AD: soft hyphens left invisibles@1 for their own rule, soft-hyphens@1
 rule/soft-hyphens@1 scalars=38605f023829 contexts=92e8322d9f29 texts=6ff15eda0705 new rule: matches U+00AD and repairs it by deletion
 rule/paste-debris@1 scalars=2ea5cd573c49 contexts=3ffbafbb30d8 texts=f2e59f244ccf U+00AD: soft hyphens left paste-debris@1 for soft-hyphens@1; catalogue examples: the Thai example uses U+2060, the zero-width-space example became hand U+200B book
 rule/space-variants@1 texts=92c11f10a56e catalogue examples: prose-typography-pass added, with U+00A0, U+202F, U+2007 and U+2011
 rule/hyphen-variants@1 texts=8e0db8a9efa5 catalogue examples: prose-typography-pass added, with U+00A0, U+202F, U+2007 and U+2011
-repertoire/cjk-limited@1 texts=987dee4769e3 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
-repertoire/cyrillic-limited@1 texts=d70c5b139ca9 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
-repertoire/greek-limited@1 texts=f8e3cf183786 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
-repertoire/latin@1 texts=720a1dd5df7b catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
+repertoire/east-asian-text@1 texts=987dee4769e3 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
+repertoire/cyrillic-text@1 texts=d70c5b139ca9 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
+repertoire/greek-text@1 texts=f8e3cf183786 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
+repertoire/latin-text@1 texts=720a1dd5df7b catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
 field/label@1:any texts=b18d3ce462f2 catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
 refusal/label@1:any contexts=7b55dec42278 U+00AD: deleting a soft hyphen between marks still changes grapheme segmentation, and the refusal now names soft-hyphens@1 instead of paste-debris@1
-field/label@1:latin@1 texts=a85c6ca6936a catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
-refusal/label@1:latin@1 contexts=78eeb6ef6683 texts=c419dd15fe77 U+00AD: deleting a soft hyphen between marks still changes grapheme segmentation, and the refusal now names soft-hyphens@1 instead of paste-debris@1; texts: catalogue examples added and changed
+field/label@1:latin-text@1 texts=a85c6ca6936a catalogue examples: prose-typography-pass and the two soft-hyphens@1 examples added, the Thai and zero-width-space examples changed
+refusal/label@1:latin-text@1 contexts=78eeb6ef6683 texts=c419dd15fe77 U+00AD: deleting a soft hyphen between marks still changes grapheme segmentation, and the refusal now names soft-hyphens@1 instead of paste-debris@1; texts: catalogue examples added and changed
 field/prose@1:any scalars=e143b59ae482 contexts=eb419e86e273 texts=14c8d290eed7 U+00A0, U+202F, U+2007, U+2011, U+2010, other space variants and U+00AD: prose@1 keeps them, no longer repairing space and hyphen variants or deleting soft hyphens as paste debris; texts: catalogue examples added and changed
 refusal/prose@1:any contexts=fd2f7d9003b1 U+00AD: prose@1 keeps a soft hyphen between marks, so the candidate check refuses the detached mark or invisible beside it instead of the paste-debris repair refusing its deletion
-field/prose@1:latin@1 scalars=a3359dca0238 contexts=b7e5a8e405cc texts=4fe497528cd3 U+00A0, U+202F, U+2007, U+2011, U+2010, other space variants and U+00AD: prose@1 keeps them, and latin@1 refuses them where it lacks them; texts: catalogue examples added and changed
-refusal/prose@1:latin@1 scalars=26bf3f57f0ee contexts=66d3b6730085 texts=5540f3c7a1ea U+00A0, U+202F, U+2007, U+2011, U+2010, other space variants and U+00AD: kept by prose@1, they now reach the repertoire check, and latin@1 refuses those it lacks; texts: catalogue examples added and changed
-repertoire/cjk-limited@1 scalars=df0eaddc90d7 contexts=f5324000ca7a texts=f5df09374a12 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
-repertoire/cyrillic-limited@1 scalars=ae8812c26ff7 contexts=13f576171b43 texts=45be50d02278 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
-repertoire/greek-limited@1 scalars=71e086730d61 contexts=b08d1600730c texts=764739d23daf U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
-repertoire/latin@1 scalars=cc1cdd9cb530 contexts=9e39e1d4bd10 texts=781d09f3aaca U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
-field/prose@1:latin@1 scalars=bd205d68f740 contexts=0e8ab803489c texts=15ce048678d2 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: latin@1 admits them, so prose@1 with latin@1 passes them unchanged instead of refusing them
-refusal/prose@1:latin@1 contexts=86cc1430cbea texts=e3e92773f304 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: prose@1 with latin@1 no longer refuses them, so their refusals are gone
+field/prose@1:latin-text@1 scalars=a3359dca0238 contexts=b7e5a8e405cc texts=4fe497528cd3 U+00A0, U+202F, U+2007, U+2011, U+2010, other space variants and U+00AD: prose@1 keeps them, and latin-text@1 refuses them where it lacks them; texts: catalogue examples added and changed
+refusal/prose@1:latin-text@1 scalars=26bf3f57f0ee contexts=66d3b6730085 texts=5540f3c7a1ea U+00A0, U+202F, U+2007, U+2011, U+2010, other space variants and U+00AD: kept by prose@1, they now reach the repertoire check, and latin-text@1 refuses those it lacks; texts: catalogue examples added and changed
+repertoire/east-asian-text@1 scalars=df0eaddc90d7 contexts=f5324000ca7a texts=f5df09374a12 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
+repertoire/cyrillic-text@1 scalars=ae8812c26ff7 contexts=13f576171b43 texts=45be50d02278 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
+repertoire/greek-text@1 scalars=71e086730d61 contexts=b08d1600730c texts=764739d23daf U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
+repertoire/latin-text@1 scalars=cc1cdd9cb530 contexts=9e39e1d4bd10 texts=781d09f3aaca U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: every pack now admits the typography prose@1 keeps, so the pack no longer reports them
+field/prose@1:latin-text@1 scalars=bd205d68f740 contexts=0e8ab803489c texts=15ce048678d2 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: latin-text@1 admits them, so prose@1 with latin-text@1 passes them unchanged instead of refusing them
+refusal/prose@1:latin-text@1 contexts=86cc1430cbea texts=e3e92773f304 U+00A0, U+202F, U+2007, other space variants, U+2010, U+2011 and U+00AD: prose@1 with latin-text@1 no longer refuses them, so their refusals are gone
 rule/tag-payloads@1 texts=f1d09e469717 the language-tag exemption is removed, and catalogue examples were added
 rule/bidi-controls@1 scalars=305d4902d6e7 contexts=e78900c5c869 texts=f3e645eb9450 narrowed: U+200E, U+200F and U+061C moved to direction-marks@1
 rule/direction-marks@1 scalars=1c5c219531b9 contexts=1bac52eced83 texts=ced6de02632b new rule: the three direction marks, except one at either edge of a text holding other characters
@@ -81,29 +81,29 @@ rule/line-end-whitespace@1 texts=c071ebb1692c catalogue examples for the new rul
 rule/detached-marks@1 scalars=f9581e88d764 contexts=4a7f3b4d8e40 texts=d24cf198d463 passes over format characters that extend a cluster (U+200C, the tag characters), which other rules judge
 rule/blank@1 texts=dad67ad6a774 catalogue examples for the new rules joined the probe texts
 rule/blank-substitutes@1 scalars=0a0848418baa contexts=106d2d5af158 texts=b8b91236a819 new rule: U+2800 outside Braille text
-repertoire/cjk-limited@1 scalars=cb328bde5d65 contexts=0097b570ce9c texts=22f555cf2d0e shared ordinary symbols, fullwidth ASCII forms and halfwidth katakana added; marks after an outside letter join its violation
-repertoire/cyrillic-limited@1 scalars=7798cb304727 contexts=97df339e2bf2 texts=fc7edadb5416 shared ordinary symbols and Russian stress spellings added; marks after an outside letter join its violation
-repertoire/greek-limited@1 scalars=7b667a6ab2e4 contexts=c2c430b38825 texts=3194c6d88811 shared ordinary symbols and polytonic Greek added; marks after an outside letter join its violation
-repertoire/latin@1 scalars=d4793d0db773 contexts=425fc54556bb texts=53b197bf294e shared ordinary symbols added; marks after an outside letter join its violation
+repertoire/east-asian-text@1 scalars=cb328bde5d65 contexts=0097b570ce9c texts=22f555cf2d0e shared ordinary symbols, fullwidth ASCII forms and halfwidth katakana added; marks after an outside letter join its violation
+repertoire/cyrillic-text@1 scalars=7798cb304727 contexts=97df339e2bf2 texts=fc7edadb5416 shared ordinary symbols and Russian stress spellings added; marks after an outside letter join its violation
+repertoire/greek-text@1 scalars=7b667a6ab2e4 contexts=c2c430b38825 texts=3194c6d88811 shared ordinary symbols and polytonic Greek added; marks after an outside letter join its violation
+repertoire/latin-text@1 scalars=d4793d0db773 contexts=425fc54556bb texts=53b197bf294e shared ordinary symbols added; marks after an outside letter join its violation
 field/label@1:any scalars=ff1af6b2c73f contexts=5a7c2c152de1 texts=709863eee12e label@1 rejects direction-marks@1, blank-substitutes@1 and object-replacements@1; bidi-controls@1 and detached-marks@1 narrowed
 refusal/label@1:any scalars=80b089fe50b0 contexts=84664bda72d3 texts=c8d551149e38 label@1 rejects direction-marks@1, blank-substitutes@1 and object-replacements@1; bidi-controls@1 and detached-marks@1 narrowed
-field/label@1:latin@1 scalars=a4462d3bbffa contexts=1552917c81e0 texts=c09c45ff7e5c label@1 rule changes, and latin@1 shares the ordinary symbols
-refusal/label@1:latin@1 scalars=d51323d7cb56 contexts=ff3d076135e0 texts=10acc83e23ac label@1 rule changes; latin@1 symbols and the outside-letter location
+field/label@1:latin-text@1 scalars=a4462d3bbffa contexts=1552917c81e0 texts=c09c45ff7e5c label@1 rule changes, and latin-text@1 shares the ordinary symbols
+refusal/label@1:latin-text@1 scalars=d51323d7cb56 contexts=ff3d076135e0 texts=10acc83e23ac label@1 rule changes; latin-text@1 symbols and the outside-letter location
 field/prose@1:any scalars=33fd7d30da38 contexts=a6ae720f9efe texts=62fdbdd77548 prose@1 rejects object-replacements@1; bidi-controls@1 and detached-marks@1 narrowed
 refusal/prose@1:any scalars=03209ad11bb5 contexts=0ae15ffc48d8 texts=abd7e4f0d61e prose@1 rejects object-replacements@1; bidi-controls@1 and detached-marks@1 narrowed
-field/prose@1:latin@1 scalars=0368af5f2e97 contexts=add78bd2e224 texts=12c43dec83aa prose@1 rule changes, and latin@1 shares the ordinary symbols
-refusal/prose@1:latin@1 scalars=6a14fabf9154 contexts=f052fd622890 texts=7e13ec26ae82 prose@1 rule changes; latin@1 symbols and the outside-letter location
+field/prose@1:latin-text@1 scalars=0368af5f2e97 contexts=add78bd2e224 texts=12c43dec83aa prose@1 rule changes, and latin-text@1 shares the ordinary symbols
+refusal/prose@1:latin-text@1 scalars=6a14fabf9154 contexts=f052fd622890 texts=7e13ec26ae82 prose@1 rule changes; latin-text@1 symbols and the outside-letter location
 field/source@1:any scalars=96c2b9e1a233 contexts=0e431b8e5146 texts=0c97ea829ef4 new preset source@1
 refusal/source@1:any scalars=3f35b82acf9e contexts=d8f1e5728190 texts=85f1bdcf056c new preset source@1
-field/source@1:latin@1 scalars=653f409d41fd contexts=4ba7a1b4f259 texts=8ed20e5021a4 new preset source@1
-refusal/source@1:latin@1 scalars=18bf82f32260 contexts=2c315508b17e texts=eab12b3c7207 new preset source@1
-repertoire/cjk-limited@1 scalars=de92a4d8e29a contexts=401cb160306f admits U+3012 POSTAL MARK and U+266A EIGHTH NOTE
-repertoire/cyrillic-limited@1 texts=a0c7e71cfaf4 a catalogue example with U+3012 and U+266A joined the probe texts
-repertoire/greek-limited@1 texts=045cd7a5235a a catalogue example with U+3012 and U+266A joined the probe texts
-repertoire/latin@1 texts=a506271952d6 a catalogue example with U+3012 and U+266A joined the probe texts
-field/label@1:latin@1 texts=b10200f6f0e7 a catalogue example with U+3012 and U+266A joined the probe texts
-refusal/label@1:latin@1 texts=c5829c9f2c16 a catalogue example with U+3012 and U+266A joined the probe texts
-field/prose@1:latin@1 texts=ceee124d77c1 a catalogue example with U+3012 and U+266A joined the probe texts
-refusal/prose@1:latin@1 texts=3d4afc585bf8 a catalogue example with U+3012 and U+266A joined the probe texts
-field/source@1:latin@1 texts=8670f0224d6a a catalogue example with U+3012 and U+266A joined the probe texts
-refusal/source@1:latin@1 texts=1010e39e60e5 a catalogue example with U+3012 and U+266A joined the probe texts
+field/source@1:latin-text@1 scalars=653f409d41fd contexts=4ba7a1b4f259 texts=8ed20e5021a4 new preset source@1
+refusal/source@1:latin-text@1 scalars=18bf82f32260 contexts=2c315508b17e texts=eab12b3c7207 new preset source@1
+repertoire/east-asian-text@1 scalars=de92a4d8e29a contexts=401cb160306f admits U+3012 POSTAL MARK and U+266A EIGHTH NOTE
+repertoire/cyrillic-text@1 texts=a0c7e71cfaf4 a catalogue example with U+3012 and U+266A joined the probe texts
+repertoire/greek-text@1 texts=045cd7a5235a a catalogue example with U+3012 and U+266A joined the probe texts
+repertoire/latin-text@1 texts=a506271952d6 a catalogue example with U+3012 and U+266A joined the probe texts
+field/label@1:latin-text@1 texts=b10200f6f0e7 a catalogue example with U+3012 and U+266A joined the probe texts
+refusal/label@1:latin-text@1 texts=c5829c9f2c16 a catalogue example with U+3012 and U+266A joined the probe texts
+field/prose@1:latin-text@1 texts=ceee124d77c1 a catalogue example with U+3012 and U+266A joined the probe texts
+refusal/prose@1:latin-text@1 texts=3d4afc585bf8 a catalogue example with U+3012 and U+266A joined the probe texts
+field/source@1:latin-text@1 texts=8670f0224d6a a catalogue example with U+3012 and U+266A joined the probe texts
+refusal/source@1:latin-text@1 texts=1010e39e60e5 a catalogue example with U+3012 and U+266A joined the probe texts

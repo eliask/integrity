@@ -59,10 +59,10 @@ fn pack_and_preset_ids_round_trip_and_sort_lexically() {
     assert_eq!(
         PackId::ALL,
         &[
-            PackId::CJK_LIMITED_V1,
-            PackId::CYRILLIC_LIMITED_V1,
-            PackId::GREEK_LIMITED_V1,
-            PackId::LATIN_V1,
+            PackId::CYRILLIC_TEXT_V1,
+            PackId::EAST_ASIAN_TEXT_V1,
+            PackId::GREEK_TEXT_V1,
+            PackId::LATIN_TEXT_V1,
         ]
     );
     assert_eq!(PackId::from_id("unknown@1"), None);
@@ -134,32 +134,32 @@ fn pack_set_rejects_empty_deduplicates_and_merges() {
     );
     assert_eq!(PackSet::new([]), Err(BuildError::EmptyPacks));
 
-    let repeated_input = std::iter::repeat_n(PackId::LATIN_V1, 40)
-        .chain(std::iter::repeat_n(PackId::CJK_LIMITED_V1, 40));
+    let repeated_input = std::iter::repeat_n(PackId::LATIN_TEXT_V1, 40)
+        .chain(std::iter::repeat_n(PackId::EAST_ASIAN_TEXT_V1, 40));
     let mut set = PackSet::new(repeated_input).unwrap();
     assert_eq!(set.len(), 2);
     assert!(!set.is_empty());
-    assert!(set.contains(PackId::CJK_LIMITED_V1));
-    assert!(set.contains(PackId::LATIN_V1));
-    assert!(!set.contains(PackId::GREEK_LIMITED_V1));
+    assert!(set.contains(PackId::EAST_ASIAN_TEXT_V1));
+    assert!(set.contains(PackId::LATIN_TEXT_V1));
+    assert!(!set.contains(PackId::GREEK_TEXT_V1));
     assert_eq!(
         set.iter().collect::<Vec<_>>(),
-        [PackId::CJK_LIMITED_V1, PackId::LATIN_V1]
+        [PackId::EAST_ASIAN_TEXT_V1, PackId::LATIN_TEXT_V1]
     );
 
-    set.insert(PackId::GREEK_LIMITED_V1);
-    set.insert(PackId::LATIN_V1);
+    set.insert(PackId::GREEK_TEXT_V1);
+    set.insert(PackId::LATIN_TEXT_V1);
     assert_eq!(set.len(), 3);
     assert_eq!(
         set.iter().collect::<Vec<_>>(),
         [
-            PackId::CJK_LIMITED_V1,
-            PackId::GREEK_LIMITED_V1,
-            PackId::LATIN_V1
+            PackId::EAST_ASIAN_TEXT_V1,
+            PackId::GREEK_TEXT_V1,
+            PackId::LATIN_TEXT_V1
         ]
     );
 
-    let single = PackSet::single(PackId::CYRILLIC_LIMITED_V1);
+    let single = PackSet::single(PackId::CYRILLIC_TEXT_V1);
     assert_eq!(single.len(), 1);
     let mut union = set;
     for pack in single.iter() {
@@ -168,10 +168,10 @@ fn pack_set_rejects_empty_deduplicates_and_merges() {
     assert_eq!(
         union,
         PackSet::new([
-            PackId::LATIN_V1,
-            PackId::GREEK_LIMITED_V1,
-            PackId::CYRILLIC_LIMITED_V1,
-            PackId::CJK_LIMITED_V1,
+            PackId::LATIN_TEXT_V1,
+            PackId::GREEK_TEXT_V1,
+            PackId::CYRILLIC_TEXT_V1,
+            PackId::EAST_ASIAN_TEXT_V1,
         ])
         .unwrap()
     );
@@ -183,7 +183,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     let unrestricted = Repertoire::unrestricted();
     assert_eq!(unrestricted.pack_set(), None);
 
-    let packs = PackSet::single(PackId::LATIN_V1);
+    let packs = PackSet::single(PackId::LATIN_TEXT_V1);
     let restricted = Repertoire::packs(packs);
     assert_eq!(restricted.pack_set(), Some(&packs));
 
@@ -224,7 +224,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     assert_eq!(latin_policy.repertoire().pack_set().unwrap(), &packs);
     assert_eq!(latin_policy.rules().count(), 0);
     assert_eq!(accepted(&latin_policy, "hello"), "hello");
-    // The Cyrillic U+0430 is outside latin@1.
+    // The Cyrillic U+0430 is outside latin-text@1.
     let outside = refused(&latin_policy, "p\u{0430}ypal");
     assert_eq!(outside.at(), CheckPoint::Candidate);
     let witnesses: Vec<(&Reason, Location<'_>)> = outside

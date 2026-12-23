@@ -162,8 +162,8 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(restored.policyString, label.string);
     assert.equal(restored.field, "label@1");
     assert.equal(restored.label, "Single-line label");
-    assert.deepEqual(restored.packs, ["greek-limited@1", "latin@1"]);
-    assert.equal(restored.repertoire, "Greek (limited) and Latin");
+    assert.deepEqual(restored.packs, ["greek-text@1", "latin-text@1"]);
+    assert.equal(restored.repertoire, "Greek text and Latin text");
     assert.equal(restored.limits, "At most 80 grapheme clusters");
     assert.equal(restored.linkError, null);
     assert.notEqual(restored.verdict, "Not checked");
@@ -182,12 +182,12 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     await checkSizes("restored");
 
     // A short-form link: resolved and rewritten to the pinned form. The `+` between packs survives.
-    const short = VECTORS.short["label@1:greek-limited@1+latin@1:graphemes=..80"];
+    const short = VECTORS.short["label@1:greek-text@1+latin-text@1:graphemes=..80"];
     assert.match(short.short, /\+/);
     const opened = await open(short.short, "short link");
     assert.equal(opened.hash, `#${short.pinned}`);
     assert.equal(opened.policyString, short.pinned);
-    assert.deepEqual(opened.packs, ["greek-limited@1", "latin@1"]);
+    assert.deepEqual(opened.packs, ["greek-text@1", "latin-text@1"]);
     measure(`short-form link as opened (${short.short})`, `${pageUrl}#${short.short}`);
     measure("the same link rewritten to its pinned string", opened.href);
 
@@ -197,7 +197,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     const reloaded = await read();
     assert.equal(reloaded.hash, `#${short.pinned}`);
     assert.equal(reloaded.policyString, short.pinned);
-    assert.deepEqual(reloaded.packs, ["greek-limited@1", "latin@1"]);
+    assert.deepEqual(reloaded.packs, ["greek-text@1", "latin-text@1"]);
 
     // Refused links keep the URL, explain why, and check nothing.
     const checksum = VECTORS.invalid["checksum-changed"].string;
@@ -261,7 +261,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     const packs = await read();
     assert.equal(packs.policyString, PROSE_LATIN);
     assert.equal(packs.label, "Multiline prose");
-    assert.equal(packs.repertoire, "Latin");
+    assert.equal(packs.repertoire, "Latin text");
 
     // An edited preset: a rule edit makes the policy the preset, modified, and the link follows.
     await setRule("emoji@1", "reject");

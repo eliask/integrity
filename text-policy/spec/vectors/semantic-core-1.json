@@ -7,7 +7,7 @@
   "vectors": [
     {
       "id": "ingress-str-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:non-nfc@1=repair:6faedb4edc2fe00c",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:non-nfc@1=repair:694d7fc2728416db",
       "input": {
         "kind": "str",
         "text": "e\u0301 @name"
@@ -103,7 +103,7 @@
     },
     {
       "id": "ingress-utf8-bytes-bom-stripped",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bom=strip,non-nfc@1=repair:4f36ce25d9d1fcc6",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bom=strip,non-nfc@1=repair:22649fa839438ba7",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -419,7 +419,7 @@
     },
     {
       "id": "ingress-utf16be-bytes-no-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:non-nfc@1=repair:6faedb4edc2fe00c",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:non-nfc@1=repair:694d7fc2728416db",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -990,7 +990,7 @@
     },
     {
       "id": "ledger-1-prose-zwsp-cr-space-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a\u200b\r \n"
@@ -1068,7 +1068,7 @@
     },
     {
       "id": "ledger-2-label-tab-nbsp-hyphen-nfd-space-crlf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "\t\u00a0a\u2010e\u0301 \r\n"
@@ -1197,7 +1197,7 @@
     },
     {
       "id": "ledger-3-prose-nbsp-zwsp-thinsp-cr",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a\u00a0\u200b\u2009\r"
@@ -1281,7 +1281,7 @@
     },
     {
       "id": "ledger-4-label-cr-zwsp-sp-tab-a-nbsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "\r\u200b \ta\u00a0"
@@ -1394,7 +1394,7 @@
     },
     {
       "id": "ledger-5-prose-two-lines-nbsp-narrownbsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"
@@ -1596,7 +1596,7 @@
     },
     {
       "id": "ledger-8-prose-adjacent-nfc-segments",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "e\u0301e\u0301"
@@ -2038,7 +2038,7 @@
     },
     {
       "id": "tiebreak-repertoire-before-earlier-mixed-script",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:eb0442ab17a86eba",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:315a422cc89d0346",
       "input": {
         "kind": "str",
         "text": "a\u03b1b \u0430"
@@ -2121,7 +2121,7 @@
     },
     {
       "id": "tiebreak-mixed-script-when-repertoire-satisfied",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-limited@1+latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:75ac8ac0c0232299",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:df34ed2e0ee59c53",
       "input": {
         "kind": "str",
         "text": "p\u0430ypal"
@@ -2178,7 +2178,7 @@
     },
     {
       "id": "tiebreak-candidate-repertoire-before-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "\u212a"
@@ -2777,7 +2777,7 @@
     },
     {
       "id": "repertoire-prose-latin-cyrillic-letter",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "p\u0430ypal"
@@ -2833,7 +2833,7 @@
     },
     {
       "id": "repertoire-prose-latin-leading-mark",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "\u0301a"
@@ -2915,7 +2915,7 @@
     },
     {
       "id": "tiebreak-label-line-breaks-over-repeated-spaces",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "a  b\nc"
@@ -3463,7 +3463,7 @@
     },
     {
       "id": "pack-typography-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
@@ -3489,7 +3489,7 @@
     },
     {
       "id": "pack-typography-label-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
@@ -3608,7 +3608,7 @@
     },
     {
       "id": "label-repeated-spaces-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "a  b"
@@ -3665,7 +3665,7 @@
     },
     {
       "id": "label-single-space-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "input": {
         "kind": "str",
         "text": "a b"
@@ -3691,7 +3691,7 @@
     },
     {
       "id": "tiebreak-line-end-mark-conflict",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a \u0301"
@@ -5779,7 +5779,7 @@
     },
     {
       "id": "repertoire-unsupported-spelling",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "\u1ecd\u0301"
@@ -5834,7 +5834,7 @@
     },
     {
       "id": "repertoire-outside-letter-with-its-marks",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a\u0645\u064e"
@@ -5890,7 +5890,7 @@
     },
     {
       "id": "repertoire-cjk-width-forms-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cjk-limited@1+latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:49744caf49701e12",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:east-asian-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:d1c5649eb40d1ef3",
       "input": {
         "kind": "str",
         "text": "\uff11\uff10\u6642\uff5e\uff11\uff12\u6642 \uff94\uff8f\uff80\uff9e"
@@ -5916,7 +5916,7 @@
     },
     {
       "id": "repertoire-cyrillic-russian-stress-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-limited@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:f4eda9ead2fe443b",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:e372f50157d208a5",
       "input": {
         "kind": "str",
         "text": "\u0437\u0430\u0301\u043c\u043e\u043a"
@@ -5942,7 +5942,7 @@
     },
     {
       "id": "repertoire-greek-polytonic-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:5e83f315c0822621",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:7e45cabfbaae8144",
       "input": {
         "kind": "str",
         "text": "\u1f00\u03bd\u03b8\u03c1\u03c9\u03c0\u03bf\u03c2"
@@ -5970,7 +5970,7 @@
   "equivalence_pairs": [
     {
       "id": "equiv-paste-debris-zwsp-prose",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\u200bb"
@@ -5983,7 +5983,7 @@
     },
     {
       "id": "equiv-paste-debris-zwsp-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "first": {
         "kind": "str",
         "text": "a\u200bb"
@@ -5996,7 +5996,7 @@
     },
     {
       "id": "equiv-nfc-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -6009,7 +6009,7 @@
     },
     {
       "id": "equiv-nfc-prose",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -6022,7 +6022,7 @@
     },
     {
       "id": "equiv-hyphen-variants-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -6048,7 +6048,7 @@
     },
     {
       "id": "distinct-hyphen-variants-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -6061,7 +6061,7 @@
     },
     {
       "id": "equiv-label-edge-ws-and-space-variants",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "first": {
         "kind": "str",
         "text": "\t a\u00a0b\r\n"
@@ -6074,7 +6074,7 @@
     },
     {
       "id": "distinct-label-interior-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:46e1e7c67a8d7b97",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
       "first": {
         "kind": "str",
         "text": "a b"
@@ -6087,7 +6087,7 @@
     },
     {
       "id": "equiv-prose-crlf-vs-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -6100,7 +6100,7 @@
     },
     {
       "id": "distinct-prose-crlf-vs-cr-zwsp-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -6113,7 +6113,7 @@
     },
     {
       "id": "equiv-prose-cr-zwsp-lf-vs-lf-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\r\u200b\nb"
@@ -6126,7 +6126,7 @@
     },
     {
       "id": "equiv-prose-cr-space-lf-vs-lf-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -6139,7 +6139,7 @@
     },
     {
       "id": "distinct-prose-cr-space-lf-vs-crlf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -6152,7 +6152,7 @@
     },
     {
       "id": "distinct-prose-leading-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": " a"
@@ -6165,7 +6165,7 @@
     },
     {
       "id": "distinct-prose-double-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "first": {
         "kind": "str",
         "text": "a  b"
@@ -6271,7 +6271,7 @@
     },
     {
       "id": "reentry-idempotent-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4e388d818d1b5bb",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"

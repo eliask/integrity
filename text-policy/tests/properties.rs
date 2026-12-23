@@ -34,10 +34,10 @@ use unicode_normalization::UnicodeNormalization;
 type TestResult = Result<(), String>;
 
 const PACKS: [PackId; 4] = [
-    PackId::LATIN_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::CJK_LIMITED_V1,
+    PackId::LATIN_TEXT_V1,
+    PackId::GREEK_TEXT_V1,
+    PackId::CYRILLIC_TEXT_V1,
+    PackId::EAST_ASIAN_TEXT_V1,
 ];
 
 const PACK_COMBINATIONS: usize = 1 << PACKS.len();
@@ -457,7 +457,7 @@ fn same_apart_from_diagnostic(a: &Admission<'_>, b: &Admission<'_>) -> bool {
 fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResult {
     let profile_a = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -607,7 +607,7 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let limit_min_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -862,7 +862,7 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     let label = preset_policy_for_mask(PresetId::LABEL_V1, 1)?;
     let label_strip = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
         .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
@@ -973,7 +973,7 @@ fn assert_native_char_attribution(
 fn mandatory_attribution_contracts() -> TestResult {
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
         .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
@@ -1300,7 +1300,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     // on the pre-NFC candidate check.
     let rep_cases: [(PackId, &[&str]); 3] = [
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             &[
                 "\u{212A}",  // Kelvin sign -> NFC 'K'
                 "\u{1FEF}",  // Greek varia -> NFC '`'
@@ -1310,7 +1310,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             ],
         ),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             &[
                 "e\u{0301}", // Composed 'é' and 'e' are both outside Greek-only pack
                 "\u{037E}",  // Greek question mark -> NFC ';'
@@ -1318,7 +1318,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             ],
         ),
         (
-            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CYRILLIC_TEXT_V1,
             &[
                 "e\u{0301}",
                 "\u{212A}",
@@ -1362,15 +1362,15 @@ fn no_laundering_through_nfc_alone() -> TestResult {
 #[test]
 fn builder_and_derived_order_independence() -> TestResult {
     let packs_a = PackSet::new([
-        PackId::LATIN_V1,
-        PackId::CJK_LIMITED_V1,
-        PackId::GREEK_LIMITED_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::EAST_ASIAN_TEXT_V1,
+        PackId::GREEK_TEXT_V1,
     ])
     .map_err(|e| format!("{e:?}"))?;
     let packs_b = PackSet::new([
-        PackId::GREEK_LIMITED_V1,
-        PackId::LATIN_V1,
-        PackId::CJK_LIMITED_V1,
+        PackId::GREEK_TEXT_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::EAST_ASIAN_TEXT_V1,
     ])
     .map_err(|e| format!("{e:?}"))?;
 
@@ -1483,9 +1483,9 @@ fn builder_and_derived_order_independence() -> TestResult {
         )
         .repertoire(Repertoire::packs(
             PackSet::new([
-                PackId::CJK_LIMITED_V1,
-                PackId::GREEK_LIMITED_V1,
-                PackId::LATIN_V1,
+                PackId::EAST_ASIAN_TEXT_V1,
+                PackId::GREEK_TEXT_V1,
+                PackId::LATIN_TEXT_V1,
             ])
             .map_err(|e| format!("{e:?}"))?,
         ))
@@ -1503,7 +1503,7 @@ fn builder_and_derived_order_independence() -> TestResult {
         .into_builder()
         .action(RuleId::CR_V1, Action::Permit)
         .action(RuleId::CR_V1, Action::Repair)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_LIMITED_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -1523,7 +1523,7 @@ fn builder_and_derived_order_independence() -> TestResult {
                 max: Some(80),
             },
         )
-        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_LIMITED_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
         .action(RuleId::CR_V1, Action::Permit)
         .action(RuleId::CR_V1, Action::Repair)
         .build()
@@ -1888,7 +1888,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
     for &preset in PresetId::ALL {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
             .build()
             .map_err(|e| format!("{e:?}"))?;
         let (total, accepted) = check_completeness_and_soundness(
@@ -2244,7 +2244,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1])
+            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1])
                 .map_err(|e| format!("{e:?}"))?,
         ))
         .limit(
@@ -2264,7 +2264,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
     for (short, expected) in [
-        ("label@1:greek-limited@1+latin@1:graphemes=..80", &label),
+        ("label@1:greek-text@1+latin-text@1:graphemes=..80", &label),
         (
             "any:bidi-controls@1=reject,controls@1=reject,non-nfc@1=repair",
             &custom,
@@ -2285,7 +2285,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
         let label_profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::LABEL_V1)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
             .bom(bom_mode)
             .build()
             .map_err(|e| format!("{e:?}"))?;
@@ -2417,7 +2417,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     // Verify leading BOM bytes under BomMode::Text are NOT stripped (treated as U+FEFF text).
     let text_label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let le_with_bom_bytes = encode_utf16_le("abc", true);
@@ -2497,7 +2497,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     // was asked for.
     let pinned_policy = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
@@ -2524,18 +2524,21 @@ fn edition_stability_and_manifest_identity() -> TestResult {
 
     // Pack snapshots / memberships match pinned fixtures through admission by the repertoire.
     let pack_fixtures: [(PackId, &str); 4] = [
-        (PackId::LATIN_V1, include_str!("fixtures/latin@1.txt")),
         (
-            PackId::GREEK_LIMITED_V1,
-            include_str!("fixtures/greek-limited@1.txt"),
+            PackId::LATIN_TEXT_V1,
+            include_str!("fixtures/latin-text@1.txt"),
         ),
         (
-            PackId::CYRILLIC_LIMITED_V1,
-            include_str!("fixtures/cyrillic-limited@1.txt"),
+            PackId::GREEK_TEXT_V1,
+            include_str!("fixtures/greek-text@1.txt"),
         ),
         (
-            PackId::CJK_LIMITED_V1,
-            include_str!("fixtures/cjk-limited@1.txt"),
+            PackId::CYRILLIC_TEXT_V1,
+            include_str!("fixtures/cyrillic-text@1.txt"),
+        ),
+        (
+            PackId::EAST_ASIAN_TEXT_V1,
+            include_str!("fixtures/east-asian-text@1.txt"),
         ),
     ];
 
@@ -2643,9 +2646,9 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
     }
 
-    // Contextual U+3000 and algorithmic Hangul composition in cjk-limited@1.
+    // Contextual U+3000 and algorithmic Hangul composition in east-asian-text@1.
     let cjk_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert!(accepted(&cjk_profile, "漢\u{3000}!")?.is_some());
@@ -2655,7 +2658,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "cjk-limited@1 accepted U+3000 between ASCII: {other:?}"
+                "east-asian-text@1 accepted U+3000 between ASCII: {other:?}"
             ));
         }
     }

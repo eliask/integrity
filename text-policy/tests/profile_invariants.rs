@@ -12,10 +12,10 @@ use unicode_normalization::UnicodeNormalization;
 const OPTIONS: Options = Options::for_max_input(4096);
 const FIELDS: [PresetId; 2] = [PresetId::PROSE_V1, PresetId::LABEL_V1];
 const PACKS: [PackId; 4] = [
-    PackId::LATIN_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::CJK_LIMITED_V1,
+    PackId::LATIN_TEXT_V1,
+    PackId::GREEK_TEXT_V1,
+    PackId::CYRILLIC_TEXT_V1,
+    PackId::EAST_ASIAN_TEXT_V1,
 ];
 const PACK_COMBINATIONS: usize = 1 << PACKS.len();
 

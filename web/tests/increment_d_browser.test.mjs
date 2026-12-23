@@ -251,10 +251,10 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.equal(packCheck.hasFakeRepRow, false);
     assert.doesNotMatch(packCheck.decText, /Rejected by Repertoire/i);
     assert.deepEqual(packCheck.packs, [
-      { id: "latin@1", checked: true },
-      { id: "greek-limited@1", checked: false },
-      { id: "cyrillic-limited@1", checked: false },
-      { id: "cjk-limited@1", checked: false },
+      { id: "latin-text@1", checked: true },
+      { id: "greek-text@1", checked: false },
+      { id: "cyrillic-text@1", checked: false },
+      { id: "east-asian-text@1", checked: false },
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin");
     assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin\)\./);
@@ -283,29 +283,29 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       "Selected packs (Latin) refuses Greek alpha again",
     );
 
-    // Adding Greek (limited) admits Greek alpha live!
+    // Adding Greek text admits Greek alpha live!
     await cdp.evaluate(`(() => {
-      const cb = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-limited@1"]');
+      const cb = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text@1"]');
       cb.checked = true;
       cb.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('[data-role=\"policy-diff-text\"]')?.textContent?.includes('Greek (limited)')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('[data-role=\"policy-diff-text\"]')?.textContent?.includes('Greek text')",
       "Adding Greek pack admits Greek alpha",
     );
 
     // Unchecking BOTH packs must never fall back to unrestricted: must show explicit Policy incomplete error
     await cdp.evaluate(`(() => {
-      const cb1 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="latin@1"]');
+      const cb1 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="latin-text@1"]');
       cb1.checked = false;
       cb1.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"policy-diff-text\"]')?.textContent === 'Multiline prose, plus Allowed characters: Greek (limited)'",
+      "() => document.querySelector('[data-role=\"policy-diff-text\"]')?.textContent === 'Multiline prose, plus Allowed characters: Greek text'",
       "Uncheck Latin leaves Greek only",
     );
     await cdp.evaluate(`(() => {
-      const cb2 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-limited@1"]');
+      const cb2 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text@1"]');
       cb2.checked = false;
       cb2.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);

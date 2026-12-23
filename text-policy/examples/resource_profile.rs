@@ -121,15 +121,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("edition: {}", Edition::U18_0_2026.id());
     println!();
 
-    // 1. Clean ASCII prose under prose@1 + latin@1
+    // 1. Clean ASCII prose under prose@1 + latin-text@1
     let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1])?))
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT_V1])?))
         .build()?;
     let ascii_input = "Plain ASCII field with no repairs.";
     let ascii_len = u64::try_from(ascii_input.len())?;
     let m1 = measure_single(
-        "1. Clean ASCII prose (prose@1 + latin@1)",
+        "1. Clean ASCII prose (prose@1 + latin-text@1)",
         &prose_latin,
         Input::str(ascii_input),
         Options::for_max_input(ascii_len),
@@ -144,16 +144,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prose_multi = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(PackSet::new([
-            PackId::LATIN_V1,
-            PackId::GREEK_LIMITED_V1,
-            PackId::CYRILLIC_LIMITED_V1,
-            PackId::CJK_LIMITED_V1,
+            PackId::LATIN_TEXT_V1,
+            PackId::GREEK_TEXT_V1,
+            PackId::CYRILLIC_TEXT_V1,
+            PackId::EAST_ASIAN_TEXT_V1,
         ])?))
         .build()?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
     let m2 = measure_single(
-        "2. Multilingual NFD + CJK (prose@1 + latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1)",
+        "2. Multilingual NFD + CJK (prose@1 + latin-text@1, greek-text@1, cyrillic-text@1, east-asian-text@1)",
         &prose_multi,
         Input::str(multi_input),
         Options::for_max_input(multi_len),
@@ -236,7 +236,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // 5. UTF-16LE BOM + NFC
     let utf16_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1])?))
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT_V1])?))
         .bom(BomMode::StripEncodedSignature)
         .build()?;
     let mut utf16le_bytes = Vec::with_capacity(18);

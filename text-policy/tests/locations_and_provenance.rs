@@ -32,7 +32,7 @@ fn location_type_invariants() {
     // repair's source is the CR and the space and tab, on either side of the ZWSP.
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     let text = "\r\u{200B} \ta\u{00A0}";
@@ -81,9 +81,9 @@ fn location_type_invariants() {
 
     // The deleted U+FEFF splits the mixed-script word's original location in two.
     let european = PackSet::new([
-        PackId::LATIN_V1,
-        PackId::GREEK_LIMITED_V1,
-        PackId::CYRILLIC_LIMITED_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::GREEK_TEXT_V1,
+        PackId::CYRILLIC_TEXT_V1,
     ])
     .unwrap();
     let label = PolicyBuilder::new(Edition::U18_0_2026)

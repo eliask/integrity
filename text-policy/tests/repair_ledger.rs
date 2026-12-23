@@ -82,7 +82,7 @@ fn assert_ledger_table(
 fn prose_latin() -> Policy {
     PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap()
 }
@@ -90,7 +90,7 @@ fn prose_latin() -> Policy {
 fn label_latin() -> Policy {
     PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap()
 }
@@ -669,7 +669,9 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
 fn ledger_exhaustion_never_returns_pass() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
         .build()
         .unwrap();
     let input = "a\u{00A0}\u{200B}\u{2009}\r";
@@ -706,7 +708,9 @@ fn slice_c_heavy_repair_stress_replay() {
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
         .build()
         .unwrap();
     let pass = |input: &str, options: Options| match prose.admit(input, &options).unwrap() {
@@ -771,7 +775,9 @@ fn slice_c_heavy_repair_stress_replay() {
 
     // 5. A refusal after the same repairs and NFC keeps the refused output as its diagnostic.
     let refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
         .action(RuleId::CR_V1, Action::Repair)
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
@@ -824,7 +830,9 @@ fn slice_c_storage_monotonicity_multipass_sweep() {
     let prose = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()))
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
         .build()
         .unwrap();
     let payloads = ["a\r".repeat(200), "a\u{00A0}\u{200B}e\u{0301}\r".repeat(60)];

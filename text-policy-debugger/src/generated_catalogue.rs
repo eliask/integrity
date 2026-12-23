@@ -236,9 +236,9 @@ pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[
 
 pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
     PackDoc {
-        id: "latin@1",
-        title: "Latin writing system",
-        short_label: "Latin",
+        id: "latin-text@1",
+        title: "Latin text",
+        short_label: "Latin text",
         summary: "Latin-script letters with precomposed spellings, ASCII digits, shared punctuation and ordinary symbols.",
         description: "Admits precomposed-canonical Latin letters plus shared ASCII digits, symbols, curly quotes, ordinary symbols such as the multiplication sign and the euro, and typographic spaces and hyphens; excludes non-Latin letters, emoji, fullwidth forms and multi-scalar Latin spellings such as Yoruba e\\u0323\\u0301.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
@@ -276,9 +276,9 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
         ],
     },
     PackDoc {
-        id: "greek-limited@1",
-        title: "Greek writing system (limited)",
-        short_label: "Greek (limited)",
+        id: "greek-text@1",
+        title: "Greek text",
+        short_label: "Greek text",
         summary: "Modern and polytonic Greek letters and their decomposed spellings, plus shared punctuation and symbols.",
         description: "Admits Greek letters allowed under the UTS #39 general security profile, the polytonic letters of the Greek Extended block, the decomposed spellings of both, and shared punctuation; excludes archaic letters such as U+03DD digamma and compatibility forms such as U+03D0.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
@@ -333,9 +333,9 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
         ],
     },
     PackDoc {
-        id: "cyrillic-limited@1",
-        title: "Cyrillic writing system (limited)",
-        short_label: "Cyrillic (limited)",
+        id: "cyrillic-text@1",
+        title: "Cyrillic text",
+        short_label: "Cyrillic text",
         summary: "Modern Cyrillic letters including Bulgarian and Macedonian grave accents and Russian stress marks, plus shared punctuation and symbols.",
         description: "Admits allowed Cyrillic letters, Bulgarian and Macedonian grave-accented letters, a Russian vowel followed by a combining acute stress mark, and shared ASCII digits, punctuation and symbols; excludes non-Cyrillic letters and Restricted archaic forms.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
@@ -390,9 +390,9 @@ pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[
         ],
     },
     PackDoc {
-        id: "cjk-limited@1",
-        title: "CJK writing systems (limited)",
-        short_label: "CJK (limited)",
+        id: "east-asian-text@1",
+        title: "East Asian text: Han, kana and Hangul",
+        short_label: "East Asian text",
         summary: "Han, Hiragana, Katakana, Hangul letters, U+3007, listed CJK punctuation, fullwidth forms and halfwidth katakana.",
         description: "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables and jamo, U+3007, listed CJK punctuation, U+3012 and U+266A, the fullwidth forms of ASCII (U+FF01..=U+FF5E) and halfwidth katakana with their valid voiced spellings; excludes unlisted rare variants such as U+20BB7.",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",

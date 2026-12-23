@@ -146,9 +146,9 @@ POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:
   text-inspect --field prose@1 notes.txt
-  text-inspect --policy-string label@1:latin@1:graphemes=1..64 name.txt
+  text-inspect --policy-string label@1:latin-text@1:graphemes=1..64 name.txt
   text-inspect --field prose@1 --write draft.txt > clean.txt
-  text-inspect --print-policy-string --field label@1 --allow latin@1 > name.policy
+  text-inspect --print-policy-string --field label@1 --allow latin-text@1 > name.policy
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 

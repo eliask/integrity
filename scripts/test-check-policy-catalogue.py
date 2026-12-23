@@ -74,11 +74,11 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "read the same",
             )
             rejects(
-                'title = "Greek writing system (limited)"',
-                'title = "Latin writing system (limited)"',
+                'title = "Greek text"',
+                'title = "Latin text"',
                 "read the same",
             )
-            rejects('short_label = "Greek (limited)"', 'short_label = "Latin"', "read the same")
+            rejects('short_label = "Greek text"', 'short_label = "Latin text"', "read the same")
             rejects('content_label = "Tabs"', 'content_label = "Control characters"', "repeats the title")
             rejects(
                 'content_label = "Hidden tag text"',

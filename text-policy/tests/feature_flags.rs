@@ -48,7 +48,7 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
     assert_eq!(Edition::newest(), None);
     // A builder takes an edition, and this build has none to give it.
 
-    let u18 = pinned("tp1:u18.0.0-e18.0-cldr49-r1:latin@1");
+    let u18 = pinned("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1");
     assert_eq!(
         Policy::parse(&u18).unwrap_err().kind(),
         PolicyStringErrorKind::FeatureDisabled {
@@ -57,7 +57,7 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
         }
     );
 
-    let other = pinned("tp1:u19.0.0-e19.0-cldr50-r1:latin@1");
+    let other = pinned("tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1");
     assert_eq!(
         Policy::parse(&other).unwrap_err().kind(),
         PolicyStringErrorKind::UnsupportedEdition
@@ -152,14 +152,14 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
         ),
     ];
     if cfg!(feature = "pack-latin") {
-        let latin = || Repertoire::packs(PackId::LATIN_V1.into());
+        let latin = || Repertoire::packs(PackId::LATIN_TEXT_V1.into());
         cases.push((
             build(PresetId::LABEL_V1, latin()),
-            expand("label@1:latin@1"),
+            expand("label@1:latin-text@1"),
         ));
         cases.push((
             build(PresetId::PROSE_V1, latin()),
-            expand("prose@1:latin@1"),
+            expand("prose@1:latin-text@1"),
         ));
     }
 
@@ -196,19 +196,23 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         .unwrap();
 
     let cases = [
-        (PackId::LATIN_V1, cfg!(feature = "pack-latin"), "pack-latin"),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::LATIN_TEXT_V1,
+            cfg!(feature = "pack-latin"),
+            "pack-latin",
+        ),
+        (
+            PackId::GREEK_TEXT_V1,
             cfg!(feature = "pack-greek"),
             "pack-greek",
         ),
         (
-            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CYRILLIC_TEXT_V1,
             cfg!(feature = "pack-cyrillic"),
             "pack-cyrillic",
         ),
         (
-            PackId::CJK_LIMITED_V1,
+            PackId::EAST_ASIAN_TEXT_V1,
             cfg!(feature = "pack-cjk"),
             "pack-cjk",
         ),
@@ -479,7 +483,7 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     }
     let emoji = unavailable.contains(&("rule/emoji@1", "emoji-data"));
     assert_eq!(emoji, !cfg!(feature = "emoji-data"));
-    let latin = unavailable.contains(&("repertoire/latin@1", "pack-latin"));
+    let latin = unavailable.contains(&("repertoire/latin-text@1", "pack-latin"));
     assert_eq!(latin, !cfg!(feature = "pack-latin"));
 }
 

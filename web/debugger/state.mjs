@@ -1747,10 +1747,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       ? state.cataloguePackOrder
       : Object.keys(state.cataloguePacks);
   const preferredPackOrder = [
-    "latin@1",
-    "greek-limited@1",
-    "cyrillic-limited@1",
-    "cjk-limited@1",
+    "latin-text@1",
+    "greek-text@1",
+    "cyrillic-text@1",
+    "east-asian-text@1",
   ];
   const orderedPackIds = [
     ...preferredPackOrder.filter((id) => rawPackOrder.includes(id)),

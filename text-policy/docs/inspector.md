@@ -35,11 +35,11 @@ The source line doubles a literal backslash, shows nonprinting and non-ASCII cha
 A policy refuses a text at the first check that fails: decoding, a repair, the candidate before NFC, or the output. The headline names the first violation in source order; the next line names the check and counts every violation there, per rule, limit or repertoire.
 
 ```text
-prose@1 (latin@1): refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
+prose@1 (latin-text@1): refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
   Refused at the candidate check: 2 violations (controls-except-lf@1 1; repertoire@1 1)
 ```
 
-The headline starts with what the policy checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin@1)` otherwise; `Writing systems only (latin@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The label depends on the policy alone, so a pinned string gets the label its rules give it, and the debugger shows the same one.
+The headline starts with what the policy checks: the preset whose rules it has, with its packs and length limits, such as `prose@1 (latin-text@1)`; `prose@1, modified (rejects emoji@1)` for a policy at most three rules away from a preset; `Selected checks (rejects bidi-controls@1)` or `Selected checks (5 rules, latin-text@1)` otherwise; `Writing systems only (latin-text@1)`; `Length only (1 to 40 graphemes)`; or `No field restrictions`. The label depends on the policy alone, so a pinned string gets the label its rules give it, and the debugger shows the same one.
 
 A length limit counts once, so its entry gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`.
 
@@ -79,13 +79,13 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `--print-policy-string --policy-string SHORT_FORM` | Print the pinned `tp1:` string to store. Works with any policy selector in place of `--policy-string`. |
 | `--field prose@1 FILE` | Check multiline prose in any writing system |
 | `--field label@1 FILE` | Check a display name or single-line label in any writing system |
-| `--field prose@1 --allow latin@1 FILE` | Check multiline prose restricted to `latin@1` and report coalesced paste repairs |
-| `--field label@1 --allow latin@1 FILE` | Check a single-line title or label restricted to `latin@1` |
-| `--allow latin@1 FILE` | Check the Latin repertoire on its own |
-| `--field prose@1 --allow cjk-limited@1 --allow latin@1 FILE` | Check prose that uses CJK and Latin. Repeat `--allow` for additional packs. |
+| `--field prose@1 --allow latin-text@1 FILE` | Check multiline prose restricted to `latin-text@1` and report coalesced paste repairs |
+| `--field label@1 --allow latin-text@1 FILE` | Check a single-line title or label restricted to `latin-text@1` |
+| `--allow latin-text@1 FILE` | Check the Latin repertoire on its own |
+| `--field prose@1 --allow east-asian-text@1 --allow latin-text@1 FILE` | Check prose that uses CJK and Latin. Repeat `--allow` for additional packs. |
 | `--reject tag-payloads@1 FILE` | Refuse an unexplained Unicode tag payload |
 | `--repair non-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write accepted normalized UTF-8 bytes if they pass |
-| `explain --field prose@1 --allow latin@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
+| `explain --field prose@1 --allow latin-text@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
 | `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8, and which input ended there when one is a prefix of the other |
 | `--field source@1 FILE` | Check source code as stored: refuse direction controls, hidden characters, tag text and terminal controls, and change nothing. It cannot tell an identifier from a string or a comment. |
@@ -116,13 +116,13 @@ A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action
 `text-inspect` reads a policy file line by line, so the file survives editors and checkouts: the policy line may end in LF, CRLF or nothing, and the file may add blank lines and comment lines whose first character other than spaces and tabs is `#`. Anything else, such as white space around the string, a comment after it or a second policy line, is refused with the line number and the cause. The string itself is parsed as strictly as `--policy-string` parses a `tp1:` string, and the library's `Policy::parse` takes the string alone, without a line ending.
 
 ```sh
-text-inspect --print-policy-string --field prose@1 --allow latin@1 > prose-latin.txt
+text-inspect --print-policy-string --field prose@1 --allow latin-text@1 > prose-latin.txt
 text-inspect --policy prose-latin.txt copied.txt
 ```
 
-The string spells out every rule, so `prose@1` with `latin@1` is 347 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,…,unassigned@1=reject:884a6cef731c30a4`. Reports name a policy `prose@1` or `label@1` when its rules are exactly that preset's, adding its packs and limits, and otherwise describe what it checks, as [Read a refusal](#read-a-refusal) shows.
+The string spells out every rule, so `prose@1` with `latin-text@1` is 347 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,…,unassigned@1=reject:884a6cef731c30a4`. Reports name a policy `prose@1` or `label@1` when its rules are exactly that preset's, adding its packs and limits, and otherwise describe what it checks, as [Read a refusal](#read-a-refusal) shows.
 
-You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. Only `--policy-string` and debugger links expand short forms, always under the newest edition the build installs; a policy file must hold a pinned string. `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin@1:`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. Policy reports from `--json` include the pinned string as `policy.policy_string`.
+You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin-text@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. Only `--policy-string` and debugger links expand short forms, always under the newest edition the build installs; a policy file must hold a pinned string. `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:`. Store that string, not the short form, because the same short form names a different policy once a newer edition is installed. Policy reports from `--json` include the pinned string as `policy.policy_string`.
 
 A short form takes packs and settings in any order, each once, and no setting that repeats what the preset already does; a preset alone, such as `prose@1`, selects the unrestricted repertoire. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
 
@@ -143,7 +143,7 @@ text-inspect facts --merge part-1.json part-2.json > summary.json
 text-inspect facts --manifest
 ```
 
-- **Features.** Each feature has an ID such as `prop/gc/Cf@1` (General_Category), `script/scx/Thai@1` (Script_Extensions membership), `rule/invisibles@1` (every completed match of that rule against the original text, without repairs), `repertoire/latin@1` (what that one pack refuses) or `exempt/invisibles@1/word-break-zwsp` (a zero-width space that `invisibles@1` passes between Thai words). `--manifest` lists them in order with their counting unit, under the inspection format `inspection-experimental-3`. Every result carries `feature_digest`, the SHA-256 of that manifest, so counts from different vocabularies cannot be mixed by mistake.
+- **Features.** Each feature has an ID such as `prop/gc/Cf@1` (General_Category), `script/scx/Thai@1` (Script_Extensions membership), `rule/invisibles@1` (every completed match of that rule against the original text, without repairs), `repertoire/latin-text@1` (what that one pack refuses) or `exempt/invisibles@1/word-break-zwsp` (a zero-width space that `invisibles@1` passes between Thai words). `--manifest` lists them in order with their counting unit, under the inspection format `inspection-experimental-3`. Every result carries `feature_digest`, the SHA-256 of that manifest, so counts from different vocabularies cannot be mixed by mistake.
 - **One text.** A result (`"format":"inspection-result-experimental-1"`) gives the lengths, the nonzero counts, up to `--spans` byte spans per feature (default 4) and two flags. `counts_complete` is false only when counting stopped. `detail_complete` is false when spans were left out, which never changes a count.
 - **Samples.** `--samples` reads JSON Lines records with a string `id` and a string `text`, inspects each text on its own, and prints a summary (`"format":"inspection-summary-experimental-1"`) per value of the `--by` field. The summary holds integer counts as decimal strings, the SHA-256 of each samples file, and up to `--witnesses` spans per feature (default 5). It keeps the spans with the lowest hash of sample, feature and span, so `--merge` of summaries over disjoint samples gives the same summary as one run. Merging the same samples file twice fails.
 - **Bounds.** A samples run keeps every sample ID to refuse duplicates, and a summary keeps one entry per stratum. `--max-ids` (default 1,000,000), `--max-id-bytes` (default 67,108,864) and `--max-strata` (default 4,096, also checked when merging) bound them. Exceeding one exits 2 with a message naming the bound.

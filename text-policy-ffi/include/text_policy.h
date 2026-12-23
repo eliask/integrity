@@ -352,7 +352,7 @@ tp_status_t tp_policy_string(
  * Write what `policy` is made of as canonical JSON, the way a JSON writer does
  * (see `tp_admission_json()`):
  * `{"actions":{"cr@1":"repair",...},"bom":"text"|"strip","edition":"...",
- * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin@1",...]}`.
+ * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin-text@1",...]}`.
  * `actions` lists the rules that reject or repair, and `limits` the units with
  * a bound; a bound left out is open. These are the settings the Python and
  * JavaScript builders take.
@@ -439,7 +439,7 @@ tp_status_t tp_policy_builder_action(
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);
 
 /*
- * Add a pack such as `latin@1` to the repertoire; the first pack replaces an
+ * Add a pack such as `latin-text@1` to the repertoire; the first pack replaces an
  * unrestricted repertoire.
  */
 tp_status_t tp_policy_builder_repertoire_pack(

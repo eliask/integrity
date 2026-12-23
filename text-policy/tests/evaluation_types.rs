@@ -38,7 +38,7 @@ fn nfc_profile(strip_bom: bool) -> Policy {
         BomMode::Text
     };
     PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .bom(bom)
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
@@ -48,7 +48,7 @@ fn nfc_profile(strip_bom: bool) -> Policy {
 fn prose_latin() -> Policy {
     PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap()
 }
@@ -269,7 +269,7 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
 
     // 1. Every rule and repertoire match of the failing stage, by start, end and catalogue order.
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
         .action(RuleId::CONTROLS_V1, Action::Reject)
         .build()
@@ -361,7 +361,7 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
 
     // 5. Every minimum the output misses, in unit order.
     let lim_min = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -408,7 +408,7 @@ fn same_admission(a: &Admission<'_>, b: &Admission<'_>) -> bool {
 fn the_diagnostic_never_alters_the_admission_or_whether_it_completes() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -924,7 +924,7 @@ impl Allowance {
 #[test]
 fn two_fields_share_one_host_allowance_through_options_alone() {
     let field1 = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .bom(BomMode::StripEncodedSignature)
         .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
         .action(RuleId::NON_NFC_V1, Action::Repair)

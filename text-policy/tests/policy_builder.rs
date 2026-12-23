@@ -28,11 +28,11 @@ const MAX_80: LimitBounds = LimitBounds {
 };
 
 fn latin_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::LATIN_V1.into())
+    Repertoire::packs(PackId::LATIN_TEXT_V1.into())
 }
 
 fn greek_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::GREEK_LIMITED_V1.into())
+    Repertoire::packs(PackId::GREEK_TEXT_V1.into())
 }
 
 fn prose_max_100() -> Policy {
@@ -700,7 +700,7 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
     let label = PolicyBuilder::new(ED)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap(),
+            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
         ))
         .limit(Unit::Graphemes, MAX_80)
         .build()

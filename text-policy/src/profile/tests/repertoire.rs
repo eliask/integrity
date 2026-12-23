@@ -74,10 +74,10 @@ struct Reference {
 }
 
 const PACKS: [PackId; 4] = [
-    PackId::LATIN_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::CJK_LIMITED_V1,
+    PackId::LATIN_TEXT_V1,
+    PackId::GREEK_TEXT_V1,
+    PackId::CYRILLIC_TEXT_V1,
+    PackId::EAST_ASIAN_TEXT_V1,
 ];
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const PACK_SCRIPTS: [&[&str]; 4] = [
@@ -295,7 +295,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                 spelling
             })
             .collect();
-        if PACKS[pack] == PackId::CYRILLIC_LIMITED_V1 {
+        if PACKS[pack] == PackId::CYRILLIC_TEXT_V1 {
             // Russian stress: a vowel followed by U+0301.
             reference.marked[pack].extend(
                 "аеиоуыэюяАЕИОУЫЭЮЯ"
@@ -444,11 +444,11 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
 #[test]
 fn canonical_spellings_require_admitted_source_scalars() {
     for (pack, input, nfc) in [
-        (PackId::GREEK_LIMITED_V1, "α\u{0345}\u{0301}", "ᾴ"),
-        (PackId::GREEK_LIMITED_V1, "ϊ\u{0301}", "ΐ"),
-        (PackId::LATIN_V1, "a\u{0302}\u{0323}", "ậ"),
-        (PackId::LATIN_V1, "â\u{0323}", "ậ"),
-        (PackId::LATIN_V1, "Å\u{0301}", "Ǻ"),
+        (PackId::GREEK_TEXT_V1, "α\u{0345}\u{0301}", "ᾴ"),
+        (PackId::GREEK_TEXT_V1, "ϊ\u{0301}", "ΐ"),
+        (PackId::LATIN_TEXT_V1, "a\u{0302}\u{0323}", "ậ"),
+        (PackId::LATIN_TEXT_V1, "â\u{0323}", "ậ"),
+        (PackId::LATIN_TEXT_V1, "Å\u{0301}", "Ǻ"),
     ] {
         assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
         let policy = PolicyBuilder::new(Edition::U18_0_2026)
@@ -461,62 +461,62 @@ fn canonical_spellings_require_admitted_source_scalars() {
 
     for (pack, input, kind) in [
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             "Ω",
             MatchKind::OutsideRepertoire { scalar: 'Ω' },
         ),
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             "Å",
             MatchKind::OutsideRepertoire { scalar: 'Å' },
         ),
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             "K",
             MatchKind::OutsideRepertoire { scalar: 'K' },
         ),
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             "e\u{0340}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             "e\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::LATIN_V1,
+            PackId::LATIN_TEXT_V1,
             "i\u{0344}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             "α\u{0340}\u{0345}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             "α\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             "Ω\u{0343}\u{0345}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_LIMITED_V1,
+            PackId::GREEK_TEXT_V1,
             "ι\u{0344}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CYRILLIC_TEXT_V1,
             "и\u{0340}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::CYRILLIC_LIMITED_V1,
+            PackId::CYRILLIC_TEXT_V1,
             "г\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
@@ -584,10 +584,10 @@ fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
 #[test]
 fn pack_membership_matches_snapshots() {
     let fixtures = [
-        include_str!("../../../tests/fixtures/latin@1.txt"),
-        include_str!("../../../tests/fixtures/greek-limited@1.txt"),
-        include_str!("../../../tests/fixtures/cyrillic-limited@1.txt"),
-        include_str!("../../../tests/fixtures/cjk-limited@1.txt"),
+        include_str!("../../../tests/fixtures/latin-text@1.txt"),
+        include_str!("../../../tests/fixtures/greek-text@1.txt"),
+        include_str!("../../../tests/fixtures/cyrillic-text@1.txt"),
+        include_str!("../../../tests/fixtures/east-asian-text@1.txt"),
     ];
     let mut delta = String::new();
     for (pack, expected) in PACKS.into_iter().zip(fixtures) {
@@ -667,10 +667,10 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     let multilingual = PackSet::new([
-        PackId::LATIN_V1,
-        PackId::GREEK_LIMITED_V1,
-        PackId::CYRILLIC_LIMITED_V1,
-        PackId::CJK_LIMITED_V1,
+        PackId::LATIN_TEXT_V1,
+        PackId::GREEK_TEXT_V1,
+        PackId::CYRILLIC_TEXT_V1,
+        PackId::EAST_ASIAN_TEXT_V1,
     ])
     .unwrap();
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
@@ -689,7 +689,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         // Enable the contextual rule even when the neighbour comes from another pack.
         let mut packs = PackSet::from(pack);
-        packs.insert(PackId::CJK_LIMITED_V1);
+        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
         let scalars = (0..=0x10FFFF)
             .filter_map(char::from_u32)
             .filter(|&ch| REFERENCE.members[i][ch as usize]);
@@ -796,7 +796,7 @@ fn generated_spellings_agree_with_pinned_inputs() {
             REFERENCE
                 .hangul
                 .iter()
-                .filter(|_| pack == PackId::CJK_LIMITED_V1),
+                .filter(|_| pack == PackId::EAST_ASIAN_TEXT_V1),
         ) {
             let nfc: String = spelling.nfc().collect();
             assert_eq!(
@@ -820,7 +820,7 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
         if let Some(mapping) = REFERENCE.decomposition.get(&ch) {
             assert_eq!(mapping.len(), 1, "{ch:?}");
             assert!(
-                !PackId::CJK_LIMITED_V1.contains(Edition::U18_0_2026, ch),
+                !PackId::EAST_ASIAN_TEXT_V1.contains(Edition::U18_0_2026, ch),
                 "{ch:?}"
             );
             excluded += 1;
@@ -829,7 +829,7 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
     assert_eq!(excluded, 86);
     // Both letters are unified ideographs in the compatibility block.
     for ch in ['\u{FA11}', '\u{FA1F}'] {
-        assert!(PackId::CJK_LIMITED_V1.contains(Edition::U18_0_2026, ch));
+        assert!(PackId::EAST_ASIAN_TEXT_V1.contains(Edition::U18_0_2026, ch));
         assert!(!REFERENCE.decomposition.contains_key(&ch));
     }
 }
@@ -860,7 +860,7 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
     );
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .unwrap();
     for (names, expected_additions) in [
@@ -897,11 +897,11 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
 
 #[test]
 fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
-    assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BB}'));
-    assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BC}'));
+    assert!(PackId::LATIN_TEXT_V1.contains(Edition::U18_0_2026, '\u{02BB}'));
+    assert!(PackId::LATIN_TEXT_V1.contains(Edition::U18_0_2026, '\u{02BC}'));
 
     let latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
     for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {

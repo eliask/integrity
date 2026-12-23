@@ -1082,10 +1082,10 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
     const evaluateLimits = capabilities.core_options;
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
-      { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
-      { label: "greek-limited@1", rep: { mode: "pack-union", packs: ["greek-limited@1"] } },
-      { label: "cyrillic-limited@1", rep: { mode: "pack-union", packs: ["cyrillic-limited@1"] } },
-      { label: "cjk-limited@1", rep: { mode: "pack-union", packs: ["cjk-limited@1"] } },
+      { label: "latin-text@1", rep: { mode: "pack-union", packs: ["latin-text@1"] } },
+      { label: "greek-text@1", rep: { mode: "pack-union", packs: ["greek-text@1"] } },
+      { label: "cyrillic-text@1", rep: { mode: "pack-union", packs: ["cyrillic-text@1"] } },
+      { label: "east-asian-text@1", rep: { mode: "pack-union", packs: ["east-asian-text@1"] } },
     ];
 
     for (const ex of CURATED_EXAMPLES) {

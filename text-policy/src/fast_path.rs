@@ -62,7 +62,7 @@ pub(crate) fn try_clean_fast_path(
     }
 
     let is_label = field == PresetId::LABEL_V1;
-    let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_V1));
+    let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
     let (scalars, utf16_units) = if ascii_admits_latin {
         match scan_ascii_blocked(decoded.as_bytes(), is_label)? {
             AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
@@ -247,10 +247,10 @@ pub(crate) fn latin_clean_contains(tables: &PolicyTables, scalar: char) -> bool 
 /// The packs whose clean singletons a row marks, by bit (the row layout of
 /// tools/generate_policy.py).
 const ROW_PACKS: [PackId; 4] = [
-    PackId::CJK_LIMITED_V1,
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::LATIN_V1,
+    PackId::EAST_ASIAN_TEXT_V1,
+    PackId::CYRILLIC_TEXT_V1,
+    PackId::GREEK_TEXT_V1,
+    PackId::LATIN_TEXT_V1,
 ];
 
 #[inline]

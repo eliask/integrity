@@ -693,12 +693,12 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
     let ed = Edition::U18_0_2026;
 
     // A short form expands under the newest edition, and its pinned string reads back as itself.
-    let short = "label@1:greek-limited@1+latin@1:graphemes=..80";
+    let short = "label@1:greek-text@1+latin-text@1:graphemes=..80";
     let res = compile_policy_string(&mut engine, short);
     assert_eq!(at(&res, &["kind"]).as_str(), Some("compiled"));
     let pinned = pinned_of(&res).to_owned();
     assert_eq!(pinned, Policy::parse_or_expand(short, ed).unwrap().as_str());
-    assert!(pinned.starts_with(&format!("tp1:{}:greek-limited@1+latin@1:", ed.id())));
+    assert!(pinned.starts_with(&format!("tp1:{}:greek-text@1+latin-text@1:", ed.id())));
     assert_eq!(compile_policy_string(&mut engine, &pinned), res);
 
     // The label, repertoire, limits, edition and BOM handling each have their own member.
@@ -725,7 +725,7 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
     assert_eq!(label_of(&res), "label@1");
     assert_eq!(
         at(policy, &["repertoire"]).to_canonical_string(),
-        r#"{"mode":"packs","packs":["greek-limited@1","latin@1"]}"#
+        r#"{"mode":"packs","packs":["greek-text@1","latin-text@1"]}"#
     );
     assert_eq!(
         at(policy, &["limits"]).to_canonical_string(),
@@ -752,10 +752,10 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
             27,
         ),
         (
-            "label@1:latin@1+latin@1:graphemes=..80",
+            "label@1:latin-text@1+latin-text@1:graphemes=..80",
             "duplicate",
-            16,
-            23,
+            21,
+            33,
         ),
         (
             "prose@1:any:line-end-whitespace@1=repair",
@@ -763,7 +763,12 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
             12,
             40,
         ),
-        ("prose@1:greek-limited@1 latin@1", "invalid-syntax", 23, 24),
+        (
+            "prose@1:greek-text@1 latin-text@1",
+            "invalid-syntax",
+            20,
+            21,
+        ),
     ];
     for (input, code, start, end) in cases {
         let res = compile_policy_string(&mut engine, input);
@@ -805,29 +810,32 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     // A preset with packs is the policy its short form spells.
     let prose = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]}}"#,
     );
     assert_eq!(label_of(&prose), "prose@1");
-    let short = compile_policy_string(&mut engine, "prose@1:latin@1");
+    let short = compile_policy_string(&mut engine, "prose@1:latin-text@1");
     assert_eq!(pinned_of(&prose), pinned_of(&short));
 
     // A few edits away from the preset are that preset, modified; an edit back to its exact
     // expansion is the preset.
     let edited = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"line-end-whitespace@1":"reject"}}"#,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"line-end-whitespace@1":"reject"}}"#,
     );
     assert_eq!(label_of(&edited), "prose@1, modified");
-    let short = compile_policy_string(&mut engine, "prose@1:latin@1:line-end-whitespace@1=reject");
+    let short = compile_policy_string(
+        &mut engine,
+        "prose@1:latin-text@1:line-end-whitespace@1=reject",
+    );
     assert_eq!(pinned_of(&edited), pinned_of(&short));
     let back = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"line-end-whitespace@1":"repair"}}"#,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"line-end-whitespace@1":"repair"}}"#,
     );
     assert_eq!(back, prose);
     let removed = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"cr@1":"permit"}}"#,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"cr@1":"permit"}}"#,
     );
     assert_eq!(label_of(&removed), "prose@1, modified");
     assert!(
@@ -847,7 +855,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let spelled = compile_policy_draft(
         &mut engine,
         &format!(
-            r#"{{"repertoire":{{"mode":"packs","packs":["latin@1"]}},"rules":{{{}}}}}"#,
+            r#"{{"repertoire":{{"mode":"packs","packs":["latin-text@1"]}},"rules":{{{}}}}}"#,
             rules.join(",")
         ),
     );
@@ -892,12 +900,12 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "Length only (1 to 40 graphemes)",
         ),
         (
-            r#"{"repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
-            "Writing systems only (latin@1)",
+            r#"{"repertoire":{"mode":"packs","packs":["latin-text@1"]}}"#,
+            "Writing systems only (latin-text@1)",
         ),
         (
-            r#"{"repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"bidi-controls@1":"reject","invisibles@1":"reject"}}"#,
-            "Selected checks (2 rules, latin@1)",
+            r#"{"repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"bidi-controls@1":"reject","invisibles@1":"reject"}}"#,
+            "Selected checks (2 rules, latin-text@1)",
         ),
     ] {
         assert_eq!(
@@ -1003,7 +1011,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
 
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
 
     // 1. Pass with repairs: "a\r\ne\u{0301}" -> "a\n\u{00e9}" (CRLF -> LF, many-to-one e + U+0301 -> U+00E9)
     let pass_input = b"a\r\ne\xcc\x81"; // bytes: 0..1 'a', 1..3 "\r\n", 3..6 "e\u{0301}"
@@ -1299,7 +1307,7 @@ fn native_c_abi_smoke() {
 fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() {
     let mut engine = DemoEngine::new();
 
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
 
     let big_len = 300_000usize;
     let big_bytes = vec![b'a'; big_len];
@@ -1483,7 +1491,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() 
     );
 
     // 6. ("imm-1", "1") still holds the original b"alpha", as an evaluation of it shows
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
     let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}";
 
     let eval_imm = envelope(
@@ -2014,7 +2022,7 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 #[test]
 fn violations_and_characters_past_their_limits_keep_exact_totals() {
     let mut engine = DemoEngine::new();
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
     let cb = default_core_options_json(65_536);
 
     // 300 right-to-left overrides, each refused by the direction-control rule, the

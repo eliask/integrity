@@ -305,7 +305,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         listed = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"], packs=False)
         self.assertEqual(matched(listed), ["rule/bidi-controls@1"])
         with_packs = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"])
-        self.assertIn("repertoire/latin@1", matched(with_packs))
+        self.assertIn("repertoire/latin-text@1", matched(with_packs))
         self.assertNotIn("rule/invisibles@1", matched(with_packs))
         self.assertIn("rule/invisibles@1", matched(tp.inspect(EDITION_ID, text, options)))
         with self.assertRaises(tp.TextPolicyError) as raised:
@@ -382,7 +382,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 invalid,
                 "action must be one of 'permit', 'reject', 'repair', got 'off'",
             ),
-            ({"repertoire": "latin@1"}, invalid, "repertoire must be \"any\" or a list of pack IDs, got 'latin@1'"),
+            ({"repertoire": "latin-text@1"}, invalid, "repertoire must be \"any\" or a list of pack IDs, got 'latin-text@1'"),
             (
                 {"repertoire": "any", "limits": {"lines": {"max": 1}}},
                 invalid,
@@ -414,7 +414,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_a_policy_reads_back_its_settings_and_migrates_only_to_a_named_edition(self) -> None:
         settings = {
             "edition": EDITION_ID,
-            "repertoire": ["greek-limited@1", "latin@1"],
+            "repertoire": ["greek-text@1", "latin-text@1"],
             "actions": {"cr@1": "repair", "emoji@1": "reject"},
             "limits": {"bytes": {"max": 64}, "graphemes": {"max": 20, "min": 3}},
             "bom": "strip",
@@ -444,14 +444,14 @@ class TestTextPolicyBindings(unittest.TestCase):
             edition=EDITION_ID,
             preset="prose@1",
             actions={"emoji@1": "reject", "line-end-whitespace@1": "permit"},
-            repertoire=["latin@1", "greek-limited@1"],
+            repertoire=["latin-text@1", "greek-text@1"],
             limits={"graphemes": {"max": 80}, "bytes": {"min": 0, "max": None}},
             bom="strip",
         ) as policy:
             pinned = policy.policy_string
             self.assertEqual(
                 pinned.rsplit(":", 1)[0],
-                f"tp1:{EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
+                f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
                 "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
                 "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"

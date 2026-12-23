@@ -3,7 +3,7 @@
 A `tp1:` string is the one stored spelling of a text-policy policy: its edition, repertoire, rule actions, length limits and byte-order-mark handling, sealed with a 16-digit checksum. Store, send and compare only these strings. To read one, run the checks in [Read a pinned string](#read-a-pinned-string) in order and report the first failure's error kind and byte range; to write one, follow [Write the pinned string](#write-the-pinned-string). [Evaluation semantics](core-1.md) · [Edition manifest](edition-manifest-1.md)
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:latin@1:graphemes=..80,invisibles@1=reject,non-nfc@1=repair:997a7ef2871bd158
+tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:graphemes=..80,invisibles@1=reject,non-nfc@1=repair:270ac349c71013e9
 ```
 
 This policy uses the Unicode 18 edition, allows Latin letters, refuses invisible formatting characters, repairs text to NFC and limits a value to 80 grapheme clusters. Every other rule permits. The last 16 hex digits are the checksum of everything before the final `:`.
@@ -115,10 +115,10 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u19.0.0-e19.0-cldr50-r1` | `InvalidSyntax` | `[0,27)`, the whole input | No checksum: the number of sections is checked before the edition. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair:bom=strip:b41572ed8ea6fd3a` | `InvalidSyntax` | `[0,70)`, the whole input | Six sections. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:prose@1:462c3de51d95fd17` | `InvalidSyntax` | `[28,35)` `prose@1` | A preset where the repertoire belongs. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin@1+greek-limited@1:a7eeebd6fddca696` | `Noncanonical` | `[36,51)` `greek-limited@1` | Packs out of order. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin@1+latin@1:044949a3a25d3b6b` | `Duplicate` | `[36,43)` `latin@1` | A pack repeated next to itself. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:cjk-limited@1+latin@1+cjk-limited@1:3f73ca05a3fc6c9c` | `Noncanonical` | `[50,63)` `cjk-limited@1` | A repeat that is not adjacent is out of order first. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:zzz@1+latin@1:e0a1fec047aa99be` | `UnknownId` | `[28,33)` `zzz@1` | The first pack fails before the second is compared. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+greek-text@1:b4f3ecc2140e6342` | `Noncanonical` | `[41,53)` `greek-text@1` | Packs out of order. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+latin-text@1:e1115789c3536a47` | `Duplicate` | `[41,53)` `latin-text@1` | A pack repeated next to itself. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:east-asian-text@1+latin-text@1+east-asian-text@1:48621422d3260f82` | `Noncanonical` | `[59,76)` `east-asian-text@1` | A repeat that is not adjacent is out of order first. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:zzz@1+latin-text@1:cbf762d1a2ad0ffa` | `UnknownId` | `[28,33)` `zzz@1` | The first pack fails before the second is compared. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=permit:edcc668b4f508584` | `InvalidSyntax` | `[40,46)` `permit` | `permit` belongs only to short forms. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:zzz@1=permit:0917493b1c28f043` | `InvalidSyntax` | `[38,44)` `permit` | The value is checked before the rule ID. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97` | `UnknownId` | `[32,39)` `emoji@2` | A well-formed rule ID that the catalogue does not define, in an intact pin: unavailable. |
@@ -133,7 +133,7 @@ Unless the last column says otherwise, each string carries the correct checksum 
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=5..4:8b76706bc9e4dd6a` | `ConflictingLimits` | `[38,42)` `5..4` | A minimum above its maximum. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..:cd132aae153b827a` | `InvalidSyntax` | `[38,40)` `..` | Neither bound. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,,non-nfc@1=repair:ed9fc81ef5e3bbd0` | `InvalidSyntax` | `[43,44)` `,` | An empty setting gives the separator before it. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin@1::78bef164970fbd91` | `InvalidSyntax` | `[35,36)` `:` | An empty settings section. |
+| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1::e3a7358b0a43a04c` | `InvalidSyntax` | `[40,41)` `:` | An empty settings section. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000` | `ChecksumMismatch` | `[47,63)` `0000000000000000` | With a wrong checksum as well, the checksum fails first. |
 | `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058` | `ChecksumMismatch` | `[32,48)` `3babb8a0dbc84058` | Only the checksum is wrong. |
 
@@ -198,7 +198,7 @@ short-settings = short-setting *("," short-setting)
 short-setting  = rule "=" (action / %s"permit") / unit "=" bounds / %s"bom=strip"
 ```
 
-For example, `prose@1:any:mixed-script-words@1=reject`, or `prose@1:mixed-script-words@1=reject`, is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems; `prose@1` alone is `prose@1:any`; `label@1:latin@1+greek-limited@1` is the same policy as `label@1:greek-limited@1+latin@1`; and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map starts from the preset's expansion, or with every rule permitting without one. Each rule setting sets that rule's action, and `permit` removes it.
+For example, `prose@1:any:mixed-script-words@1=reject`, or `prose@1:mixed-script-words@1=reject`, is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems; `prose@1` alone is `prose@1:any`; `label@1:latin-text@1+greek-text@1` is the same policy as `label@1:greek-text@1+latin-text@1`; and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map starts from the preset's expansion, or with every rule permitting without one. Each rule setting sets that rule's action, and `permit` removes it.
 
 A short form names no edition. The entry point that accepts it expands it under an edition it chooses and writes the pinned string: `text-inspect --policy-string` and debugger links use the newest edition the build installs, and the Rust `Policy::parse_or_expand(input, edition)` takes the edition from its caller. The same short form can therefore mean a different policy after an upgrade that installs a newer edition; a stored `tp1:` string never does.
 
