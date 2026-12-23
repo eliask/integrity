@@ -500,8 +500,8 @@ tp_status_t tp_policy_settings_json(
  * Populate `*out_options`, initialized with `TP_OPTIONS_INIT`, with the caps
  * for admitting inputs of up to `max_input_bytes` under `policy`:
  * `tp_options_for_max_input()`'s, with an output cap of one and a half times
- * the input for a policy that repairs nothing, since such an admission
- * produces only the decoded input. An input over the cap gives
+ * the input, rounded down (1001 bytes give 1501), for a policy that repairs
+ * nothing, since such an admission produces only the decoded input. An input over the cap gives
  * `TP_STATUS_INPUT_TOO_LARGE` without being read: say it is too large to
  * check, with the maximum, rather than report a length violation.
  */

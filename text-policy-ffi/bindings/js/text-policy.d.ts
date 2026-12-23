@@ -260,7 +260,7 @@ export interface EditedCharacter {
   name: string;
   scalar: number;
 }
-/** Experimental: everything a refusal found at one location. `reasons` lists the primary, in catalogue order, first; `scalar` and `name` give the character, or `name` what the primary reason matched; `edited` names the character a repair would edit, while `location` gives the neighbors it affects. */
+/** Experimental: everything a refusal found at one location. `reasons` lists the primary, in catalogue order, first; `scalar` and `name` give the first character any reason matched, else the character a repair conflict would edit, and only without one does `name` say what the primary reason matched; `edited` names the character a repair would edit, while `location` gives the neighbors it affects. */
 export interface Finding {
   edited: EditedCharacter | null;
   location: Location;
@@ -555,7 +555,7 @@ export declare class TextPolicyError extends Error {
   readonly kindName: string | null;
   /** For a refused policy string, the `[start, end]` byte range that shows the defect. */
   readonly span: [number, number] | null;
-  /** The edition a refused pin names, or one a call was given that the module does not install. */
+  /** The edition a refused pin names (every kind but INVALID_SYNTAX, UNSUPPORTED_VERSION and CHECKSUM_MISMATCH), or one a call was given that the module does not install. */
   readonly requestedEdition: string | null;
   /** The installed edition IDs, beside `requestedEdition`. */
   readonly installedEditions: string[] | null;

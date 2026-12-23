@@ -180,9 +180,10 @@ const ENCODINGS = {
  * "STATUS_INPUT_TOO_LARGE". A policy string `Policy.parse` refuses also gives its `kind`, one of the
  * POLICY_ERROR_* constants, `kindName`, that constant's name, and `span`, the `[start, end]` byte
  * range that shows the defect; `isUnavailable()` says whether the pin is unavailable in this module
- * rather than invalid. An error about an edition, the one a refused pin names or one that
+ * rather than invalid. The edition a refused pin names, for every kind but INVALID_SYNTAX,
+ * UNSUPPORTED_VERSION and CHECKSUM_MISMATCH (UNKNOWN_ID and NO_REPAIR included), or one that
  * `Policy.build`, `policy.withEdition` or `inspect` was given but the module does not install,
- * gives it as `requestedEdition` and the installed edition IDs as `installedEditions`; both are
+ * comes as `requestedEdition`, with the installed edition IDs as `installedEditions`; both are
  * null otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
  * STATUS_STORAGE_CAPACITY) gives `resource` ("input", "output" or "storage"), `limit`, the
  * configured maximum, `actual`, the size the call needed, exact when `actualExact` and
@@ -1411,8 +1412,8 @@ class WasmPolicy {
 
   /**
    * The caps for admitting inputs of up to `maxInputBytes` bytes under this policy, two per
-   * UTF-16 code unit: `Options.forMaxInput`'s, with a lower output cap for a policy that repairs
-   * nothing. Size it from what the field takes, never from the input at hand.
+   * UTF-16 code unit: `Options.forMaxInput`'s, with an output cap of one and a half times the input, rounded
+   * down, for a policy that repairs nothing. Size it from what the field takes, never from the input at hand.
    */
   optionsForInput(maxInputBytes) {
     return this.#rt.optionsForInput(this.#requirePtr(), maxInputBytes);

@@ -1009,6 +1009,38 @@ def python_signature(shown: str) -> tuple[str, list[tuple[str, str, object]] | N
 class TestReference(unittest.TestCase):
     """The README's Python reference names every public call with its real parameters."""
 
+    def test_every_stated_abi_version_is_the_headers(self) -> None:
+        # A caller comparing against a stale number silently loses findings, so each place that
+        # states the current ABI or experimental version must give the header's.
+        header = (REPO_ROOT / "text-policy-ffi/include/text_policy.h").read_text(encoding="utf-8")
+
+        def define(name: str) -> int:
+            (value,) = re.findall(rf"^#define {name} UINT32_C\((\d+)\)$", header, re.M)
+            return int(value)
+
+        abi = f"{define('TP_ABI_VERSION_MAJOR')}.{define('TP_ABI_VERSION_MINOR')}"
+        experimental = str(define("TP_EXPERIMENTAL_ABI_VERSION"))
+        readme = README.read_text(encoding="utf-8")
+        mjs = (BINDINGS_DIR.parent / "js/text-policy.mjs").read_text(encoding="utf-8")
+        dts = (BINDINGS_DIR.parent / "js/text-policy.d.ts").read_text(encoding="utf-8")
+        stated = {
+            "README, opening": (readme, r"the stable interface, ABI (\d+\.\d+)", abi),
+            "README, What stays fixed": (readme, r"a major and a minor version, now (\d+\.\d+)", abi),
+            "README, experimental": (readme, r"`TP_EXPERIMENTAL_ABI_VERSION` \((\d+)\)", experimental),
+            "header comment, admission": (header, r"`TP_ABI_VERSION_MINOR`\n \*   \((\d+\.\d+)\)", abi),
+            "header comment, experimental": (header, r"`TP_EXPERIMENTAL_ABI_VERSION`, (\d+),", experimental),
+            "text-policy.mjs": (mjs, r"export const EXPERIMENTAL_ABI_VERSION = (\d+);", experimental),
+            "text-policy.d.ts": (dts, r"export declare const EXPERIMENTAL_ABI_VERSION: (\d+);", experimental),
+        }
+        for place, (text, pattern, want) in stated.items():
+            with self.subTest(place):
+                self.assertEqual(re.findall(pattern, text), [want])
+        self.assertEqual((f"{tp.ABI_VERSION_MAJOR}.{tp.ABI_VERSION_MINOR}", str(tp.EXPERIMENTAL_ABI_VERSION)), (abi, experimental))
+        for text, kind in ((mjs, "export const"), (dts, "export declare const")):
+            major = re.findall(rf"{kind} ABI_VERSION_MAJOR(?:: | = )(\d+);", text)
+            minor = re.findall(rf"{kind} ABI_VERSION_MINOR(?:: | = )(\d+);", text)
+            self.assertEqual(f"{major[0]}.{minor[0]}", abi, kind)
+
     def test_the_reference_lists_every_call_and_parameter(self) -> None:
         calls, parameters = reference_tables("## Python reference")
         shown = [python_signature(span) for row in calls for span in code_spans(row[0])]

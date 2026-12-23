@@ -152,9 +152,10 @@ class TextPolicyError(Exception):
     A policy string `Policy.parse` refuses also gives its `kind`, a `PolicyErrorKind`, and
     `span`, the `(start, end)` byte range of the string that shows the defect;
     `is_unavailable()` says whether the pin is unavailable in this library rather than invalid.
-    An error about an edition, the one a refused pin names or one that `Policy.build`,
-    `Policy.with_edition` or `inspect` was given but the library does not install, gives it as
-    `requested_edition` and the installed edition IDs as `installed_editions`.
+    The edition a refused pin names, for every kind but `INVALID_SYNTAX`, `UNSUPPORTED_VERSION`
+    and `CHECKSUM_MISMATCH` (`UNKNOWN_ID` and `NO_REPAIR` included), or one that `Policy.build`,
+    `Policy.with_edition` or `inspect` was given but the library does not install, comes as
+    `requested_edition`, with the installed edition IDs as `installed_editions`.
 
     A cap that stopped a call (`INPUT_TOO_LARGE`, `OUTPUT_CAPACITY`, `STORAGE_CAPACITY`) gives
     `resource` (`"input"`, `"output"` or `"storage"`), `limit`, the configured maximum, `actual`,
@@ -522,8 +523,9 @@ class EditedCharacter(TypedDict):
 
 class Finding(TypedDict):
     """Experimental: everything a refusal found at one location. `reasons` lists the primary, in
-    catalogue order, first; `scalar` and `name` give the character, or `name` what the primary
-    reason matched; `edited` names the character a repair would edit, while `location` gives the
+    catalogue order, first; `scalar` and `name` give the first character any reason matched, else
+    the character a repair conflict would edit, and only without one does `name` say what the
+    primary reason matched; `edited` names the character a repair would edit, while `location` gives the
     neighbors it affects."""
 
     edited: EditedCharacter | None
@@ -1514,8 +1516,8 @@ class Policy:
 
     def options_for_input(self, max_input_bytes: int) -> Options:
         """The caps for admitting inputs of up to `max_input_bytes` bytes under this policy, two
-        per UTF-16 code unit: `Options.for_max_input`'s, with a lower output cap for a policy
-        that repairs nothing. Size it from what the field takes, never from the input at hand;
+        per UTF-16 code unit: `Options.for_max_input`'s, with an output cap of one and a half
+        times the input, rounded down, for a policy that repairs nothing. Size it from what the field takes, never from the input at hand;
         a longer input raises `INPUT_TOO_LARGE` with `resource`, `limit` and `actual`."""
         _check_u64(max_input_bytes, "max_input_bytes")
         out = Options()
