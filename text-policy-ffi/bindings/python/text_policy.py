@@ -2002,6 +2002,23 @@ def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> t
     )
 
 
+def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
+    """The code-point range `[start, end)` of `value`, as the ranges of a `str` count, in UTF-16
+    code units: the range a browser's `textarea.setSelectionRange(start, end)` takes, since a
+    code point above U+FFFF takes two units. Needs no library."""
+    if not isinstance(value, str):
+        raise TypeError(f"value must be a str, got {type(value).__name__}")
+    for name, index in (("start", start), ("end", end)):
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise TypeError(f"{name} must be an int, got {type(index).__name__}")
+    if not 0 <= start <= end <= len(value):
+        raise TextPolicyError(
+            STATUS_INVALID_ARGUMENT, f"[{start}, {end}) is not a range of a str of {len(value)} code points"
+        )
+    before = len(_SUPPLEMENTARY.findall(value, 0, start))
+    return start + before, end + before + len(_SUPPLEMENTARY.findall(value, start, end))
+
+
 def _check_options(options: Any) -> None:
     if not isinstance(options, Options):
         raise TypeError(
@@ -2209,4 +2226,5 @@ __all__ = [
     "explain",
     "inspect",
     "transform",
+    "utf16_range",
 ]

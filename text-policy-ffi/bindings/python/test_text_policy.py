@@ -749,6 +749,18 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual([text[start:end] for start, end in spans], ["\u00a0", "\u202e"])
             from_bytes = policy.admit(text.encode("utf-8"), options)
             self.assertEqual([item["location"]["span"] for item in from_bytes.violations.items], [[9, 11], [20, 23]])
+            # utf16_range gives the UTF-16 units a browser selects, which a UTF-16 admission reports.
+            from_units = policy.admit(text.encode("utf-16-le"), options, encoding="utf-16le")
+            self.assertEqual(
+                [tp.utf16_range(text, start, end) for start, end in spans],
+                [(start // 2, end // 2) for start, end in (item["location"]["span"] for item in from_units.violations)],
+            )
+        self.assertEqual(tp.utf16_range("e\u0301\U0001f600x\u200b!", 4, 5), (5, 6))
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.utf16_range("ab", 1, 3)
+        self.assertEqual(ctx.exception.status, tp.STATUS_INVALID_ARGUMENT)
+        with self.assertRaises(TypeError):
+            tp.utf16_range(b"ab", 0, 1)  # type: ignore[arg-type]
 
         with tp.Policy.build(**NO_RULES, actions={"space-variants@1": "repair"}) as policy:
             text = astral + "a\u00a0b"

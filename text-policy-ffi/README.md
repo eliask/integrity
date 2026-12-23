@@ -385,16 +385,11 @@ Every range is a half-open pair `[start, end]` in the units of the text it point
 - **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code points of the `str` they point into.
 - **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code units of the string they point into.
 
-A browser counts UTF-16 code units, as `textarea.setSelectionRange(start, end)` does, so a Python server that highlights a refused character in a form converts each code-point range of the submitted `str`:
+A browser counts UTF-16 code units, as `textarea.setSelectionRange(start, end)` does, so a Python server that highlights a refused character in a form converts each code-point range of the submitted `str` with `tp.utf16_range(value, start, end)`. For `"e\u0301\U0001F600x\u200b!"` the zero width space is at `[4, 5]` in Python and `tp.utf16_range` gives `(5, 6)`, the range JavaScript reports for the same string.
 
-```py
-def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
-    """A code-point range of `value` as UTF-16 code units, the range a browser selects."""
-    units = lambda i: len(value[:i].encode("utf-16-le", "surrogatepass")) // 2
-    return units(start), units(end)
-```
+A browser submits a form's line breaks as CRLF, though the textarea's `value` holds LF, so a range computed for the posted value lies one unit further on for each line break before it. Replace each CRLF with LF before you admit a posted value, as `value.replace("\r\n", "\n")`, and store and highlight that text.
 
-For `"e\u0301\U0001F600x\u200b!"` the zero width space is at `[4, 5]` in Python and `utf16_range` gives `(5, 6)`, the range JavaScript reports for the same string. The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"`, `"utf-16le"`, `"utf-16be"`, and `"utf-16"` for native-endian code units with no byte-order detection. A limit's unit `utf16` and the count `utf16_units` count the same UTF-16 code units: `utf16` is the unit's name in a policy string and its limits, and `utf16_units` is a length in a record, beside `bytes`, `scalars` and `graphemes`.
+The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"`, `"utf-16le"`, `"utf-16be"`, and `"utf-16"` for native-endian code units with no byte-order detection. A limit's unit `utf16` and the count `utf16_units` count the same UTF-16 code units: `utf16` is the unit's name in a policy string and its limits, and `utf16_units` is a length in a record, beside `bytes`, `scalars` and `graphemes`.
 
 [Coordinate units](../text-policy/spec/core-1.md#coordinate-units)
 
@@ -646,6 +641,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp.editions(lib_path=None)` | The installed editions, oldest first: a list of `{"id": ..., "digest": ...}` | — |
 | `tp.catalogue(lib_path=None)` | The shared catalogue, a `tp.Catalogue` dict ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)) | — |
 | `tp.explain(reason_id, lib_path=None)` | `(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a `review@1` reason; `None` for an ID the library does not know | `TypeError` for an ID that is not a `str` |
+| `tp.utf16_range(value, start, end)` | `(start, end)`: a code-point range of the `str` `value` in UTF-16 code units, the range a browser selects ([Where ranges point](#where-ranges-point)); needs no library | `TypeError` for a `value` that is not a `str` or an index that is not an `int`; `INVALID_ARGUMENT` for a range outside `value` |
 | `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
@@ -678,6 +674,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `input_bytes`, `output_bytes`, `storage_bytes` | `int`, bytes | The input, output and storage caps of the [cap table](../text-policy/docs/guarantees.md#enforced-limits) |
 | `lib_path` | `str`, a path, or `None` | A library to load instead of the one found as above |
 | `reason_id` | `str` | A catalogue ID: a rule ID, `kind:member` such as `limit:max`, or a `review@1` reason |
+| `value`, `start`, `end` | `str`, `int`, `int` | A `str` and a code-point range of it, as a finding's `location` gives it |
 | `max_code_points` | `int`, code points | The longest `str` the field takes, as `len()` counts it |
 | `rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars` | As in the signature | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
 | `recipe` | `str` | A recipe's text form, such as `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text)) |
