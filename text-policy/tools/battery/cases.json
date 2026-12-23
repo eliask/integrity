@@ -1578,6 +1578,41 @@
     "label",
     "source"
    ]
+  },
+  {
+   "id": "d-multilingual/jp2/latin_u3000.txt",
+   "text": "U+004A U+006F U+0068 U+006E U+3000 U+0053 U+006D U+0069 U+0074 U+0068",
+   "pass": [
+    "label"
+   ],
+   "refuse": [
+    "prose",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/jp2/fw_latin_u3000.txt",
+   "text": "U+FF2A U+FF2F U+FF28 U+FF2E U+3000 U+FF33 U+FF2D U+FF29 U+FF34 U+FF28",
+   "pass": [
+    "label"
+   ],
+   "refuse": [
+    "prose",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/jp2/kanji_space_latin.txt",
+   "text": "U+5C71 U+7530 U+0020 U+0054 U+0061 U+0072 U+006F",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "d-multilingual/jp2/u3000_double.txt",
+   "text": "U+7530 U+4E2D U+3000 U+3000 U+592A U+90CE"
   }
  ],
  "names": [

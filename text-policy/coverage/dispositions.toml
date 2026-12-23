@@ -108,7 +108,7 @@ predicate = "prop/gc/Zs@1"
 kind = "rule"
 definition = "space-variants@1"
 relation = "superset"
-note = "U+0020, U+1680 and U+3000 are not variants."
+note = "U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it."
 
 [[disposition]]
 predicate = "prop/gc/Pd@1"

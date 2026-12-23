@@ -1221,6 +1221,8 @@ fn multilingual_display_name_and_prose_corpus() {
         ("\u{3000}\u{3000}日", "日"),
         ("  \u{3000}\u{3000}abc", "abc"),
         ("   ", ""),
+        // An ideographic space with no CJK text beside it becomes an ordinary space.
+        ("a\u{3000}b", "a b"),
     ] {
         let acc = accepted(&label_unrestricted, input);
         assert_eq!(acc.as_str(), expected_out, "label@1 on {input:?}");
@@ -1236,8 +1238,7 @@ fn multilingual_display_name_and_prose_corpus() {
         ("p\u{1D41A}ypal", RuleId::STYLED_ALPHANUMERICS_V1),
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("a\u{3000}\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("a\u{3000}\u{3000}b", RuleId::REPEATED_SPACES_V1),
         ("a\u{2028}b", RuleId::LINE_BREAKS_V1),
         (
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
@@ -1395,7 +1396,7 @@ fn multilingual_display_name_and_prose_corpus() {
         (
             RuleId::BLANK_SUBSTITUTES_V1,
             "a\u{2800}b",
-            "a\u{3000}b",
+            "a\u{1680}b",
             RuleId::NONSTANDARD_SEPARATORS_V1,
         ),
     ] {

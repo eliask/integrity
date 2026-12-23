@@ -371,6 +371,24 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
+/// The width spaces, and each U+3000 that `nonstandard-separators@1` reports outside CJK text.
+fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
+    let mut spans = independent_scalar_matches(input, |c| {
+        matches!(
+            c,
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+        )
+    });
+    spans.extend(
+        inspected_matches(RuleId::NONSTANDARD_SEPARATORS_V1, input)
+            .into_iter()
+            .filter(|(_, kind)| *kind == MatchKind::IdeographicSpaceContext)
+            .map(|(span, _)| span),
+    );
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
 fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, MatchKind)> {
         input
@@ -424,12 +442,13 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect();
     }
     if rule == RuleId::SPACE_VARIANTS_V1 {
-        return scalar_findings(|c| {
-            matches!(
-                c,
-                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-            )
-        });
+        return independent_space_variants(input)
+            .into_iter()
+            .map(|r| {
+                let ch = input[r.clone()].chars().next().unwrap();
+                (r, scalar_kind(ch))
+            })
+            .collect();
     }
     if rule == RuleId::HYPHEN_VARIANTS_V1 {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
@@ -653,12 +672,7 @@ impl ReferenceField {
         } else if rule == RuleId::PASTE_DEBRIS_V1 {
             independent_paste_debris_matches(input)
         } else if rule == RuleId::SPACE_VARIANTS_V1 {
-            independent_scalar_matches(input, |c| {
-                matches!(
-                    c,
-                    '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-                )
-            })
+            independent_space_variants(input)
         } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
             independent_scalar_matches(input, |c| matches!(c, '\u{2010}' | '\u{2011}'))
         } else if rule == RuleId::SOFT_HYPHENS_V1 {
@@ -1512,9 +1526,10 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 
     let acc = accept(
         &profile,
-        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
+        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
     );
-    assert_eq!(acc.as_str(), "55-12\n\u{3000}Start");
+    // Beside CJK text the ideographic spaces stay for line-end and outer trimming.
+    assert_eq!(acc.as_str(), "55-12\n\u{3000}\u{958B}\u{59CB}");
     let ledger_rules: Vec<RuleId> = acc.repairs().iter().map(|r| r.rule()).collect();
     assert_eq!(
         ledger_rules,
@@ -3481,4 +3496,40 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
     ] {
         assert!(passes(&mixed, text), "{text:?}");
     }
+}
+
+#[test]
+fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    for (text, accepted) in [
+        ("John\u{3000}Smith", "John Smith"),
+        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A} \u{FF33}"),
+        // Beside CJK text it stays.
+        (
+            "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
+            "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
+        ),
+        (
+            "Taro\u{3000}\u{7530}\u{4E2D}",
+            "Taro\u{3000}\u{7530}\u{4E2D}",
+        ),
+    ] {
+        assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
+    }
+    // Two of them leave two spaces, which label@1 refuses.
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{3000}\u{3000}b")),
+        ["repeated-spaces@1 E[1,7)"]
+    );
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(&prose, "John\u{3000}Smith")),
+        ["nonstandard-separators@1 E[4,7)"]
+    );
 }

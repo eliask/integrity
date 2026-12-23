@@ -206,8 +206,8 @@ pub(crate) static RULES: [RuleText; 29] = [
     RuleText {
         id: "space-variants@1",
         title: "Look-alike spaces",
-        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison.",
-        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)",
+        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type.",
+        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007",
         content_label: None,
         repair_effect: Some("replaces each with an ordinary space"),
         next_step: "Replace the special space with an ordinary space.",

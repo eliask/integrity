@@ -2384,7 +2384,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         ("a\u{2800}b", "blank-substitutes@1"),
         ("a\tb", "controls-except-lf@1"),
         ("!\u{0301}", "detached-marks@1"),
-        ("a\u{3000}b", "nonstandard-separators@1"),
+        ("a\u{1680}b", "nonstandard-separators@1"),
     ] {
         let output = pipe(&["--policy", "label@1", "--format=json"], input.as_bytes());
         assert_eq!(

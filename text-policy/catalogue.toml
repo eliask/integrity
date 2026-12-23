@@ -1087,16 +1087,16 @@ note = "Refuses the zero-width space inside a Latin word at its original UTF-8 b
 [[rules]]
 id = "space-variants@1"
 title = "Look-alike spaces"
-summary = "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison."
+summary = "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type."
 next_step = "Replace the special space with an ordinary space."
 noun = "a special space"
 found = "contains a special space"
-description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)"
+description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007"
 location = "Each matched scalar"
 witness = 'a\u{00A0}b'
 witness_span = [1, 3]
 repair_effect = "replaces each with an ordinary space"
-docs_data = "Fixed scalar set"
+docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
 
 [[rules.examples]]
@@ -1120,6 +1120,16 @@ expect_refusal = "rule"
 expect_rule = "space-variants@1"
 expect_span = [1, 3]
 note = "Flags non-ASCII space variant at its byte span."
+
+[[rules.examples]]
+id = "space-variants-ideographic-repair-pass"
+label = "Positive (repair): ideographic space between Latin names becomes an ordinary space"
+kind = "positive"
+action = "repair"
+text = "John\u3000Smith \u7530\u4E2D\u3000\u592A\u90CE"
+expect_verdict = "pass"
+expect_accepted = "John Smith \u7530\u4E2D\u3000\u592A\u90CE"
+note = "Folds the space a Japanese input method types between Latin words and keeps it between Japanese names."
 
 [[rules]]
 id = "hyphen-variants@1"

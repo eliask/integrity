@@ -144,3 +144,21 @@ refusal/prose@1:latin-text@1 contexts=261be7c81aa2 texts=3deffa06b74f invisibles
 refusal/source@1:any contexts=4df35c125166 invisibles@1 changes: ZWJ passes between a Bengali letter and the Bengali virama and after a dual-joining letter at a word's end, ZWNJ after an Arabic-script digit before an Arabic letter
 field/source@1:latin-text@1 texts=855483fc1503 catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
 refusal/source@1:latin-text@1 contexts=e2c1ce9997e8 texts=95784aba6523 invisibles@1 changes; catalogue examples for Bengali ra-phala, a Persian number suffix, Greek units and a digit inside a word joined the probe texts
+rule/space-variants@1 scalars=87aa94b86f34 contexts=c648b6f1c00e texts=4d6b0306ceeb space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+rule/nonstandard-separators@1 texts=5cf29cd22dd8 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/cyrillic-text@1 texts=5d12e6ed0b55 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/east-asian-text@1 texts=125d1c3889c5 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/greek-text@1 texts=9726fa8429fb a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+repertoire/latin-text@1 texts=ecd05fec3cfd a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/label@1:any contexts=8f2601b294f4 texts=a7a14b807c03 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/label@1:any contexts=b55858293f58 texts=e468932d5ad8 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/label@1:latin-text@1 contexts=ecb01024aed8 texts=b01b4097bd57 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/label@1:latin-text@1 contexts=6ad2ff72f5a0 texts=c6cc73042299 space-variants@1 folds U+3000 with no CJK text beside it to U+0020; a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/prose@1:any texts=0ecf3bf4fb8a a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/prose@1:any texts=c1e6e7548559 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/prose@1:latin-text@1 texts=5a9a33ee7a48 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/prose@1:latin-text@1 texts=f0da27eb59dc a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/source@1:any texts=829e3916c0bc a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/source@1:any texts=30b39df6fb30 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+field/source@1:latin-text@1 texts=2c1fdda88ce8 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+refusal/source@1:latin-text@1 texts=a1d8b12fa365 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts

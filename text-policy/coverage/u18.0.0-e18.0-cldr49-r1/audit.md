@@ -81,7 +81,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/line-breaks@1` | 7 | 3 | Cc 5, Zl 1, Zp 1 |
 | `rule/soft-hyphens@1` | 1 | 1 | Cf 1 |
 | `rule/paste-debris@1` | 4 | 3 | Cf 4 |
-| `rule/space-variants@1` | 14 | 4 | Zs 14 |
+| `rule/space-variants@1` | 15 | 5 | Zs 15 |
 | `rule/hyphen-variants@1` | 2 | 1 | Pd 2 |
 | `rule/nonstandard-separators@1` | 4 | 3 | Zs 2, Zl 1, Zp 1 |
 | `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
@@ -125,7 +125,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Zl@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
 | `prop/gc/Zp@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
 | `prop/gc/Zs@1` | 17 | rule | `nonstandard-separators@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+1680 and U+3000 pass beside Ogham or CJK letters. |
-| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020, U+1680 and U+3000 are not variants. |
+| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it. |
 | `prop/gc/Pd@1` | 27 | rule | `hyphen-variants@1` | superset | Only U+2010 and U+2011. |
 | `prop/White_Space@1` | 25 | rule | `outer-whitespace@1` | exact |  |
 | `prop/White_Space@1` | 25 | rule | `line-end-whitespace@1` | superset | Horizontal whitespace only: White_Space without the hard-break scalars. |
