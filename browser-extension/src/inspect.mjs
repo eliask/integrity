@@ -63,6 +63,7 @@ export const SKIPPED_RULES = new Set(["controls@1", "line-breaks@1"]);
 export const CONTROLS_LADDER = ["controls-except-lf@1", "controls-except-tab-lf@1"];
 export const MIXED_SCRIPT_WORDS = "mixed-script-words@1";
 export const STYLED = "styled-alphanumerics@1";
+export const TAG_PAYLOADS = "tag-payloads@1";
 const PASTE_DEBRIS = "paste-debris@1";
 /** Rules that describe controls rather than content; they yield a spot to any other rule. */
 const YIELDING_RULES = new Set(CONTROLS_LADDER);
@@ -294,6 +295,21 @@ function mergeIntoSpots(text, findings, factsOf) {
     }
   }
   return spots;
+}
+
+/** The tag characters, U+E0020..U+E007F, inside the ranges. */
+function countTagCharacters(text, ranges) {
+  let count = 0;
+  for (const { start, end } of ranges) {
+    for (let index = start; index < end; ) {
+      const cp = text.codePointAt(index);
+      if (cp >= 0xe0020 && cp <= 0xe007f) {
+        count += 1;
+      }
+      index += cp > 0xffff ? 2 : 1;
+    }
+  }
+  return count;
 }
 
 /** Distinct texts of the ranges no longer than SAMPLE_UNITS, most frequent first, at most `limit`. */
@@ -558,6 +574,9 @@ export function createInspector(tp, catalogue, options = {}) {
         rule: item.rule,
         ordinary: item.ordinary,
         count: item.spots.length,
+        // A hidden tag text is one place however long it is; its length is what tells the reader
+        // how much is hidden.
+        ...(item.rule === TAG_PAYLOADS ? { characters: countTagCharacters(text, item.spots) } : {}),
         samples:
           item.rule === MIXED_SCRIPT_WORDS
             ? []

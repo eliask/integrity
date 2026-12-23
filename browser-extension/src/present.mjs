@@ -8,6 +8,11 @@
 
 import { CONTROLS_LADDER, LAYOUT_RULES, LOUD_RULES, QUIET_RULES } from "./inspect.mjs";
 
+const BIDI_CONTROLS = "bidi-controls@1";
+const RIGHT_TO_LEFT_OVERRIDE = 0x202e;
+/** Longest text, in characters, after a right-to-left override that the display sentence quotes. */
+const DISPLAYS_AS_SHOWN = 60;
+
 export { LAYOUT_RULES, LOUD_RULES, QUIET_RULES };
 
 /** Rules whose matches are best shown as drawn: their look is the point. */
@@ -17,6 +22,8 @@ const EXCERPT_CONTEXT = 12;
 const DIFF_SHOWN = 160;
 const SELECTION_SHOWN = 80;
 const QUIET_IN_HEADLINE = 2;
+/** Characters of a run drawn as code points that are drawn one by one; the rest are counted. */
+const RUN_SHOWN = 6;
 /**
  * Characters never drawn raw: controls, format and direction characters, separators,
  * private-use and unassigned code points, and spaces that look like an ordinary space. Unlike
@@ -112,7 +119,36 @@ export function safeSegments(text, from = 0, to = text.length, marked = []) {
   if (plain) {
     segments.push({ text: plain });
   }
-  return segments;
+  return collapseRuns(segments);
+}
+
+/**
+ * A long run of characters drawn as code points, such as a hidden tag text, is cut to its first
+ * few, then {more: n} for the rest, so the run stays readable and says how long it is.
+ */
+function collapseRuns(segments) {
+  const out = [];
+  for (let i = 0; i < segments.length; ) {
+    let j = i;
+    while (j < segments.length && segments[j].cp !== undefined) {
+      j += 1;
+    }
+    const run = j - i;
+    if (run > RUN_SHOWN + 1) {
+      out.push(...segments.slice(i, i + RUN_SHOWN), {
+        more: run - RUN_SHOWN,
+        mark: segments.slice(i + RUN_SHOWN, j).some((segment) => segment.mark),
+      });
+      i = j;
+    } else if (run > 0) {
+      out.push(...segments.slice(i, j));
+      i = j;
+    } else {
+      out.push(segments[i]);
+      i += 1;
+    }
+  }
+  return out;
 }
 
 /** Safe segments for `text[start, end)` with some context on each side; {gap} marks cut text. */
@@ -155,6 +191,9 @@ export function segmentsText(segments) {
       if (segment.cp !== undefined) {
         return `[${codePointLabel(segment.cp)}]`;
       }
+      if (segment.more !== undefined) {
+        return `[${plural(segment.more, "more character")}]`;
+      }
       return segment.mark ? `[${segment.text}]` : segment.text;
     })
     .join("");
@@ -174,6 +213,30 @@ function describeSample(rule, sample, names) {
   };
 }
 
+/**
+ * For the first right-to-left override, how the rest of its line is stored and how most viewers
+ * show it: reversed. Null when the item has no such override.
+ */
+function displaysAs(text, spots) {
+  const spot = spots.find((candidate) => candidate.start !== null && text.codePointAt(candidate.start) === RIGHT_TO_LEFT_OVERRIDE);
+  if (!spot) {
+    return null;
+  }
+  const lineEnd = text.slice(spot.end).search(/[\r\n]/);
+  const after = (lineEnd < 0 ? text.slice(spot.end) : text.slice(spot.end, spot.end + lineEnd)).trim();
+  if (after === "") {
+    return null;
+  }
+  const chars = Array.from(after);
+  const shown = chars.slice(0, DISPLAYS_AS_SHOWN);
+  const cut = chars.length > shown.length;
+  const stored = shown.join("");
+  return {
+    stored: [...safeSegments(stored), ...(cut ? [{ gap: true }] : [])],
+    displayed: [...safeSegments(shown.reverse().join("")), ...(cut ? [{ gap: true }] : [])],
+  };
+}
+
 function describeItem(item, text, index, names) {
   const entry = index.rule.get(item.rule);
   const view = {
@@ -186,6 +249,7 @@ function describeItem(item, text, index, names) {
     labelled: entry.content_label !== entry.title,
     explanation: entry.summary,
     count: item.count,
+    ...(item.characters !== undefined ? { characters: item.characters } : {}),
     level: level(item),
     samples: item.samples.map((sample) => describeSample(item.rule, sample, names)),
     excerpts: [],
@@ -205,6 +269,9 @@ function describeItem(item, text, index, names) {
       })),
     }));
   }
+  if (item.rule === BIDI_CONTROLS) {
+    view.displaysAs = displaysAs(text, item.spots);
+  }
   if (view.level === "loud" && !item.words) {
     view.excerpts = item.spots
       .filter((spot) => spot.start !== null)
@@ -216,6 +283,9 @@ function describeItem(item, text, index, names) {
 
 /** The item as a short name: "Look-alike spaces (3)", "Tabs (2)", or its title alone without a count. */
 export function itemName(view) {
+  if (view.characters !== undefined) {
+    return `${view.title} (${plural(view.characters, "character")})`;
+  }
   return view.count === null ? view.title : `${view.title} (${view.count.toLocaleString("en")})`;
 }
 
