@@ -11,6 +11,9 @@
 //! the counting and completeness contracts have been exercised on real corpora.
 //! [`Vocabulary::feature_digest`] identifies the exact vocabulary, so a consumer trained on one
 //! edition's features cannot silently read another's.
+//!
+//! [`review`] classifies what deserves a reader's attention in a text: the `review@1` warning
+//! classification that the command's default inspection, the debugger and the extension share.
 
 use std::collections::BinaryHeap;
 use std::fmt;
@@ -34,6 +37,8 @@ use crate::{
     BuildError, Class, Classes, Counts, EncodingFailure, Exhaustion, IngressConfig, Input,
     MatchKind, OperationError, Options, PackId, PackSet, RuleId, Span,
 };
+
+pub mod review;
 
 pub use crate::admission::Detail;
 pub use crate::matchers::InvisibleExemption;

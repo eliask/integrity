@@ -171,7 +171,63 @@ A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` f
 
 ## Inspect a text (experimental)
 
-`inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
+To learn what in a text deserves a reader's attention, call `inspection::review::review(input, &request, &caps)`. It classifies the text with `review@1`, with no policy and no repairs, and gives one of five results. `Verdict::of(&result)` names each one with its exit status:
+
+| Result | Verdict, exit | What to do |
+| --- | --- | --- |
+| `Ok(ReviewOutcome::Complete(review))`, no warning | `clear`, 0 | Nothing needs attention; describe the text if you like |
+| `Ok(ReviewOutcome::Complete(review))`, a warning | `attention`, 1 | Show the locations in the order given, with the exact counts |
+| `Ok(ReviewOutcome::InvalidEncoding(failure))` | `invalid`, 1 | Show where decoding failed |
+| `Err(OperationError::InputTooLarge { .. })` | `not-evaluated`, 3 | Say the text was not read; never treat it as clear |
+| Any other `Err(OperationError)` | `stopped`, 3 | Say the review could not finish; never treat it as clear |
+
+```rust
+use text_policy::inspection::review::{Medium, Outcome, Reason, ReviewOutcome, ReviewRequest, review};
+use text_policy::{Edition, Options};
+
+// A TAB, 150 zero-width spaces and a right-to-left override, from a file, showing 2 locations.
+let text = format!("a\tb{}x\u{202E}y", "\u{200B}".repeat(150));
+let request = ReviewRequest::new(Edition::U18_0_2026, Medium::File)?.shown(2);
+let ReviewOutcome::Complete(review) = review(text.as_str(), &request, &Options::for_max_input(4096))? else {
+    unreachable!("valid UTF-8");
+};
+assert_eq!(review.outcome(), Outcome::Attention);
+assert_eq!(review.warnings(), 151); // the TAB is layout, which only describes
+let shown = review.locations();
+assert_eq!((shown.items().len(), shown.total()), (2, 152)); // "2 of 152 locations shown"
+assert_eq!(shown.items()[0].reason(), Reason::DirectionOverride);
+assert_eq!(shown.items()[0].location(), 454..457); // bytes of `text`
+assert_eq!(shown.items()[1].reason(), Reason::ZeroWidthSpace);
+```
+
+Each location has one primary `Reason`, which gives its class, and secondary reasons. Classes 1 to 4 warn; 5 and 6 only describe:
+
+| Class | Reasons |
+| --- | --- |
+| 1, direction and controls | `direction-override`, `direction-embedding`, `direction-isolate`, `direction-terminator`, `escape`, `control` (any control but TAB, LF and CR) |
+| 2, hidden content | `tag-payload`, `variation-selectors`, `joiner`, `zero-width-space`, `invisible` |
+| 3, deceptive spelling | `mixed-script-word`, `styled-letter`, `blank-substitute` (U+2800), `object-placeholder` (U+FFFC) |
+| 4, other unusual text | `detached-mark`, `excessive-marks`, `unassigned`, `separator` |
+| 5, typography, described | `direction-mark` (U+200E, U+200F, U+061C), `typography`, `emoji`, `boundary-non-joiner`, `not-nfc`, `private-use`, `space-variant`, `hyphen-variant`, `soft-hyphen` |
+| 6, layout, described | `tab`, `line-ending` (CR and CRLF), `repeated-spaces`, `outer-whitespace`, `line-end-whitespace`, `blank-text`, `file-signature` |
+
+A match is classified in its context, so real writing passes without a warning:
+
+- A zero-width non-joiner at a word boundary between Arabic-script letters, as Persian keyboards leave it, is `boundary-non-joiner`. Beside a Latin letter it is a `joiner` warning. Non-joiners inside Persian words, joiners after a virama, Thai word-break spaces and registered emoji and variation sequences are no finding, since their rules pass them.
+- A superscript or subscript number, as in m² and CO₂, and a styled letter with no letter beside it, as ℝ, are `typography`. A styled letter inside a word, such as a bold a in "paypal", is a `styled-letter` warning.
+- U+2800 BRAILLE PATTERN BLANK beside Braille text is no finding; elsewhere it is a `blank-substitute`.
+- The `Medium` decides a leading U+FEFF: in a `Medium::File` it is the `file-signature`, in a `Medium::String` copied from somewhere it is a `zero-width-space` warning. The one LF or CRLF that ends a file is not outer whitespace.
+- Direction marks only describe, though in right-to-left text a mark between digits or a file name's parts can reorder what is displayed. Show them prominently.
+
+Direction marks, U+2800, U+FFFC, controls, TAB and a leading U+FEFF are classified from their scalar facts, whichever rule matches them, so moving a scalar between rules does not change its class. The other reasons come from the rules in `RULES`.
+
+A location is the matches that overlap, or a run of tag characters or of variation selectors. A match that covers a word, a whitespace run, a mark sequence or the whole text becomes a secondary reason of each location it overlaps whose class is the same or higher, so it never joins two independent characters into one location. The counts by class (`class_count`) and by primary reason (`reason_counts`) count locations and are exact; `rule_counts` gives each rule's raw matches, and several rules can match one location. The locations are ranked by class, then by severity within the class, then by position. `ReviewRequest::shown(n)` keeps `n` of them, 64 by default: a representative of every nonempty class first, then the first location of every nonempty reason, then the best-ranked others. The total always counts every location.
+
+A location's detail gives its extent in the input's units, its 1-based line and its column in scalars, and its first eight scalars. A tag run gives `tags()`: its decoded ASCII and the number of tag letters. A run of unexplained variation selectors gives `possible_bytes()`, a reading of the selectors as bytes, U+FE00..U+FE0F as 0 to 15 and U+E0100..U+E01EF as 16 to 255, which is a possibility, not a claim. A mixed-script word gives `word()`: the script most of its letters share and each odd letter with its script. A tag run is marked by itself, never with the visible character before it.
+
+`write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review@1`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
+
+To count what a text contains instead, `inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
 
 ```rust
 use text_policy::inspection::{
