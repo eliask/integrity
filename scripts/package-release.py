@@ -6,8 +6,9 @@ prove that each one installs and runs outside the repository.
 Packages, each directory with a SHA256SUMS of its files:
 
 - c/: the header, the shared and the static library, the licenses and example.c;
-- python/: a wheel holding the binding and the shared library;
-- js/: the JavaScript package as a directory and as the .tgz npm installs;
+- python/: a wheel holding the binding, its py.typed marker and the shared library;
+- js/: the JavaScript package, with its type declarations, as a directory and as the .tgz npm
+  installs;
 - rust-docs/: the text-policy API documentation as HTML, without source pages;
 - docs/: the guides, the specification with its vectors and the C header, at their repository
   paths. The vector generator and checker beside the vectors are maintainer tools and stay out.
@@ -266,6 +267,7 @@ def package_python(shared: Path, commit: str) -> Path:
     wheel = f"Wheel-Version: 1.0\nGenerator: scripts/package-release.py\nRoot-Is-Purelib: false\nTag: {WHEEL_TAG}\n"
     files: list[tuple[str, bytes, int]] = [
         ("text_policy/__init__.py", (FFI / "bindings/python/text_policy.py").read_bytes(), 0o644),
+        ("text_policy/py.typed", (FFI / "bindings/python/py.typed").read_bytes(), 0o644),
         ("text_policy/libtext_policy_ffi.so", stripped(shared), 0o755),
         *[(f"{dist}/licenses/{name}", path.read_bytes(), 0o644) for name, path in LICENSES.items()],
         (f"{dist}/METADATA", metadata.encode("utf-8"), 0o644),
@@ -292,8 +294,12 @@ def package_js(wasm: Path, commit: str) -> Path:
         "version": VERSION,
         "description": SUMMARY,
         "type": "module",
-        "exports": "./text-policy.mjs",
-        "files": ["text-policy.mjs", "text_policy_ffi.wasm", "README.md", *LICENSES],
+        "types": "./text-policy.d.ts",
+        "exports": {
+            ".": {"types": "./text-policy.d.ts", "default": "./text-policy.mjs"},
+            "./text_policy_ffi.wasm": "./text_policy_ffi.wasm",
+        },
+        "files": ["text-policy.mjs", "text-policy.d.ts", "text_policy_ffi.wasm", "README.md", *LICENSES],
         "license": "MIT AND Unicode-3.0",
         "repository": {"type": "git", "url": f"git+{SOURCE_URL}.git", "directory": "text-policy-ffi"},
         "sideEffects": False,
@@ -301,6 +307,7 @@ def package_js(wasm: Path, commit: str) -> Path:
     files = {
         "package.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
         "text-policy.mjs": (FFI / "bindings/js/text-policy.mjs").read_bytes(),
+        "text-policy.d.ts": (FFI / "bindings/js/text-policy.d.ts").read_bytes(),
         "text_policy_ffi.wasm": strip_custom_sections(wasm.read_bytes()),
         "README.md": released_readme(commit).encode("utf-8"),
         **{name: path.read_bytes() for name, path in LICENSES.items()},
@@ -440,6 +447,8 @@ def prove_python(wheel: Path, edition: str) -> Path:
     venv = WORK / "venv"
     run(["uv", "venv", "--offline", "--no-python-downloads", "--python", ">=3.11", str(venv)])
     run(["uv", "pip", "install", "--offline", "--python", str(venv / "bin/python"), str(wheel)])
+    if not list(venv.glob("lib/python*/site-packages/text_policy/py.typed")):
+        sys.exit("the installed wheel has no text_policy/py.typed")
     pin = WORK / "python-pin.txt"
     with tempfile.TemporaryDirectory(prefix="python-", dir=WORK) as scratch:
         work = Path(scratch)
@@ -460,6 +469,10 @@ def prove_js(tgz: Path, pin: Path, edition: str) -> None:
         work = Path(scratch)
         write(work / "package.json", '{"private": true, "type": "module"}\n')
         run(["npm", "install", "--offline", "--no-audit", "--no-fund", str(tgz)], cwd=work, env=clean_env())
+        installed = work / "node_modules/text-policy"
+        for name in ("text-policy.d.ts", "text_policy_ffi.wasm"):
+            if not (installed / name).is_file():
+                sys.exit(f"the installed JavaScript package has no {name}")
         write(work / "example.mjs", program)
         write(work / "check.mjs", CHECK_MJS)
         expect_output("JavaScript example", run(["node", "example.mjs"], cwd=work, env=clean_env()), output)
