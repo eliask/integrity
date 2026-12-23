@@ -20,6 +20,20 @@ const PINNED: &str = "tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK";
 const SHORT: &str = "[PRESET:]REPERTOIRE[:SETTINGS]";
 
 /// Why a policy string was refused.
+///
+/// [`is_unavailable`](Self::is_unavailable) sorts every kind into one of two answers. Four kinds
+/// say the string names something this build cannot evaluate, so the policy is unavailable here:
+/// [`UnsupportedVersion`](Self::UnsupportedVersion),
+/// [`UnsupportedEdition`](Self::UnsupportedEdition), [`UnknownId`](Self::UnknownId) and
+/// [`FeatureDisabled`](Self::FeatureDisabled). Keep the pin, and change the build or migrate the
+/// pin. [`AllocationFailed`](Self::AllocationFailed) says nothing about the string. Every other
+/// kind says the string is invalid. Branch on `is_unavailable()` rather than on the variants,
+/// because the enum can gain kinds.
+///
+/// A mistyped ID or edition reads as [`UnknownId`](Self::UnknownId) or
+/// [`UnsupportedEdition`](Self::UnsupportedEdition): a build cannot tell an ID it never heard of
+/// from one that a later release defines, and the checksum is checked only after both.
+/// [Unavailable or invalid](../spec/policy-string-1.md#unavailable-or-invalid)
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PolicyStringErrorKind {
@@ -56,6 +70,21 @@ pub enum PolicyStringErrorKind {
         id: &'static str,
     },
     AllocationFailed,
+}
+
+impl PolicyStringErrorKind {
+    /// Whether the string names a later format version, or an edition or definition this build
+    /// does not have: the policy is unavailable here rather than invalid. False for
+    /// [`AllocationFailed`](Self::AllocationFailed), which says nothing about the string.
+    pub const fn is_unavailable(self) -> bool {
+        matches!(
+            self,
+            Self::UnsupportedVersion
+                | Self::UnsupportedEdition
+                | Self::UnknownId
+                | Self::FeatureDisabled { .. }
+        )
+    }
 }
 
 impl fmt::Display for PolicyStringErrorKind {
@@ -944,6 +973,51 @@ mod tests {
                     "{name}: {span:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn four_kinds_are_unavailable_and_every_other_kind_is_not() {
+        // The kinds that the specification's "Unavailable or invalid" table calls unavailable.
+        let unavailable = [
+            "UnsupportedVersion",
+            "UnsupportedEdition",
+            "UnknownId",
+            "FeatureDisabled",
+        ];
+        let kinds = [
+            PolicyStringErrorKind::InvalidSyntax { expected: "x" },
+            PolicyStringErrorKind::UnsupportedVersion,
+            PolicyStringErrorKind::UnsupportedEdition,
+            PolicyStringErrorKind::UnknownId,
+            PolicyStringErrorKind::Duplicate,
+            PolicyStringErrorKind::RedundantSetting,
+            PolicyStringErrorKind::Noncanonical,
+            PolicyStringErrorKind::ChecksumMismatch,
+            PolicyStringErrorKind::UnexpectedChecksum,
+            PolicyStringErrorKind::NoRepair,
+            PolicyStringErrorKind::ConflictingLimits,
+            PolicyStringErrorKind::IntegerOutOfRange,
+            PolicyStringErrorKind::FeatureDisabled {
+                feature: "emoji-data",
+                id: "emoji@1",
+            },
+            PolicyStringErrorKind::AllocationFailed,
+        ];
+        for kind in kinds {
+            assert_eq!(
+                kind.is_unavailable(),
+                unavailable.contains(&spec_name(kind)),
+                "{kind:?}"
+            );
+        }
+        for (name, entry) in group("invalid").iter() {
+            let error = Policy::parse(text(entry, "string")).expect_err(name);
+            assert_eq!(
+                error.kind().is_unavailable(),
+                unavailable.contains(&text(entry, "error")),
+                "{name}"
+            );
         }
     }
 
