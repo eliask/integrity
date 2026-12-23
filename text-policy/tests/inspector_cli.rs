@@ -1010,8 +1010,11 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
         };
         assert_eq!(
             stdout.to_lowercase(),
-            format!("{start}longer than the 4-byte input cap; to check it, raise --input-bytes\n")
-                .to_lowercase(),
+            format!(
+                "{start}12 bytes, longer than the 4-byte input cap; to check it, raise \
+                 --input-bytes to at least 12\n"
+            )
+            .to_lowercase(),
         );
     }
 
@@ -2126,8 +2129,8 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
     let expected = format!(
-        "compare: not evaluated: after \"{}\" is longer than the 5-byte input cap; to check it, \
-         raise --input-bytes\n",
+        "compare: not evaluated: after \"{}\" is 6 bytes, longer than the 5-byte input cap; to \
+         check it, raise --input-bytes to at least 6\n",
         long.to_str().unwrap()
     );
     assert_eq!(text(&output), expected);
@@ -3283,8 +3286,8 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(3));
     assert!(
         text(&output).contains(
-            "big.rs: source@1: not evaluated: longer than the 10-byte input cap; to check it, \
-             raise --input-bytes\n"
+            "big.rs: source@1: not evaluated: 11 bytes, longer than the 10-byte input cap; to \
+             check it, raise --input-bytes to at least 11\n"
         ),
         "{}",
         text(&output)

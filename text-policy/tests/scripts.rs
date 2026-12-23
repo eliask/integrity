@@ -187,7 +187,10 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
     let limit = text.len() as u64 - 1;
     assert_eq!(
         inspect(text, &request(), &OPTIONS.with_input_bytes(limit)),
-        Err(OperationError::InputTooLarge { limit })
+        Err(OperationError::InputTooLarge {
+            limit,
+            size: Some(limit + 1)
+        })
     );
 
     // Every storage cap below the smallest that completes refuses with no result.

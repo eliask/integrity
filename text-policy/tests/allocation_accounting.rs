@@ -381,7 +381,13 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         });
         assert_eq!(stats.alloc_calls, 0);
         assert_eq!(stats.total_requested, 0);
-        assert_eq!(result, Err(OperationError::InputTooLarge { limit: 0 }));
+        assert_eq!(
+            result,
+            Err(OperationError::InputTooLarge {
+                limit: 0,
+                size: Some(3)
+            })
+        );
     }
 }
 

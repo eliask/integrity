@@ -172,6 +172,7 @@ pub(super) fn run_explain(
     let head = Head::explain(label, Status::Pass);
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
+        let error = super::with_size(error, super::file_size(file));
         return super::stop(out, args, head, &[("path", file)], error);
     }
     if let Some(span) = &range

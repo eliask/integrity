@@ -1622,7 +1622,31 @@ fn admit(len: usize, caps: Options) -> Result<(), OperationError> {
         Ok(len) if len <= caps.input_bytes() => Ok(()),
         _ => Err(OperationError::InputTooLarge {
             limit: caps.input_bytes(),
+            size: None,
         }),
+    }
+}
+
+/// The length of the file at `path`, which the CLI never reads past the input cap: from its
+/// metadata for a regular file, and unknown for standard input, a pipe or a device.
+fn file_size(path: &OsStr) -> Option<u64> {
+    if path == "-" {
+        return None;
+    }
+    std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|metadata| metadata.len())
+}
+
+/// `error` with an input's real length: the library measured only what the CLI read, at most
+/// one byte past the cap.
+fn with_size(error: OperationError, size: Option<u64>) -> OperationError {
+    match error {
+        OperationError::InputTooLarge { limit, .. } => {
+            OperationError::InputTooLarge { limit, size }
+        }
+        other => other,
     }
 }
 
@@ -1815,6 +1839,18 @@ impl<'a> Source<'a> {
         read(path, limit)
     }
 
+    /// `error` with this input's real length, when it is a regular file.
+    fn measured(&self, error: OperationError) -> OperationError {
+        with_size(
+            error,
+            if self.stdin {
+                None
+            } else {
+                file_size(self.path)
+            },
+        )
+    }
+
     fn paths(&self) -> [(&'static str, &'a OsStr); 1] {
         [("path", self.name)]
     }
@@ -1866,7 +1902,7 @@ fn run_admission(
     let admission = match policy.admit(args.encoding.to_input(&input), &options) {
         Ok(admission) => admission,
         Err(error) => {
-            let status = stop(out, args, head, &source.paths(), error)?;
+            let status = stop(out, args, head, &source.paths(), source.measured(error))?;
             return Ok(Checked {
                 status,
                 file_finding: false,
@@ -1983,7 +2019,7 @@ fn run_review(
         }
         Err(error) => {
             return Ok(Checked {
-                status: stop(out, args, head, &source.paths(), error)?,
+                status: stop(out, args, head, &source.paths(), source.measured(error))?,
                 file_finding: false,
             });
         }
@@ -2015,7 +2051,7 @@ fn run_measure(
             let head = head.with_status(Status::Invalid);
             render::measure(out, args, head, edition, source, &input, Err(&failure))?
         }
-        Err(error) => return stop(out, args, head, &source.paths(), error),
+        Err(error) => return stop(out, args, head, &source.paths(), source.measured(error)),
     };
     Ok(status)
 }
@@ -2038,7 +2074,7 @@ fn run_target(
                 out, args, head, edition, source, &bytes, &check,
             )?)
         }
-        Err(error) => stop(out, args, head, &source.paths(), error),
+        Err(error) => stop(out, args, head, &source.paths(), source.measured(error)),
     }
 }
 
@@ -2359,7 +2395,10 @@ fn run_compare(
     };
     let over = [(&a, paths[0]), (&b, paths[1])]
         .into_iter()
-        .find_map(|(bytes, subject)| Some((admit(bytes.len(), caps).err()?, subject)));
+        .find_map(|(bytes, subject)| {
+            let error = admit(bytes.len(), caps).err()?;
+            Some((with_size(error, file_size(subject.1)), subject))
+        });
     match over {
         None => {
             let common = a.len().min(b.len());

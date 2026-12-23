@@ -1109,7 +1109,13 @@ fn frozen_profile_boundaries_and_refusals() {
             Input::utf8_bytes(input.as_bytes()),
             &OPTIONS.with_input_bytes(limit),
         );
-        assert_eq!(short, Err(OperationError::InputTooLarge { limit }));
+        assert_eq!(
+            short,
+            Err(OperationError::InputTooLarge {
+                limit,
+                size: Some(limit + 1)
+            })
+        );
     }
 
     for (text, expected) in [

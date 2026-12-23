@@ -226,7 +226,7 @@ pub(super) fn run_anatomy(
             args,
             Head::plain("anatomy", Status::Pass),
             &[("path", file)],
-            error,
+            super::with_size(error, super::file_size(file)),
         );
     }
     let edition = edition.unicode();

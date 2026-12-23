@@ -72,7 +72,7 @@ impl Stop {
     /// The resource that ran out, its configured amount and the option that sets it.
     const fn cap(self) -> Option<(&'static str, u64, &'static str)> {
         match self {
-            Self::Op(OperationError::InputTooLarge { limit }) => {
+            Self::Op(OperationError::InputTooLarge { limit, .. }) => {
                 Some(("input", limit, "--input-bytes"))
             }
             Self::Op(OperationError::Capacity {
@@ -91,7 +91,15 @@ impl Stop {
     /// What happened, in words that name the resource, its amount and the option.
     fn words(self, out: &mut (impl Write + ?Sized)) -> fmt::Result {
         match self {
-            Self::Op(OperationError::InputTooLarge { limit }) => write!(
+            Self::Op(OperationError::InputTooLarge {
+                limit,
+                size: Some(size),
+            }) => write!(
+                out,
+                "{size} bytes, longer than the {limit}-byte input cap; to check it, raise \
+                 --input-bytes to at least {size}"
+            ),
+            Self::Op(OperationError::InputTooLarge { limit, size: None }) => write!(
                 out,
                 "longer than the {limit}-byte input cap; to check it, raise --input-bytes"
             ),
@@ -440,8 +448,9 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
     }
 }
 
-/// `{"kind":"input_too_large","limit":N,"message":"...","option":"--input-bytes","resource":
-/// "input"}`: why an operation stopped.
+/// `{"kind":"input_too_large","limit":N,"option":"--input-bytes","resource":"input",
+/// "message":"...","size":N}`: why an operation stopped. `size`, an input's measured length, is
+/// present when it is known.
 fn stop_error(out: &mut (impl Write + ?Sized), stop: Stop) -> fmt::Result {
     write!(out, "{{\"kind\":\"{}\"", stop.kind())?;
     if let Some((resource, limit, option)) = stop.cap() {
@@ -454,6 +463,12 @@ fn stop_error(out: &mut (impl Write + ?Sized), stop: Stop) -> fmt::Result {
     stop.words(&mut message)?;
     out.write_str(",\"message\":")?;
     records::string(out, &message, true)?;
+    if let Stop::Op(OperationError::InputTooLarge {
+        size: Some(size), ..
+    }) = stop
+    {
+        write!(out, ",\"size\":{size}")?;
+    }
     out.write_char('}')
 }
 

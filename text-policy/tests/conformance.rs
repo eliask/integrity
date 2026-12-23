@@ -1101,7 +1101,10 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     for text in fixtures {
         for cut in 0..text.len() {
             let limit = cut as u64;
-            let too_large = OperationError::InputTooLarge { limit };
+            let too_large = OperationError::InputTooLarge {
+                limit,
+                size: Some(text.len() as u64),
+            };
             let options = FULL.with_input_bytes(limit);
             assert_eq!(
                 inspected(

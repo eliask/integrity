@@ -122,9 +122,12 @@ pub struct ResourceFailure {
     pub resource: Resource,
     /// The configured maximum, the cap.
     pub limit: u64,
-    /// A lower bound on what the call needed: more than the cap. The caller who holds the input
-    /// knows its exact length.
+    /// A lower bound on what the call needed: more than the cap, or the exact amount when it is
+    /// known.
     pub at_least: u64,
+    /// The exact amount the call needed, when it is known: the input's length for an input over
+    /// the input cap.
+    pub observed: Option<u64>,
 }
 
 /// Why an operation gave no result.
@@ -132,8 +135,9 @@ pub struct ResourceFailure {
 #[non_exhaustive]
 pub enum OperationError {
     /// The input is longer than the input cap of `limit` bytes, so it was not decoded or
-    /// evaluated.
-    InputTooLarge { limit: u64 },
+    /// evaluated. `size` is its length in supplied bytes, which the library always measures; a
+    /// caller that stops reading past the cap gives `None`.
+    InputTooLarge { limit: u64, size: Option<u64> },
     /// The operation needed more of `resource` than its cap of `limit` bytes.
     Capacity { resource: Resource, limit: u64 },
     /// An allocation failed.
@@ -145,12 +149,17 @@ pub enum OperationError {
 impl fmt::Display for OperationError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InputTooLarge { limit } => {
-                write!(
-                    out,
-                    "input not evaluated: longer than the {limit}-byte input cap"
-                )
-            }
+            Self::InputTooLarge {
+                limit,
+                size: Some(size),
+            } => write!(
+                out,
+                "input not evaluated: {size} bytes, longer than the {limit}-byte input cap"
+            ),
+            Self::InputTooLarge { limit, size: None } => write!(
+                out,
+                "input not evaluated: longer than the {limit}-byte input cap"
+            ),
             Self::Capacity { resource, limit } => {
                 write!(out, "needs more {resource} than its {limit}-byte cap")
             }
@@ -165,15 +174,19 @@ impl std::error::Error for OperationError {}
 impl OperationError {
     /// The cap that stopped the call, or `None` for an allocation or internal failure.
     pub const fn resource_failure(&self) -> Option<ResourceFailure> {
-        let (resource, limit) = match *self {
-            Self::InputTooLarge { limit } => (Resource::Input, limit),
-            Self::Capacity { resource, limit } => (resource, limit),
+        let (resource, limit, observed) = match *self {
+            Self::InputTooLarge { limit, size } => (Resource::Input, limit, size),
+            Self::Capacity { resource, limit } => (resource, limit, None),
             Self::AllocationFailed | Self::Internal => return None,
         };
         Some(ResourceFailure {
             resource,
             limit,
-            at_least: limit.saturating_add(1),
+            at_least: match observed {
+                Some(size) => size,
+                None => limit.saturating_add(1),
+            },
+            observed,
         })
     }
 }

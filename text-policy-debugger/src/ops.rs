@@ -1178,7 +1178,7 @@ pub(crate) const fn options_from_core(core: ParsedCoreOptions) -> Options {
 /// The error for an evaluation that gave no result, naming the cap it needed more than.
 fn operation_error(req: &ParsedRequest, err: OperationError) -> RequestError {
     let (code, message) = match err {
-        OperationError::InputTooLarge { limit } => (
+        OperationError::InputTooLarge { limit, .. } => (
             RpcErrorCode::ResourceLimit,
             format!("Not checked: this text is longer than the {limit}-byte input cap."),
         ),

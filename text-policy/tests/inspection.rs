@@ -415,7 +415,10 @@ fn budgets_and_encoding_give_explicit_outcomes() {
     let plan = plan(4);
     assert_eq!(
         inspect("five!", &plan, &Options::for_max_input(4)),
-        Err(OperationError::InputTooLarge { limit: 4 })
+        Err(OperationError::InputTooLarge {
+            limit: 4,
+            size: Some(5)
+        })
     );
     assert!(matches!(
         inspect(&b"a\xFFb"[..], &plan, &OPTIONS),
