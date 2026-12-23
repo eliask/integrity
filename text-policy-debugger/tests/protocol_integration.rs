@@ -2409,7 +2409,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
     assert_eq!(changes.len(), 1);
     assert_eq!(
         changes[0].to_canonical_string(),
-        r#"{"operations":[0],"original":[7,8],"output":[7,7],"precision":"exact","removed":"\u0003","replacement":"","rules":[]}"#
+        r#"{"may_stand_for_character":true,"operations":[0],"original":[7,8],"output":[7,7],"precision":"exact","removed":"\u0003","replacement":"","rules":[]}"#
     );
     assert_eq!(
         at(result, &["names"]).to_canonical_string(),

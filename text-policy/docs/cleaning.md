@@ -15,7 +15,7 @@ draft.txt:4:43: change[line-end-whitespace@1]: removed "  "
   preview only: nothing written; add -o PATH or --in-place to write the accepted text
 ```
 
-Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. The transforms run in the order you give them. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
+Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. The transforms run in the order you give them, except `collapse-spaces`, which runs last, and the policy's repairs run after them. A recipe with no operations previews the policy's own repairs. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
 
 ```rust
 use text_policy::changes::cleaned_changes;
@@ -50,7 +50,7 @@ Admission has two actions on what a rule matches: refuse it, or make a repair th
 The steps, in order:
 
 1. Strict decoding. Malformed input is an error, never replaced with U+FFFD; decode it correctly first. `transform` keeps a leading U+FEFF as text; `clean` follows the policy's byte-order-mark setting.
-2. The recipe's operations, in their declared order. Each runs once over the text the previous one left, and none repeats until nothing changes.
+2. The recipe's operations, in their declared order, except that `collapse-spaces` runs after all the others wherever the recipe lists it, so `nfkc` or a replacement cannot leave two spaces behind it. Each runs once over the text the previous one left, and none repeats until nothing changes. A recipe can have no operations: the proposed text is then the input.
 3. The proposed text and its history: each operation's edits, in the coordinates of the text it was given.
 4. Admission of the whole proposed text under the policy, with its own ledger.
 5. The accepted text, or the refusal.
@@ -61,11 +61,11 @@ The call's `Options` bound every step: the input cap, the output cap for each te
 
 | Operation | What it does | Watch for |
 | --- | --- | --- |
-| `remove=SELECTOR` | Deletes each match | Deleting a character between two letters joins them |
+| `remove=SELECTOR` | Deletes each match | Deleting a character between two letters joins them. A control inside a line often stood for a character: U+0003 for a `]` in text copied from a PDF, BELL between table cells, a tab between columns. The change view marks each such removal (`may_stand_for_character`); consider `replace=U+0009>U+0020` or the character it stood for instead |
 | `replace=SELECTOR>SCALARS` | Writes the replacement in place of each match | Adjacent matches each get one |
-| `collapse-spaces` | Replaces each run of two or more U+0020 SPACE with one | Only ASCII spaces; NO-BREAK SPACE is not a space here |
+| `collapse-spaces` | Replaces each run of spaces that holds two or more with one U+0020 SPACE. The spaces are U+0020, the no-break and width spaces that `space-variants@1` replaces and U+3000; the run also takes in the soft hyphens, zero-width spaces and other invisible characters that the policy's repairs would delete between them, so `a` SPACE ZERO WIDTH SPACE SPACE `b` becomes `a b` in one run, and running it again changes nothing | Runs last; a single space beside an invisible character is left to the policy's repairs |
 | `fold-width` | Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC, except that IDEOGRAPHIC SPACE (U+3000) stays, as `width-forms@1` lets it | Halfwidth katakana and their voiced marks combine; add `replace=U+3000>U+0020` to turn the ideographic space into a space |
-| `nfkc` | Applies every compatibility mapping, then NFC | Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters |
+| `nfkc` | Applies every compatibility mapping, then NFC | Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters. It rewrites Korean compatibility jamo as conjoining jamo, so `ㅋㅋ` (U+314B U+314B), ordinary Korean slang, becomes two leading consonants with no vowel (U+110F U+110F); and it turns FULLWIDTH TILDE U+FF5E, a Japanese range mark as in `月～金`, into ASCII `~` |
 | `ascii-punctuation` | Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--`, as in plain-text email and TeX, and the ellipsis with `...` | Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs |
 
 The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+2012, U+2013, U+2014, U+2018, U+2019, U+201A, U+201C, U+201D, U+201E and U+2026. [`ASCII_PUNCTUATION` in transform/mod.rs](../src/transform/mod.rs)
@@ -96,7 +96,7 @@ These recipes give the accepted text a writer wanted from typical copied text. T
 | Email: em dash | None needed; `--ascii-punctuation` for a commit message | None needed |
 | Spreadsheet cell: TAB | `--remove U+0009` | None needed |
 
-The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
+These samples end each cell with its control, so removing it loses nothing. Where a tab or BELL separates two cells or columns, as in `Ada` TAB `Analyst`, replace it instead, with `--replace U+0009=SPACE` or `--replace U+0007=SPACE`; removing it glues the cells, and the change list says the control may have stood for a character. The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
 
 ## The change view
 
@@ -106,7 +106,9 @@ The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A s
 - `composed`: edits of several steps that overlap, such as a CR that `cr@1` made LF and `outer-whitespace@1` then trimmed, which cannot be divided between them;
 - `coarse`: the text from the first difference to the last, when the precise list does not fit the storage cap.
 
-Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. Original ranges are UTF-8 bytes of the decoded input. A test applies the view to 20,000 seeded strings of up to nine characters drawn from 20 that copied text often carries, such as NO-BREAK SPACE, ZERO WIDTH SPACE, CR, a byte-order mark and a combining accent, under each of `label@1` and `prose@1`; 2,590 of the 7,756 `label@1` inputs it repaired have repairs whose ledger sources overlap. It also applies the view to 20,000 random recipes followed by admission. [changes_invariant.rs](../tests/changes_invariant.rs)
+A change that removed control characters inside a line, touching a character other than a space, says it may have stood for a character (`Change::may_stand_for_character` in Rust, `"may_stand_for_character": true` in the JSON record): the U+0003 in `[3` END OF TEXT ` on` stood for `]`, and a removed tab or BELL glues the cells it separated. A control beside a line break or an end of the text, or replaced rather than removed, is not marked.
+
+Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. In Rust, original ranges are UTF-8 bytes of the decoded input. The bindings give them in their own string's units: code points in Python and UTF-16 code units in JavaScript. [Where ranges point](../../text-policy-ffi/README.md#where-ranges-point) A test applies the view to 20,000 seeded strings of up to nine characters drawn from 20 that copied text often carries, such as NO-BREAK SPACE, ZERO WIDTH SPACE, CR, a byte-order mark and a combining accent, under each of `label@1` and `prose@1`; 2,590 of the 7,756 `label@1` inputs it repaired have repairs whose ledger sources overlap. It also applies the view to 20,000 random recipes followed by admission. [changes_invariant.rs](../tests/changes_invariant.rs)
 
 ## Recipe text
 

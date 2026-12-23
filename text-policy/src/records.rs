@@ -713,9 +713,11 @@ pub(crate) fn inspection_kept(
     out.write_str("]}")
 }
 
-/// `{"operations":[N,...],"original":[S,E],"output":[S,E],"precision":"exact","removed":"...",
-/// "replacement":"...","rules":["cr@1",...]}`: one net change. Ranges are UTF-8 bytes of the
-/// original and of the result; `operations` are positions in the recipe.
+/// `{"may_stand_for_character":true?,"operations":[N,...],"original":[S,E],"output":[S,E],
+/// "precision":"exact","removed":"...","replacement":"...","rules":["cr@1",...]}`: one net
+/// change. Ranges are UTF-8 bytes of the original and of the result; `operations` are positions
+/// in the recipe. `may_stand_for_character` is present, as `true`, only for a removed control
+/// that may have stood for a character (`Change::may_stand_for_character`).
 pub(crate) fn change(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -732,7 +734,11 @@ pub(crate) fn change_in(
     change: &text_policy::changes::Change<'_>,
     original: Range<usize>,
 ) -> fmt::Result {
-    out.write_str("{\"operations\":[")?;
+    out.write_char('{')?;
+    if change.may_stand_for_character() {
+        out.write_str("\"may_stand_for_character\":true,")?;
+    }
+    out.write_str("\"operations\":[")?;
     for (i, index) in change.operations().enumerate() {
         if i > 0 {
             out.write_char(',')?;

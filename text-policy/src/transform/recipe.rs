@@ -104,7 +104,11 @@ pub enum Operation {
     Remove(Selector),
     /// Write the replacement in place of each match. Adjacent matches each get one.
     Replace(Selector, String),
-    /// Replace each run of two or more U+0020 SPACE with one.
+    /// Replace each run of spaces holding two or more with one U+0020 SPACE. The spaces are
+    /// U+0020, the no-break and width spaces `space-variants@1` replaces and U+3000; a run also
+    /// takes in U+00AD, U+200B, U+200C, U+2060 and U+FEFF between them, which a policy's repairs
+    /// delete there, so no repair leaves two spaces behind. It runs after every other operation
+    /// of its recipe, so the result does not depend on where the recipe lists it.
     CollapseSpaces,
     /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings, then NFC. U+3000
     /// IDEOGRAPHIC SPACE stays, as `width-forms@1` lets it.

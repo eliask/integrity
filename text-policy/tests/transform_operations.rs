@@ -113,12 +113,12 @@ fn unexpected_invisibles_keep_justified_joiners_and_sequences() {
 }
 
 #[test]
-fn operations_run_once_each_in_declared_order() {
+fn operations_run_once_each_with_collapse_spaces_last() {
     let text = "a \u{200B} b";
     let zwsp = || Operation::Remove(scalars(&['\u{200B}']));
-    assert_eq!(run(vec![Operation::CollapseSpaces, zwsp()], text), "a  b");
+    // collapse-spaces runs after every other operation, wherever the recipe lists it.
+    assert_eq!(run(vec![Operation::CollapseSpaces, zwsp()], text), "a b");
     assert_eq!(run(vec![zwsp(), Operation::CollapseSpaces], text), "a b");
-    // One pass: a replacement that makes a new run is not collapsed again.
     assert_eq!(
         run(
             vec![
@@ -127,7 +127,21 @@ fn operations_run_once_each_in_declared_order() {
             ],
             "a  _ b"
         ),
-        "a   b"
+        "a b"
+    );
+    // Alone, it takes in what a policy's repairs would delete or turn into a space between
+    // spaces, so no repair leaves two spaces behind it.
+    assert_eq!(
+        run(
+            vec![Operation::CollapseSpaces],
+            "a \u{200B} b \u{00AD} c\u{00A0} d"
+        ),
+        "a b c d"
+    );
+    // A single space beside an invisible character is left to the repairs.
+    assert_eq!(
+        run(vec![Operation::CollapseSpaces], "a \u{200B}b"),
+        "a \u{200B}b"
     );
     let proposed = transform(
         &recipe(vec![Operation::CollapseSpaces, zwsp()]),
@@ -135,12 +149,13 @@ fn operations_run_once_each_in_declared_order() {
         &options(),
     )
     .unwrap();
-    let counts: Vec<_> = proposed
+    // The steps come in the order they ran, each with its position in the recipe.
+    let steps: Vec<_> = proposed
         .history()
         .steps()
-        .map(|step| (step.operation().name(), step.edits().len()))
+        .map(|step| (step.index(), step.operation().name(), step.edits().len()))
         .collect();
-    assert_eq!(counts, [("collapse-spaces", 0), ("remove", 1)]);
+    assert_eq!(steps, [(1, "remove", 1), (0, "collapse-spaces", 1)]);
 }
 
 #[test]

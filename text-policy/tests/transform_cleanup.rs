@@ -395,3 +395,101 @@ case!(
         "55..56 <U+0009> =>   [replace=U+0009>U+0020]",
     ],
 );
+
+/// The cleanup tester's finding 2: transforms run before the policy's repairs, and
+/// `collapse-spaces` collapses the doubled spaces those repairs would leave, so one run gives the
+/// final text whatever the order of the operations.
+#[test]
+fn collapse_spaces_is_idempotent_and_order_free_beside_repairs() {
+    let options = Options::for_max_input(4096);
+    for (policy, source, expected) in [
+        (prose(), "Ada \u{200B} Lovelace\n", "Ada Lovelace\n"),
+        (label(), "Ada \u{200B} Lovelace\n", "Ada Lovelace"),
+        (label(), "  Ada\u{00A0} Lovelace\u{200B} ", "Ada Lovelace"),
+        (label(), "a \u{00AD} b", "a b"),
+    ] {
+        for operations in [
+            vec![CollapseSpaces],
+            vec![CollapseSpaces, Nfkc],
+            vec![Nfkc, CollapseSpaces],
+        ] {
+            let recipe = Recipe::new(EDITION, operations.clone()).unwrap();
+            let cleaned = clean(&recipe, &policy, source, &options).unwrap();
+            let accepted = cleaned
+                .accepted()
+                .unwrap_or_else(|| panic!("{source:?} {operations:?}: {:?}", cleaned.refused()));
+            assert_eq!(accepted.as_str(), expected, "{source:?} {operations:?}");
+            let again = clean(&recipe, &policy, accepted.as_str(), &options).unwrap();
+            assert_eq!(again.accepted().unwrap().as_str(), expected);
+            assert!(again.transformed().is_unchanged());
+        }
+    }
+}
+
+/// A cleaning with no operations is the policy's own repairs, previewed.
+#[test]
+fn a_recipe_with_no_operations_previews_the_policy_repairs() {
+    let options = Options::for_max_input(4096);
+    let recipe = Recipe::new(EDITION, Vec::new()).unwrap();
+    let cleaned = clean(&recipe, &label(), "  Ada\u{200B} Lovelace ", &options).unwrap();
+    assert!(cleaned.transformed().is_unchanged());
+    assert_eq!(cleaned.accepted().unwrap().as_str(), "Ada Lovelace");
+    let view = cleaned_changes(&cleaned, &options).unwrap().unwrap();
+    assert!(view.iter().all(|change| change.operations().count() == 0));
+    assert_eq!(view.len(), 3);
+}
+
+/// The cleanup tester's finding 1: removing a control that stood between characters can lose
+/// what it stood for, so the change says it may have stood for a character.
+#[test]
+fn removing_a_control_inside_a_line_may_lose_a_character() {
+    let options = Options::for_max_input(4096);
+    let flags = |source: &str, operations: Vec<Operation>| -> Vec<(String, bool)> {
+        let recipe = Recipe::new(EDITION, operations).unwrap();
+        let cleaned = clean(&recipe, &prose(), source, &options).unwrap();
+        let view = cleaned_changes(&cleaned, &options).unwrap().unwrap();
+        view.iter()
+            .map(|change| (escape(change.removed()), change.may_stand_for_character()))
+            .collect()
+    };
+    let remove = |list: &[char]| vec![Remove(scalars(list))];
+    // U+0003 for a `]` in text copied from a PDF, before a space.
+    assert_eq!(
+        flags("[3\u{0003} on pp. 12", remove(&['\u{0003}'])),
+        [("<U+0003>".to_owned(), true)]
+    );
+    // BEL between cells glues them; BEL before the line feed does not.
+    assert_eq!(
+        flags("Cell A\u{0007}Cell B\u{0007}\n", remove(&['\u{0007}'])),
+        [
+            ("<U+0007>".to_owned(), true),
+            ("<U+0007>".to_owned(), false)
+        ]
+    );
+    // A tab between columns, removed or replaced with a space.
+    assert_eq!(
+        flags("Ada\tAnalyst\n", vec![Remove(Selector::Controls)]),
+        [
+            ("<U+0009>".to_owned(), true),
+            ("<U+000A>".to_owned(), false)
+        ]
+    );
+    assert_eq!(
+        flags(
+            "Ada\tAnalyst\n",
+            vec![Replace(scalars(&['\t']), " ".into())]
+        ),
+        [("<U+0009>".to_owned(), false)]
+    );
+    // A form feed between a line's end and a line feed, and a control between two spaces.
+    assert_eq!(
+        flags(
+            "state.\u{000C}\nnext \u{0003} x\n",
+            remove(&['\u{000C}', '\u{0003}'])
+        ),
+        [
+            ("<U+000C>".to_owned(), false),
+            ("<U+0003>".to_owned(), false)
+        ]
+    );
+}
