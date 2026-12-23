@@ -278,7 +278,20 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 
 ### Tell the user instead of repairing
 
-A preset repairs some characters that nobody sees, and the accepted text simply lacks them. `label@1` deletes a zero width space, a word joiner or a byte-order mark (`paste-debris@1`) and a soft hyphen (`soft-hyphens@1`), and turns a no-break space into a space (`space-variants@1`); `prose@1` deletes the first three too. To refuse such a value and tell the user where the character is, set those rules to `reject`, as in `actions={"paste-debris@1": "reject", "soft-hyphens@1": "reject", "space-variants@1": "reject"}` for a display name. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`. A policy that keeps repairing lists every change in the pass's `repairs`, so the application can still show what changed.
+A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a direction mark, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
+
+```python
+def refuse_repairs(preset):
+    """Each rule `preset` repairs, set to reject: a value passes only as typed."""
+    rules = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == preset)
+    return {rule: "reject" for rule, action in rules.items() if action == "repair"}
+
+policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
+```
+
+For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1` and `space-variants@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+
+To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold.
 
 ### Show a refusal to the person who typed it
 
