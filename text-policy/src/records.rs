@@ -19,7 +19,7 @@ use text_policy::{
 };
 
 /// How strings are written: as JCS does, with non-ASCII text raw, or with every non-ASCII
-/// character escaped as `\uXXXX`, for output read in a terminal.
+/// character and DEL escaped as `\uXXXX`, for output read in a terminal.
 #[derive(Clone, Copy)]
 pub(crate) struct Style {
     pub(crate) edition: Edition,
@@ -37,7 +37,9 @@ pub(crate) fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) 
             '\n' => out.write_str("\\n")?,
             '\x0C' => out.write_str("\\f")?,
             '\r' => out.write_str("\\r")?,
-            c if u32::from(c) < 0x20 => write!(out, "\\u{:04x}", u32::from(c))?,
+            c if u32::from(c) < 0x20 || (ascii && c == '\x7F') => {
+                write!(out, "\\u{:04x}", u32::from(c))?
+            }
             c if ascii && !c.is_ascii() => {
                 for unit in c.encode_utf16(&mut [0; 2]) {
                     write!(out, "\\u{unit:04x}")?;
