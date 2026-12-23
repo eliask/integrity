@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use text_policy::changes::{Change, Changes};
 use text_policy::transform::{Operation, Selector};
-use text_policy::{Edition, MatchKind, Reason, Refused, RuleId};
+use text_policy::{Edition, Location, MatchKind, Reason, Refused, RuleId};
 
 use super::{InputEncoding, names};
 
@@ -118,9 +118,96 @@ pub(super) fn to_original(changes: &Changes<'_>, offset: usize) -> usize {
     original_end + (offset - output_end)
 }
 
-/// The arguments of a `clean` command that would remove or replace what `refused` names, where
-/// a selector says it unambiguously, or `None` when nothing it names has one.
-pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
+/// The characters of a decoded input, each with where it starts in the input's units.
+pub(super) fn located_chars(encoding: InputEncoding, input: &[u8]) -> Vec<(usize, char)> {
+    match encoding {
+        InputEncoding::Utf8 => String::from_utf8_lossy(input).char_indices().collect(),
+        InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
+            let units = input.chunks_exact(2).map(|pair| match (encoding, pair) {
+                (InputEncoding::Utf16Le, [a, b]) => u16::from_le_bytes([*a, *b]),
+                (_, [a, b]) => u16::from_be_bytes([*a, *b]),
+                _ => 0,
+            });
+            let mut at = 0;
+            char::decode_utf16(units)
+                .map(|c| {
+                    let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+                    let start = at;
+                    at += 2 * c.len_utf16();
+                    (start, c)
+                })
+                .collect()
+        }
+    }
+}
+
+/// Whether the control at `offset` of `text`, with any controls beside it, stands inside a line
+/// and touches a character other than a space: there it often stood for a character, such as
+/// U+0003 for a `]` in text copied from a PDF, so deleting it can glue words or lose a
+/// character. The rule `Change::may_stand_for_character` applies to a removal.
+fn inside_a_line(text: &[(usize, char)], offset: usize) -> bool {
+    // General_Category Cc, which Unicode's stability policy fixes.
+    let control = |c: char| matches!(c, '\0'..='\u{1F}' | '\u{7F}'..='\u{9F}');
+    let line_break = |c: char| matches!(c, '\n' | '\r');
+    let run = |c: char| control(c) && !line_break(c);
+    let Ok(at) = text.binary_search_by_key(&offset, |&(start, _)| start) else {
+        return false;
+    };
+    let mut first = at;
+    while first > 0 && text.get(first - 1).is_some_and(|&(_, c)| run(c)) {
+        first -= 1;
+    }
+    let mut last = at;
+    while text.get(last + 1).is_some_and(|&(_, c)| run(c)) {
+        last += 1;
+    }
+    let before = first
+        .checked_sub(1)
+        .and_then(|i| text.get(i))
+        .map(|&(_, c)| c);
+    let after = text.get(last + 1).map(|&(_, c)| c);
+    let inside = |c: Option<char>| c.is_some_and(|c| !line_break(c));
+    let visible = |c: Option<char>| c.is_some_and(|c| c != ' ' && !control(c));
+    inside(before) && inside(after) && (visible(before) || visible(after))
+}
+
+/// The Latin ligatures NFKC spells as letters, with their letters: a search for `flow` misses
+/// U+FB02 `ow`. Compatibility decompositions never change, under Unicode's stability policy.
+const LIGATURES: [(char, &str); 7] = [
+    ('\u{FB00}', "U+0066+U+0066"),
+    ('\u{FB01}', "U+0066+U+0069"),
+    ('\u{FB02}', "U+0066+U+006C"),
+    ('\u{FB03}', "U+0066+U+0066+U+0069"),
+    ('\u{FB04}', "U+0066+U+0066+U+006C"),
+    ('\u{FB05}', "U+0073+U+0074"),
+    ('\u{FB06}', "U+0073+U+0074"),
+];
+
+/// What a refusal suggests doing: the `clean` operations that would remove or replace what it
+/// names, where a selector says it unambiguously, and whether to read a leading U+FEFF as the
+/// file's signature instead.
+#[derive(Default)]
+pub(super) struct Suggestion {
+    /// `clean` options and their values.
+    pub(super) operations: Vec<String>,
+    /// `--bom strip-encoded-signature`: a rule refused U+FEFF at the very start, the byte-order
+    /// mark that marks a file's encoding.
+    pub(super) strip_signature: bool,
+    /// Each control inside a line, which the operations replace with a space instead of deleting,
+    /// with its place in the input.
+    pub(super) in_line: Vec<(char, Range<usize>)>,
+}
+
+/// What `refused` suggests for `text`, the input's characters, or `None` when nothing it names
+/// has an operation. A control inside a line is replaced with a space, never deleted, since it
+/// may have stood for a character; a tab or BELL, which separated cells, becomes a space, and a
+/// Word line break (VT) or NEL a line feed. Ligatures in the text are spelled out when anything
+/// else is suggested, so the cleaned text reads as letters.
+pub(super) fn suggested_operations(
+    refused: &Refused,
+    text: &[(usize, char)],
+) -> Option<Suggestion> {
+    let mut suggestion = Suggestion::default();
     let mut scalars: Vec<char> = Vec::new();
     let mut named: Vec<&'static str> = Vec::new();
     let (mut separators, mut collapse, mut fold, mut nfkc, mut breaks) =
@@ -130,6 +217,14 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
             continue;
         };
         let scalar = kind.scalar();
+        let start = match violation.location() {
+            Location::Exact(span) | Location::Covering(span) => Some(span.start),
+            _ => None,
+        };
+        if scalar == Some('\u{FEFF}') && start == Some(0) {
+            suggestion.strip_signature = true;
+            continue;
+        }
         match *id {
             RuleId::CONTROLS_V1
             | RuleId::CONTROLS_EXCEPT_LF_V1
@@ -139,6 +234,12 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
                 // Word writes a manual line break as VT; NEL is a line break too.
                 Some(c @ ('\u{000B}' | '\u{0085}')) => separators.push((c, "LF")),
                 Some('\r' | '\n') | None => {}
+                Some(c) if start.is_some_and(|start| inside_a_line(text, start)) => {
+                    separators.push((c, "SPACE"));
+                    if let Location::Exact(span) = violation.location() {
+                        suggestion.in_line.push((c, span));
+                    }
+                }
                 Some(c) => scalars.push(c),
             },
             RuleId::OBJECT_REPLACEMENTS_V1 | RuleId::BLANK_SUBSTITUTES_V1 => {
@@ -171,7 +272,10 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
             _ => {}
         }
     }
-    let mut args = Vec::new();
+    let args = &mut suggestion.operations;
+    // A selector takes every occurrence of its scalars, so a control that stands inside a line
+    // anywhere is replaced everywhere.
+    scalars.retain(|c| !separators.iter().any(|(replaced, _)| replaced == c));
     scalars.sort_unstable();
     scalars.dedup();
     if !scalars.is_empty() {
@@ -197,6 +301,20 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
         args.extend(["--replace".to_owned(), "U+000A=SPACE".to_owned()]);
         collapse = true;
     }
+    if args.is_empty() && !suggestion.strip_signature && !fold && !nfkc && !collapse {
+        return None;
+    }
+    // NFKC spells ligatures itself.
+    if !nfkc {
+        for (ligature, letters) in LIGATURES {
+            if text.iter().any(|&(_, c)| c == ligature) {
+                args.extend([
+                    "--replace".to_owned(),
+                    format!("U+{:04X}={letters}", u32::from(ligature)),
+                ]);
+            }
+        }
+    }
     for (wanted, flag) in [
         (fold, "--fold-width"),
         (nfkc, "--nfkc"),
@@ -206,7 +324,8 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
             args.push(flag.to_owned());
         }
     }
-    (!args.is_empty()).then_some(args)
+    suggestion.in_line.sort_by_key(|(_, span)| span.start);
+    Some(suggestion)
 }
 
 /// `words` as one shell command line that a terminal shows safely: each word bare when it is

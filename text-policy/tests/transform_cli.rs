@@ -271,6 +271,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The suggested command is runnable: run as given, it previews a cleaning the policy accepts.
+/// A control inside a line, which may have stood for a character, is replaced, not deleted, and
+/// ligatures are spelled out.
 #[test]
 fn a_refusal_suggests_a_clean_command_that_runs() {
     let path = scratch("pdf.txt");
@@ -288,7 +290,9 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     assert_eq!(
         line,
         format!(
-            "clean --policy prose@1 --remove U+0003+U+000C {}",
+            "clean --policy prose@1 --remove U+000C --replace U+0003=SPACE --replace \
+             U+FB00=U+0066+U+0066 --replace U+FB01=U+0066+U+0069 --replace U+FB02=U+0066+U+006C \
+             --replace U+FB03=U+0066+U+0066+U+0069 {}",
             path.display()
         )
     );
@@ -299,7 +303,11 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
 
     // The README's incident and the RLO name each get the selector that removes them.
     for (input, wanted) in [
-        ("echo hi\u{0003} && rm -rf foo\n", "--remove U+0003 -"),
+        (
+            "echo hi\u{0003} && rm -rf foo\n",
+            "--replace U+0003=SPACE -",
+        ),
+        ("line\n\u{0003}\n", "--remove U+0003 -"),
         ("Invoice_\u{202E}fdp.exe", "--remove direction-controls -"),
         ("a\u{2028}b", "--replace U+2028=LF -"),
         // A cell mark separates words, so the hint replaces it rather than joining them.

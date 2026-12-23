@@ -2340,6 +2340,7 @@ fn run_admission(
                         original,
                         signature,
                         changes: net.as_ref(),
+                        hint: None,
                     };
                     let summary = render::write_summary(args, &line, &report);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -2366,6 +2367,12 @@ fn run_admission(
         }
     }
     let head = head.with_status(status);
+    let hint = match admission {
+        Admission::Refuse(refused) if recipe.is_none() && args.format == Format::Text => {
+            suggest(args, policy, refused, source, &input)
+        }
+        _ => None,
+    };
     let report = render::AdmissionReport {
         source,
         input: &input,
@@ -2378,11 +2385,109 @@ fn run_admission(
         original,
         signature,
         changes: net.as_ref(),
+        hint: hint.as_ref(),
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
+    })
+}
+
+/// The next step a refusal suggests, as a command to run as it stands: a cleaning preview with
+/// the operations that would remove or replace what the policy refused, or a check that reads a
+/// leading U+FEFF as the file's signature. The command is run here too, so the hint says what it
+/// would leave that the policy still refuses.
+fn suggest(
+    args: &Args,
+    policy: &Policy,
+    refused: &text_policy::Refused,
+    source: &Source<'_>,
+    input: &[u8],
+) -> Option<render::Hint> {
+    let text = change_list::located_chars(args.encoding, input);
+    let suggestion = change_list::suggested_operations(refused, &text)?;
+    let check_only = suggestion.operations.is_empty();
+    let mut words: Vec<&[u8]> = vec![b"text-inspect"];
+    if !check_only {
+        words.push(b"clean");
+    }
+    // The policy options as given, with --bom changed when the hint strips the signature.
+    let mut given = args.policy_args.iter();
+    while let Some(arg) = given.next() {
+        if suggestion.strip_signature && arg == "--bom" {
+            given.next();
+            continue;
+        }
+        words.push(arg.as_encoded_bytes());
+    }
+    if suggestion.strip_signature {
+        words.extend([&b"--bom"[..], b"strip-encoded-signature"]);
+    }
+    words.extend(suggestion.operations.iter().map(String::as_bytes));
+    // A path that starts with `-` would read as an option, or as standard input.
+    let path = source.path.as_encoded_bytes();
+    let dotted = [&b"./"[..], path].concat();
+    words.push(match path {
+        _ if source.stdin => b"-",
+        [b'-', ..] => &dotted,
+        _ => path,
+    });
+    // What the policy would still refuse after the command.
+    let edition = policy.edition();
+    let rebuilt;
+    let checking = if suggestion.strip_signature {
+        let mut builder = PolicyBuilder::new(edition)
+            .repertoire(policy.repertoire().clone())
+            .bom(BomMode::StripEncodedSignature);
+        for (rule, action) in policy.rules() {
+            builder = builder.action(rule, action);
+        }
+        for unit in [
+            Unit::Bytes,
+            Unit::Scalars,
+            Unit::Utf16Units,
+            Unit::Graphemes,
+        ] {
+            let bounds = policy.limit(unit);
+            if !bounds.is_empty() {
+                builder = builder.limit(unit, bounds);
+            }
+        }
+        rebuilt = builder.build().ok()?;
+        &rebuilt
+    } else {
+        policy
+    };
+    let mut operations = Vec::new();
+    let mut pending = suggestion.operations.iter();
+    while let Some(option) = pending.next() {
+        let value = match option.as_str() {
+            "--remove" | "--replace" => pending.next().map_or("", String::as_str),
+            _ => "",
+        };
+        operations.push(change_list::operation(option, value).ok()?);
+    }
+    let input_form = args.encoding.to_input(input);
+    let cleaned_slot;
+    let admitted_slot;
+    let admission = if check_only {
+        admitted_slot = checking.admit(input_form, &args.caps).ok();
+        admitted_slot.as_ref()
+    } else {
+        let recipe = Recipe::new(edition, operations).ok()?;
+        cleaned_slot = transform::clean(&recipe, checking, input_form, &args.caps).ok();
+        cleaned_slot.as_ref().map(transform::Cleaned::admission)
+    };
+    let remains = admission.map(|admission| match admission {
+        Admission::Pass(_) => Vec::new(),
+        Admission::Refuse(still) => render::still_refused(edition, still),
+    });
+    Some(render::Hint {
+        command: change_list::shell_line(&words),
+        check_only,
+        in_line: suggestion.in_line,
+        remains,
     })
 }
 

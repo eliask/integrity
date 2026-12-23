@@ -163,7 +163,9 @@ malformed text. A pass gives the output's length in each unit a --limit bounds, 
 text gets one line per change, in position order: PATH:LINE:COL: change[RULE]: removed U+200B
 ZERO WIDTH SPACE. A refusal gets one line per place, in position order, PATH:LINE:COL:
 error[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
-runnable text-inspect clean line to preview it. --require-unchanged refuses a text the
+runnable text-inspect clean line to preview it, tried first: it replaces a control inside a
+line, which may have stood for a character, instead of deleting it, reads a leading U+FEFF as
+the file's signature, and says what it cannot fix. --require-unchanged refuses a text the
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
 accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
 one, never the input); --in-place replaces the input file atomically; --write puts the bytes

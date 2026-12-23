@@ -5138,3 +5138,206 @@ fn output_onto_an_input_or_a_closed_output_is_an_error() {
     assert_eq!(null.status.code(), Some(0));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The bytes of a battery case: `text` as U+XXXX scalars, or `bytes` as hex pairs.
+fn battery_bytes(case: &Json) -> Vec<u8> {
+    if let Some(hex) = case.get("bytes") {
+        return hex
+            .text()
+            .split_whitespace()
+            .map(|pair| u8::from_str_radix(pair, 16).unwrap())
+            .collect();
+    }
+    case.field("text")
+        .text()
+        .split_whitespace()
+        .map(|cp| char::from_u32(u32::from_str_radix(&cp[2..], 16).unwrap()).unwrap())
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// What running one refusal's printed hint, exactly as printed, did wrong, if anything.
+fn hint_faults(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Vec<String> {
+    let run = |args: &[&str]| {
+        let mut child = command()
+            .current_dir(dir)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input);
+        child.wait_with_output().unwrap()
+    };
+    let first = run(args);
+    let report = String::from_utf8_lossy(&first.stdout).into_owned();
+    let Some(command) = report.lines().find_map(|line| {
+        line.strip_prefix("  to preview a cleaning: ").or_else(|| {
+            line.strip_prefix(
+                "  to check it with the byte-order mark read as the file's signature: ",
+            )
+        })
+    }) else {
+        return Vec::new();
+    };
+    let mut faults = Vec::new();
+    let mut fault = |what: String| faults.push(format!("{args:?} {input:?}: {what}"));
+    assert!(!command.contains(['\'', '"', '$']), "{command}");
+    let words: Vec<&str> = command.split(' ').skip(1).collect();
+    let preview = run(&words);
+    let previewed = String::from_utf8_lossy(&preview.stdout).into_owned();
+    let remains = report.lines().find_map(|line| {
+        line.strip_prefix("  the cleaning cannot fix everything; the policy would still refuse ")
+    });
+    match (preview.status.code(), remains) {
+        (Some(0), None) => {}
+        (Some(0), Some(remains)) => {
+            fault(format!("accepted, yet the hint says it leaves {remains}"))
+        }
+        (Some(1), Some(remains)) => {
+            for subject in remains.split(", ") {
+                let id = subject.split(" (").next().unwrap();
+                if !previewed.contains(id) {
+                    fault(format!(
+                        "the hint names {id}, which the run does not: {previewed}"
+                    ));
+                }
+            }
+        }
+        (code, _) => fault(format!(
+            "exit {code:?} and no word of what remains: {previewed}"
+        )),
+    }
+    // A hint never deletes a control that may have stood for a character.
+    if previewed.contains("may have stood for a character") {
+        fault(format!("deletes a control inside a line: {previewed}"));
+    }
+    // A cleaned text reads as letters, not ligatures.
+    let mut written = words.clone();
+    let at = usize::from(written.first() == Some(&"clean"));
+    written.insert(at, "--write");
+    let accepted = run(&written);
+    if accepted.status.code() == Some(0)
+        && String::from_utf8_lossy(&accepted.stdout)
+            .contains(|c| ('\u{FB00}'..='\u{FB06}').contains(&c))
+    {
+        fault("the accepted text keeps a ligature".to_owned());
+    }
+    faults
+}
+
+/// Every hint a refusal prints, run exactly as printed over the report fixtures, the samples
+/// the field testers reported and every battery case, gives acceptance or names what remains,
+/// never deletes a control that may have stood for a character, and leaves no ligature in the
+/// accepted text.
+#[test]
+fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
+    let fixtures = std::path::Path::new(FIXTURES);
+    let hints = fixtures.join("hints");
+    let mut faults = Vec::new();
+    let presets: [&[&str]; 5] = [
+        &["--policy", "prose@1"],
+        &["--policy", "label@1"],
+        &["--policy", "source@1"],
+        &["--policy", "label@1", "--allow", "latin-text@1"],
+        &["--policy", "source@1", "--permit", "direction-marks@1"],
+    ];
+    let mut files: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    for dir in [fixtures, hints.as_path()] {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if path.is_file()
+                && !name.ends_with(".json")
+                && !name.ends_with(".stdout")
+                && !name.ends_with(".policy")
+            {
+                files.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    for (path, bytes) in &files {
+        for preset in presets {
+            faults.extend(hint_faults(path.parent().unwrap(), preset, bytes));
+        }
+    }
+    // The cleanup tester's label policy, as a policy file the hint repeats.
+    let label_pdf = std::fs::read(hints.join("label-pdf.txt")).unwrap();
+    faults.extend(hint_faults(
+        &hints,
+        &["--policy", "label.policy", "-"],
+        &label_pdf,
+    ));
+    let cases = Json::parse(include_bytes!("../tools/battery/cases.json"));
+    let mut inputs: Vec<Vec<u8>> = Vec::new();
+    for set in ["samples", "names", "japanese"] {
+        inputs.extend(cases.field(set).list().iter().map(battery_bytes));
+    }
+    let chunks: Vec<&[Vec<u8>]> = inputs.chunks(inputs.len().div_ceil(8)).collect();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut found = Vec::new();
+                    for input in chunk {
+                        for preset in presets {
+                            let args: Vec<&str> = preset.iter().copied().chain(["-"]).collect();
+                            found.extend(hint_faults(fixtures, &args, input));
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        for handle in handles {
+            faults.extend(handle.join().unwrap());
+        }
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A leading U+FEFF under a policy that refuses it gets one next step, the same in the hint and
+/// in `what to do`: read it as the file's signature, with a command that then accepts the file.
+#[test]
+fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
+    let input = b"\xEF\xBB\xBFName,Score\r\nAda,10\r\n";
+    let output = pipe(&["--policy", "source@1", "-"], input);
+    assert_eq!(
+        text(&output),
+        "<stdin>: source@1: refused: 1 place\n\
+         <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
+         to check it with the byte-order mark read as the file's signature: text-inspect \
+         --policy source@1 --bom strip-encoded-signature -\n"
+    );
+    let detail = text(&pipe(&["--policy", "source@1", "--detail", "-"], input)).to_owned();
+    assert!(
+        detail.contains("what to do: Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does"),
+        "{detail}"
+    );
+    let accepted = pipe(
+        &[
+            "--policy",
+            "source@1",
+            "--bom",
+            "strip-encoded-signature",
+            "-",
+        ],
+        input,
+    );
+    assert_eq!(accepted.status.code(), Some(0));
+    // With another refusal, the signature and the cleaning come in one command.
+    let both = pipe(
+        &["--policy", "source@1", "-"],
+        b"\xEF\xBB\xBFa\xE2\x80\x8Bb\n",
+    );
+    assert!(
+        text(&both).contains(
+            "  to preview a cleaning: text-inspect clean --policy source@1 --bom \
+             strip-encoded-signature --remove unexpected-invisibles -\n"
+        ),
+        "{}",
+        text(&both)
+    );
+}

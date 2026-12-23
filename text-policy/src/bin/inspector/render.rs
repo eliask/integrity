@@ -1427,6 +1427,47 @@ pub(super) struct AdmissionReport<'a> {
     /// The net changes: from the original to the accepted text, or for a refused cleaning to the
     /// proposed text.
     pub(super) changes: Option<&'a Changes<'a>>,
+    /// A refusal's next step.
+    pub(super) hint: Option<&'a Hint>,
+}
+
+/// A refusal's next step: a command to run as it stands, and what a reader needs to know about
+/// it.
+pub(super) struct Hint {
+    /// The command, quoted for a shell.
+    pub(super) command: String,
+    /// Whether it checks the text again, rather than previewing a cleaning.
+    pub(super) check_only: bool,
+    /// Each control inside a line the command replaces with a space instead of deleting it, and
+    /// where it is in the input.
+    pub(super) in_line: Vec<(char, Range<usize>)>,
+    /// What the policy would still refuse after the command, place counts by subject; empty when
+    /// it would accept, `None` when the command could not be tried within the caps.
+    pub(super) remains: Option<Vec<String>>,
+}
+
+/// `mixed-script-words@1 (1 place)`, ...: what a refusal holds, by the subject of each place.
+pub(super) fn still_refused(edition: Edition, refused: &Refused) -> Vec<String> {
+    let mut tally: Vec<(String, usize)> = Vec::new();
+    for found in refused.findings(edition).iter() {
+        let Some(primary) = found.primary() else {
+            continue;
+        };
+        let (id, message) = violation_words(edition, primary, false);
+        let subject = if matches!(primary, Reason::Limit { .. }) {
+            message
+        } else {
+            id
+        };
+        match tally.iter_mut().find(|(known, _)| *known == subject) {
+            Some((_, places)) => *places += 1,
+            None => tally.push((subject, 1)),
+        }
+    }
+    tally
+        .into_iter()
+        .map(|(subject, places)| format!("{subject} ({places} place{})", s(places)))
+        .collect()
 }
 
 impl AdmissionReport<'_> {
@@ -2109,8 +2150,8 @@ pub(super) fn admission(
                     if refused.at() == CheckPoint::Ingress {
                         utf16_hint(out, input, args.encoding)?;
                     }
-                    if let Some(command) = clean_command(args, refused, recipe, source) {
-                        writeln!(out, "  to preview a cleaning: {command}")?;
+                    if let Some(hint) = report_of.hint {
+                        hint_lines(out, args, &mut locator, edition, hint)?;
                     }
                 }
             }
@@ -2224,30 +2265,44 @@ fn limited_counts(out: &mut impl Write, policy: &Policy, counts: &Counts) -> fmt
     Ok(())
 }
 
-/// `text-inspect clean …` with the operations that would remove or replace what a plain policy
-/// check refused, as a runnable preview, or `None` when none would.
-fn clean_command(
+/// A refusal's next step: the command, each control inside a line it replaces with a space and
+/// why, and what it would leave that the policy still refuses.
+fn hint_lines(
+    out: &mut impl Write,
     args: &Args,
-    refused: &Refused,
-    recipe: Option<&Recipe>,
-    source: &Source<'_>,
-) -> Option<String> {
-    if recipe.is_some() {
-        return None;
+    locator: &mut Locator<'_>,
+    edition: Edition,
+    hint: &Hint,
+) -> fmt::Result {
+    let what = if hint.check_only {
+        "to check it with the byte-order mark read as the file's signature"
+    } else {
+        "to preview a cleaning"
+    };
+    writeln!(out, "  {what}: {}", hint.command)?;
+    for (c, range) in &hint.in_line {
+        let Position { line, column } = locator.at(range.start);
+        let cp = u32::from(*c);
+        writeln!(
+            out,
+            "  U+{cp:04X} {} at {line}:{column} is inside a line, where it may have stood for a \
+             character, such as ] in text from a PDF: the command writes a space there; for ], \
+             write --replace U+{cp:04X}=U+005D",
+            names::name(edition, *c)
+        )?;
     }
-    let operations = change_list::suggested_operations(refused)?;
-    let mut words: Vec<&[u8]> = vec![b"text-inspect", b"clean"];
-    words.extend(args.policy_args.iter().map(|arg| arg.as_encoded_bytes()));
-    words.extend(operations.iter().map(String::as_bytes));
-    // A path that starts with `-` would read as an option, or as standard input.
-    let path = source.path.as_encoded_bytes();
-    let dotted = [&b"./"[..], path].concat();
-    words.push(match path {
-        _ if source.stdin => b"-",
-        [b'-', ..] => &dotted,
-        _ => path,
-    });
-    Some(change_list::shell_line(&words))
+    match &hint.remains {
+        Some(remains) if !remains.is_empty() => writeln!(
+            out,
+            "  the cleaning cannot fix everything; the policy would still refuse {}",
+            remains.join(", ")
+        ),
+        None if !args.quiet => writeln!(
+            out,
+            "  the command could not be tried within the caps, so it may not fix everything"
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// A cleaning's JSON: `recipe`, the net `changes`, and with `--detail` the `proposed` text and

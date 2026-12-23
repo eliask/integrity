@@ -96,12 +96,13 @@ text-inspect --policy prose@1 draft.txt
 
 ```text
 draft.txt: prose@1: refused: 2 places
-draft.txt:2:25: error[controls-except-lf@1]: U+0003 END OF TEXT
+draft.txt:2:27: error[controls-except-lf@1]: U+0003 END OF TEXT
 draft.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)
-  to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
+  to preview a cleaning: text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=SPACE draft.txt
+  U+0003 END OF TEXT at 2:27 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the command writes a space there; for ], write --replace U+0003=U+005D
 ```
 
-Run that line to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was:
+The FORM FEED at the start of a line is removed; the END OF TEXT inside a line, which stood for a `]`, is replaced, since deleting it would lose the character. Run that line, or the one with `--replace U+0003=U+005D`, to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was:
 
 ```sh
 xclip -o -selection clipboard > pasted.txt
