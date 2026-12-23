@@ -4985,6 +4985,187 @@
           }
         }
       }
+    },
+    {
+      "id": "edition-unassigned-u088f-assigned-in-17",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:unassigned@1=reject:a3915382c433a90a",
+      "input": {
+        "kind": "str",
+        "text": "\u0628\u088f"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u0628\u088f",
+        "accepted": {
+          "counts": {
+            "bytes": 5,
+            "graphemes": 2,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
+    },
+    {
+      "id": "edition-unassigned-u0b53-assigned-in-18",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:unassigned@1=reject:a3915382c433a90a",
+      "input": {
+        "kind": "str",
+        "text": "\u0b15\u0b53"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u0b15\u0b53",
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
+    },
+    {
+      "id": "edition-unassigned-letter-assigned-in-18-beside-repair",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:space-variants@1=repair,unassigned@1=reject:60e3ce901e3c874f",
+      "input": {
+        "kind": "str",
+        "text": "\ua7dd\u00a0x"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\ua7dd x",
+        "accepted": {
+          "counts": {
+            "bytes": 5,
+            "graphemes": 3,
+            "scalars": 3,
+            "utf16_units": 3
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": [
+            {
+              "before": [
+                3,
+                5
+              ],
+              "replacement": " ",
+              "rule": "space-variants@1",
+              "source": {
+                "kind": "exact",
+                "span": [
+                  3,
+                  5
+                ]
+              },
+              "surviving": [
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "edition-detached-marks-mark-assigned-in-18",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject:901d3b7f047279ea",
+      "input": {
+        "kind": "str",
+        "text": "\u0b53"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "detached-marks@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u0b53"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "kind": "invalid_mark_sequence",
+                    "name": "invalid combining mark sequence"
+                  },
+                  "rule": "detached-marks@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "edition-graphemes-mark-assigned-in-18",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=..1:833226c0f61d00a1",
+      "input": {
+        "kind": "str",
+        "text": "\u0b15\u0b53"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u0b15\u0b53",
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 1,
+            "scalars": 2,
+            "utf16_units": 2
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
     }
   ],
   "equivalence_pairs": [
