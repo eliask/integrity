@@ -70,7 +70,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let output = pipe(&args, "Hyvää päivää!".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 6);
+    assert_eq!(report.field("schema").num(), 7);
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(report.field("label").text(), "prose@1");
     assert_eq!(report.field("outcome").text(), "pass");
@@ -236,7 +236,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     let output = pipe(&["--policy", path_str, "--json"], "a\re\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 6);
+    assert_eq!(report.field("schema").num(), 7);
     assert_eq!(report.field("label").text(), "Custom");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
@@ -309,7 +309,7 @@ fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap()
     let output = pipe(&["measure", "--json"], "Cafe\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 6);
+    assert_eq!(report.field("schema").num(), 7);
     assert_eq!(report.field("operation").text(), "measure");
     assert!(report.get("label").is_none());
     assert_eq!(report.field("outcome").text(), "pass");
@@ -658,7 +658,7 @@ fn reports_name_the_operation_and_the_label_once() {
     ] {
         let json = pipe(&[args, &["--json"]].concat(), b"Hello");
         let report = Json::parse(&json.stdout);
-        assert_eq!(report.field("schema").num(), 6, "{args:?}");
+        assert_eq!(report.field("schema").num(), 7, "{args:?}");
         assert_eq!(report.field("operation").text(), operation, "{args:?}");
         assert_eq!(report.get("label").map(Json::text), label, "{args:?}");
 
@@ -1398,6 +1398,46 @@ fn unsafe_path_names_are_escaped_in_errors() {
     }
 }
 
+// Linux file systems take any bytes in a name; some others refuse a name that is not UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn json_paths_are_json_strings_with_exact_bytes_beside_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = temp_file("names");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, path, hex) in [
+        (
+            &b"new\nline \\u{000A}.txt"[..],
+            "new\nline \\u{000A}.txt",
+            None,
+        ),
+        (
+            &b"bad\xFFname"[..],
+            "bad\u{FFFD}name",
+            Some("626164ff6e616d65"),
+        ),
+    ] {
+        let file = dir.join(std::ffi::OsStr::from_bytes(name));
+        std::fs::write(&file, "a").unwrap();
+        let output = command().arg("--json").arg(&file).output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let report = Json::parse(&output.stdout);
+        let expected = format!("{}/{path}", dir.to_str().unwrap());
+        assert_eq!(report.field("path").text(), expected);
+        let dir_hex: String = dir
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .chain(b"/")
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            report.get("path_bytes_hex").map(Json::text),
+            hex.map(|hex| format!("{dir_hex}{hex}")).as_deref()
+        );
+    }
+}
+
 #[test]
 fn a_reader_that_stops_early_ends_a_report_quietly_with_its_outcome() {
     // The report passes the pipe buffer, so the reader leaving breaks the pipe.
@@ -1612,7 +1652,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
     let json_out = pipe(&["anatomy", "--json"], input);
     assert_eq!(json_out.status.code(), Some(0));
     let report = Json::parse(&json_out.stdout);
-    assert_eq!(report.field("schema").num(), 6);
+    assert_eq!(report.field("schema").num(), 7);
     assert_eq!(report.field("operation").text(), "anatomy");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("decode_status").text(), "complete");
@@ -1840,7 +1880,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let json = pipe(&["explain", "--repair", "non-nfc@1", "--json"], nfd);
     assert_eq!(json.status.code(), Some(0));
     let report = Json::parse(&json.stdout);
-    assert_eq!(report.field("schema").num(), 6);
+    assert_eq!(report.field("schema").num(), 7);
     assert_eq!(report.field("operation").text(), "explain");
     assert_eq!(report.field("label").text(), "Custom");
     assert_eq!(report.field("outcome").text(), "pass");

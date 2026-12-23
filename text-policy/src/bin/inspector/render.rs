@@ -17,7 +17,7 @@ use super::records::{self, Style};
 use super::{Args, Check, Status, names};
 
 /// The version of the JSON report format.
-const SCHEMA: u32 = 6;
+const SCHEMA: u32 = 7;
 
 /// A report under construction, never longer than its cap.
 pub(super) struct Output {
@@ -255,11 +255,21 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
     Ok(())
 }
 
+/// Each input name as a JSON string. A name that is not UTF-8 is written lossily, with U+FFFD
+/// for each malformed sequence, and its exact bytes follow in hex as `KEY_bytes_hex`.
 fn write_paths(out: &mut Output, args: &Args, paths: &[(&str, &OsStr)]) -> fmt::Result {
     if args.json {
         for (key, path) in paths {
             write!(out, ",\"{key}\":")?;
-            json_escaped(out, path.as_encoded_bytes())?;
+            let bytes = path.as_encoded_bytes();
+            records::string(out, &String::from_utf8_lossy(bytes), true)?;
+            if std::str::from_utf8(bytes).is_err() {
+                write!(out, ",\"{key}_bytes_hex\":\"")?;
+                for byte in bytes {
+                    write!(out, "{byte:02x}")?;
+                }
+                out.write_char('"')?;
+            }
         }
     }
     Ok(())

@@ -82,7 +82,7 @@ explain requires a policy selector (--policy, --policy-string, --field, --allow,
 --range START..END restricts anatomy display or highlights/filters explain output using half-open
 original byte coordinates (validated against the input length).
 --encoding selects input decoding for anatomy or explain: utf8 (default), utf16le, utf16be.
-Report options: --detail, --json (schema 6).
+Report options: --detail, --json (schema 7).
 ";
 
 const HELP_POLICY: &str = "\
