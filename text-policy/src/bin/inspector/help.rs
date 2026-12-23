@@ -285,15 +285,18 @@ with -. Each input is checked on its own, with its own caps; one that cannot be 
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
+Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
+what a reader sees as one character, such as a letter with its accent or a flag; an edition,
+such as u18.0.0-e18.0-cldr49-r1, names the Unicode data a check used.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
 \"results\"), jsonl (one document per input, per line) or github (workflow annotations,
 ::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
-error is a JSON document or a github ::error command too. --quiet prints
-nothing but errors: the exit status is the answer. --detail adds an excerpt of the line around
-each finding and lists more; --full-source adds the whole input escaped.
+error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
+the exit status is the answer. --detail adds an excerpt of the line around each finding and
+lists more; --full-source adds the whole input escaped.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.

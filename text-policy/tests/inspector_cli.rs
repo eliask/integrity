@@ -821,7 +821,15 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(clear.status.code(), Some(0));
     assert_eq!(
         text(&clear),
-        "<stdin>: no inspection warnings\n  UTF-8, 11 characters, 1 line\n"
+        "<stdin>: no inspection warnings\n  UTF-8, 11 characters, 1 line; pasted at a shell \
+         prompt, each line break runs a line (text-inspect target terminal-paste says what a paste \
+         would do)\n"
+    );
+    // Text without a line break says nothing about pasting.
+    let one = pipe(&[], b"plain text");
+    assert_eq!(
+        text(&one),
+        "<stdin>: no inspection warnings\n  UTF-8, 10 characters, 1 line\n"
     );
 }
 
@@ -1625,11 +1633,26 @@ fn usage_errors_name_the_real_problem() {
         (&["ANATOMY", file][..], "did you mean anatomy?"),
         // Accepted text is UTF-8, so it is never written over or beside a UTF-16 file.
         (
-            &["--encoding", "utf16le", "--policy", "prose@1", "--in-place", file][..],
+            &[
+                "--encoding",
+                "utf16le",
+                "--policy",
+                "prose@1",
+                "--in-place",
+                file,
+            ][..],
             "-o and --in-place write UTF-8, but --encoding utf16le reads another encoding",
         ),
         (
-            &["--encoding", "utf16be", "--policy", "prose@1", "-o", "x.txt", file][..],
+            &[
+                "--encoding",
+                "utf16be",
+                "--policy",
+                "prose@1",
+                "-o",
+                "x.txt",
+                file,
+            ][..],
             "convert the file first, as with iconv -f UTF-16BE -t UTF-8",
         ),
         // A cap takes one value, as every other option does, never the last of several.
@@ -2056,7 +2079,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
     assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes,"));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 LATIN SMALL LETTER E at 1:1)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -2133,7 +2156,7 @@ fn utf16_input_gets_a_hint_and_explain_names_its_units() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output).contains("  UTF-16LE, "), "{}", text(&output));
     assert!(
-        text(&output).contains(" characters, 1 line\n"),
+        text(&output).contains(" characters, 1 line; pasted at a shell prompt"),
         "{}",
         text(&output)
     );
@@ -4157,6 +4180,73 @@ fn malformed_input_reports_name_the_encoding_and_count_what_was_decoded() {
     );
     let valid = pipe(&["measure", "--encoding", "utf16le", "-"], b"h\0i\0");
     assert!(text(&valid).starts_with("<stdin>: measure: valid UTF-16LE |"));
+}
+
+/// Reports read at a glance: every failing limit gets its own line, characters outside the
+/// repertoire one line per script, locations of one kind come in position order, and a long
+/// change list starts with a tally of its kinds.
+#[test]
+fn reports_group_what_repeats_and_list_every_limit() {
+    let limits = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--limit",
+            "scalars=..5",
+            "--limit",
+            "graphemes=..2",
+            "-",
+        ],
+        b"abcdefghij",
+    );
+    assert!(
+        text(&limits).ends_with(
+            "<stdin>: warning[limit]: scalars: 10, maximum 5\n\
+             <stdin>: warning[limit]: graphemes: 10, maximum 2\n"
+        ),
+        "{}",
+        text(&limits)
+    );
+    let scripts = pipe(
+        &["--policy", "label@1", "--allow", "latin-text@1", "-"],
+        "abc \u{041F}\u{0440}\u{0438} \u{03B1}\u{03B2} \u{0434}".as_bytes(),
+    );
+    let lines: Vec<&str> = text(&scripts).lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "<stdin>:1:5: warning[repertoire@1]: 4 Cyrillic characters outside the selected \
+             repertoire, the first U+041F CYRILLIC CAPITAL LETTER PE",
+            "<stdin>:1:9: warning[repertoire@1]: 2 Greek characters outside the selected \
+             repertoire, the first U+03B1 GREEK SMALL LETTER ALPHA",
+        ]
+    );
+    let ordered = pipe(
+        &["--detail", "-"],
+        "x\u{202E}\u{202E} y\u{202E}\nab\u{2066}c\u{202E}\n".as_bytes(),
+    );
+    let positions: Vec<&str> = text(&ordered)
+        .lines()
+        .filter_map(|line| line.strip_prefix("<stdin>:"))
+        .filter_map(|line| line.split_once(": warning[direction-override]"))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(positions, ["1:2", "1:3", "1:6", "2:5"]);
+    let crlf = "line  \r\n".repeat(30);
+    let tally = pipe(
+        &["--policy", "prose@1", "--findings", "1", "-"],
+        crlf.as_bytes(),
+    );
+    let lines: Vec<&str> = text(&tally).lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "  30 changes [line-end-whitespace@1]: removed \"  \"",
+            "  30 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)",
+            "<stdin>:1:5: change[line-end-whitespace@1]: removed \"  \"",
+            "  59 further changes not listed",
+        ]
+    );
 }
 
 /// `facts --results` writes a new file: it never writes over the samples file, under any name,

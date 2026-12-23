@@ -1333,6 +1333,9 @@ impl AdmissionReport<'_> {
             return writeln!(out, "  the change list could not be made within the caps");
         };
         let edition = self.policy.edition();
+        if changes.len() > TALLY_AFTER {
+            tally_changes(out, edition, changes, self.recipe)?;
+        }
         let kept = cut.keep(changes.len(), args.findings_cap, 0);
         for change in changes.iter().take(kept) {
             let range = self.input_range(args, change.original_range());
@@ -1368,6 +1371,45 @@ impl AdmissionReport<'_> {
     }
 }
 
+/// The most changes a list shows without a tally of their kinds first.
+const TALLY_AFTER: usize = 20;
+/// The most kinds a tally names.
+const TALLY_KINDS: usize = 10;
+
+/// `  300 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)`: each kind of change,
+/// what made it and what it did, most frequent first, so a long list reads at a glance.
+fn tally_changes(
+    out: &mut impl Write,
+    edition: Edition,
+    changes: &Changes<'_>,
+    recipe: Option<&Recipe>,
+) -> fmt::Result {
+    let mut kinds: Vec<(String, String, usize)> = Vec::new();
+    for change in changes.iter() {
+        let makers = change_list::makers(&change, recipe);
+        let words = change_list::describe(edition, change.removed(), change.replacement());
+        match kinds
+            .iter_mut()
+            .find(|(m, w, _)| *m == makers && *w == words)
+        {
+            Some(kind) => kind.2 += 1,
+            None => kinds.push((makers, words, 1)),
+        }
+    }
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.2));
+    for (makers, words, count) in kinds.iter().take(TALLY_KINDS) {
+        writeln!(out, "  {count} change{} [{makers}]: {words}", s(*count))?;
+    }
+    if kinds.len() > TALLY_KINDS {
+        writeln!(
+            out,
+            "  and {} more kinds of change",
+            kinds.len() - TALLY_KINDS
+        )?;
+    }
+    Ok(())
+}
+
 /// A violation line, one per location: the rules that matched there, by first appearance, and
 /// what to do about it, in the shared catalogue's words.
 struct Grouped {
@@ -1379,11 +1421,14 @@ struct Grouped {
 
 /// The first `kept` violations, one entry per location as the library's findings group them, in
 /// position order. A repair that would change how the characters around it combine is placed
-/// at the character it would remove or replace, and named.
+/// at the character it would remove or replace, and named. Each length limit gets its own entry,
+/// and the characters outside the repertoire one entry per script, at the first of them.
 fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<Grouped> {
     let kept = refused.violations().get(..kept).unwrap_or_default();
     let findings = refused.findings(edition);
     let mut groups: Vec<Grouped> = Vec::new();
+    // Each script outside the repertoire: its group's index and how many characters it holds.
+    let mut scripts: Vec<(String, usize, usize)> = Vec::new();
     for found in findings.iter() {
         let members: Vec<&Violation> = found
             .violations()
@@ -1392,6 +1437,34 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
         let Some(primary) = members.first() else {
             continue;
         };
+        // Limits share the whole text as their location; each says what it measured.
+        if matches!(primary.reason(), Reason::Limit { .. }) {
+            for member in &members {
+                let (id, message) = violation_words(edition, member.reason());
+                groups.push(Grouped {
+                    range: None,
+                    ids: vec![id],
+                    message,
+                    next_step: catalogue::reason(member.reason()).next_step,
+                });
+            }
+            continue;
+        }
+        let outside = match (members.as_slice(), primary.reason()) {
+            ([_], Reason::OutsideRepertoire { kind }) => kind.scalar(),
+            _ => None,
+        };
+        if let Some(scalar) = outside {
+            let script = edition
+                .unicode()
+                .raw_script(scalar)
+                .map_or_else(|| "Unknown".to_owned(), |script| script.name().to_owned());
+            if let Some(entry) = scripts.iter_mut().find(|(name, _, _)| *name == script) {
+                entry.2 += 1;
+                continue;
+            }
+            scripts.push((script, groups.len(), 1));
+        }
         let mut range = location_range(&found.location());
         let (_, mut message) = violation_words(edition, primary.reason());
         if let (Reason::InvalidEncoding(_), Some(range)) = (primary.reason(), &range) {
@@ -1420,6 +1493,16 @@ fn grouped_violations(edition: Edition, refused: &Refused, kept: usize) -> Vec<G
             message,
             next_step: words.next_step,
         });
+    }
+    for (script, index, count) in scripts {
+        if let Some(group) = groups.get_mut(index).filter(|_| count > 1) {
+            group.message = format!(
+                "{count} {script} characters outside the selected repertoire, the first {}",
+                group
+                    .message
+                    .trim_end_matches(" outside the selected repertoire")
+            );
+        }
     }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
     groups
@@ -1944,7 +2027,7 @@ pub(super) fn review(
                 out.write_char('\n')?;
                 let counts = review.counts();
                 let lines = Locator::new(args.encoding, input).lines();
-                writeln!(
+                write!(
                     out,
                     "  {}, {} character{}, {lines} line{}",
                     args.encoding.name(),
@@ -1952,6 +2035,15 @@ pub(super) fn review(
                     s(counts.graphemes),
                     s(lines)
                 )?;
+                // No warning is not the same as safe to paste: at a prompt that reads a paste
+                // as typed keys, each line break runs what came before it.
+                if Locator::new(args.encoding, input).has_line_break() {
+                    out.write_str(
+                        "; pasted at a shell prompt, each line break runs a line (text-inspect \
+                         target terminal-paste says what a paste would do)",
+                    )?;
+                }
+                out.write_char('\n')?;
             }
         }
         let items = review.locations().items();
@@ -1959,7 +2051,19 @@ pub(super) fn review(
         let items = items.get(..kept).unwrap_or(items);
         let shown = if args.detail || args.format == Format::Github {
             let listed = items.iter().filter(|l| l.class().is_warning()).count();
-            for location in items {
+            // The review ranks locations; within each kind they are listed in position order.
+            let mut ordered: Vec<(usize, &ReviewLocation)> = items
+                .iter()
+                .map(|location| {
+                    let kind = items
+                        .iter()
+                        .position(|first| first.reason() == location.reason())
+                        .unwrap_or(0);
+                    (kind, location)
+                })
+                .collect();
+            ordered.sort_by_key(|&(kind, location)| (kind, location.location().start));
+            for (_, location) in ordered {
                 review_location(out, args, &mut locator, source, edition, location)?;
             }
             listed
@@ -1983,10 +2087,28 @@ pub(super) fn review(
             (ReviewClass::Typography, "Typography"),
             (ReviewClass::Layout, "Layout"),
         ] {
+            // Each kind with its count and, where the review kept one, its first character.
             let described: Vec<String> = review
                 .reason_counts()
                 .filter(|(reason, _)| reason.class() == class)
-                .map(|(reason, count)| format!("{} ({count})", reason.label()))
+                .map(|(reason, count)| {
+                    let first = items
+                        .iter()
+                        .find(|location| location.reason() == reason)
+                        .and_then(|location| {
+                            let c = location.scalars().items().first().copied()?;
+                            Some((c, location.line(), location.column()))
+                        });
+                    match first {
+                        Some((c, line, column)) => format!(
+                            "{} ({count}, first U+{:04X} {} at {line}:{column})",
+                            reason.label(),
+                            u32::from(c),
+                            names::name(edition, c)
+                        ),
+                        None => format!("{} ({count})", reason.label()),
+                    }
+                })
                 .collect();
             if !described.is_empty() {
                 writeln!(out, "  {title}: {}", described.join(", "))?;
