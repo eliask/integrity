@@ -1,0 +1,424 @@
+//! Experimental: a refusal's finding in words for the person who typed the text, built from the
+//! catalogue's phrases, so every binding shows the same words.
+//!
+//! [`Finding::describe`] completes a sentence whose subject is the field, as in "Your display
+//! name contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'.": the catalogue's
+//! `found` phrase for the primary reason, the character's name and code point when the finding has
+//! one, and where it is. Where it is: the text before it on its line, at most
+//! [`CONTEXT_GRAPHEMES`] graphemes and [`CONTEXT_SCALARS`] scalars, cut at a grapheme boundary of
+//! the edition so no letter, emoji or flag is split, with the line number after the first line;
+//! "at the start"; or a length limit's numbers. A character in the quoted text that a reader could
+//! not see or that could change the display, such as an invisible character, a control, a
+//! direction mark or hidden tag text, appears as `<U+XXXX>`.
+//!
+//! The words are the catalogue's English, which can change in any release: key translations by
+//! the reason's catalogue ID, never by these sentences.
+
+use std::fmt::{self, Write as _};
+use std::slice;
+use std::str;
+
+use crate::{Class, Direction, Edition, Finding, Input, Location, Reason, catalogue};
+
+/// The most graphemes of text quoted before a finding.
+pub const CONTEXT_GRAPHEMES: usize = 12;
+/// The most scalars of text quoted before a finding, so one long grapheme cannot make the words
+/// long; a grapheme that does not fit is left out whole.
+pub const CONTEXT_SCALARS: usize = 64;
+/// More than any description takes: a phrase, a name, and the quoted scalars at their widest,
+/// `<U+10FFFF>` each.
+const CAPACITY: usize = 1024 + 10 * CONTEXT_SCALARS;
+
+/// Why a finding could not be described.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DescribeError {
+    /// The input is not the one the refusal read: too short for the finding's location, cut inside
+    /// a character there, or malformed before it.
+    NotTheInput,
+    /// Memory for the words could not be allocated.
+    AllocationFailed,
+}
+
+impl fmt::Display for DescribeError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::NotTheInput => "the input is not the one the refusal read",
+            Self::AllocationFailed => "memory for the description could not be allocated",
+        })
+    }
+}
+
+impl std::error::Error for DescribeError {}
+
+impl Finding<'_> {
+    /// Experimental: this finding in words for the person who typed the text, completing a
+    /// sentence whose subject is the field (the module documentation gives the parts). Pass the
+    /// edition of the policy that refused, as for [`crate::Refused::findings`], and `input`, the
+    /// input that admission read, in the same form: the words quote the text before the finding.
+    pub fn describe(&self, edition: Edition, input: Input<'_>) -> Result<String, DescribeError> {
+        let mut words = String::new();
+        words
+            .try_reserve_exact(CAPACITY)
+            .map_err(|_| DescribeError::AllocationFailed)?;
+        let Some(reason) = self.primary() else {
+            return Ok(words);
+        };
+        let before = context_end(self)
+            .map(|end| Prefix::new(input, end))
+            .transpose()?;
+        let description = Description {
+            finding: self,
+            reason,
+            edition,
+            before,
+        };
+        // Within the capacity reserved above, so the writes do not allocate.
+        write!(words, "{description}").map_err(|_| DescribeError::AllocationFailed)?;
+        Ok(words)
+    }
+}
+
+/// Where the quoted text ends, in the input's units: before the character a repair would edit,
+/// else at the start of the finding's location; `None` for a whole-field finding.
+fn context_end(finding: &Finding<'_>) -> Option<usize> {
+    let location = finding
+        .edited()
+        .map_or_else(|| finding.location(), |(_, at)| at);
+    match location {
+        Location::Exact(span) | Location::Covering(span) => Some(span.start),
+        Location::Disjoint(spans) => Some(spans.covering().start),
+        Location::WholeField => None,
+    }
+}
+
+/// The input before a finding, checked to be whole characters.
+#[derive(Clone, Copy)]
+enum Prefix<'a> {
+    Text(&'a str),
+    Le(&'a [u8]),
+    Be(&'a [u8]),
+    Units(&'a [u16]),
+}
+
+impl<'a> Prefix<'a> {
+    /// The first `end` units of `input`.
+    fn new(input: Input<'a>, end: usize) -> Result<Self, DescribeError> {
+        let bytes = |bytes: &'a [u8]| bytes.get(..end).ok_or(DescribeError::NotTheInput);
+        let prefix = match input {
+            Input::Str(text) => Self::Text(text.get(..end).ok_or(DescribeError::NotTheInput)?),
+            Input::Utf8Bytes(raw) => {
+                Self::Text(str::from_utf8(bytes(raw)?).map_err(|_| DescribeError::NotTheInput)?)
+            }
+            Input::Utf16LeBytes(raw) => Self::Le(bytes(raw)?),
+            Input::Utf16BeBytes(raw) => Self::Be(bytes(raw)?),
+            Input::Utf16Units(units) => {
+                Self::Units(units.get(..end).ok_or(DescribeError::NotTheInput)?)
+            }
+        };
+        let odd = matches!(prefix, Self::Le(raw) | Self::Be(raw) if raw.len() % 2 != 0);
+        if odd || prefix.units().decode().any(|c| c.is_err()) {
+            return Err(DescribeError::NotTheInput);
+        }
+        Ok(prefix)
+    }
+
+    fn units(self) -> Units<'a> {
+        match self {
+            Self::Text(_) => Units::Native([].iter()),
+            Self::Le(raw) => Units::Le(raw.chunks_exact(2)),
+            Self::Be(raw) => Units::Be(raw.chunks_exact(2)),
+            Self::Units(units) => Units::Native(units.iter()),
+        }
+    }
+
+    /// Its characters; checked whole in [`Prefix::new`].
+    fn chars(self) -> Chars<'a> {
+        match self {
+            Self::Text(text) => Chars::Text(text.chars()),
+            _ => Chars::Utf16(self.units().decode()),
+        }
+    }
+}
+
+/// UTF-16 code units of a prefix.
+#[derive(Clone)]
+enum Units<'a> {
+    Le(slice::ChunksExact<'a, u8>),
+    Be(slice::ChunksExact<'a, u8>),
+    Native(slice::Iter<'a, u16>),
+}
+
+impl Units<'_> {
+    fn decode(self) -> std::char::DecodeUtf16<Self> {
+        char::decode_utf16(self)
+    }
+}
+
+impl Iterator for Units<'_> {
+    type Item = u16;
+
+    fn next(&mut self) -> Option<u16> {
+        let pair = |pair: &[u8]| {
+            [
+                pair.first().copied().unwrap_or(0),
+                pair.get(1).copied().unwrap_or(0),
+            ]
+        };
+        match self {
+            Self::Le(pairs) => pairs.next().map(|p| u16::from_le_bytes(pair(p))),
+            Self::Be(pairs) => pairs.next().map(|p| u16::from_be_bytes(pair(p))),
+            Self::Native(units) => units.next().copied(),
+        }
+    }
+}
+
+/// The characters of a prefix.
+#[derive(Clone)]
+enum Chars<'a> {
+    Text(str::Chars<'a>),
+    Utf16(std::char::DecodeUtf16<Units<'a>>),
+}
+
+impl Iterator for Chars<'_> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        match self {
+            Self::Text(chars) => chars.next(),
+            Self::Utf16(chars) => chars
+                .next()
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        }
+    }
+}
+
+struct Description<'f, 'a> {
+    finding: &'f Finding<'a>,
+    reason: &'a Reason,
+    edition: Edition,
+    /// The input before the finding; `None` for a whole-field finding.
+    before: Option<Prefix<'f>>,
+}
+
+impl fmt::Display for Description<'_, '_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(catalogue::reason(self.reason).found)?;
+        if let Some(scalar) = self.finding.scalar() {
+            out.write_str(" (")?;
+            if self
+                .edition
+                .unicode()
+                .write_scalar_display_name(scalar, out)?
+            {
+                out.write_str(", ")?;
+            }
+            write!(out, "U+{:04X})", u32::from(scalar))?;
+        }
+        if let Reason::Limit {
+            unit,
+            direction,
+            bound,
+            actual,
+        } = *self.reason
+        {
+            let bound_word = if direction == Direction::Max {
+                "at most"
+            } else {
+                "at least"
+            };
+            let unit = catalogue::unit(unit).title;
+            return write!(out, " ({actual} {unit}, {bound_word} {bound})");
+        }
+        match self.before {
+            Some(before) => self.write_context(before, out),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether `c` ends a line.
+const fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\u{B}' | '\u{C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+impl Description<'_, '_> {
+    /// " after 'Jo'", with the line number after the first line, or " at the start".
+    fn write_context(&self, before: Prefix<'_>, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut line_number = 1usize;
+        let mut line_start = 0usize;
+        let mut length = 0usize;
+        let mut previous = '\0';
+        for (index, c) in before.chars().enumerate() {
+            if is_line_break(c) {
+                // CR LF ends one line.
+                if !(c == '\n' && previous == '\r') {
+                    line_number += 1;
+                }
+                line_start = index + 1;
+            }
+            previous = c;
+            length = index + 1;
+        }
+        let line_length = length - line_start;
+        if line_length == 0 {
+            return if line_number == 1 {
+                out.write_str(" at the start")
+            } else {
+                write!(out, " at the start of line {line_number}")
+            };
+        }
+        // The starts of the line's last graphemes, oldest first, as scalar indices in the line.
+        let mut starts = [0usize; CONTEXT_GRAPHEMES];
+        let mut kept = 0usize;
+        let mut boundaries = self.edition.unicode().grapheme_boundaries();
+        for (index, c) in before.chars().skip(line_start).enumerate() {
+            if boundaries.starts_cluster(c) || index == 0 {
+                starts.rotate_left(1);
+                if let Some(last) = starts.last_mut() {
+                    *last = index;
+                }
+                kept += 1;
+            }
+        }
+        let kept = starts
+            .get(CONTEXT_GRAPHEMES.saturating_sub(kept)..)
+            .unwrap_or_default();
+        let cut = kept
+            .iter()
+            .copied()
+            .find(|&start| line_length - start <= CONTEXT_SCALARS)
+            .unwrap_or(line_length);
+        out.write_str(" after '")?;
+        if cut > 0 {
+            out.write_str("...")?;
+        }
+        let mut boundaries = self.edition.unicode().grapheme_boundaries();
+        for (index, c) in before.chars().skip(line_start).enumerate() {
+            let starts_cluster = boundaries.starts_cluster(c) || index == 0;
+            if index < cut {
+                continue;
+            }
+            if self.shows_raw(c, starts_cluster) {
+                out.write_char(c)?;
+            } else {
+                write!(out, "<U+{:04X}>", u32::from(c))?;
+            }
+        }
+        out.write_char('\'')?;
+        if line_number > 1 {
+            write!(out, " on line {line_number}")?;
+        }
+        Ok(())
+    }
+
+    /// Whether `c` reads as itself: a character of none of the classes a match names, the space,
+    /// or a joiner or variation selector inside a cluster, as in an emoji sequence.
+    fn shows_raw(&self, c: char, starts_cluster: bool) -> bool {
+        if c == ' ' {
+            return true;
+        }
+        let classes = self.edition.classes(c);
+        if classes.is_empty() {
+            return true;
+        }
+        let in_sequence =
+            classes.contains(Class::JoinControl) || classes.contains(Class::VariationSelector);
+        let hidden = classes.iter().any(|class| {
+            !matches!(
+                class,
+                Class::Format
+                    | Class::JoinControl
+                    | Class::VariationSelector
+                    | Class::DefaultIgnorable
+            )
+        });
+        in_sequence && !hidden && !starts_cluster
+    }
+}
+
+#[cfg(all(test, feature = "edition-u18"))]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::{Action, Admission, Options, PolicyBuilder, RuleId};
+
+    /// Every finding of `input` under `label@1` with `paste-debris@1` rejected, in words.
+    fn words(input: Input<'_>) -> Vec<Result<String, DescribeError>> {
+        let edition = Edition::U18_0_2026;
+        let policy = PolicyBuilder::new(edition)
+            .preset(crate::PresetId::from_id("label@1").unwrap())
+            .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)
+            .build()
+            .unwrap();
+        let Ok(Admission::Refuse(refused)) = policy.admit(input, &Options::for_max_input(1 << 16))
+        else {
+            panic!("not refused");
+        };
+        refused
+            .findings(edition)
+            .iter()
+            .map(|finding| finding.describe(edition, input))
+            .collect()
+    }
+
+    fn found(id: &str) -> &'static str {
+        catalogue::explain(id).unwrap().found
+    }
+
+    #[test]
+    fn every_input_form_gives_the_same_words() {
+        let text = "Jo\u{200B}hn";
+        let want = format!(
+            "{} (ZERO WIDTH SPACE, U+200B) after 'Jo'",
+            found("invisibles@1")
+        );
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let le: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        let be: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+        for input in [
+            Input::str(text),
+            Input::utf8_bytes(text.as_bytes()),
+            Input::Utf16Units(&units),
+            Input::utf16_le_bytes(&le),
+            Input::utf16_be_bytes(&be),
+        ] {
+            assert_eq!(words(input), [Ok(want.clone())], "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_grapheme_longer_than_the_quote_is_left_out_whole() {
+        // An `e` with 70 combining accents is one grapheme of 71 scalars, more than the quote takes.
+        let text = format!("ab e{} c\u{200B}", "\u{301}".repeat(70));
+        let all = words(Input::str(&text));
+        let last = all.last().unwrap().as_ref().unwrap();
+        assert!(last.ends_with("after '... c'"), "{last}");
+    }
+
+    #[test]
+    fn another_input_is_refused() {
+        let text = "Jo\u{200B}hn";
+        let edition = Edition::U18_0_2026;
+        let policy = PolicyBuilder::new(edition)
+            .preset(crate::PresetId::from_id("label@1").unwrap())
+            .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)
+            .build()
+            .unwrap();
+        let Ok(Admission::Refuse(refused)) =
+            policy.admit(Input::str(text), &Options::for_max_input(64))
+        else {
+            panic!("not refused");
+        };
+        let finding = refused.findings(edition).get(0).unwrap();
+        for wrong in [Input::str("J"), Input::utf8_bytes(b"J\xC3\xA9")] {
+            assert_eq!(
+                finding.describe(edition, wrong),
+                Err(DescribeError::NotTheInput)
+            );
+        }
+    }
+}

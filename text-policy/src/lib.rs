@@ -9,6 +9,7 @@ mod admission;
 pub mod catalogue;
 pub mod changes;
 mod coordinates;
+pub mod describe;
 mod diagnostics;
 mod editions;
 mod execution;

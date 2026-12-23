@@ -11,7 +11,6 @@
     clippy::indexing_slicing
 )]
 
-mod describe;
 mod json;
 // The JSON form of the admission and inspection records, shared with the inspector and the
 // debugger.
@@ -28,6 +27,7 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::changes::{self as change_view, Changes, ChangesError};
+use text_policy::describe::DescribeError;
 use text_policy::inspection::review::{self as review_tier, Medium, ReviewOutcome, ReviewRequest};
 use text_policy::inspection::{
     self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
@@ -2133,7 +2133,7 @@ impl fmt::Display for FindingName {
 }
 
 /// Experimental: write finding `index` of a refusal in words for the person who typed the text,
-/// from the catalogue's phrases ([`describe`]). `input` must be the input the admission read, in
+/// from the catalogue's phrases ([`text_policy::Finding::describe`]). `input` must be the input the admission read, in
 /// the same encoding: the description quotes the text before the finding from it.
 ///
 /// # Safety
@@ -2221,74 +2221,13 @@ unsafe fn describe_finding(
     let Some(finding) = findings.get(index) else {
         return TP_STATUS_INVALID_ARGUMENT;
     };
-    let before = match describe::context_end(&finding).map(|end| decoded_prefix(&input, end)) {
-        None => Ok(String::new()),
-        Some(prefix) => prefix,
-    };
-    let before = match before {
-        Ok(before) => before,
-        Err(status) => return status,
-    };
-    let description = describe::Description {
-        finding,
-        edition: handle.edition,
-        before: &before,
+    let words = match finding.describe(handle.edition, input) {
+        Ok(words) => words,
+        Err(DescribeError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+        Err(_) => return TP_STATUS_INVALID_ARGUMENT,
     };
     // SAFETY: Upheld by the caller.
-    unsafe {
-        write_json(out_buf, out_cap, out_len, |sink| {
-            write!(sink, "{description}")
-        })
-    }
-}
-
-/// The first `end` units of `input` decoded: `INVALID_ARGUMENT` when they are not a well-formed
-/// text of whole characters, as when `input` is not the text the admission read.
-fn decoded_prefix(input: &Input<'_>, end: usize) -> Result<String, TpStatus> {
-    let units = |bytes: &[u8], from: fn([u8; 2]) -> u16| -> Option<Vec<u16>> {
-        let bytes = bytes.get(..end)?;
-        if bytes.len() % 2 != 0 {
-            return None;
-        }
-        let mut units = Vec::new();
-        units.try_reserve_exact(bytes.len() / 2).ok()?;
-        units.extend(bytes.chunks_exact(2).map(|pair| {
-            from([
-                pair.first().copied().unwrap_or(0),
-                pair.get(1).copied().unwrap_or(0),
-            ])
-        }));
-        Some(units)
-    };
-    let decode = |units: &[u16]| -> Result<String, TpStatus> {
-        let mut text = String::new();
-        text.try_reserve_exact(units.len().saturating_mul(3))
-            .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
-        for c in char::decode_utf16(units.iter().copied()) {
-            text.push(c.map_err(|_| TP_STATUS_INVALID_ARGUMENT)?);
-        }
-        Ok(text)
-    };
-    match *input {
-        Input::Utf8Bytes(bytes) => {
-            let prefix = bytes.get(..end).ok_or(TP_STATUS_INVALID_ARGUMENT)?;
-            let text = std::str::from_utf8(prefix).map_err(|_| TP_STATUS_INVALID_ARGUMENT)?;
-            let mut owned = String::new();
-            owned
-                .try_reserve_exact(text.len())
-                .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
-            owned.push_str(text);
-            Ok(owned)
-        }
-        Input::Utf16LeBytes(bytes) => {
-            decode(&units(bytes, u16::from_le_bytes).ok_or(TP_STATUS_INVALID_ARGUMENT)?)
-        }
-        Input::Utf16BeBytes(bytes) => {
-            decode(&units(bytes, u16::from_be_bytes).ok_or(TP_STATUS_INVALID_ARGUMENT)?)
-        }
-        Input::Utf16Units(units) => decode(units.get(..end).ok_or(TP_STATUS_INVALID_ARGUMENT)?),
-        _ => Err(TP_STATUS_UNSUPPORTED),
-    }
+    unsafe { write_json(out_buf, out_cap, out_len, |sink| sink.write_str(&words)) }
 }
 
 /// Experimental: write the refusal's findings as canonical JSON.

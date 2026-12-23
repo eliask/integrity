@@ -871,8 +871,9 @@ tp_status_t tp_admission_finding_name(
  * with no NUL terminator, the way a JSON writer does. The words complete a
  * sentence whose subject is the field: the catalogue's `found` phrase, the
  * character's name and code point when the finding has one, then the text
- * before it on its line, at most 12 graphemes cut at a grapheme boundary, with
- * the line number after the first line, or a length limit's numbers:
+ * before it on its line, at most 12 graphemes and 64 scalars cut at a grapheme
+ * boundary, with the line number after the first line, or a length limit's
+ * numbers:
  *
  *     contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'
  *     is shorter than this field requires (2 graphemes, at least 3)
