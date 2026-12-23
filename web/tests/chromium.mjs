@@ -252,3 +252,23 @@ export async function launchChromiumCdp(binPath) {
 
   return { send, evaluate, waitFor, events, close };
 }
+
+/**
+ * Opens the debugger as the policy workflow tests start: with the `prose@1` field policy from the
+ * page link and one example selected. The page itself opens on an empty editor with no field
+ * policy; these tests exercise what a chosen policy does.
+ */
+export async function openWithProsePolicy(cdp, pageUrl, exampleId = "zwsp-inside-word") {
+  // A change of the hash alone keeps the old page, so every open starts from an empty document.
+  await cdp.send("Page.navigate", { url: "about:blank" });
+  await cdp.send("Page.navigate", { url: `${pageUrl}#prose@1:any` });
+  await cdp.waitFor(
+    `() => document.querySelector('[data-role="field-btn"][data-field-id="prose@1"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`,
+    "the debugger with prose@1",
+  );
+  await cdp.evaluate(`(() => {
+    const select = document.querySelector('[data-role="example-select"]');
+    select.value = ${JSON.stringify(exampleId)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+}

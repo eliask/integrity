@@ -54,14 +54,25 @@ export function createDecisionView(container, callbacks = {}) {
         return;
       }
 
+      // Green only for text a chosen policy accepts unchanged; a repair is shown as a change.
       const pillClass =
         dec.kind === "pass"
-          ? "itd-verdict-pill is-pass"
+          ? dec.repaired
+            ? "itd-verdict-pill is-repaired"
+            : "itd-verdict-pill is-pass"
           : dec.kind === "refuse" || dec.kind === "error"
             ? "itd-verdict-pill is-refuse"
             : "itd-verdict-pill is-checking";
 
       const headerItems = [
+        // What the policy checks, as the engine words it, so no verdict stands without its policy.
+        dec.policyName
+          ? el("span", {
+              className: "itd-decision-policy",
+              "data-role": "decision-policy",
+              textContent: `${dec.policyName}:`,
+            })
+          : null,
         el("span", {
           className: pillClass,
           "data-role": "verdict-heading",

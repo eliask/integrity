@@ -14,6 +14,7 @@ import { createCharacterDetailView } from "./parts/character-detail-view.mjs";
 import { createDecisionView } from "./parts/decision-view.mjs";
 import { createMarkedTextView } from "./parts/marked-text-view.mjs";
 import { createPolicyPanelView } from "./parts/policy-panel-view.mjs";
+import { createReviewView } from "./parts/review-view.mjs";
 
 export {
   CURATED_EXAMPLES,
@@ -22,6 +23,7 @@ export {
   createDecisionView,
   createMarkedTextView,
   createPolicyPanelView,
+  createReviewView,
   getSharedEngineClient,
 };
 
@@ -49,8 +51,8 @@ export function mountDebuggerPage(rootEl, options = {}) {
   const session = createDebuggerSession({
     client,
     sessionId: options.sessionId,
-    baseFieldId: options.baseFieldId ?? "prose@1",
-    initialExampleId: options.initialExampleId ?? CURATED_EXAMPLES[0].id,
+    baseFieldId: options.baseFieldId,
+    initialExampleId: options.initialExampleId,
     initialText: options.initialText,
     initialRuleOverrides: options.initialRuleOverrides,
     initialPolicyString: options.initialPolicyString,
@@ -97,6 +99,16 @@ export function mountDebuggerPage(rootEl, options = {}) {
       void session.setDisplayWindow(windowStart);
     },
   });
+
+  // A host page without the slot shows no inspection region.
+  const reviewSlot = slot("review");
+  const review = reviewSlot
+    ? createReviewView(reviewSlot, {
+        onSelectMarker: (markerId, opts) => {
+          session.selectMarker(markerId, opts);
+        },
+      })
+    : null;
 
   const characterDetail = createCharacterDetailView(slot("character-detail"), {
     onSelectMarker: (markerId, opts) => {
@@ -178,6 +190,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
 
   const renderVm = (vm) => {
     markedText.update(vm);
+    review?.update(vm);
     characterDetail.update(vm);
     decision.update(vm);
     policyPanel.update(vm);
@@ -191,13 +204,14 @@ export function mountDebuggerPage(rootEl, options = {}) {
 
   return {
     session,
-    parts: { markedText, characterDetail, decision, policyPanel },
+    parts: { markedText, review, characterDetail, decision, policyPanel },
     init: () => session.init(),
     dispose() {
       disposed = true;
       if (copiedTimer) clearTimeout(copiedTimer);
       unsubscribe();
       markedText.destroy();
+      review?.destroy();
       characterDetail.destroy();
       decision.destroy();
       policyPanel.destroy();
@@ -221,12 +235,20 @@ function readPolicyFragment() {
  */
 function bindPolicyFragment(session) {
   let shown = null;
+  // Until the page has read its link, a link it has not applied yet must stay in the address bar.
+  let linkRead = false;
   const sync = ({ force = false } = {}) => {
-    const pinned = session.getViewModel().policyPanel?.policyString ?? null;
-    if (pinned === shown && !force) return;
-    shown = pinned;
+    const panel = session.getViewModel().policyPanel;
+    // With no field policy chosen the link names none, so the address is the page's own.
+    const pinned = panel?.fieldActive ? (panel.policyString ?? null) : null;
+    // A refusal that clears, as Reset does, changes what the link should hold too.
+    const key = pinned ?? (panel?.linkError ? "refused" : "none");
+    if (key === shown && !force) return;
+    shown = key;
     if (pinned && readPolicyFragment() !== pinned) {
       history.replaceState(history.state, "", `#${pinned}`);
+    } else if (!pinned && linkRead && !panel?.linkError && readPolicyFragment() !== "") {
+      history.replaceState(history.state, "", `${location.pathname}${location.search}`);
     }
   };
   session.subscribe(() => sync());
@@ -236,13 +258,20 @@ function bindPolicyFragment(session) {
     await session.applyLinkPolicy(raw);
     sync({ force: true });
   });
+  return {
+    /** The page has applied, or refused, the link it opened with. */
+    linkRead() {
+      linkRead = true;
+      sync({ force: true });
+    },
+  };
 }
 
 if (typeof document !== "undefined" && !globalThis.__INTEGRITY_DISABLE_AUTOBOOT__) {
   const rootEl = document.querySelector("[data-debugger-root]");
   if (rootEl) {
     const app = mountDebuggerPage(rootEl, { initialPolicyString: readPolicyFragment() });
-    bindPolicyFragment(app.session);
-    void app.init();
+    const fragment = bindPolicyFragment(app.session);
+    void app.init().then(() => fragment.linkRead());
   }
 }

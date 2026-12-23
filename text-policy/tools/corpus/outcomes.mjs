@@ -8,10 +8,10 @@
  * at the check that refused it, or "incomplete" when the text or the admission needs more than
  * its caps. A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
  * runs can be compared on what each policy wrote, not only on which repairs it made. The
- * notification runs the extension's own inspection and presentation code (src/inspect.mjs and
- * src/present.mjs) with its WebAssembly engine and catalogue, all loaded from the built package,
- * and records whether the headline warns, names ordinary typography, names only the writing
- * system, or says the check could not finish.
+ * notification runs the extension's own check and presentation code (src/inspect.mjs, which
+ * reviews the text with review@1, and src/present.mjs) with its WebAssembly engine, all loaded
+ * from the built package, and records whether the headline warns, names ordinary typography,
+ * names only the writing system, or says the check could not finish, with the review's reasons.
  *
  * Offline. Build the package first with scripts/build-extension.py. Each output line holds a
  * sample's ID, its variety and the results, including the extension's headline and the word it
@@ -47,8 +47,7 @@ const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", pkg));
 const { createInspector, EDITION, MAX_UNITS } = await import(new URL("src/inspect.mjs", pkg));
 const { presentInspection, segmentsText } = await import(new URL("src/present.mjs", pkg));
 const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.wasm", pkg)));
-const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", pkg), "utf8"));
-const inspector = createInspector(tp, catalogue);
+const inspector = createInspector(tp);
 
 const PRESETS = ["prose@1", "label@1"];
 const REPERTOIRES = { any: "any", "latin@1": ["latin@1"] };
@@ -97,7 +96,7 @@ function decide(policy, text) {
 
 function notify(text) {
   const result = inspector.inspect(text);
-  const view = presentInspection(result, text, catalogue);
+  const view = presentInspection(result, text);
   let shown;
   if (result.status !== "complete") {
     shown = "incomplete";
@@ -109,11 +108,11 @@ function notify(text) {
     shown = "plain";
   }
   const loud = view.items.filter((item) => item.level === "loud");
-  const quiet = view.items.filter((item) => item.level === "quiet").map((item) => item.rule);
+  const quiet = view.items.filter((item) => item.level === "quiet").map((item) => item.reason);
   // A warning about a mixed-script word quotes the first word, as the headline shows it.
   const words = shown === "warning" ? loud[0].words : undefined;
   const word = words?.length > 0 ? segmentsText(words[0].segments) : null;
-  return { shown, headline: view.headline, word, loud: loud.map((item) => item.rule), quiet };
+  return { shown, headline: view.headline, word, loud: loud.map((item) => item.reason), quiet };
 }
 
 const lines = [];

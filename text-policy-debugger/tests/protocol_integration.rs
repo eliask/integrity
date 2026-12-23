@@ -811,12 +811,13 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let short = compile_policy_string(&mut engine, "prose@1:latin@1");
     assert_eq!(pinned_of(&prose), pinned_of(&short));
 
-    // An edit away from the preset is Custom; an edit back to its exact expansion is the preset.
+    // A few edits away from the preset are that preset, modified; an edit back to its exact
+    // expansion is the preset.
     let edited = compile_policy_draft(
         &mut engine,
         r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"line-end-whitespace@1":"reject"}}"#,
     );
-    assert_eq!(label_of(&edited), "Custom");
+    assert_eq!(label_of(&edited), "prose@1, modified");
     let short = compile_policy_string(&mut engine, "prose@1:latin@1:line-end-whitespace@1=reject");
     assert_eq!(pinned_of(&edited), pinned_of(&short));
     let back = compile_policy_draft(
@@ -828,7 +829,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
         &mut engine,
         r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"cr@1":"permit"}}"#,
     );
-    assert_eq!(label_of(&removed), "Custom");
+    assert_eq!(label_of(&removed), "prose@1, modified");
     assert!(
         at(&removed, &["policy", "rules"])
             .as_object()
@@ -860,7 +861,10 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             ed.id()
         ),
     );
-    assert_eq!(label_of(&limited), "Custom");
+    assert_eq!(
+        label_of(&limited),
+        "Length only (at most 80 graphemes, at least 0 bytes)"
+    );
     let policy = at(&limited, &["policy"]);
     assert_eq!(
         at(policy, &["limits"]).to_canonical_string(),
@@ -876,6 +880,32 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     );
     let short = compile_policy_string(&mut engine, "any:bom=strip,bytes=0..,graphemes=..80");
     assert_eq!(pinned_of(&limited), pinned_of(&short));
+
+    // A policy that matches no preset says what it checks.
+    for (draft, label) in [
+        (
+            r#"{"repertoire":{"mode":"unrestricted"}}"#,
+            "No field restrictions",
+        ),
+        (
+            r#"{"limits":{"graphemes":{"max":40,"min":1}},"repertoire":{"mode":"unrestricted"}}"#,
+            "Length only (1 to 40 graphemes)",
+        ),
+        (
+            r#"{"repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
+            "Writing systems only (latin@1)",
+        ),
+        (
+            r#"{"repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"bidi-controls@1":"reject","invisibles@1":"reject"}}"#,
+            "Selected checks (2 rules, latin@1)",
+        ),
+    ] {
+        assert_eq!(
+            label_of(&compile_policy_draft(&mut engine, draft)),
+            label,
+            "{draft}"
+        );
+    }
 
     for (draft, code) in [
         (
@@ -2187,4 +2217,107 @@ fn replies_carry_only_what_the_page_reads() {
             Some(format!("unknown operation: {op}").as_str())
         );
     }
+}
+
+/// A `review` reply: what was reviewed, and the review's JSON for the page.
+fn review_reply(
+    engine: &mut DemoEngine,
+    spec: &str,
+    interpretation: &str,
+    medium: &str,
+    shown: usize,
+) -> JcsValue {
+    let cb = default_core_options_json(MAX_SPECIMEN_BYTES as u64);
+    let edition = Edition::U18_0_2026.id();
+    parse_json(&engine.handle_json_only(&envelope(
+        "r",
+        "1",
+        &format!(
+            "{{\"op\":\"review\",\"key\":{{\"run\":\"run-r\",\"specimen\":{{\"id\":\"{spec}\",\"revision\":\"1\"}},\"interpretation\":{interpretation}}},\"edition\":\"{edition}\",\"medium\":\"{medium}\",\"core_options\":{cb},\"shown\":{shown}}}"
+        ),
+    )))
+}
+
+#[test]
+fn review_answers_what_deserves_attention_with_no_policy() {
+    let mut engine = DemoEngine::new();
+    let text = "p\u{430}ypal\u{200B} \u{202E}fdp.exe";
+    let units: Vec<u16> = text.encode_utf16().collect();
+    register_u16(&mut engine, "u", "1", "1", &units);
+    let native = r#"{"kind":"native-utf16"}"#;
+    let reply = review_reply(&mut engine, "u", native, "string", 2);
+    assert_eq!(at(&reply, &["status"]).as_str(), Some("ok"));
+    let operation = at(&reply, &["operation"]);
+    assert_eq!(members(operation), ["key", "op", "review"]);
+    assert_eq!(at(operation, &["op"]).as_str(), Some("review"));
+    // What the client checks the reply against.
+    assert_eq!(
+        members(at(operation, &["key"])),
+        ["interpretation", "run", "specimen"]
+    );
+    assert_eq!(at(operation, &["key", "run"]).as_str(), Some("run-r"));
+    let review = at(operation, &["review"]);
+    assert_eq!(at(review, &["classification"]).as_str(), Some("review@1"));
+    assert_eq!(
+        at(review, &["format"]).as_str(),
+        Some(text_policy::inspection::INSPECTION_FORMAT)
+    );
+    assert_eq!(at(review, &["medium"]).as_str(), Some("string"));
+    assert_eq!(at(review, &["outcome"]).as_str(), Some("attention"));
+    assert_eq!(at(review, &["warnings"]).as_u64(), Some(3));
+    let locations = at(review, &["locations"]);
+    assert_eq!(at(locations, &["total"]).as_u64(), Some(3));
+    assert_eq!(at(locations, &["truncated"]), &JcsValue::Bool(true));
+    let items = at(locations, &["items"]).as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    // Ranked by class: the override first, in UTF-16 units of the specimen.
+    assert_eq!(
+        at(&items[0], &["reason"]).as_str(),
+        Some("direction-override")
+    );
+    let rlo = text.encode_utf16().position(|u| u == 0x202E).unwrap() as u64;
+    assert_eq!(
+        at(&items[0], &["span"]).to_canonical_string(),
+        format!("[{rlo},{}]", rlo + 1)
+    );
+    assert_eq!(
+        at(&items[1], &["reason"]).as_str(),
+        Some("zero-width-space")
+    );
+
+    // A file's leading byte-order mark is its signature; a copied string's is hidden spacing.
+    register_bytes(&mut engine, "b", "1", "1", "\u{FEFF}ok".as_bytes());
+    let utf8 = r#"{"kind":"raw-bytes","encoding":"utf-8"}"#;
+    let file = review_reply(&mut engine, "b", utf8, "file", 8);
+    assert_eq!(
+        at(&file, &["operation", "review", "outcome"]).as_str(),
+        Some("clear")
+    );
+    let copied = review_reply(&mut engine, "b", utf8, "string", 8);
+    assert_eq!(
+        at(&copied, &["operation", "review", "outcome"]).as_str(),
+        Some("attention")
+    );
+
+    // Malformed input is a review verdict, not an engine error.
+    register_bytes(&mut engine, "m", "1", "1", b"a\xFFb");
+    let invalid = review_reply(&mut engine, "m", utf8, "string", 8);
+    assert_eq!(at(&invalid, &["status"]).as_str(), Some("ok"));
+    assert_eq!(
+        at(&invalid, &["operation", "review", "outcome"]).as_str(),
+        Some("invalid")
+    );
+
+    // The reply's list is bounded like every page.
+    let over = review_reply(&mut engine, "u", native, "string", MAX_PAGE_ITEMS + 1);
+    assert_eq!(at(&over, &["status"]).as_str(), Some("error"));
+    assert_eq!(
+        at(&over, &["error", "code"]).as_str(),
+        Some("resource-limit")
+    );
+    let bad_medium = review_reply(&mut engine, "u", native, "paper", 8);
+    assert_eq!(
+        at(&bad_medium, &["error", "code"]).as_str(),
+        Some("invalid-request")
+    );
 }

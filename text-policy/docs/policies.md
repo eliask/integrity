@@ -90,7 +90,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 | `mixed-script-words@1` | Refuses, labels only | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 <!-- END TABLE: field-rules -->
 
-`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages, direction marks and Braille blanks. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
+`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages, direction marks and Braille blanks. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The inspector and debugger then name it `prose@1, modified (rejects mixed-script-words@1)`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
 ## Build a policy and pin it
 
@@ -112,10 +112,10 @@ let custom = policy
     .into_builder()
     .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Permit)
     .build()?;
-assert_eq!(custom.preset(), None); // shown as "Custom"
+assert_eq!(custom.preset(), None); // shown as "label@1, modified (permits mixed-script-words@1)"
 ```
 
-A preset name or a short form such as `label@1:any` names no edition. `text-inspect --policy-string` and debugger links expand a short form under the newest edition the build installs, and `Policy::parse_or_expand` under the edition its caller passes, so the same short form can name a different policy after an upgrade. A stored pinned string never changes meaning. `policy.preset()` names the preset whose expansion equals the policy's rule map exactly, whatever its repertoire, limits and BOM handling, and the inspector and debugger show that name or `Custom`. A preset's expansion never changes: a new recommendation gets a new preset ID, and a stored policy keeps its own rule map. [Presets](../spec/policy-string-1.md#presets) · [Short forms](../spec/policy-string-1.md#short-forms) · [What an ID promises](#what-an-id-promises)
+A preset name or a short form such as `label@1:any` names no edition. `text-inspect --policy-string` and debugger links expand a short form under the newest edition the build installs, and `Policy::parse_or_expand` under the edition its caller passes, so the same short form can name a different policy after an upgrade. A stored pinned string never changes meaning. `policy.preset()` names the preset whose expansion equals the policy's rule map exactly, whatever its repertoire, limits and BOM handling, and the inspector and debugger show that name, or describe the policy by what it checks, such as `label@1, modified (permits mixed-script-words@1)` or `Selected checks (rejects bidi-controls@1)`. A preset's expansion never changes: a new recommendation gets a new preset ID, and a stored policy keeps its own rule map. [Presets](../spec/policy-string-1.md#presets) · [Short forms](../spec/policy-string-1.md#short-forms) · [What an ID promises](#what-an-id-promises)
 
 ## Admitting accepted text again
 

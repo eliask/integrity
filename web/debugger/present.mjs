@@ -11,6 +11,10 @@ import { formatBytesUpperHex, formatUnitsUpperHex } from "./source-map.mjs";
 export { formatBytesUpperHex, formatUnitsUpperHex };
 
 const FIELD_TITLES_FALLBACK = Object.freeze({
+  none: Object.freeze({
+    name: "No field policy",
+    summary: "Inspection only. Choose a field to also check the text against its requirements.",
+  }),
   "prose@1": Object.freeze({
     name: "Multiline prose",
     summary: "For comments, posts, and descriptions. Line breaks and spacing matter.",

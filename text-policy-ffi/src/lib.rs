@@ -25,6 +25,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::slice;
 
+use text_policy::inspection::review::{self as review_tier, Medium, ReviewOutcome, ReviewRequest};
 use text_policy::inspection::{
     self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
 };
@@ -40,9 +41,10 @@ use records::Style;
 /// The stable admission ABI: policies, builders, editions, caps, admission and its records.
 pub const TP_ABI_VERSION: u32 = 5;
 
-/// The experimental inspection call interface: the layout of [`tp_inspection_request_t`] and the
-/// `tp_inspect_*` entry points. The results' meaning is the inspection format tag's.
-pub const TP_INSPECTION_ABI_VERSION: u32 = 1;
+/// The experimental inspection call interface: the layout of [`tp_inspection_request_t`], the
+/// `tp_inspect_*` entry points and the `tp_review_*` entry points. The results' meaning is the
+/// inspection format tag's.
+pub const TP_INSPECTION_ABI_VERSION: u32 = 2;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -65,6 +67,23 @@ pub type TpInspectionOutcome = u32;
 pub const TP_INSPECTION_INVALID: TpInspectionOutcome = 0;
 pub const TP_INSPECTION_COMPLETE: TpInspectionOutcome = 1;
 pub const TP_INSPECTION_INVALID_ENCODING: TpInspectionOutcome = 2;
+
+/// Where a reviewed text came from, which decides what a leading U+FEFF is.
+pub type TpMedium = u32;
+/// A file: a leading U+FEFF is its encoding signature, described as layout.
+pub const TP_MEDIUM_FILE: TpMedium = 1;
+/// A copied or typed string: a leading U+FEFF is hidden spacing, a warning.
+pub const TP_MEDIUM_STRING: TpMedium = 2;
+
+pub type TpReviewOutcome = u32;
+/// No review: the handle is `NULL`.
+pub const TP_REVIEW_INVALID: TpReviewOutcome = 0;
+/// A completed review with no warning.
+pub const TP_REVIEW_CLEAR: TpReviewOutcome = 1;
+/// A completed review with at least one warning.
+pub const TP_REVIEW_ATTENTION: TpReviewOutcome = 2;
+/// The input is malformed in its encoding; nothing was classified.
+pub const TP_REVIEW_INVALID_ENCODING: TpReviewOutcome = 3;
 
 pub type TpEncoding = u32;
 pub const TP_ENCODING_UTF8: TpEncoding = 1;
@@ -259,6 +278,13 @@ pub struct TpAdmission {
 pub struct TpInspection {
     outcome: InspectionOutcome,
     edition: Edition,
+}
+
+/// Opaque single-owner `review@1` result, with the request that made it. The result is always
+/// `Ok`: an unfinished review gives no handle.
+pub struct TpReview {
+    result: Result<ReviewOutcome, OperationError>,
+    request: ReviewRequest,
 }
 
 const _: () = {
@@ -1724,6 +1750,166 @@ pub unsafe extern "C" fn tp_inspection_json(
                         json::encoding_failure(sink, failure)
                     }
                 }
+            })
+        }
+    })
+}
+
+/// Review `input` with `review@1` under the installed edition named by `edition_ptr`/`edition_len`.
+///
+/// # Safety
+/// `options` must be `NULL` or valid for reads for the call, and if `edition_len > 0`,
+/// `edition_ptr` must be non-null and valid for `edition_len` bytes.
+unsafe fn review(
+    edition_ptr: *const u8,
+    edition_len: usize,
+    input: Result<Input<'_>, TpStatus>,
+    medium: TpMedium,
+    shown: u32,
+    options: *const tp_options_t,
+) -> Result<*mut TpReview, TpStatus> {
+    // SAFETY: Upheld by the caller.
+    let Some(options) = (unsafe { options.as_ref() }) else {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    };
+    let medium = match medium {
+        TP_MEDIUM_FILE => Medium::File,
+        TP_MEDIUM_STRING => Medium::String,
+        _ => return Err(TP_STATUS_INVALID_ARGUMENT),
+    };
+    let input = input?;
+    // SAFETY: Upheld by the caller.
+    let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) }?;
+    // A build without the anatomy tables or a matcher's data reviews nothing, as for an edition
+    // it lacks.
+    let request = ReviewRequest::new(edition, medium)
+        .map_err(|_| TP_STATUS_UNSUPPORTED)?
+        .shown(usize::try_from(shown).unwrap_or(usize::MAX));
+    let outcome = review_tier::review(input, &request, &options_from_ffi(options))
+        .map_err(operation_status)?;
+    try_box(TpReview {
+        result: Ok(outcome),
+        request,
+    })
+    .ok_or(TP_STATUS_ALLOCATION_FAILED)
+}
+
+/// Review raw encoded bytes with `review@1` under an installed edition, within the caps in
+/// `options`, keeping at most `shown` locations. An input over the input cap gives
+/// `TP_STATUS_INPUT_TOO_LARGE` and a review that needs more output or storage than its caps
+/// `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY`, with no handle: an unfinished
+/// review is never a result.
+///
+/// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+/// - `options` must be non-null and valid for reads.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_review` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_review_bytes(
+    edition_ptr: *const u8,
+    edition_len: usize,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    medium: TpMedium,
+    shown: u32,
+    options: *const tp_options_t,
+    out_review: *mut *mut TpReview,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_handle(out_review, || {
+            let input = slice_from_raw_bytes(input_ptr, input_len)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT)
+                .and_then(|bytes| byte_input(encoding, bytes));
+            review(edition_ptr, edition_len, input, medium, shown, options)
+        })
+    }
+}
+
+/// Review native-endian UTF-16 code units, as [`tp_review_bytes`]; locations count code units.
+///
+/// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+/// - `options` must be non-null and valid for reads.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
+/// - `out_review` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_review_utf16(
+    edition_ptr: *const u8,
+    edition_len: usize,
+    units_ptr: *const u16,
+    units_len: usize,
+    medium: TpMedium,
+    shown: u32,
+    options: *const tp_options_t,
+    out_review: *mut *mut TpReview,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        store_handle(out_review, || {
+            let input = slice_from_raw_u16(units_ptr, units_len)
+                .map(Input::Utf16Units)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT);
+            review(edition_ptr, edition_len, input, medium, shown, options)
+        })
+    }
+}
+
+/// Free a review handle (`NULL` is a safe no-op).
+///
+/// # Safety
+/// `review` must either be `NULL` or a handle returned by `tp_review_*` that has not already been
+/// freed and has no active concurrent readers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_review_free(review: *mut TpReview) {
+    // SAFETY: Upheld by the caller.
+    unsafe { free_handle(review) }
+}
+
+/// Return the review outcome, or `TP_REVIEW_INVALID` if `review == NULL`.
+///
+/// # Safety
+/// If `review` is non-null, it must point to a live `TpReview`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewOutcome {
+    // SAFETY: Upheld by the caller.
+    match unsafe { review.as_ref() }.map(|r| &r.result) {
+        Some(Ok(ReviewOutcome::Complete(done))) => match done.outcome() {
+            review_tier::Outcome::Attention => TP_REVIEW_ATTENTION,
+            _ => TP_REVIEW_CLEAR,
+        },
+        Some(Ok(ReviewOutcome::InvalidEncoding(_))) => TP_REVIEW_INVALID_ENCODING,
+        Some(Err(_)) | None => TP_REVIEW_INVALID,
+    }
+}
+
+/// Write the review as JSON, the document `text-inspect` and the debugger read: `classification`,
+/// `edition`, `format`, `medium` and `outcome` always, then the classes, counts, locations,
+/// reasons, rules and warnings of a completed review, or the place an invalid input stops being
+/// well formed.
+///
+/// # Safety
+/// - `review` must be `NULL` or point to a live `TpReview`.
+/// - `out_len` must be non-null and writable.
+/// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_review_json(
+    review: *const TpReview,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Caller guarantees `review` is `NULL` or live.
+        let Some(review) = (unsafe { review.as_ref() }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        // SAFETY: `out_buf`/`out_len` validity upheld by caller.
+        unsafe {
+            write_json(out_buf, out_cap, out_len, |sink| {
+                review_tier::write_json(sink, &review.request, &review.result, false)
             })
         }
     })

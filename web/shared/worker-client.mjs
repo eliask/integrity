@@ -55,6 +55,10 @@ function replyBindings(response) {
       found.runs.push(op.page.value.reference.run);
       found.specimens.push(op.page.value.reference.specimen);
     }
+  } else if (op.op === "review") {
+    found.runs.push(op.key.run);
+    found.specimens.push(op.key.specimen);
+    found.interpretations.push(op.key.interpretation);
   } else if (op.op === "inspect-range") {
     const anatomy = op.frame.anatomy;
     if (anatomy?.status === "available" || anatomy?.status === "partial") {
@@ -160,7 +164,11 @@ export class DebuggerWorkerClient {
     if (operation.op === "register-specimen") {
       bindings.specimenId ??= operation.specimen.id;
       bindings.specimenRevision ??= operation.specimen.revision;
-    } else if (operation.op === "evaluate" || operation.op === "inspect-range") {
+    } else if (
+      operation.op === "evaluate" ||
+      operation.op === "inspect-range" ||
+      operation.op === "review"
+    ) {
       bindings.runId ??= operation.key.run;
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;

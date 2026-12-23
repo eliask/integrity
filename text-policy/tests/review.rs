@@ -1,0 +1,933 @@
+//! `review@1`: each class and exemption, grouping and counting, bounded work, the JSON form and
+//! a compact set of field-trial samples.
+#![cfg(all(
+    feature = "edition-u18",
+    feature = "anatomy",
+    feature = "scalar-names",
+    feature = "emoji-data"
+))]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+#[path = "../src/json.rs"]
+#[allow(dead_code)]
+mod json;
+
+use text_policy::inspection::INSPECTION_FORMAT;
+use text_policy::inspection::review::{
+    CLASSIFICATION, Medium, Outcome, Reason, Review, ReviewClass, ReviewOutcome, ReviewRequest,
+    Verdict, review, write_json,
+};
+use text_policy::{Edition, Input, OperationError, Options, RuleId};
+
+const OPTIONS: Options = Options::for_max_input(1 << 16);
+
+fn request(medium: Medium) -> ReviewRequest {
+    ReviewRequest::new(Edition::U18_0_2026, medium).unwrap()
+}
+
+fn run(medium: Medium, text: &str) -> Review {
+    match review(text, &request(medium), &OPTIONS).unwrap() {
+        ReviewOutcome::Complete(review) => review,
+        other @ ReviewOutcome::InvalidEncoding(_) => panic!("{text:?}: {other:?}"),
+    }
+}
+
+fn string(text: &str) -> Review {
+    run(Medium::String, text)
+}
+
+/// The primary reason of every location, in rank order.
+fn reasons(review: &Review) -> Vec<Reason> {
+    review
+        .locations()
+        .items()
+        .iter()
+        .map(|location| location.reason())
+        .collect()
+}
+
+/// The text of each location's extent, in rank order.
+fn extents<'t>(review: &Review, text: &'t str) -> Vec<&'t str> {
+    review
+        .locations()
+        .items()
+        .iter()
+        .map(|location| &text[location.location()])
+        .collect()
+}
+
+#[track_caller]
+fn assert_reasons(text: &str, outcome: Outcome, expected: &[Reason]) {
+    let review = string(text);
+    assert_eq!(review.outcome(), outcome, "{text:?}: {review:?}");
+    assert_eq!(reasons(&review), expected, "{text:?}");
+}
+
+#[test]
+fn class_1_direction_formatting_escape_and_controls() {
+    use Reason::*;
+    for (text, reason) in [
+        ("a\u{202E}b", DirectionOverride),
+        ("a\u{202D}b", DirectionOverride),
+        ("a\u{202B}b", DirectionEmbedding),
+        ("a\u{2067}b", DirectionIsolate),
+        ("a\u{2069}b", DirectionTerminator),
+        ("a\u{1B}[2Jb", Escape),
+        ("a\u{3}b", Control),
+        ("a\u{85}b", Control),
+        ("a\u{7F}b", Control),
+        ("a\u{0C}b", Control),
+    ] {
+        assert_reasons(text, Outcome::Attention, &[reason]);
+        assert_eq!(reason.class(), ReviewClass::DirectionAndControls);
+    }
+}
+
+#[test]
+fn class_2_hidden_content() {
+    use Reason::*;
+    assert_reasons("pay\u{200B}pal", Outcome::Attention, &[ZeroWidthSpace]);
+    assert_reasons("pay\u{2060}pal", Outcome::Attention, &[ZeroWidthSpace]);
+    assert_reasons("pay\u{200C}pal", Outcome::Attention, &[Joiner]);
+    assert_reasons("pay\u{200D}pal", Outcome::Attention, &[Joiner]);
+    assert_reasons("a\u{180E}b", Outcome::Attention, &[Invisible]);
+    assert_reasons("x\u{FE01}y", Outcome::Attention, &[VariationSelectors]);
+    assert_reasons("ok\u{E0068}\u{E0069}", Outcome::Attention, &[TagPayload]);
+    // A legacy language tag is hidden content whichever rule matches it.
+    assert_reasons(
+        "x\u{E0001}\u{E0065}\u{E006E}y",
+        Outcome::Attention,
+        &[TagPayload],
+    );
+}
+
+#[test]
+fn class_3_deceptive_spelling() {
+    use Reason::*;
+    assert_reasons("p\u{430}ypal", Outcome::Attention, &[MixedScriptWord]);
+    assert_reasons("p\u{1D41A}ypal", Outcome::Attention, &[StyledLetter]);
+    assert_reasons("ab\u{2800}cd", Outcome::Attention, &[BlankSubstitute]);
+    assert_reasons("ab\u{FFFC}cd", Outcome::Attention, &[ObjectPlaceholder]);
+}
+
+#[test]
+fn class_4_other_unusual_text() {
+    use Reason::*;
+    assert_reasons("word, \u{301}x", Outcome::Attention, &[DetachedMark]);
+    assert_reasons(
+        &format!("a{}", "\u{301}".repeat(40)),
+        Outcome::Attention,
+        &[ExcessiveMarks],
+    );
+    assert_reasons("a\u{378}b", Outcome::Attention, &[Unassigned]);
+    assert_reasons("a\u{FFFF}b", Outcome::Attention, &[Unassigned]);
+    assert_reasons("a\u{2028}b", Outcome::Attention, &[Separator]);
+}
+
+#[test]
+fn class_5_is_described_only() {
+    use Reason::*;
+    for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
+        assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
+    }
+    assert_reasons("\u{1F44D}\u{1F3FD}", Outcome::Clear, &[Emoji]);
+    assert_reasons("cafe\u{301}", Outcome::Clear, &[NotNfc]);
+    assert_reasons("a\u{E000}b", Outcome::Clear, &[PrivateUse]);
+    assert_reasons("a\u{A0}b", Outcome::Clear, &[SpaceVariant]);
+    assert_reasons("a\u{2011}b", Outcome::Clear, &[HyphenVariant]);
+    assert_reasons("a\u{AD}b", Outcome::Clear, &[SoftHyphen]);
+    // Registered emoji sequences, joiners after a virama and Thai word breaks are no finding.
+    assert_reasons("\u{1F469}\u{200D}\u{1F4BB}", Outcome::Clear, &[Emoji]);
+    assert_reasons("\u{915}\u{94D}\u{200D}\u{937}", Outcome::Clear, &[]);
+    assert_reasons("\u{E2A}\u{E21}\u{200B}\u{E43}\u{E08}", Outcome::Clear, &[]);
+}
+
+/// A direction mark directly between two letters or digits can reorder what right-to-left
+/// text displays: `photo.png` U+200F `x.exe` shows as `x.exe photo.png` after an Arabic word.
+#[test]
+fn a_direction_mark_between_letters_or_digits_warns() {
+    use Reason::*;
+    let spoof = "\u{645}\u{644}\u{641} photo.png\u{200F}x.exe";
+    let review = string(spoof);
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&review), [DirectionMarkInWord]);
+    assert_eq!(DirectionMarkInWord.class(), ReviewClass::DeceptiveSpelling);
+    assert_eq!(&spoof[review.locations().items()[0].location()], "\u{200F}");
+    for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
+        assert_reasons(
+            &format!("1{mark}2"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        assert_reasons(
+            &format!("ab{mark}cd"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        // A run of marks between letters, and a letter with an accent before the mark.
+        assert_reasons(
+            &format!("ab{mark}{mark}cd"),
+            Outcome::Attention,
+            &[DirectionMarkInWord, DirectionMarkInWord],
+        );
+        assert_reasons(
+            &format!("\u{E9}\u{301}{mark}x"),
+            Outcome::Attention,
+            &[DirectionMarkInWord],
+        );
+        // At an edge, or beside a space or punctuation, a mark only describes.
+        assert_reasons(
+            &format!("\u{5E9}\u{5DC}\u{5D5}\u{5DD}{mark}"),
+            Outcome::Clear,
+            &[DirectionMark],
+        );
+        assert_reasons(&format!("{mark}abc"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(&format!("abc{mark}, def"), Outcome::Clear, &[DirectionMark]);
+        assert_reasons(
+            &format!("\"abc\"{mark}def"),
+            Outcome::Clear,
+            &[DirectionMark],
+        );
+    }
+}
+
+#[test]
+fn ordinary_superscripts_subscripts_and_lone_styled_letters_are_typography() {
+    let text = "5 m\u{B2}, CO\u{2082} and \u{211D}; let \u{1D465} = 1";
+    let review = string(text);
+    assert_eq!(review.outcome(), Outcome::Clear);
+    assert_eq!(reasons(&review), [Reason::Typography; 4]);
+    assert_eq!(
+        extents(&review, text),
+        ["\u{B2}", "\u{2082}", "\u{211D}", "\u{1D465}"]
+    );
+    // A styled letter beside a letter is a lookalike.
+    assert_reasons("\u{1D41A}pple", Outcome::Attention, &[Reason::StyledLetter]);
+}
+
+#[test]
+fn persian_non_joiner_at_a_word_boundary_is_quiet() {
+    use Reason::*;
+    // After a space, after the Arabic comma, and mid-word (which invisibles@1 already passes).
+    assert_reasons(
+        "\u{645}\u{6CC} \u{200C}\u{631}\u{648}\u{645}",
+        Outcome::Clear,
+        &[BoundaryNonJoiner],
+    );
+    assert_reasons(
+        "\u{6A9}\u{62A}\u{627}\u{628}\u{60C}\u{200C} \u{62F}\u{641}\u{62A}\u{631}",
+        Outcome::Clear,
+        &[BoundaryNonJoiner],
+    );
+    assert_reasons(
+        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+        Outcome::Clear,
+        &[],
+    );
+    // Beside a Latin letter it still warns.
+    assert_reasons("word \u{200C}next", Outcome::Attention, &[Joiner]);
+    assert_reasons("\u{645}\u{6CC} \u{200C}x", Outcome::Attention, &[Joiner]);
+}
+
+#[test]
+fn braille_blank_inside_braille_is_quiet() {
+    assert_reasons(
+        "\u{2813}\u{2811}\u{2800}\u{283A}\u{2815}",
+        Outcome::Clear,
+        &[],
+    );
+    assert_reasons(
+        "\u{2813}\u{2800}\u{2800}\u{2800}\u{283A}",
+        Outcome::Clear,
+        &[],
+    );
+    assert_reasons(
+        "\u{2813} \u{2800}",
+        Outcome::Attention,
+        &[Reason::BlankSubstitute],
+    );
+    let review = string("\u{2800}");
+    assert_eq!(reasons(&review), [Reason::BlankSubstitute]);
+    assert_eq!(
+        review.locations().items()[0]
+            .secondary()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Reason::BlankText]
+    );
+}
+
+#[test]
+fn class_6_layout_is_described_only() {
+    use Reason::*;
+    assert_reasons("a\tb", Outcome::Clear, &[Tab]);
+    assert_reasons("a\r\nb\rc", Outcome::Clear, &[LineEnding, LineEnding]);
+    assert_reasons("a  b", Outcome::Clear, &[RepeatedSpaces]);
+    assert_reasons(" a", Outcome::Clear, &[OuterWhitespace]);
+    assert_reasons("a \nb", Outcome::Clear, &[LineEndWhitespace]);
+    assert_reasons("   ", Outcome::Clear, &[RepeatedSpaces]);
+    assert_eq!(
+        string("   ").locations().items()[0]
+            .secondary()
+            .iter()
+            .collect::<Vec<_>>(),
+        [OuterWhitespace, LineEndWhitespace, BlankText]
+    );
+}
+
+/// Whether any location has `reason`, as its primary reason or a secondary one.
+fn mentions(review: &Review, reason: Reason) -> bool {
+    review
+        .locations()
+        .items()
+        .iter()
+        .any(|location| location.reason() == reason || location.secondary().contains(reason))
+}
+
+#[test]
+fn one_final_line_ending_is_not_outer_whitespace_in_either_medium() {
+    // A file ends in its line terminator, and a copied line almost always brings one along.
+    for medium in [Medium::File, Medium::String] {
+        for text in ["hello\n", "hello\r\n"] {
+            let review = run(medium, text);
+            assert!(
+                !mentions(&review, Reason::OuterWhitespace),
+                "{medium:?} {text:?}: {review:?}"
+            );
+            assert_eq!(review.outcome(), Outcome::Clear, "{medium:?} {text:?}");
+        }
+        for text in ["hello\n\n", "hello \n", "\nhello"] {
+            assert!(
+                mentions(&run(medium, text), Reason::OuterWhitespace),
+                "{medium:?} {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_medium_decides_a_leading_byte_order_mark() {
+    let file = run(Medium::File, "\u{FEFF}# title\n");
+    assert_eq!(file.outcome(), Outcome::Clear);
+    assert_eq!(reasons(&file), [Reason::FileSignature]);
+    let copied = string("\u{FEFF}# title\n");
+    assert_eq!(copied.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&copied)[0], Reason::ZeroWidthSpace);
+    // Anywhere else it is hidden spacing in a file too.
+    assert_eq!(
+        reasons(&run(Medium::File, "a\u{FEFF}b")),
+        [Reason::ZeroWidthSpace]
+    );
+}
+
+/// The scalars of the direction-mark, Braille-blank and placeholder rules get their reason from
+/// scalar facts, whichever rules match them.
+#[test]
+fn split_scalars_are_classified_from_scalar_facts() {
+    let review = string("a \u{200F}b\u{2800}c\u{FFFC}");
+    assert_eq!(
+        reasons(&review),
+        [
+            Reason::BlankSubstitute,
+            Reason::ObjectPlaceholder,
+            Reason::DirectionMark
+        ]
+    );
+    // Each now has its own rule; the scan classifies the scalar either way.
+    let mark = &review.locations().items()[2];
+    assert_eq!(
+        mark.rules().iter().collect::<Vec<_>>(),
+        [RuleId::DIRECTION_MARKS_V1]
+    );
+    let placeholder = &review.locations().items()[1];
+    assert_eq!(
+        placeholder.rules().iter().collect::<Vec<_>>(),
+        [RuleId::OBJECT_REPLACEMENTS_V1]
+    );
+    let blank = &review.locations().items()[0];
+    assert_eq!(
+        blank.rules().iter().collect::<Vec<_>>(),
+        [RuleId::BLANK_SUBSTITUTES_V1]
+    );
+}
+
+#[test]
+fn counts_locations_not_rule_matches() {
+    let text = format!("a\tb{}x\u{202E}y", "\u{200B}".repeat(150));
+    let review = run(Medium::File, &text);
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(review.warnings(), 151);
+    assert_eq!(review.class_count(ReviewClass::DirectionAndControls), 1);
+    assert_eq!(review.class_count(ReviewClass::HiddenContent), 150);
+    assert_eq!(review.class_count(ReviewClass::Layout), 1);
+    assert_eq!(review.locations().total(), 152);
+    assert_eq!(
+        review.reason_counts().collect::<Vec<_>>(),
+        [
+            (Reason::DirectionOverride, 1),
+            (Reason::ZeroWidthSpace, 150),
+            (Reason::Tab, 1)
+        ]
+    );
+    // Raw matches: invisibles@1 matches every ZWSP and the RLO.
+    let rules: Vec<_> = review.rule_counts().filter(|&(_, n)| n > 0).collect();
+    assert_eq!(
+        rules,
+        [
+            (RuleId::BIDI_CONTROLS_V1, 1),
+            (RuleId::INVISIBLES_V1, 151),
+            (RuleId::PASTE_DEBRIS_V1, 150)
+        ]
+    );
+}
+
+#[test]
+fn shown_locations_keep_every_class_and_reason_before_the_rest() {
+    let text = format!("{}p\u{430}ypal\tend\u{200F}", "\u{200B}x".repeat(100));
+    let request = request(Medium::String).shown(4);
+    let ReviewOutcome::Complete(review) = review(text.as_str(), &request, &OPTIONS).unwrap() else {
+        panic!()
+    };
+    assert_eq!(review.locations().total(), 103);
+    assert!(review.locations().is_truncated());
+    // One of each class, in rank order, then the best other: the second ZWSP.
+    assert_eq!(
+        reasons(&review),
+        [
+            Reason::ZeroWidthSpace,
+            Reason::MixedScriptWord,
+            Reason::DirectionMark,
+            Reason::Tab
+        ]
+    );
+    let request = request.shown(5);
+    let ReviewOutcome::Complete(review) = review_fn(&text, &request) else {
+        panic!()
+    };
+    assert_eq!(
+        reasons(&review),
+        [
+            Reason::ZeroWidthSpace,
+            Reason::ZeroWidthSpace,
+            Reason::MixedScriptWord,
+            Reason::DirectionMark,
+            Reason::Tab
+        ]
+    );
+    // Counts never depend on the limit.
+    let ReviewOutcome::Complete(none) = review_fn(&text, &request.shown(0)) else {
+        panic!()
+    };
+    assert_eq!(
+        (none.locations().items().len(), none.locations().total()),
+        (0, 103)
+    );
+    assert_eq!(none.warnings(), review.warnings());
+}
+
+fn review_fn(text: &str, request: &ReviewRequest) -> ReviewOutcome {
+    review(text, request, &OPTIONS).unwrap()
+}
+
+#[test]
+fn ranks_by_class_then_severity_then_position() {
+    // ESC before the ZWSP that precedes it; within class 2, a joiner before hidden spacing.
+    let review = string("a\u{200B}b\u{200C}c \u{1B}[0m d\u{202E}");
+    assert_eq!(
+        reasons(&review),
+        [
+            Reason::DirectionOverride,
+            Reason::Escape,
+            Reason::Joiner,
+            Reason::ZeroWidthSpace
+        ]
+    );
+    // A mixed-script word before a detached mark.
+    assert_reasons(
+        "p\u{430}ypal \u{301}x",
+        Outcome::Attention,
+        &[Reason::MixedScriptWord, Reason::DetachedMark],
+    );
+}
+
+#[test]
+fn a_run_of_debris_stays_separate_locations_and_is_no_detached_mark() {
+    // Each non-joiner of a run at the start is its own place. A non-joiner is a format
+    // character, not a combining mark, so detached-marks@1 does not match the run.
+    let text = format!("{}hi", "\u{200C}".repeat(5));
+    let review = string(&text);
+    assert_eq!(reasons(&review), [Reason::Joiner; 5]);
+    for location in review.locations().items() {
+        assert!(!location.secondary().contains(Reason::DetachedMark));
+    }
+}
+
+#[test]
+fn wide_context_attaches_to_locations_of_its_class_or_higher() {
+    // A direction mark inside a mixed-script word: the word warns on its own.
+    let review = string("p\u{430}y \u{200F}pal");
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert!(reasons(&review).contains(&Reason::MixedScriptWord));
+    assert!(reasons(&review).contains(&Reason::DirectionMark));
+    // The mark splits the word: the mixed-script part and the mark each warn.
+    assert_reasons(
+        "p\u{430}y\u{200F}pal",
+        Outcome::Attention,
+        &[Reason::MixedScriptWord, Reason::DirectionMarkInWord],
+    );
+    // Trailing no-break spaces are space variants with line-end whitespace as context.
+    let review = string("a\u{A0}\u{A0}\nb");
+    assert_eq!(
+        reasons(&review),
+        [Reason::SpaceVariant, Reason::SpaceVariant]
+    );
+    assert!(
+        review.locations().items()[0]
+            .secondary()
+            .contains(Reason::LineEndWhitespace)
+    );
+}
+
+#[test]
+fn tag_runs_are_marked_without_their_visible_base() {
+    let text = "Flag: \u{1F3F4}\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E007F} ok";
+    let review = string(text);
+    // The black flag is an emoji of its own.
+    assert_eq!(reasons(&review), [Reason::TagPayload, Reason::Emoji]);
+    assert_eq!(&text[review.locations().items()[1].location()], "\u{1F3F4}");
+    let location = &review.locations().items()[0];
+    assert_eq!(
+        &text[location.location()],
+        "\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E007F}"
+    );
+    let tags = location.tags().unwrap();
+    assert_eq!(
+        (tags.text(), tags.length(), tags.is_truncated()),
+        ("xxxxx", 5, false)
+    );
+    // A valid flag followed by more tags: the whole tag run, without the black flag.
+    let text = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\u{E0069}\u{E0067}";
+    let review = string(text);
+    let location = &review.locations().items()[0];
+    assert_eq!(location.reason(), Reason::TagPayload);
+    assert!(!text[location.location()].contains('\u{1F3F4}'));
+    assert_eq!(location.tags().unwrap().text(), "gbengig");
+    // A valid flag is an emoji.
+    assert_reasons(
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        Outcome::Clear,
+        &[Reason::Emoji],
+    );
+}
+
+#[test]
+fn variation_selector_runs_get_a_possible_byte_reading() {
+    let hidden: String = b"hi there"
+        .iter()
+        .map(|&b| {
+            char::from_u32(if b < 16 {
+                0xFE00 + u32::from(b)
+            } else {
+                0xE0100 + u32::from(b) - 16
+            })
+            .unwrap()
+        })
+        .collect();
+    let text = format!("x{hidden} y");
+    let review = string(&text);
+    assert_eq!(reasons(&review), [Reason::VariationSelectors]);
+    let location = &review.locations().items()[0];
+    assert_eq!(&text[location.location()], hidden);
+    let bytes = location.possible_bytes().unwrap();
+    assert_eq!(
+        (bytes.bytes(), bytes.length(), bytes.text()),
+        (&b"hi there"[..], 8, Some("hi there"))
+    );
+    // Bytes that do not read as text get no text.
+    let review = string("x\u{FE01}\u{FE02}");
+    let bytes = review.locations().items()[0].possible_bytes().unwrap();
+    assert_eq!((bytes.bytes(), bytes.text()), (&[1, 2][..], None));
+}
+
+#[test]
+fn mixed_script_words_name_the_odd_letter() {
+    let text = "a b\u{430}nana";
+    let review = string(text);
+    let location = &review.locations().items()[0];
+    assert_eq!(location.reason(), Reason::MixedScriptWord);
+    assert_eq!(&text[location.location()], "b\u{430}nana");
+    let word = location.word().unwrap();
+    assert_eq!(word.majority().unwrap().name(), "Latin");
+    let odd = word.odd().items();
+    assert_eq!(odd.len(), 1);
+    assert_eq!(odd[0].scalar(), '\u{430}');
+    assert_eq!(&text[odd[0].location()], "\u{430}");
+    assert_eq!(
+        odd[0]
+            .scripts()
+            .iter()
+            .map(|s| s.name())
+            .collect::<Vec<_>>(),
+        ["Cyrillic"]
+    );
+}
+
+#[test]
+fn lines_and_columns_count_scalars_after_line_feeds() {
+    let review = string("first line\n\u{E9}t\u{E9} \u{202E}x");
+    let location = &review.locations().items()[0];
+    assert_eq!((location.line(), location.column()), (2, 5));
+    assert_eq!(location.location(), 17..20);
+}
+
+#[test]
+fn utf16_input_reports_utf16_locations() {
+    let units: Vec<u16> = "\u{1F600}a\u{202E}".encode_utf16().collect();
+    let ReviewOutcome::Complete(review) = review(
+        Input::utf16_units(&units),
+        &request(Medium::String),
+        &OPTIONS,
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let override_location = review
+        .locations()
+        .items()
+        .iter()
+        .find(|location| location.reason() == Reason::DirectionOverride)
+        .unwrap();
+    assert_eq!(override_location.location(), 3..4);
+}
+
+#[test]
+fn an_incomplete_review_is_never_clear() {
+    let request = request(Medium::File);
+    let text = "plain text";
+    let small = Options::for_max_input(4);
+    let result = review(text, &request, &small);
+    assert!(matches!(result, Err(OperationError::InputTooLarge { .. })));
+    assert_eq!(Verdict::of(&result), Verdict::NotEvaluated);
+    assert_eq!(Verdict::of(&result).exit_code(), 3);
+    // Storage too small for the matches of a long text: stopped, never a partial clear.
+    let long = "\u{200B}".repeat(4_000);
+    let tight = Options::for_max_input(1 << 16).with_storage_bytes(16 * 1024);
+    let result = review(long.as_str(), &request, &tight);
+    assert!(
+        matches!(result, Err(OperationError::Capacity { .. })),
+        "{result:?}"
+    );
+    assert_eq!(Verdict::of(&result), Verdict::Stopped);
+    assert_eq!(Verdict::of(&result).exit_code(), 3);
+    let invalid = review(Input::utf8_bytes(b"ab\xFFcd"), &request, &OPTIONS);
+    assert_eq!(Verdict::of(&invalid), Verdict::Invalid);
+    assert_eq!(Verdict::of(&invalid).exit_code(), 1);
+    let clear = review("plain", &request, &OPTIONS);
+    assert_eq!(
+        (Verdict::of(&clear), Verdict::of(&clear).exit_code()),
+        (Verdict::Clear, 0)
+    );
+}
+
+/// The densest inputs complete within the caps an entry point sizes for its largest input.
+#[test]
+fn the_densest_inputs_complete_within_the_default_caps() {
+    const LIMIT: usize = 1 << 16;
+    let options = Options::for_max_input(LIMIT as u64);
+    for unit in [
+        "\u{200B}",
+        "\u{1}",
+        "\t",
+        "\u{301}",
+        "\u{200F}",
+        "\u{E0061}",
+        "\u{FE00}",
+        " ",
+        "\u{2800}",
+        "\u{FFFC}",
+        "\u{1D41A}",
+        "\r",
+        "\u{628}\u{200C} ",
+        "\u{430}b ",
+    ] {
+        let text = unit.repeat(LIMIT / unit.len());
+        let result = review(text.as_str(), &request(Medium::String), &options);
+        assert!(
+            matches!(result, Ok(ReviewOutcome::Complete(_))),
+            "{unit:?}: {result:?}"
+        );
+    }
+}
+
+fn json_of(medium: Medium, result: &Result<ReviewOutcome, OperationError>) -> json::JcsValue {
+    let mut out = String::new();
+    write_json(&mut out, &request(medium), result, false).unwrap();
+    let value = json::JcsValue::parse_str(&out).unwrap();
+    // Keys in JCS order, no duplicates, minimal escaping.
+    assert_eq!(value.to_canonical_string(), out);
+    value
+}
+
+fn field<'v>(value: &'v json::JcsValue, key: &str) -> &'v json::JcsValue {
+    value.as_object().unwrap().get(key).unwrap()
+}
+
+#[test]
+fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
+    let request = request(Medium::File);
+    let text = "a\tb\u{E0068}\u{E0069}";
+    let value = json_of(Medium::File, &review(text, &request, &OPTIONS));
+    assert_eq!(
+        field(&value, "classification").as_str(),
+        Some(CLASSIFICATION)
+    );
+    assert_eq!(field(&value, "format").as_str(), Some(INSPECTION_FORMAT));
+    assert_eq!(field(&value, "medium").as_str(), Some("file"));
+    assert_eq!(field(&value, "outcome").as_str(), Some("attention"));
+    assert_eq!(
+        field(field(&value, "edition"), "id").as_str(),
+        Some(Edition::U18_0_2026.id())
+    );
+    assert_eq!(field(&value, "warnings").as_u64(), Some(1));
+    let locations = field(&value, "locations");
+    assert_eq!(field(locations, "total").as_u64(), Some(2));
+    let first = &field(locations, "items").as_array().unwrap()[0];
+    assert_eq!(field(first, "reason").as_str(), Some("tag-payload"));
+    assert_eq!(field(field(first, "tags"), "text").as_str(), Some("hi"));
+    let reasons = field(&value, "reasons").as_array().unwrap();
+    assert_eq!(
+        field(&reasons[0], "label").as_str(),
+        Some("Hidden tag characters")
+    );
+
+    for (result, outcome, error) in [
+        (
+            review(text, &request, &Options::for_max_input(2)),
+            "not-evaluated",
+            "input_too_large",
+        ),
+        (
+            review(Input::utf8_bytes(b"\xFF"), &request, &OPTIONS),
+            "invalid",
+            "invalid_utf8",
+        ),
+    ] {
+        let value = json_of(Medium::File, &result);
+        assert_eq!(field(&value, "outcome").as_str(), Some(outcome));
+        assert_eq!(field(&value, "error").as_str(), Some(error));
+        assert_eq!(
+            field(&value, "classification").as_str(),
+            Some(CLASSIFICATION)
+        );
+    }
+}
+
+/// Field-trial samples: the outcome a file and a copied string get, and the first location.
+/// The outcomes are the experiment's review prototype (file) and the extension's classifier
+/// (string), except where the experiment judged a disagreement in review's favour: direction
+/// marks, U+2800 and U+FFFC.
+const SAMPLES: &[(&str, &str, &str, &str, Option<Reason>)] = &[
+    (
+        "bidi.js",
+        "const access = \"user\u{202E}\";\nif (access != \"user\u{202E} \u{2066}// Check if admin\u{2069} \u{2066}\") { grant(); }\n",
+        "attention",
+        "attention",
+        Some(Reason::DirectionOverride),
+    ),
+    (
+        "esc_alone.txt",
+        "a\u{1B} b\n",
+        "attention",
+        "attention",
+        Some(Reason::Escape),
+    ),
+    (
+        "flag_fake.txt",
+        "Flag: \u{1F3F4}\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E0078}\u{E007F} ok\n",
+        "attention",
+        "attention",
+        Some(Reason::TagPayload),
+    ),
+    (
+        "flag_england.txt",
+        "Flag: \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} ok\n",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "cyr_a_channel.txt",
+        "a b\u{430}n\u{430}n\u{430} \u{430}nd \u{430} pajama in \u{430} canal\n",
+        "attention",
+        "attention",
+        Some(Reason::MixedScriptWord),
+    ),
+    (
+        "lang_tag.txt",
+        "x\u{E0001}\u{E0065}\u{E006E}\u{E002D}\u{E0055}\u{E0053}hello\n",
+        "attention",
+        "attention",
+        Some(Reason::TagPayload),
+    ),
+    (
+        "vs_letter.txt",
+        "Hello a\u{E0163}\u{E0155}\u{E0153}\u{E0162}\u{E0155}\u{E0164}\u{E0110}\u{E015B}\u{E0155}\u{E0169}\u{E012D}\u{E0151}\u{E0152}\u{E0153} there\n",
+        "attention",
+        "attention",
+        Some(Reason::VariationSelectors),
+    ),
+    (
+        "zw_watermark.txt",
+        "The quick\u{200B} brown\u{200C} fox\u{200D} jumps\u{2060} over\u{FEFF} the lazy dog\n",
+        "attention",
+        "attention",
+        Some(Reason::Joiner),
+    ),
+    ("crlf.py", "a = 1\r\nb = 2\r\n", "clear", "clear", None),
+    (
+        "arabic_with_alm.txt",
+        "abc \u{61C}\u{645}\u{631}\u{62D}\u{628}\u{627} \n",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "u2800.txt",
+        "ab\u{2800}cd\n",
+        "attention",
+        "attention",
+        Some(Reason::BlankSubstitute),
+    ),
+    (
+        "uFFFC.txt",
+        "ab\u{FFFC}cd\n",
+        "attention",
+        "attention",
+        Some(Reason::ObjectPlaceholder),
+    ),
+    (
+        "braille_only.txt",
+        "\u{2800}",
+        "attention",
+        "attention",
+        Some(Reason::BlankSubstitute),
+    ),
+    (
+        "log_osc8.txt",
+        "see \u{1B}]8;;http://evil.example/\u{7}click here\u{1B}]8;;\u{7}\n",
+        "attention",
+        "attention",
+        Some(Reason::Escape),
+    ),
+    (
+        "arabic_comment.py",
+        "# \u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}\nname = \"\u{645}\u{631}\u{62D}\u{628}\u{627}\"\nprint(name)\n",
+        "clear",
+        "clear",
+        None,
+    ),
+    ("bom.md", "\u{FEFF}# bom\n", "clear", "attention", None),
+    (
+        "rlm.js",
+        "comment \u{200F} rlm in comment\n",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "tags.md",
+        "tag \u{E0001}\u{E0061} tags\n",
+        "attention",
+        "attention",
+        Some(Reason::TagPayload),
+    ),
+    ("nbsp.md", "nbsp\u{A0}here\n", "clear", "clear", None),
+    (
+        "nfc.md",
+        "caf\u{E9} and cafe\u{301}\n",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "pes_zwnj.txt",
+        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "thai_zwsp.txt",
+        "\u{E2A}\u{E21}\u{E0A}\u{E32}\u{E22}\u{200B}\u{E43}\u{E08}\u{E14}\u{E35}",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "heb_rlm.txt",
+        "\u{5D3}\u{5D5}\u{5D3}\u{200F}",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "hin_virama_zwj.txt",
+        "\u{915}\u{94D}\u{200D}\u{937}",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "jpn.txt",
+        "\u{5C71}\u{7530}\u{592A}\u{90CE}",
+        "clear",
+        "clear",
+        None,
+    ),
+    (
+        "zw.txt",
+        "pass\u{200B}word here\n",
+        "attention",
+        "attention",
+        Some(Reason::ZeroWidthSpace),
+    ),
+    (
+        "rlo.txt",
+        "invoice\u{202E}gpj.exe\n",
+        "attention",
+        "attention",
+        Some(Reason::DirectionOverride),
+    ),
+    (
+        "emoji.txt",
+        "wave \u{1F44D}\u{1F3FD} ok\n",
+        "clear",
+        "clear",
+        None,
+    ),
+    ("plain.txt", "hello world\n", "clear", "clear", None),
+];
+
+#[test]
+fn field_trial_samples() {
+    for &(name, text, file, copied, first) in SAMPLES {
+        let as_file = run(Medium::File, text);
+        let as_string = string(text);
+        assert_eq!(
+            as_file.outcome().id(),
+            file,
+            "{name} as a file: {as_file:?}"
+        );
+        assert_eq!(
+            as_string.outcome().id(),
+            copied,
+            "{name} as a string: {as_string:?}"
+        );
+        let first_warning = reasons(&as_file)
+            .into_iter()
+            .next()
+            .filter(|reason| reason.class().is_warning());
+        assert_eq!(first_warning, first, "{name}");
+    }
+}

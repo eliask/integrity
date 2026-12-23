@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -162,7 +163,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     };
 
     await setViewport(1280, 800);
-    await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+    await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with 1 repair')",
       "Initial ZWSP load",
@@ -781,7 +782,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('.itd-marked-list').textContent.includes('No marked characters')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('.itd-marked-list').textContent.includes('No hidden or special characters')",
       "Refusal -> Pass -> Empty leaves zero stale refusal/marker state",
     );
 
@@ -980,7 +981,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
   </script>
 </body>
 </html>`;
-    await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+    await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
     await cdp.evaluate(`(() => {
       document.open();
       document.write(${JSON.stringify(incPageHtml)});

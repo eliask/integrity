@@ -457,7 +457,7 @@ fn the_scalar_table_record_points_each_scalar_at_its_script_entry() {
     let mut json = String::new();
     records::inspection(&mut json, style, &inspection).unwrap();
     assert!(
-        json.contains(r#""format":"inspection-experimental-2""#),
+        json.contains(r#""format":"inspection-experimental-3""#),
         "{json}"
     );
     assert!(

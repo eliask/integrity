@@ -176,7 +176,7 @@ The C, Python and JavaScript bindings report each kind as a numbered code with t
 
 ## Presets
 
-A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions that a builder, a short form or a selector uses to fill the rule map, which later settings then change directly. A tool labels a policy with a preset's name when its rule map equals that expansion exactly, whatever its repertoire, limits, edition and BOM mode, and `Custom` otherwise. The field equivalences in `core@1` attach to these exact rule maps, however they were built. A preset's expansion never changes; a new recommendation gets a new preset ID. [Declared field equivalences](core-1.md#declared-field-equivalences)
+A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions that a builder, a short form or a selector uses to fill the rule map, which later settings then change directly. A tool labels a policy with a preset's name when its rule map equals that expansion exactly, whatever its repertoire, limits, edition and BOM mode, and describes any other policy by what it checks. The field equivalences in `core@1` attach to these exact rule maps, however they were built. A preset's expansion never changes; a new recommendation gets a new preset ID. [Declared field equivalences](core-1.md#declared-field-equivalences)
 
 | Preset | `repair` | `reject` |
 | --- | --- | --- |

@@ -49,7 +49,8 @@ const READ_PAGE = `(() => {
 // Settled: the engine has answered, and the result or the refusal is on screen.
 const SETTLED = `() => {
   const verdict = document.querySelector('[data-role="verdict-heading"]')?.textContent ?? '';
-  const answered = document.querySelector('[data-part="policy-string"]:not([hidden])') || document.querySelector('[data-role="policy-link-error"]');
+  // With no field policy the verdict is the answer: no policy string is shown.
+  const answered = document.querySelector('[data-part="policy-string"]:not([hidden])') || document.querySelector('[data-role="policy-link-error"]') || verdict === 'No field policy selected';
   return answered && verdict && !verdict.startsWith('Checking');
 }`;
 
@@ -135,19 +136,13 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     };
     await setViewport(1280, 800);
 
-    // Absent fragment: the default preset, then the link names it.
+    // Absent fragment: no field policy, so no verdict, and the link names no policy.
     const defaults = await open(null, "no fragment");
-    assert.equal(defaults.policyString, PROSE_ANY);
-    assert.equal(defaults.hash, `#${PROSE_ANY}`);
-    assert.equal(defaults.label, "Multiline prose");
-    assert.equal(defaults.verdict, "Accepted with 1 repair");
+    assert.equal(defaults.field, "none");
+    assert.equal(defaults.policyString, null);
+    assert.equal(defaults.hash, "");
+    assert.equal(defaults.verdict, "No field policy selected");
     assert.equal(defaults.linkError, null);
-    assert.match(
-      defaults.stringPart,
-      /Pass it to text-inspect --policy-string to check files with this exact policy\./,
-    );
-    // The reader learns what the edition is and that the string and the link keep it.
-    assert.match(defaults.stringPart, /Both name the Unicode edition, the character data the policy checks with/);
 
     // A preset link: restored as it is, with the preset's name and each part of the policy.
     const preset = await open(PROSE_ANY, "preset link");
@@ -236,14 +231,28 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
       "This debugger has only edition u18.0.0-e18.0-cldr49-r1. To check text with the link's edition, open the link in a debugger that has it.",
     );
 
-    // Reset clears the refusal and writes the default policy into the link.
+    // Reset clears the refusal and the link: the page is back to no field policy.
     await cdp.evaluate("document.querySelector('[data-role=\"policy-link-error\"] [data-role=\"reset-policy\"]').click()");
     await cdp.waitFor("() => !document.querySelector('[data-role=\"policy-link-error\"]')", "reset clears the refusal");
     await settle("after reset");
     const reset = await read();
-    assert.equal(reset.policyString, PROSE_ANY);
-    assert.equal(reset.hash, `#${PROSE_ANY}`);
-    assert.equal(reset.verdict, "Accepted with 1 repair");
+    assert.equal(reset.policyString, null);
+    assert.equal(reset.hash, "");
+    assert.equal(reset.verdict, "No field policy selected");
+
+    // Choosing a field shows its policy, and writes it into the link.
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
+    await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${PROSE_ANY}`)}`, "prose chosen");
+    await settle("prose chosen");
+    const chosen = await read();
+    assert.equal(chosen.verdict, "Accepted unchanged");
+    assert.equal(chosen.policyString, PROSE_ANY);
+    assert.match(
+      chosen.stringPart,
+      /Pass it to text-inspect --policy-string to check files with this exact policy\./,
+    );
+    // The reader learns what the edition is and that the string and the link keep it.
+    assert.match(chosen.stringPart, /Both name the Unicode edition, the character data the policy checks with/);
 
     // A repertoire edit is not a rule edit: the label stays the preset's.
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
@@ -254,14 +263,14 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(packs.label, "Multiline prose");
     assert.equal(packs.repertoire, "Latin");
 
-    // An edited preset: a rule edit makes the policy Custom, and the link follows.
+    // An edited preset: a rule edit makes the policy the preset, modified, and the link follows.
     await setRule("emoji@1", "reject");
     await cdp.waitFor("() => location.hash.includes(',emoji@1=reject,')", "rule edit");
     await settle("rule edit");
     const edited = await read();
     assert.equal(edited.hash, `#${edited.policyString}`);
     assert.match(edited.policyString, PINNED);
-    assert.equal(edited.label, "Custom");
+    assert.equal(edited.label, "Multiline prose, modified");
     assert.equal(edited.field, "prose@1", "the preset stays the starting point");
     measure("edited preset (prose@1 with Latin, emoji refused)", edited.href);
     await checkSizes("edited");

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
+use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
@@ -37,6 +38,10 @@ mod inventory;
 mod json;
 #[path = "inspector/names.rs"]
 mod names;
+// Shared with the debugger, so a policy gets one label in both; each uses one detail level.
+#[allow(dead_code)]
+#[path = "../policy_label.rs"]
+mod policy_label;
 #[allow(dead_code)]
 #[path = "../records.rs"]
 mod records;
@@ -108,6 +113,8 @@ struct Args {
     json: bool,
     detail: bool,
     write: bool,
+    /// A policy check that repairs the input fails.
+    require_unchanged: bool,
     /// The pinned `tp1:` string that a short `--policy-string` expanded to.
     announce: Option<String>,
 }
@@ -123,25 +130,21 @@ enum Operation {
     },
     Explain {
         policy: Box<Policy>,
+        label: String,
         path: OsString,
         range: Option<ByteSpan>,
         encoding: InputEncoding,
     },
     Policy {
         policy: Box<Policy>,
+        label: String,
         path: OsString,
     },
     Compare(OsString, OsString),
-    Target(Target, OsString, Edition),
+    Target(terminal::Direction, OsString, Edition),
     PrintPolicyString(String),
     Help(Topic),
     Version,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
-    CodeBidi,
-    Terminal,
 }
 
 fn quote(s: &OsStr) -> String {
@@ -242,6 +245,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--json", false),
     ("--detail", false),
     ("--write", false),
+    ("--require-unchanged", false),
     ("--unrestricted", false),
     ("--print-policy-string", false),
     ("--help", false),
@@ -505,9 +509,11 @@ struct PolicySelectors {
     edition: Option<OsString>,
 }
 
-/// A policy and, for a short policy string, the pinned string to report.
+/// A policy, the label a reader sees for it and, for a short policy string, the pinned string
+/// to report.
 struct Selected {
     policy: Box<Policy>,
+    label: String,
     announce: Option<String>,
 }
 
@@ -648,6 +654,7 @@ impl PolicySelectors {
             let announce = (policy.as_str().as_bytes() != text.as_encoded_bytes())
                 .then(|| policy.as_str().to_owned());
             return Ok(Selected {
+                label: render::policy_label(&policy),
                 policy: Box::new(policy),
                 announce,
             });
@@ -691,6 +698,7 @@ impl PolicySelectors {
                 }
             })?;
             return Ok(Selected {
+                label: render::policy_label(&policy),
                 policy: Box::new(policy),
                 announce: None,
             });
@@ -724,6 +732,7 @@ impl PolicySelectors {
         }
         let policy = builder.build().map_err(|error| error.to_string())?;
         Ok(Selected {
+            label: render::policy_label(&policy),
             policy: Box::new(policy),
             announce: None,
         })
@@ -756,6 +765,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         json: false,
         detail: false,
         write: false,
+        require_unchanged: false,
         announce: None,
     };
     if let Some(page) = requested_page(&args)? {
@@ -819,6 +829,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             "--json" => options.json = true,
             "--detail" => options.detail = true,
             "--write" => options.write = true,
+            "--require-unchanged" => options.require_unchanged = true,
             "--unrestricted" => unrestricted = true,
             "--print-policy-string" => print_policy_string = true,
             "--range" => {
@@ -981,6 +992,13 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             )
         });
     }
+    if options.require_unchanged && !(operation.is_empty() && policy_option.is_some()) {
+        return Err(
+            "--require-unchanged requires a policy check: --policy, --policy-string, --field, \
+             --allow, --reject, --repair, or --limit (text-inspect help policy)"
+                .into(),
+        );
+    }
     let selected_edition = || select_edition(edition.as_deref());
     options.operation = match operation {
         "anatomy" => {
@@ -1003,10 +1021,15 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 );
             }
             let path = one_path("explain")?;
-            let Selected { policy, announce } = selectors.build(Some(&path))?;
+            let Selected {
+                policy,
+                label,
+                announce,
+            } = selectors.build(Some(&path))?;
             options.announce = announce;
             Operation::Explain {
                 policy,
+                label,
                 path,
                 range,
                 encoding: encoding.unwrap_or(InputEncoding::Utf8),
@@ -1034,24 +1057,25 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
         "target" => {
             let (target, file) = match paths.as_slice() {
-                [id, file] if *id == "code-bidi" => (Target::CodeBidi, file),
-                [id, file] if *id == "terminal" => (Target::Terminal, file),
+                [id, file] if *id == "terminal-output" => (terminal::Direction::Output, file),
+                [id, file] if *id == "terminal-paste" => (terminal::Direction::Paste, file),
                 [id, _] => {
                     return Err(format!(
-                        "unknown target {} (targets: code-bidi, terminal)",
+                        "unknown target {} (targets: terminal-output, terminal-paste)",
                         quote(id)
                     ));
                 }
                 _ => {
                     return Err(
-                        "target requires code-bidi or terminal and a FILE (- for standard input)"
+                        "target requires terminal-output or terminal-paste and a FILE \
+                                (- for standard input)"
                             .into(),
                     );
                 }
             };
-            if target == Target::Terminal && storage_bytes.is_some() {
+            if storage_bytes.is_some() {
                 return Err(no_storage(
-                    "target terminal",
+                    &format!("target {}", target.id()),
                     "--input-bytes and --findings bound",
                 ));
             }
@@ -1062,9 +1086,17 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
         _ if policy_option.is_some() => {
             let path = one_path("a policy check")?;
-            let Selected { policy, announce } = selectors.build(Some(&path))?;
+            let Selected {
+                policy,
+                label,
+                announce,
+            } = selectors.build(Some(&path))?;
             options.announce = announce;
-            Operation::Policy { policy, path }
+            Operation::Policy {
+                policy,
+                label,
+                path,
+            }
         }
         _ => match words.as_slice() {
             [] | [_] => Operation::Inspect(one_path("inspect")?, selected_edition()?),
@@ -1111,32 +1143,24 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Terminal,
-}
-
-impl Stage {
-    const fn id(self) -> &'static str {
-        match self {
-            Self::Terminal => "terminal",
-        }
-    }
-}
-
 /// What a report concludes. Each conclusion has its own JSON outcome and human verdict.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
-    /// The input is valid, the policy accepts it, the inputs are equal or the terminal check
-    /// found nothing.
+    /// The policy accepts the input, the inputs are equal, a terminal check found nothing, or
+    /// measure or anatomy read valid input.
     Pass,
+    /// `inspect` completed and found nothing that warns.
+    Clear,
+    /// The policy accepts the input only with repairs, and `--require-unchanged` forbids them.
+    Changed,
     /// The policy refuses the input, including malformed input it refuses at ingress.
     Refuse,
     /// `compare` found a differing byte.
     Different,
-    /// `target terminal` found bytes that can act on a terminal or its reader.
+    /// `inspect` found something that warns, or a terminal check found bytes that can act on
+    /// a terminal or its reader.
     Attention,
-    /// `inspect`, `measure`, `anatomy` or `target terminal` read malformed input.
+    /// `inspect`, `measure`, `anatomy` or a terminal check read malformed input.
     Invalid,
     /// The operation gave no result: its input was over the input cap, or it or its report
     /// needed more output or storage than its cap, or it failed.
@@ -1146,8 +1170,8 @@ enum Status {
 impl Status {
     const fn exit(self) -> u8 {
         match self {
-            Self::Pass => 0,
-            Self::Refuse | Self::Different | Self::Attention | Self::Invalid => 1,
+            Self::Pass | Self::Clear => 0,
+            Self::Refuse | Self::Changed | Self::Different | Self::Attention | Self::Invalid => 1,
             Self::Stopped(_) => 3,
         }
     }
@@ -1155,6 +1179,8 @@ impl Status {
     const fn outcome_id(self) -> &'static str {
         match self {
             Self::Pass => "pass",
+            Self::Clear => "clear",
+            Self::Changed => "changed",
             Self::Refuse => "refuse",
             Self::Different => "different",
             Self::Attention => "attention",
@@ -1178,62 +1204,6 @@ fn admit(len: usize, caps: Options) -> Result<(), OperationError> {
 /// The input cap as a read limit.
 fn input_cap(caps: Options) -> usize {
     usize::try_from(caps.input_bytes()).unwrap_or(usize::MAX)
-}
-
-struct Finding {
-    rule: String,
-    stage: Stage,
-    source: Option<ByteSpan>,
-    message: String,
-}
-
-impl Finding {
-    fn new(
-        rule: impl Into<String>,
-        stage: Stage,
-        source: Option<ByteSpan>,
-        message: impl Into<String>,
-    ) -> Self {
-        Self {
-            rule: rule.into(),
-            stage,
-            source,
-            message: message.into(),
-        }
-    }
-}
-
-/// The findings of `target terminal`, the first `cap` kept, and the finding that set its status.
-struct Check {
-    status: Status,
-    deciding: Option<(String, Option<ByteSpan>)>,
-    findings: Vec<Finding>,
-    omitted: usize,
-    cap: usize,
-}
-
-impl Check {
-    const fn new(cap: usize) -> Self {
-        Self {
-            status: Status::Pass,
-            deciding: None,
-            findings: Vec::new(),
-            omitted: 0,
-            cap,
-        }
-    }
-
-    fn push(&mut self, finding: Finding, status: Status) {
-        if status != self.status {
-            self.status = status;
-            self.deciding = Some((finding.rule.clone(), finding.source.clone()));
-        }
-        if self.findings.len() < self.cap {
-            self.findings.push(finding);
-        } else {
-            self.omitted += 1;
-        }
-    }
 }
 
 fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, (u8, String)> {
@@ -1378,10 +1348,14 @@ fn run_admission(
         Err(error) => return stop(out, args, head, &[("path", file)], error),
     };
     let status = match &admission {
+        Admission::Pass(accepted) if args.require_unchanged && !accepted.repairs().is_empty() => {
+            Status::Changed
+        }
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_) => Status::Refuse,
     };
     if args.write
+        && status == Status::Pass
         && let Admission::Pass(accepted) = &admission
     {
         let bytes = accepted.as_str().as_bytes();
@@ -1402,12 +1376,12 @@ fn run_admission(
             return Err((2, String::new()));
         }
         let repairs = accepted.repairs().len();
+        let mut line = format!("{}: ", head.name());
+        let _ = render::pass_words(&mut line, head.name(), repairs);
         warn(format_args!(
-            "{}: pass | {} output byte{} | {repairs} repair{} | edition {}",
-            head.name(),
+            "{line} | {} output byte{} | edition {}",
             bytes.len(),
             render::s(bytes.len()),
-            render::s(repairs),
             policy.edition().id()
         ));
         return Ok(status.exit());
@@ -1417,35 +1391,68 @@ fn run_admission(
     Ok(status.exit())
 }
 
-/// Count what `file` contains: characters as its detail for `inspect`, counts alone for
-/// `measure`.
-fn run_inspection(
+/// Review what in `file` deserves attention: `review@1` over the file as it is.
+fn run_review(
     out: &mut render::Output,
     args: &Args,
-    operation: &'static str,
     file: &OsStr,
     edition: Edition,
 ) -> Result<u8, (u8, String)> {
-    let head = Head::plain(operation, Status::Pass);
-    let input = read(file, input_cap(args.caps))?;
-    let detail = if operation == "measure" {
-        DetailRequest::NONE
+    let name = if file == "-" {
+        "standard input".to_owned()
     } else {
-        DetailRequest::NONE
-            .characters(args.findings_cap)
-            .skip_plain_whitespace(true)
+        file.to_string_lossy().into_owned()
     };
+    let head = Head::named("inspect", &name, Status::Clear);
+    let input = read(file, input_cap(args.caps))?;
+    let request = ReviewRequest::new(edition, Medium::File)
+        .map_err(|error| (2, error.to_string()))?
+        .shown(args.findings_cap);
+    let status = match review(Input::utf8_bytes(&input), &request, &args.caps) {
+        Ok(ReviewOutcome::Complete(review)) => {
+            let status = match review.outcome() {
+                text_policy::inspection::review::Outcome::Clear => Status::Clear,
+                _ => Status::Attention,
+            };
+            render::review(
+                out,
+                args,
+                head.with_status(status),
+                file,
+                &input,
+                &request,
+                Ok(&review),
+            )?
+        }
+        Ok(ReviewOutcome::InvalidEncoding(failure)) => {
+            let head = head.with_status(Status::Invalid);
+            render::review(out, args, head, file, &input, &request, Err(&failure))?
+        }
+        Err(error) => return stop(out, args, head, &[("path", file)], error),
+    };
+    Ok(status.exit())
+}
+
+/// Check that `file` is valid UTF-8 and count it.
+fn run_measure(
+    out: &mut render::Output,
+    args: &Args,
+    file: &OsStr,
+    edition: Edition,
+) -> Result<u8, (u8, String)> {
+    let head = Head::plain("measure", Status::Pass);
+    let input = read(file, input_cap(args.caps))?;
     let request = InspectionRequest::new(edition)
         .map_err(|error| (2, error.to_string()))?
         .features(FeatureSelection::PROPERTIES)
-        .detail(detail);
+        .detail(DetailRequest::NONE);
     let status = match inspect(Input::utf8_bytes(&input), &request, &args.caps) {
         Ok(InspectionOutcome::Complete(inspection)) => {
-            render::inspection(out, args, head, edition, file, &input, Ok(&inspection))?
+            render::measure(out, args, head, edition, file, &input, Ok(&inspection))?
         }
         Ok(InspectionOutcome::InvalidEncoding(failure)) => {
             let head = head.with_status(Status::Invalid);
-            render::inspection(out, args, head, edition, file, &input, Err(&failure))?
+            render::measure(out, args, head, edition, file, &input, Err(&failure))?
         }
         Err(error) => return stop(out, args, head, &[("path", file)], error),
     };
@@ -1480,14 +1487,14 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
             .map_err(output_error)?;
             return Ok(0);
         }
-        Operation::Inspect(file, edition) => {
-            run_inspection(&mut out, &args, "inspect", file, *edition)?
-        }
-        Operation::Measure(file, edition) => {
-            run_inspection(&mut out, &args, "measure", file, *edition)?
-        }
-        Operation::Policy { policy, path } => {
-            let head = Head::labelled("admit", render::policy_label(policy), Status::Pass);
+        Operation::Inspect(file, edition) => run_review(&mut out, &args, file, *edition)?,
+        Operation::Measure(file, edition) => run_measure(&mut out, &args, file, *edition)?,
+        Operation::Policy {
+            policy,
+            label,
+            path,
+        } => {
+            let head = Head::labelled("admit", label, Status::Pass);
             run_admission(&mut out, &args, head, policy, path, stdout)?
         }
         Operation::Compare(before, after) => {
@@ -1524,15 +1531,6 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
                 }
             }
         }
-        Operation::Target(Target::CodeBidi, file, edition) => {
-            let policy = PolicyBuilder::new(*edition)
-                .repertoire(Repertoire::unrestricted())
-                .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-                .build()
-                .map_err(|e| (2, e.to_string()))?;
-            let head = Head::labelled("target", "code-bidi", Status::Pass);
-            run_admission(&mut out, &args, head, &policy, file, stdout)?
-        }
         Operation::Anatomy {
             path,
             edition,
@@ -1541,16 +1539,25 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
         } => anatomy::run_anatomy(&mut out, &args, *edition, path, range.clone(), *encoding)?,
         Operation::Explain {
             policy,
+            label,
             path,
             range,
             encoding,
-        } => explain::run_explain(&mut out, &args, policy, path, range.clone(), *encoding)?,
-        Operation::Target(Target::Terminal, file, edition) => {
-            let head = Head::labelled("target", "terminal", Status::Pass);
+        } => explain::run_explain(
+            &mut out,
+            &args,
+            policy,
+            label,
+            path,
+            range.clone(),
+            *encoding,
+        )?,
+        Operation::Target(direction, file, edition) => {
+            let head = Head::labelled("target", direction.id(), Status::Pass);
             let bytes = read(file, input_cap)?;
             match admit(bytes.len(), caps) {
                 Ok(()) => {
-                    let check = terminal::check(*edition, &bytes, args.findings_cap);
+                    let check = terminal::check(*direction, *edition, &bytes, args.findings_cap);
                     let head = head.with_status(check.status);
                     render::terminal(&mut out, &args, head, *edition, file, &bytes, &check)?.exit()
                 }

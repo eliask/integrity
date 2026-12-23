@@ -5,9 +5,8 @@ Usage:
 
 Writes target/extension/ (load its manifest.json from about:debugging), the same
 files zipped as target/extension.zip, and target/extension.SHA256SUMS, one line per
-packaged file. The package holds the extension sources, the text-policy JS binding,
-the text-policy WebAssembly module with only the extension's pinned Unicode edition,
-and catalogue.json generated from text-policy/catalogue.toml.
+packaged file. The package holds the extension sources, the text-policy JS binding and
+the text-policy WebAssembly module with only the extension's pinned Unicode edition.
 
 The WebAssembly module is built in its own target directory with build paths
 remapped and its custom sections (debug info, names) removed, so the module bytes
@@ -18,12 +17,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import shutil
 import subprocess
 import sys
-import tomllib
 import zipfile
 from pathlib import Path
 
@@ -35,7 +32,6 @@ SUMS = ROOT / "target/extension.SHA256SUMS"
 CARGO_TARGET = ROOT / "target/extension-cargo"
 WASM = CARGO_TARGET / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
 BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
-CATALOGUE = ROOT / "text-policy/catalogue.toml"
 
 # The Cargo feature of the one Unicode edition the extension pins (EDITION in src/inspect.mjs).
 # The module compiles no other edition.
@@ -91,27 +87,6 @@ def strip_custom_sections(data: bytes) -> bytes:
     return bytes(out)
 
 
-def generate_catalogue() -> bytes:
-    """Reader-facing rule labels and explanations, in catalogue order, which is also refusal
-    precedence. A rule without its own content label is named by its title."""
-    raw = CATALOGUE.read_bytes()
-    catalogue = tomllib.loads(raw.decode("utf-8"))
-    document = {
-        "source": "text-policy/catalogue.toml",
-        "source_sha256": hashlib.sha256(raw).hexdigest(),
-        "rules": [
-            {
-                "id": rule["id"],
-                "title": rule["title"],
-                "content_label": rule.get("content_label", rule["title"]),
-                "summary": rule["summary"],
-            }
-            for rule in catalogue["rules"]
-        ],
-    }
-    return (json.dumps(document, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode("utf-8")
-
-
 def assemble() -> dict[str, bytes]:
     files: dict[str, bytes] = {}
     for name in PACKAGED:
@@ -124,7 +99,6 @@ def assemble() -> dict[str, bytes]:
             files[name] = path.read_bytes()
     files["engine/text-policy.mjs"] = BINDING.read_bytes()
     files["engine/text_policy_ffi.wasm"] = strip_custom_sections(WASM.read_bytes())
-    files["engine/catalogue.json"] = generate_catalogue()
     return files
 
 

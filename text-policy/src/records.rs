@@ -464,7 +464,7 @@ pub(crate) fn character(
 }
 
 /// `{"characters":{...},"counts":{...},"features":[{"count":N,"feature":"id"},...],
-/// "format":"inspection-experimental-2","ingress":{...},"occurrences":{...},"scalars":{...}|null,
+/// "format":"inspection-experimental-3","ingress":{...},"occurrences":{...},"scalars":{...}|null,
 /// "scripts":[{"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`. Features with
 /// a zero count are left out; `scalars` is null unless the request asked for the table.
 pub(crate) fn inspection(

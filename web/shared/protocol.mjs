@@ -100,6 +100,7 @@ export const VALID_OPS = Object.freeze([
   "evaluate",
   "inspect-range",
   "read-value",
+  "review",
 ]);
 const VALID_RPC_ERROR_CODES = Object.freeze([
   "invalid-request",
@@ -882,6 +883,14 @@ function validateRequestOperation(op) {
       validateContractSpan(op.range);
       validateDebugBudget(op.budget, "operation.budget");
       return op;
+    case "review":
+      // What in a specimen deserves attention under review@1, with no policy.
+      validateAnalysisKey(op.key, "operation.key");
+      assertNonEmptyString(op.edition, "operation.edition");
+      assertEnum(op.medium, ["file", "string"], "invalid-value", "operation.medium");
+      validateCoreOptions(op.core_options, "operation.core_options");
+      assertIndex(op.shown, "operation.shown", PROTOCOL_LIMITS.maxPageItems);
+      return op;
   }
 }
 
@@ -943,7 +952,49 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
         "operation.page",
       );
       return op;
+    case "review":
+      validateAnalysisKey(op.key, "operation.key");
+      validateReview(op.review);
+      return op;
   }
+}
+
+const VALID_REVIEW_OUTCOMES = Object.freeze(["clear", "attention", "invalid", "not-evaluated", "stopped"]);
+
+/**
+ * A review@1 result as text-policy writes it: its classification, edition, format and outcome,
+ * and for a completed review the counts, the shown locations and the reasons.
+ */
+function validateReview(review, label = "operation.review") {
+  assertPlainObject(review, label);
+  validateJson(review);
+  assertNonEmptyString(review.classification, `${label}.classification`);
+  assertNonEmptyString(review.format, `${label}.format`);
+  assertPlainObject(review.edition, `${label}.edition`);
+  assertNonEmptyString(review.edition.id, `${label}.edition.id`);
+  assertEnum(review.medium, ["file", "string"], "invalid-value", `${label}.medium`);
+  assertEnum(review.outcome, VALID_REVIEW_OUTCOMES, "invalid-value", `${label}.outcome`);
+  if (review.outcome !== "clear" && review.outcome !== "attention") {
+    assertNonEmptyString(review.error, `${label}.error`);
+    return review;
+  }
+  assertIndex(review.warnings, `${label}.warnings`);
+  assertPlainObject(review.locations, `${label}.locations`);
+  if (!Array.isArray(review.locations.items)) {
+    throw new ProtocolError("invalid-shape", `${label}.locations.items must be an array`);
+  }
+  assertIndex(review.locations.total, `${label}.locations.total`);
+  review.locations.items.forEach((item, i) => {
+    const at = `${label}.locations.items[${i}]`;
+    assertPlainObject(item, at);
+    assertNonEmptyString(item.reason, `${at}.reason`);
+    assertIndex(item.class, `${at}.class`, 6);
+    validateRecordSpan(item.span, `${at}.span`);
+  });
+  if (!Array.isArray(review.reasons)) {
+    throw new ProtocolError("invalid-shape", `${label}.reasons must be an array`);
+  }
+  return review;
 }
 
 function validateResponseEnvelope(res, limits = PROTOCOL_LIMITS) {

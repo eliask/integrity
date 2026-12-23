@@ -497,7 +497,7 @@ fn inspection_without_anatomy_fails_as_a_disabled_feature() {
     if cfg!(feature = "anatomy") {
         let outcome = inspect("a", &request.unwrap(), &Options::for_max_input(16)).unwrap();
         assert!(matches!(outcome, InspectionOutcome::Complete(_)));
-        assert_eq!(cli.status.code(), Some(0));
+        assert_eq!(cli.status.code(), Some(1));
         return;
     }
     assert_eq!(

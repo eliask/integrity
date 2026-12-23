@@ -1,11 +1,10 @@
-// The extension's inspection on adversarial text up to its 524,288-unit cap: CPU time grows
-// within n log n as the text doubles, the WebAssembly memory stays within n log n and under its
-// ceiling, and every inspection ends as the text implies. The same fourteen input classes and
-// CPU growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test
-// counts heap use exactly, so it also checks memory between neighbouring sizes. Four more
-// classes are made of different characters, which the inspection lists with their Unicode
-// facts up to SCALARS_CAP: ideographs, Common symbols and styled letters, every supplementary
-// code point in order, and combining marks.
+// The extension's check on adversarial text up to its 524,288-unit cap: CPU time grows within
+// n log n as the text doubles, the WebAssembly memory stays within n log n and under its
+// ceiling, and every check ends as the text implies. The same fourteen input classes and CPU
+// growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test counts
+// heap use exactly, so it also checks memory between neighbouring sizes. Four more classes are
+// made of many different characters: ideographs, Common symbols and styled letters, every
+// supplementary code point in order, and combining marks.
 //
 // Run after scripts/build-extension.py; scripts/gate.sh --full runs it:
 //
@@ -24,7 +23,6 @@ const PACKAGE = new URL("../../target/extension/", import.meta.url);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", PACKAGE));
 const { createInspector, MAX_UNITS } = await import(new URL("src/inspect.mjs", PACKAGE));
 const wasm = await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE));
-const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", PACKAGE), "utf8"));
 
 /** The code points of `ranges`, each [first, last], in order. */
 function codePoints(ranges) {
@@ -79,31 +77,28 @@ const CLASSES = [
 ];
 
 /**
- * What the inspection reports at the cap: complete with one spot, or stopped at more than
- * FINDINGS_CAP rule matches with the rules that matched, as the extension does rather than
- * keep more.
+ * What the check reports at the cap: complete, with the review's outcome and each reason with
+ * its exact count of places.
  */
 const AT_CAP = {
-  "mark-run": "complete excessive-marks@1=1",
-  "unsorted-marks": "complete excessive-marks@1=1",
-  "zwsp-every-char": "too-many-findings invisibles@1 paste-debris@1 blank@1",
-  "nbsp-repairs": "too-many-findings space-variants@1 line-end-whitespace@1 outer-whitespace@1",
-  "crlf-lines": "too-many-findings controls-except-lf@1 cr@1 outer-whitespace@1",
-  "trailing-spaces": "too-many-findings line-end-whitespace@1 outer-whitespace@1",
-  "mixed-script-word": "complete mixed-script-words@1=1",
-  "rlo-runs": "too-many-findings bidi-controls@1 invisibles@1",
-  "emoji-zwj-chain": "too-many-findings invisibles@1 emoji@1",
-  "tag-run": "complete tag-payloads@1=1",
-  "decomposed-e": "too-many-findings non-nfc@1 line-end-whitespace@1 outer-whitespace@1",
-  "hangul-jamo": "too-many-findings non-nfc@1",
-  "repeated-spaces": "complete line-end-whitespace@1=1",
-  "spaces-before-crs": "too-many-findings controls-except-tab-lf@1 controls-except-lf@1 cr@1 line-end-whitespace@1",
-  "distinct-ideographs": "complete",
-  "distinct-common":
-    "too-many-findings bidi-controls@1 invisibles@1 styled-alphanumerics@1 unassigned@1 paste-debris@1 nonstandard-separators@1 detached-marks@1 excessive-marks@1 emoji@1 direction-marks@1 non-nfc@1 space-variants@1 hyphen-variants@1 outer-whitespace@1 repeated-spaces@1",
-  "distinct-supplementary":
-    "too-many-findings invisibles@1 styled-alphanumerics@1 unassigned@1 detached-marks@1 excessive-marks@1 mixed-script-words@1 emoji@1 non-nfc@1",
-  "distinct-marks": "too-many-findings invisibles@1 unassigned@1 non-nfc@1",
+  "mark-run": "attention excessive-marks=1",
+  "unsorted-marks": "attention excessive-marks=1",
+  "zwsp-every-char": "attention zero-width-space=524288",
+  "nbsp-repairs": "clear space-variant=262144",
+  "crlf-lines": "clear line-ending=174762",
+  "trailing-spaces": "clear outer-whitespace=1 line-end-whitespace=174761",
+  "mixed-script-word": "attention mixed-script-word=1",
+  "rlo-runs": "attention direction-override=262144",
+  "emoji-zwj-chain": "attention joiner=174762 emoji=174762",
+  "tag-run": "attention tag-payload=1",
+  "decomposed-e": "clear not-nfc=174762 outer-whitespace=1",
+  "hangul-jamo": "clear not-nfc=262144",
+  "repeated-spaces": "clear repeated-spaces=1",
+  "spaces-before-crs": "clear line-ending=262143 line-end-whitespace=262143",
+  "distinct-ideographs": "clear",
+  "distinct-common": "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=94 zero-width-space=94 invisible=517 styled-letter=56529 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=1222 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
+  "distinct-supplementary": "attention invisible=30 mixed-script-word=6 styled-letter=1418 detached-mark=64 excessive-marks=33 unassigned=145355 typography=19 emoji=1133 not-nfc=8",
+  "distinct-marks": "attention variation-selectors=92416 invisible=386 unassigned=11580 not-nfc=7720",
 };
 
 const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
@@ -111,8 +106,8 @@ const RUNS = 3;
 const CPU_SLACK = 1.6;
 const MEMORY_SLACK = 1.2;
 /**
- * About four times the CPU time measured at low load, and 1.5 times the largest memory measured,
- * 28.3 MiB for a zero-width space at every position, rounded up to a whole MiB.
+ * About four times the CPU time measured at low load, and 1.2 times the largest memory measured,
+ * 34.8 MiB for a zero-width space at every position, rounded up to a whole MiB.
  */
 const CPU_CEILING_MS = 2800;
 const MEMORY_CEILING = 43 * 2 ** 20;
@@ -125,16 +120,18 @@ function text([, prefix, unit, suffix = ""], units) {
   return prefix + unit.repeat(repeats) + suffix;
 }
 
-/** The status, then each item's rule and count, or only the rule when the check stopped. */
+/** The status and outcome, then each reason and its count, or why the check stopped. */
 function describe(result) {
-  const status = result.status === "complete" ? "complete" : result.reason;
-  const item = ({ rule, ordinary, count }) => `${rule}${ordinary ? " ordinary" : ""}${count === null ? "" : `=${count}`}`;
-  return [status, ...result.items.map(item)].join(" ");
+  if (result.status !== "complete") {
+    return result.reason;
+  }
+  const { review } = result;
+  return [review.outcome, ...review.reasons.map(({ reason, locations }) => `${reason}=${locations}`)].join(" ");
 }
 
 async function engine() {
   const tp = await loadTextPolicy(wasm);
-  const inspector = createInspector(tp, catalogue);
+  const inspector = createInspector(tp);
   inspector.inspect("warm up e\u0301 \u200B");
   return { tp, inspector };
 }
@@ -191,7 +188,7 @@ for (const cls of CLASSES) {
       if (described !== AT_CAP[name]) {
         failures.push(`${name}: at the cap ${described}, expected ${AT_CAP[name]}`);
       }
-    } else if (result.status !== "complete" && result.reason !== "too-many-findings") {
+    } else if (result.status !== "complete") {
       failures.push(`${name}: at ${SIZES[index]} units ${described}`);
     }
   }

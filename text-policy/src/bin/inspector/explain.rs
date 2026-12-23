@@ -13,8 +13,8 @@ use super::anatomy::{format_hex, write_hex};
 use super::records;
 use super::render::{
     Cut, Head, Output, ReasonText, further, further_violations, human_counts, human_diagnostic,
-    human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source,
-    policy_label, report, s, utf16_hint, write_policy_human,
+    human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source, report,
+    s, utf16_hint, write_policy_human,
 };
 use super::{Args, ByteSpan, InputEncoding, Status};
 
@@ -164,11 +164,12 @@ pub(super) fn run_explain(
     out: &mut Output,
     args: &Args,
     policy: &Policy,
+    label: &str,
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<u8, (u8, String)> {
-    let head = Head::explain(policy_label(policy), Status::Pass);
+    let head = Head::explain(label, Status::Pass);
     let input = super::read(file, super::input_cap(args.caps))?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         return super::stop(out, args, head, &[("path", file)], error);
@@ -199,6 +200,7 @@ pub(super) fn run_explain(
     let explained = Explained {
         args,
         policy,
+        label,
         input: &input,
         admission: &admission,
         range: range.as_ref(),
@@ -217,6 +219,7 @@ pub(super) fn run_explain(
 struct Explained<'a> {
     args: &'a Args,
     policy: &'a Policy,
+    label: &'a str,
     input: &'a [u8],
     admission: &'a Admission<'a>,
     range: Option<&'a ByteSpan>,
@@ -256,7 +259,7 @@ impl Explained<'_> {
         if let Admission::Refuse(refused) = self.admission {
             human_first_violation(out, edition, refused)?;
         }
-        write_policy_human(out, self.policy)?;
+        write_policy_human(out, self.policy, self.label)?;
         out.write_char('\n')?;
         if self.encoding != InputEncoding::Utf8 {
             writeln!(

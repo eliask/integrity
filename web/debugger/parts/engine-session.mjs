@@ -62,8 +62,6 @@ export const CURATED_EXAMPLES = Object.freeze([
     title: "Latin word containing a Cyrillic letter",
     text: "p\u0430ypal",
     bytes: utf8Encoder.encode("p\u0430ypal"),
-    // Multiline prose permits mixed-script words; the label refuses them.
-    fieldId: "label@1",
   }),
   Object.freeze({
     id: "malformed-utf8-bytes",
@@ -100,6 +98,11 @@ export const CURATED_EXAMPLES = Object.freeze([
     ),
   }),
 ]);
+
+/** The field selection that checks no field's requirements: inspection only. */
+export const NO_FIELD = "none";
+/** Locations a review reply lists; its counts are exact whatever this is. */
+const REVIEW_SHOWN = 64;
 
 // The characters the page marks: up to 256 of the original's, leaving out plain spaces and line
 // feeds.
@@ -180,7 +183,7 @@ export function createDebuggerSession(options = {}) {
   sessionSeqCounter += 1;
   const sessionId = options.sessionId ?? `sess-${sessionSeqCounter}`;
   const client = options.client ?? getSharedEngineClient(options);
-  const baseFieldId = options.baseFieldId ?? "prose@1";
+  const baseFieldId = options.baseFieldId ?? NO_FIELD;
   const initialRuleOverrides = { ...(options.initialRuleOverrides ?? {}) };
 
   let state = createInitialState({
@@ -218,9 +221,15 @@ export function createDebuggerSession(options = {}) {
   // The caps of every evaluation: those the engine announces.
   const coreOptions = () => options.coreOptionsOverride ?? capabilities.core_options;
 
-  /** The action of every catalogue rule when a policy starts from the preset. */
+  /**
+   * The action of every catalogue rule when a policy starts from the preset; with no field, every
+   * rule permits.
+   */
   const presetRules = (presetId) => {
-    const preset = capabilities.catalogue.presets.find((p) => p.id === presetId);
+    const preset =
+      presetId === NO_FIELD
+        ? { expansion: {} }
+        : capabilities.catalogue.presets.find((p) => p.id === presetId);
     if (!preset) return null;
     const rules = {};
     for (const rule of capabilities.catalogue.rules) {
@@ -228,6 +237,10 @@ export function createDebuggerSession(options = {}) {
     }
     return Object.freeze(rules);
   };
+
+  /** The edition a review uses: the policy's, else the newest this engine installs. */
+  const reviewEdition = () =>
+    state.policy?.edition ?? capabilities.provider.editions.at(-1)?.id ?? null;
 
   /**
    * The draft of policy `p` (state's policy fields). It lists only the rules whose action
@@ -241,7 +254,7 @@ export function createDebuggerSession(options = {}) {
     }
     return {
       ...(p.edition ? { edition: p.edition } : {}),
-      preset: p.baseFieldId,
+      ...(p.baseFieldId === NO_FIELD ? {} : { preset: p.baseFieldId }),
       rules,
       repertoire:
         p.repertoire?.mode === "pack-union" && p.repertoire.packs?.length > 0
@@ -280,15 +293,15 @@ export function createDebuggerSession(options = {}) {
    */
   const policyStateFromCompiled = (policy) => {
     let best = null;
-    for (const preset of capabilities.catalogue.presets) {
-      const baseRules = presetRules(preset.id);
+    for (const presetId of [NO_FIELD, ...capabilities.catalogue.presets.map((p) => p.id)]) {
+      const baseRules = presetRules(presetId);
       const ruleOverrides = {};
       for (const [ruleId, presetAction] of Object.entries(baseRules)) {
         const action = policy.rules[ruleId] ?? "permit";
         if (action !== presetAction) ruleOverrides[ruleId] = action;
       }
       if (!best || Object.keys(ruleOverrides).length < Object.keys(best.ruleOverrides).length) {
-        best = { baseFieldId: preset.id, baseRules, ruleOverrides };
+        best = { baseFieldId: presetId, baseRules, ruleOverrides };
       }
     }
     return {
@@ -317,12 +330,17 @@ export function createDebuggerSession(options = {}) {
         const targetSeq = state.evalSeq;
         const targetSpecimen = state.specimen;
         if (!targetSpecimen || !capabilities) continue;
-        if (state.policyDraftError || state.policyLinkError) {
-          dispatch({ type: "EVAL_SUSPENDED", evalSeq: targetSeq });
-          continue;
-        }
 
+        let review = null;
         try {
+          // What deserves attention, under no policy: the page's first answer.
+          review = await fetchReview(targetSpecimen, targetSeq);
+          if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
+          if (state.policyDraftError || state.policyLinkError) {
+            dispatch({ type: "EVAL_SUSPENDED", evalSeq: targetSeq, review });
+            continue;
+          }
+
           const policy = await compileCurrentPolicy();
           if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
           if (policy.pinned !== state.policy?.pinned) {
@@ -331,7 +349,7 @@ export function createDebuggerSession(options = {}) {
 
           runSeq += 1;
           const myRunId = `${sessionId}-eval-${client.workerEpoch}-${runSeq}`;
-          await client.registerSpecimen(targetSpecimen);
+          // fetchReview registered the specimen.
           const settled = await client.run({
             op: "evaluate",
             key: {
@@ -354,6 +372,7 @@ export function createDebuggerSession(options = {}) {
             dispatch({
               type: "EVAL_FAILED",
               evalSeq: targetSeq,
+              review,
               message: READER_ERRORS.has(evaluationVm.error?.code)
                 ? evaluationVm.error.message
                 : "Inspection could not finish for this text.",
@@ -382,6 +401,7 @@ export function createDebuggerSession(options = {}) {
             type: "EVAL_SETTLED",
             evalSeq: targetSeq,
             policy,
+            review,
             evaluationVm,
             anatomyFrame,
             acceptedText,
@@ -391,6 +411,7 @@ export function createDebuggerSession(options = {}) {
           dispatch({
             type: "EVAL_FAILED",
             evalSeq: targetSeq,
+            review,
             message:
               err instanceof Error && err.message
                 ? err.message
@@ -440,6 +461,34 @@ export function createDebuggerSession(options = {}) {
       offset += chunk.byteLength;
     }
     return utf8Decoder.decode(text);
+  };
+
+  /**
+   * The review@1 result for a text: the engine's review JSON, whatever its verdict, or null when
+   * the engine gave none. A file is reviewed as a file, so its leading byte-order mark is its
+   * signature; typed and pasted text as a string.
+   */
+  const fetchReview = async (specimen, evalSeq) => {
+    // The evaluation that follows reads the specimen registered here.
+    await client.registerSpecimen(specimen);
+    const edition = reviewEdition();
+    if (!edition) return null;
+    const settled = await client.run({
+      op: "review",
+      key: {
+        run: `${sessionId}-review-${client.workerEpoch}-${evalSeq}`,
+        specimen: { id: specimen.id, revision: specimen.revision },
+        interpretation: specimen.defaultInterpretation,
+      },
+      edition,
+      medium: state.inputSource?.kind === "file" ? "file" : "string",
+      core_options: coreOptions(),
+      shown: REVIEW_SHOWN,
+    });
+    if (settled.host.kind === "finished" && settled.response?.status === "ok") {
+      return settled.response.operation.review;
+    }
+    return null;
   };
 
   // The anatomy of a text under one edition: the edition of the policy the text was checked with.
@@ -552,30 +601,17 @@ export function createDebuggerSession(options = {}) {
         await this.applyLinkPolicy(options.initialPolicyString);
       }
 
-      if (typeof options.initialText === "string") {
-        await this.setTypedText(options.initialText, { origin: "initial" });
+      // The page opens on an empty editor unless a host names a text or an example.
+      if (options.initialExampleId) {
+        await this.selectExample(options.initialExampleId);
       } else {
-        const initEx = options.initialExampleId ?? CURATED_EXAMPLES[0].id;
-        await this.selectExample(initEx);
+        await this.setTypedText(options.initialText ?? "", { origin: "initial" });
       }
     },
 
     async selectExample(exampleId) {
       const example =
         CURATED_EXAMPLES.find((ex) => ex.id === exampleId) ?? CURATED_EXAMPLES[0];
-      // An example that only shows its point under one field selects that field.
-      if (capabilities && example.fieldId && example.fieldId !== state.baseFieldId) {
-        const baseRules = presetRules(example.fieldId);
-        if (baseRules) {
-          policyEdits += 1;
-          dispatch({
-            type: "FIELD_PROFILE_CHANGED",
-            evalSeq: state.evalSeq + 1,
-            baseFieldId: example.fieldId,
-            baseRules,
-          });
-        }
-      }
       const specimen = createSpecimen({
         id: `${sessionId}-ex-${example.id}`,
         revision: nextRevision(),
@@ -828,7 +864,7 @@ export function createDebuggerSession(options = {}) {
 
     /**
      * Applies the policy that a page link names. An empty string means the link names none,
-     * which selects the default field. Otherwise the engine reads the string; a refused one
+     * which selects the default field: no field policy, unless the host chose one. Otherwise the engine reads the string; a refused one
      * suspends checking until the policy is edited or reset.
      */
     async applyLinkPolicy(policyString) {

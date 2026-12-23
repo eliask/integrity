@@ -9,6 +9,7 @@ use text_policy::{
 
 use crate::codec::{FallibleString, write_str};
 use crate::json::JcsValue;
+use crate::policy_label::{Detail, policy_label};
 
 /// The length units, in ASCII order of their IDs.
 const UNITS: [Unit; 4] = [
@@ -297,8 +298,8 @@ fn write_repertoire_json(repertoire: &Repertoire, out: &mut FallibleString) -> f
     out.write_str("]}")
 }
 
-/// A compiled policy as the debugger shows it: the pinned string, the label (the preset whose
-/// rules it has exactly, or `Custom`), and each part of the policy. The edition is its ID, an
+/// A compiled policy as the debugger shows it: the pinned string, the label that says what it
+/// checks ([`policy_label`]), and each part of the policy. The edition is its ID, an
 /// edition this build installs; the `capabilities` reply gives each installed edition's digest.
 pub(crate) fn write_policy_json(policy: &Policy, out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"bom\":")?;
@@ -306,10 +307,7 @@ pub(crate) fn write_policy_json(policy: &Policy, out: &mut FallibleString) -> fm
     out.write_str(",\"edition\":")?;
     write_str(out, policy.edition().id())?;
     out.write_str(",\"label\":")?;
-    write_str(
-        out,
-        policy.preset().map_or("Custom", |preset| preset.as_str()),
-    )?;
+    write_str(out, &policy_label(policy, Detail::Compact))?;
     out.write_str(",\"limits\":{")?;
     let mut separator = "";
     for unit in UNITS {
