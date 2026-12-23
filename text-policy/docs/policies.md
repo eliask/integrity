@@ -338,6 +338,23 @@ U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MA
 
 Reject `emoji@1` if the field also refuses emoji.
 
+### What invisibles@1 leaves to other rules
+
+`invisibles@1` is not every character that shows nothing. These have rules of their own, so a field that must refuse them all selects those rules too, as `source@1` does:
+
+| Characters | Rule that refuses them | `source@1` |
+| --- | --- | --- |
+| U+00AD SOFT HYPHEN | `soft-hyphens@1` | Refuses |
+| Direction marks U+200E, U+200F and U+061C | `direction-marks@1`, except one at the very start or end | Refuses |
+| U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR; U+1680 and U+3000 outside their scripts | `nonstandard-separators@1` | Refuses |
+| U+2800 BRAILLE PATTERN BLANK outside Braille | `blank-substitutes@1` | Refuses |
+| U+FFFC OBJECT REPLACEMENT CHARACTER | `object-replacements@1` | Refuses |
+| Unassigned code points and noncharacters | `unassigned@1` | Refuses |
+| No-break and width spaces such as U+00A0 and U+2009 | `space-variants@1` | Passes |
+| A variation selector after its registered base, as in `☺` U+FE0E | None: each such pair is a legitimate spelling | Passes |
+
+The last row is a known limit. A run of characters that each take a registered text or emoji variation selector, such as `☺` with U+FE0E or U+FE0F after each, can carry one hidden bit per character, and no rule refuses it, since every pair alone is correct. Rejecting `emoji@1` refuses the emoji-presentation pairs but leaves the plain and text-presentation spellings, so it narrows the channel without closing it; a writing-system pack closes it, because no pack admits those symbols. [Registered variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt)
+
 ## Control characters
 
 `controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range, since a terminal prints the text after it over the start of its line. `source@1` rejects it, so source files keep LF or CRLF line endings and tabs. It refuses escape, backspace, NUL, DEL and the C1 controls, which terminals treat as commands. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
