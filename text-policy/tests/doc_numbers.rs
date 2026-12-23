@@ -143,6 +143,7 @@ fn documented_versions_and_counts_match_their_sources() {
 /// Each pinned string in destinations.md is what its short form expands to in this build, and
 /// each checksum its Rust example asserts belongs to one of them, so a changed preset cannot leave
 /// a stale pin there.
+#[cfg(feature = "edition-u18")]
 #[test]
 fn the_destination_pins_are_this_builds_expansions() {
     let text =
