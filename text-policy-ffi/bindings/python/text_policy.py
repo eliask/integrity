@@ -1084,12 +1084,18 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
     declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
+    # The experimental calls change with the experimental version, and a library of another one may
+    # lack them: the binding then makes none of them, and admission still works.
     declare("tp_experimental_abi_version", u32)
+    if cdll.tp_experimental_abi_version() != EXPERIMENTAL_ABI_VERSION:
+        return cdll
     declare("tp_admission_findings_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
     declare(
         "tp_admission_finding_describe", u32, _TpAdmissionPtr, size, u32, u8_ptr, size, u8_ptr, size, size_ptr
     )
-    declare("tp_admission_finding_describe_utf16", u32, _TpAdmissionPtr, size, u16_ptr, size, u8_ptr, size, size_ptr)
+    declare(
+        "tp_admission_finding_describe_utf16", u32, _TpAdmissionPtr, size, u16_ptr, size, u8_ptr, size, size_ptr
+    )
     declare("tp_inspection_format", u32, ctypes.POINTER(u8_ptr), size_ptr)
     out_inspection = ctypes.POINTER(_TpInspectionPtr)
     declare(

@@ -1302,9 +1302,37 @@ def _lending(data: bytes) -> object:
     return call
 
 
+class _WithoutExperimental:
+    """The real library as a later release could ship it: another experimental version, without
+    any of this binding's experimental calls."""
+
+    EXPERIMENTAL = {
+        line.split()[0]
+        for line in (BINDINGS_DIR.parents[1] / "abi/symbols.txt").read_text(encoding="utf-8").splitlines()
+        if line.endswith(" experimental") and not line.startswith("tp_experimental_abi_version ")
+    }
+
+    def __init__(self, lib: ctypes.CDLL) -> None:
+        self._lib = lib
+        self.tp_experimental_abi_version = lambda: tp.EXPERIMENTAL_ABI_VERSION + 1
+
+    def __getattr__(self, name: str) -> object:
+        if name in self.EXPERIMENTAL:
+            raise AttributeError(f"undefined symbol: {name}")
+        return getattr(self._lib, name)
+
+
 class TestCompatibility(unittest.TestCase):
     """The binding refuses a library it was not written for before it makes a call it cannot
     make safely."""
+
+    def test_a_library_without_this_bindings_experimental_calls_still_admits(self) -> None:
+        self.assertIn("tp_admission_finding_describe", _WithoutExperimental.EXPERIMENTAL)
+        lib = tp._configure_library(_WithoutExperimental(tp._get_library()))  # type: ignore[arg-type]
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as built, mock.patch.object(built, "_lib", lib):
+            refused = built.admit("a\u0007", tp.Options.for_max_input(64))
+            assert isinstance(refused, tp.Refused)
+            self.assertEqual((refused.violations.total, refused.findings, refused.descriptions), (1, None, None))
 
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
         # Another major version, older or newer, the ABI numbers before major and minor, or an earlier
