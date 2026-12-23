@@ -12,6 +12,15 @@ mod execution;
 mod fast_path;
 #[cfg(feature = "edition-u18")]
 mod generated_properties;
+// The test-only fixture edition's tables, which only edition-matrix test builds compile
+// (text-policy/tests/edition-matrix/fixture.py).
+#[cfg(edition_fixture)]
+mod generated_properties_fixture {
+    include!(concat!(
+        env!("EDITION_FIXTURE_DIR"),
+        "/text-policy/generated_properties.rs"
+    ));
+}
 mod ids;
 mod ingress;
 pub mod inspection;
