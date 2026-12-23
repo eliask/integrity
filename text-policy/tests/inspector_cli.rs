@@ -423,7 +423,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     let human = pipe(&["--repair", "non-nfc@1"], input);
     assert_eq!(
         text(&human),
-        "Custom: pass | 5 bytes, 4 scalars, 4 UTF-16 units, 4 grapheme clusters | 1 repair \
+        "Custom: pass | output 5 bytes, 4 scalars, 4 UTF-16 units, 4 grapheme clusters | 1 repair \
          | edition u18.0.0-e18.0-cldr49-r1\n  bytes 3..6  non-nfc@1 -> \"\\u{00E9}\" (spelling)\n"
     );
 
@@ -672,7 +672,7 @@ fn reports_name_the_operation_and_the_label_once() {
     let human = pipe(&["--field", "label@1", "--unrestricted"], b"Hello");
     assert_eq!(
         text(&human),
-        "label@1: pass | 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme clusters | no repairs \
+        "label@1: pass | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme clusters | no repairs \
          | edition u18.0.0-e18.0-cldr49-r1\n"
     );
 }
@@ -729,7 +729,7 @@ fn inspect_lists_unusual_characters_with_original_ranges() {
     let human = pipe(&[], bytes);
     assert_eq!(
         text(&human),
-        "inspect: valid UTF-8 | 8 bytes, 6 scalars, 6 UTF-16 units, 6 grapheme clusters \
+        "inspect: valid UTF-8 | input 8 bytes, 6 scalars, 6 UTF-16 units, 6 grapheme clusters \
          | edition u18.0.0-e18.0-cldr49-r1\n  bytes 4..5  ESCAPE (U+001B, Cc)\n  \
          1 further character not listed\n"
     );
@@ -883,10 +883,17 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
             .output()
             .unwrap();
         assert_eq!(human.status.code(), Some(3));
+        // The headline names the input over the cap and the flag that raises it.
         let stdout = text(&human);
+        let subject = if name == "compare" {
+            format!("before \"{f}\"")
+        } else {
+            format!("\"{f}\"")
+        };
         assert!(
             stdout.to_lowercase().contains(&format!(
-                "{name}: not evaluated (input longer than the 4-byte input cap)"
+                "{name}: not evaluated ({subject} is longer than the 4-byte input cap; to check \
+                 it, raise the cap with --input-bytes n)"
             )),
             "{stdout}"
         );
@@ -1116,17 +1123,41 @@ fn a_cap_too_small_for_the_mandatory_parts_stops_with_the_output_capacity_error(
     assert_eq!(report.field("label").text(), "Custom");
     assert!(report.get("refusal").is_none());
 
-    // When even that does not fit, its headline goes to standard error.
+    // When even that does not fit, JSON is the error alone, past the cap, so a program always
+    // reads a document; a human headline goes to standard error.
     let tiny = pipe(
         &[&CONTROLS_ARGS[..], &["--output-bytes", "30"]].concat(),
         CONTROLS,
     );
+    assert_eq!(tiny.status.code(), Some(3));
+    assert_minimal_stop(&tiny.stdout, "admit", 30);
+    assert!(tiny.stderr.is_empty());
+    let human: Vec<&str> = CONTROLS_ARGS
+        .iter()
+        .copied()
+        .filter(|arg| *arg != "--json")
+        .collect();
+    let tiny = pipe(&[&human[..], &["--output-bytes", "30"]].concat(), CONTROLS);
     assert_eq!(tiny.status.code(), Some(3));
     assert!(tiny.stdout.is_empty());
     assert_eq!(
         std::str::from_utf8(&tiny.stderr).unwrap(),
         "Custom: stopped (needs more output than its 30-byte cap)\n"
     );
+}
+
+/// The output capacity error alone, which a JSON report is when nothing else fits its cap.
+fn assert_minimal_stop(stdout: &[u8], operation: &str, cap: usize) {
+    let report = Json::parse(stdout);
+    let Json::Object(fields) = &report else {
+        panic!("expected an object")
+    };
+    let keys: Vec<&str> = fields.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["error", "limit", "operation", "outcome", "schema"]);
+    assert_eq!(report.field("operation").text(), operation);
+    assert_eq!(report.field("outcome").text(), "stopped");
+    assert_eq!(report.field("error").text(), "output_capacity");
+    assert_eq!(report.field("limit").num(), cap);
 }
 
 #[test]
@@ -1144,9 +1175,9 @@ fn every_cap_gives_a_full_report_a_cut_one_or_the_capacity_error() {
                 &[&args[..], &["--output-bytes", &cap_arg]].concat(),
                 CONTROLS,
             );
-            assert!(output.stdout.len() <= cap, "{cap}");
-            if output.stdout.is_empty() {
+            if output.stdout.len() > cap {
                 assert_eq!(output.status.code(), Some(3), "{cap}");
+                assert_minimal_stop(&output.stdout, "admit", cap);
                 continue;
             }
             let report = Json::parse(&output.stdout);
@@ -1651,6 +1682,178 @@ fn policy_files_take_line_endings_comments_and_blank_lines_and_name_other_defect
         let stderr = usage_error(&["--policy", file.to_str().unwrap(), input.to_str().unwrap()]);
         assert!(stderr.contains(expected), "{contents:?}: {stderr}");
     }
+}
+
+#[test]
+fn reports_say_what_they_count_and_what_left_entries_out() {
+    // A limit gives the measured length and its bound, not a count of one.
+    let output = pipe(
+        &["--limit", "graphemes=2", "--limit", "bytes=1..", "-"],
+        b"abc",
+    );
+    assert!(
+        text(&output).contains("1 violation (graphemes: 3, maximum 2)\n"),
+        "{}",
+        text(&output)
+    );
+    let output = pipe(
+        &["--limit", "scalars=..1", "--limit", "utf16=1", "-"],
+        b"ab",
+    );
+    assert!(
+        text(&output).contains("2 violations (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
+        "{}",
+        text(&output)
+    );
+
+    // The pass headline counts the output; inspect and anatomy count the input.
+    let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
+    assert!(text(&output).starts_with("Custom: pass | output 2 bytes,"));
+    let output = pipe(&["-"], "e\u{0301}".as_bytes());
+    assert!(text(&output).starts_with("inspect: valid UTF-8 | input 3 bytes,"));
+
+    // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
+    let many = "\u{202E}".repeat(100);
+    let output = pipe(
+        &[
+            "--detail",
+            "--findings",
+            "200",
+            "--reject",
+            "bidi-controls@1",
+            "-",
+        ],
+        many.as_bytes(),
+    );
+    assert!(
+        text(&output)
+            .contains("\n  36 further violations not listed (a refusal keeps its first 64)\n"),
+        "{}",
+        text(&output)
+    );
+    let output = pipe(
+        &[
+            "--detail",
+            "--findings",
+            "10",
+            "--reject",
+            "bidi-controls@1",
+            "-",
+        ],
+        many.as_bytes(),
+    );
+    assert!(text(&output).contains("\n  90 further violations not listed\n"));
+
+    // anatomy explains its columns, and marks a range that starts inside a scalar.
+    let output = pipe(
+        &["anatomy", "--range", "2..3", "-"],
+        "h\u{00E9}llo".as_bytes(),
+    );
+    let report = text(&output);
+    assert!(report.contains("\n  key      gc General_Category, ccc Canonical_Combining_Class,"));
+    assert!(
+        report.contains("  range    [2..3)  (starts inside a scalar; the scalars it overlaps are listed whole)\n"),
+        "{report}"
+    );
+    let output = pipe(
+        &["explain", "--range", "0..1", "--repair", "cr@1", "-"],
+        "\u{00E9}a".as_bytes(),
+    );
+    assert!(
+        text(&output).contains("  (ends inside a scalar)\n"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn utf16_input_gets_a_hint_and_explain_names_its_units() {
+    let utf16 = b"\xFF\xFEh\0i\0\n\0";
+    for args in [&["-"][..], &["--reject", "controls@1", "-"]] {
+        let output = pipe(args, utf16);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output).contains(
+                "\n  looks like UTF-16LE (byte-order mark); use anatomy or explain with --encoding utf16le\n"
+            ),
+            "{args:?}: {}",
+            text(&output)
+        );
+    }
+    let output = pipe(&["-"], b"\xFE\xFF\0h");
+    assert!(text(&output).contains("looks like UTF-16BE"));
+    let output = pipe(&["-"], b"a\xFF\xFE");
+    assert!(!text(&output).contains("looks like"));
+
+    let output = pipe(
+        &[
+            "explain",
+            "--encoding",
+            "utf16le",
+            "--repair",
+            "paste-debris@1",
+            "-",
+        ],
+        utf16,
+    );
+    let report = text(&output);
+    assert!(
+        report.contains(
+            "\n  units    orig ranges count bytes of the utf-16le file; counts and pass and output \
+             ranges count UTF-8 bytes of the decoded text\n  counts   output 3 bytes,"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn compare_caps_each_input_and_names_the_one_that_ended() {
+    let short = temp_file("compare-short");
+    let long = temp_file("compare-long");
+    std::fs::write(&short, "hello").unwrap();
+    std::fs::write(&long, "hello\n").unwrap();
+    // Two inputs at the cap compare, though together they pass it.
+    let output = command()
+        .args(["compare", "--input-bytes", "6"])
+        .arg(&long)
+        .arg(&long)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let output = command()
+        .args(["compare", "--input-bytes", "5"])
+        .arg(&short)
+        .arg(&long)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let expected = format!(
+        "compare: not evaluated (after \"{}\" is longer than the 5-byte input cap; to check it, \
+         raise the cap with --input-bytes N)\n",
+        long.to_str().unwrap()
+    );
+    assert_eq!(text(&output), expected);
+
+    let output = command()
+        .arg("compare")
+        .arg(&long)
+        .arg(&short)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output),
+        "compare: bytes differ at byte 5 (after ends there; before is 6 bytes)\n"
+    );
+    let output = command()
+        .args(["compare", "--json"])
+        .arg(&short)
+        .arg(&long)
+        .output()
+        .unwrap();
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("first_difference").num(), 5);
+    assert_eq!(report.field("ended").text(), "before");
 }
 
 #[test]
@@ -2207,7 +2410,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(
         text(&human),
         "explain: PASS | Custom (unrestricted) | u18.0.0-e18.0-cldr49-r1\n\
-         \x20 counts   2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
+         \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 (spelling) | orig [0..3) -> pass [0..3) -> output [0..2)\n\
          \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
@@ -2270,7 +2473,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
         text(&ref_out),
         "explain: REFUSE (controls@1 matched BELL (U+0007) at bytes 1..2) | Custom (unrestricted) \
          | u18.0.0-e18.0-cldr49-r1\n\
-         \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1, controls@1 1)\n\
+         \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
          \x20 violation [2..5)  bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) [in range]\n\
          \x20          original hex: E2 80 AE\n\
@@ -2376,7 +2579,10 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(ib_out.status.code(), Some(3));
     let ib_stdout = text(&ib_out);
     assert!(
-        ib_stdout.contains("explain: NOT EVALUATED (input longer than the 2-byte input cap)"),
+        ib_stdout.contains(
+            "explain: NOT EVALUATED (standard input is longer than the 2-byte input cap; to \
+             check it, raise the cap with --input-bytes N)"
+        ),
         "{ib_stdout}"
     );
 
@@ -2431,7 +2637,7 @@ fn explain_gives_the_refused_value_only_with_detail() {
     assert!(plain_r.field("refusal").get("diagnostic").is_none());
     assert!(plain_r.get("source").is_none());
 
-    // An output cap too small for any report gives the capacity error on standard error.
+    // An output cap too small for any report gives the capacity error alone.
     let capped = pipe(
         &[
             "explain",
@@ -2441,6 +2647,12 @@ fn explain_gives_the_refused_value_only_with_detail() {
             "16",
             "--json",
         ],
+        medium,
+    );
+    assert_eq!(capped.status.code(), Some(3));
+    assert_minimal_stop(&capped.stdout, "explain", 16);
+    let capped = pipe(
+        &["explain", "--reject", "controls@1", "--output-bytes", "16"],
         medium,
     );
     assert_eq!(capped.status.code(), Some(3));

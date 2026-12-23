@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use text_policy::{Options, PackId, PresetId, RuleId};
+use text_policy::{Options, PackId, PresetId, RuleId, WITNESSES};
 
 use super::{DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, OUTPUT_BYTES_PER_INPUT_BYTE, facts};
 
@@ -156,8 +156,9 @@ const COMPARE: &str = "\
 Usage: text-inspect compare [--detail] [--json] [--input-bytes N] BEFORE AFTER
 
 Compare two inputs byte for byte, malformed UTF-8 included: identical bytes (exit 0), or the
-first differing byte (exit 1). At most one of BEFORE and AFTER can be - (standard input).
---detail shows both inputs escaped.
+first differing byte (exit 1), saying which input ended there when one is a prefix of the
+other. --input-bytes caps each input on its own. At most one of BEFORE and AFTER can be -
+(standard input). --detail shows both inputs escaped.
 
 Examples:
   text-inspect compare original.txt pasted.txt
@@ -251,14 +252,15 @@ Caps: --input-bytes {DEFAULT_INPUT_BYTES} (bytes of each input),
       --storage-bytes {storage} (the engine's working storage in inspect, measure, a policy
                check, explain and target code-bidi; the default scales with --input-bytes;
                anatomy, compare and target terminal use none and do not take it),
-      --findings {DEFAULT_FINDINGS} (entries listed per report section).
+      --findings {DEFAULT_FINDINGS} (entries listed per report section; a refusal keeps at most its
+               first {WITNESSES} violations).
 An input longer than the input cap is not evaluated. An operation that needs more output or
 storage than its cap stops with no result; JSON reports give the \"error\" and the \"limit\".
 A check that copies nothing, such as a pass with no repairs, needs no working storage.
-A report longer than the output cap leaves out optional detail (texts, further list entries)
-and says it was cut. It always keeps the outcome, operation, label, path, policy and edition,
-a refusal's check, counts and first violation, and a pass's counts and number of repairs; when
-even those do not fit, the report stops with the error \"output_capacity\".
+A report longer than the output cap leaves out optional detail (texts, the decoded policy,
+edition versions), then list entries beyond a refusal's first violation, and says it was cut.
+When what remains does not fit, the report is the error \"output_capacity\" instead; a JSON
+report then holds that error alone, even past the cap, and a human headline goes to stderr.
 
 {POLICY_REFERENCE}
 "

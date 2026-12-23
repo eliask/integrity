@@ -11,12 +11,12 @@ cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt
 If the file contains `é` followed by a RIGHT-TO-LEFT OVERRIDE (U+202E) and `x`, its report reads as follows.
 
 ```text
-inspect: valid UTF-8 | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
+inspect: valid UTF-8 | input 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
   bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
   Source "copied.txt"  \u{00E9}\u{202E}x
 ```
 
-The control starts at byte 2 and ends before byte 5. The report lists every character with a property worth a look, such as a control, a format character or unusual white space, but not plain spaces and line feeds; without `--detail` it lists the first. The source line doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and shows malformed bytes as escapes such as `\xFF`. Input that is not valid UTF-8 is reported as malformed with the place decoding failed, such as `invalid UTF-8 at bytes 1..2`; `--detail` still shows the whole source escaped, and `anatomy` lists the scalars before the failure. [Counting units](design.md#choose-a-count)
+The control starts at byte 2 and ends before byte 5. The report lists every character with a property worth a look, such as a control, a format character or unusual white space, but not plain spaces and line feeds; without `--detail` it lists the first. The source line doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and shows malformed bytes as escapes such as `\xFF`. Input that is not valid UTF-8 is reported as malformed with the place decoding failed, such as `invalid UTF-8 at bytes 1..2`; `--detail` still shows the whole source escaped, and `anatomy` lists the scalars before the failure. A file that starts with a UTF-16 byte-order mark adds the hint `looks like UTF-16LE (byte-order mark); use anatomy or explain with --encoding utf16le`, since those two operations decode UTF-16. [Counting units](design.md#choose-a-count)
 
 ## Read a refusal
 
@@ -24,10 +24,12 @@ A policy refuses a text at the first check that fails: decoding, a repair, the c
 
 ```text
 prose@1: refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
-  Refused at the candidate check: 2 violations (controls-except-lf@1 1, repertoire@1 1)
+  Refused at the candidate check: 2 violations (controls-except-lf@1 1; repertoire@1 1)
 ```
 
-`--detail` lists the violations kept (the first 64, within `--findings`), the refused value at the failing check and the source. The refused value is what the check saw, after any repairs before it. It is never accepted text.
+A length limit counts once, so its entry gives the measured length and the bound instead, such as `graphemes: 31, maximum 20`.
+
+`--detail` lists the violations kept (the first 64, within `--findings`), the refused value at the failing check and the source. When the refusal holds more violations than it keeps, the last line says so, such as `85936 further violations not listed (a refusal keeps its first 64)`. The refused value is what the check saw, after any repairs before it. It is never accepted text.
 
 ```text
   bytes 9..10  controls-except-lf@1 matched END OF TEXT (U+0003)
@@ -36,17 +38,17 @@ prose@1: refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..
   Source "draft.txt"  Total: 12\u{0003} EUR\u{000A}
 ```
 
-A pass gives the counts of the accepted text, the number of repairs and each repair with its original bytes, its replacement and what it changes. `--detail` adds the source and the output.
+A pass gives the counts of the accepted output, the number of repairs and each repair with its original bytes, its replacement and what it changes. `--detail` adds the source and the output.
 
 ```text
-prose@1: pass | 11 bytes, 10 scalars, 10 UTF-16 units, 10 grapheme clusters | 4 repairs | edition u18.0.0-e18.0-cldr49-r1
+prose@1: pass | output 11 bytes, 10 scalars, 10 UTF-16 units, 10 grapheme clusters | 4 repairs | edition u18.0.0-e18.0-cldr49-r1
   bytes 7..9  cr@1 -> "\u{000A}" (spelling)
   bytes 13..15  cr@1 -> "\u{000A}" (spelling)
   bytes 6..7  line-end-whitespace@1 -> "" (discarded_whitespace)
   bytes 3..6  non-nfc@1 -> "\u{00E9}" (spelling)
 ```
 
-`explain` shows the same admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them.
+`explain` shows the same admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
 
 ## Choose an operation
 
@@ -71,7 +73,7 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `--repair non-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write accepted normalized UTF-8 bytes if they pass |
 | `explain --field prose@1 --allow latin@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
-| `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8 |
+| `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8, and which input ended there when one is a prefix of the other |
 | `target code-bidi FILE` | Refusal for literal controls that affect text direction. ASCII escape spellings pass. |
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
@@ -110,9 +112,9 @@ You can also type a short form, which leaves out `tp1:`, the edition and the che
 
 ## Ranges and shortened lists
 
-Every range the inspector reports counts bytes of the file, half-open from zero, also when `explain` or `anatomy` decodes it with `--encoding utf16le` or `utf16be`; `anatomy` adds each scalar's UTF-16 code units, as in `[4..6) u16[2..3)`.
+Every range of the input the inspector reports counts bytes of the file, half-open from zero, also when `explain` or `anatomy` decodes it with `--encoding utf16le` or `utf16be`; `anatomy` adds each scalar's UTF-16 code units, as in `[4..6) u16[2..3)`. `explain` counts the accepted output, and gives each repair's range in its pass and in the output, in UTF-8 bytes of the decoded text; for UTF-16 input it says so in a `units` line.
 
-Counts are always exact; lists can be shortened. `--findings` (default 100) bounds every list a report shows, and a refusal keeps at most its first 64 violations. A human report ends a shortened list with a line such as `2 further violations not listed`. In JSON, a shortened list has `total` beside its `items` and `"truncated":true`, and a pass lists at most `--findings` repairs, with `repair_count` counting all of them. To check a whole ledger, raise `--findings` until the listed repairs equal `repair_count`.
+Counts are always exact; lists can be shortened. `--findings` (default 100) bounds every list a report shows, and a refusal keeps at most its first 64 violations. A human report ends a shortened list with a line such as `2 further violations not listed`, adding `(a refusal keeps its first 64)` when that ceiling, not `--findings`, left them out. In JSON, a shortened list has `total` beside its `items` and `"truncated":true`, and a pass lists at most `--findings` repairs, with `repair_count` counting all of them. To check a whole ledger, raise `--findings` until the listed repairs equal `repair_count`.
 
 ## Count what texts contain
 
@@ -156,17 +158,17 @@ Every `--json` report starts with `schema` (`7`), `operation` (`inspect`, `measu
 - A policy check, `explain` and `target code-bidi` give `path`, `policy` (`edition`, `policy_string`, then `semantics`, the edition's digest and versions, `repertoire`, `rules`, `limits` and `bom`) and either a pass or a refusal. A pass gives `repair_count` and `accepted`: its `counts`, `ingress` (encoding, offset unit and any byte-order mark removed) and `repairs`. A refusal gives `ingress` and `refusal`: `at` (the check that failed), `counts` (the exact number of violations per rule, limit, repertoire or encoding), `violations` (`items` in order, `total` and `truncated`) and, when `--detail` asked for it, `diagnostic`, the refused value at that check. With `--detail` a pass adds `output`, the accepted text; `explain` always does. `explain` adds `encoding`, `range` and `range_excerpt`. These are the same admission records the C library writes. [C, Python and WebAssembly](../../text-policy-ffi/README.md)
 - `inspect` gives `path`, `edition` and its digest and versions, and `inspection`: `format` (`inspection-experimental-2`), `counts`, `characters` (`items`, `total`, `truncated`), `features` (nonzero counts of categories, properties and scripts), `scripts`, `scalars` (`null`, since the inspector asks for no scalar table), `ingress` and `occurrences`. The inspection is experimental: read it only after checking `format`. `measure` gives `counts` alone. Malformed input gives `failure` (`location` and `reason`) instead.
 - Locations are half-open byte ranges of the original input: `{"kind":"exact","span":[2,5]}`, `disjoint` with `spans`, `covering`, or `whole_field` for a length limit. A repair gives `rule`, `before` (UTF-8 bytes of the text its pass read), `replacement`, `source` (in the original input) and `surviving` (UTF-8 bytes of the accepted text, or `null` when no single range survives). [Coordinates](design.md#coordinates)
-- `--detail` adds `source`, the input bytes in the escaped notation of the human report. `compare` gives `first_difference`, and with `--detail` `before_source` and `after_source`. `anatomy` and `target terminal` give their scalars, clusters or findings with the number left out. [Report fixtures](../tests/fixtures/inspector)
+- `--detail` adds `source`, the input bytes in the escaped notation of the human report. `compare` gives `first_difference`, `ended` (`before` or `after`) when that input is a prefix of the other, and with `--detail` `before_source` and `after_source`. `anatomy` and `target terminal` give their scalars, clusters or findings with the number left out. [Report fixtures](../tests/fixtures/inspector)
 
-A report longer than `--output-bytes` keeps its outcome, `operation`, `label`, paths, the policy string and edition, a refusal's `at`, `counts`, total and first violation, a pass's counts and `repair_count`, and `inspect` or `measure` counts. It leaves out optional detail first (texts, the decoded policy, edition versions), then list entries beyond those, and adds `"cut":true`; a human report ends with `(report cut to the N-byte output cap)`. When even the parts it keeps do not fit, the report is the output capacity error: outcome `stopped`, `error` `output_capacity`, exit 3. When that does not fit either, its headline goes to standard error.
+A report longer than `--output-bytes` leaves out optional detail first (texts, the decoded policy, edition versions), then list entries beyond a refusal's first violation, and adds `"cut":true`; a human report ends with `(report cut to the N-byte output cap)`. Everything else stays: the outcome, `operation`, `label`, paths, the policy string and edition, a refusal's `at`, `counts`, total and first violation, a pass's counts and `repair_count`, and the rest of an `inspect` record, such as its `features` and `scripts`. When that does not fit, the report is the output capacity error: outcome `stopped`, `error` `output_capacity`, `limit`, exit 3. When even that does not fit, a JSON report is the error alone, `{"schema":7,"operation":"inspect","outcome":"stopped","error":"output_capacity","limit":50}`, whatever its length, so a program always reads a document; a human report's headline goes to standard error.
 
 ## Caps
 
 | Flag | Default | Scope |
 | --- | ---: | --- |
-| `--input-bytes` | 131,072 | Bytes of each input, shared by both files in a comparison. A longer input is not evaluated; the inspector reads at most one byte past the cap. |
+| `--input-bytes` | 131,072 | Bytes of each input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it and the flag that raises the cap; the inspector reads at most one byte past the cap. |
 | `--output-bytes` | 16 per input byte, at least 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused value longer than the cap is left out. The default grows with `--input-bytes`, so a check of a large file that `--input-bytes` admits is not stopped by its own accepted copy. |
 | `--storage-bytes` | 72 per input byte plus 65,536: 9,502,720 for the default input cap | Working storage the engine holds at once in `inspect`, `measure`, a policy check, `explain` and `target code-bidi`. A check that copies nothing, such as a pass with no repairs, needs none. `anatomy`, `compare` and `target terminal` use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag. |
-| `--findings` | 100 | Entries listed per list: violations, repairs, characters, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation. Counts and verdicts never depend on it. |
+| `--findings` | 100 | Entries listed per list: violations, repairs, characters, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation and keeps at most its first 64. Counts and verdicts never depend on it. |
 
 An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is cut as [Machine-readable output](#machine-readable-output) describes.

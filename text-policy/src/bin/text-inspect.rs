@@ -1319,8 +1319,47 @@ fn stop(
     paths: &[(&str, &OsStr)],
     error: OperationError,
 ) -> Result<u8, (u8, String)> {
+    // An input over its cap is the first path unless the caller named another.
+    let head = match (head.subject, paths.first()) {
+        (None, Some(&first)) => head.with_subject(first),
+        _ => head,
+    };
     let status = render::stopped(out, args, head.with_status(Status::Stopped(error)), paths)?;
     Ok(status.exit())
+}
+
+/// Whether byte `offset` of `input` falls inside a scalar in `encoding`, after its first byte.
+fn inside_scalar(encoding: InputEncoding, input: &[u8], offset: usize) -> bool {
+    if offset == 0 || offset >= input.len() {
+        return false;
+    }
+    let unit = |offset: usize| match (input.get(offset), input.get(offset + 1)) {
+        (Some(&a), Some(&b)) if encoding == InputEncoding::Utf16Le => u16::from_le_bytes([a, b]),
+        (Some(&a), Some(&b)) => u16::from_be_bytes([a, b]),
+        _ => 0,
+    };
+    match encoding {
+        InputEncoding::Utf8 => input.get(offset).is_some_and(|b| b & 0xC0 == 0x80),
+        // Mid-unit, or at the low surrogate of a pair.
+        _ => offset % 2 == 1 || (0xDC00..=0xDFFF).contains(&unit(offset)),
+    }
+}
+
+/// `starts`, `ends` or `starts and ends` when `range` starts or ends inside a scalar of `input`.
+fn range_inside_scalar(
+    encoding: InputEncoding,
+    input: &[u8],
+    range: &ByteSpan,
+) -> Option<&'static str> {
+    match (
+        inside_scalar(encoding, input, range.start),
+        inside_scalar(encoding, input, range.end),
+    ) {
+        (true, true) => Some("starts and ends"),
+        (true, false) => Some("starts"),
+        (false, true) => Some("ends"),
+        (false, false) => None,
+    }
 }
 
 /// Check `file` against `policy`: write the accepted bytes for `--write`, else report.
@@ -1453,14 +1492,19 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
         }
         Operation::Compare(before, after) => {
             let head = Head::plain("compare", Status::Pass);
-            // The input cap bounds both inputs together.
+            let paths = [("before", before.as_os_str()), ("after", after.as_os_str())];
+            // The input cap bounds each input on its own.
             let a = read(before, input_cap)?;
-            let b = match input_cap.checked_sub(a.len()) {
-                Some(left) => read(after, left)?,
-                None => Vec::new(),
+            let b = if admit(a.len(), caps).is_ok() {
+                read(after, input_cap)?
+            } else {
+                Vec::new()
             };
-            match admit(a.len().saturating_add(b.len()), caps) {
-                Ok(()) => {
+            let over = [(&a, paths[0]), (&b, paths[1])]
+                .into_iter()
+                .find_map(|(bytes, subject)| Some((admit(bytes.len(), caps).err()?, subject)));
+            match over {
+                None => {
                     let common = a.len().min(b.len());
                     let difference = a
                         .iter()
@@ -1475,13 +1519,9 @@ fn run(args: Args, stdout: &mut Stdout) -> Result<u8, (u8, String)> {
                     render::compare(&mut out, &args, head, before, after, &a, &b, difference)?
                         .exit()
                 }
-                Err(error) => stop(
-                    &mut out,
-                    &args,
-                    head,
-                    &[("before", before), ("after", after)],
-                    error,
-                )?,
+                Some((error, subject)) => {
+                    stop(&mut out, &args, head.with_subject(subject), &paths, error)?
+                }
             }
         }
         Operation::Target(Target::CodeBidi, file, edition) => {

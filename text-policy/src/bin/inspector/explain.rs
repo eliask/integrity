@@ -7,14 +7,14 @@ use std::fmt::{self, Write};
 
 use std::ops::Range;
 
-use text_policy::{Admission, Attribution, Location, Policy, Repair, escape};
+use text_policy::{Admission, Attribution, CheckPoint, Location, Policy, Repair, escape};
 
 use super::anatomy::{format_hex, write_hex};
 use super::records;
 use super::render::{
-    Cut, Head, Output, ReasonText, further, human_counts, human_diagnostic, human_first_violation,
-    human_refusal_counts, json_admission, json_escaped, json_source, policy_label, report, s,
-    write_policy_human,
+    Cut, Head, Output, ReasonText, further, further_violations, human_counts, human_diagnostic,
+    human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source,
+    policy_label, report, s, utf16_hint, write_policy_human,
 };
 use super::{Args, ByteSpan, InputEncoding, Status};
 
@@ -258,13 +258,24 @@ impl Explained<'_> {
         }
         write_policy_human(out, self.policy)?;
         out.write_char('\n')?;
+        if self.encoding != InputEncoding::Utf8 {
+            writeln!(
+                out,
+                "  units    orig ranges count bytes of the {} file; counts and pass and output \
+                 ranges count UTF-8 bytes of the decoded text",
+                self.encoding.id()
+            )?;
+        }
         match self.admission {
             Admission::Pass(accepted) => {
-                out.write_str("  counts   ")?;
+                out.write_str("  counts   output ")?;
                 human_counts(out, accepted.counts())?;
                 out.write_char('\n')?;
             }
             Admission::Refuse(refused) => {
+                if self.encoding == InputEncoding::Utf8 && refused.at() == CheckPoint::Ingress {
+                    utf16_hint(out, self.input)?;
+                }
                 out.write_str("  refused  at ")?;
                 human_refusal_counts(out, refused)?;
                 out.write_char('\n')?;
@@ -280,6 +291,9 @@ impl Explained<'_> {
                     write_hex(out, slice)?;
                 }
                 write!(out, "  \"{}\"", escape(slice))?;
+            }
+            if let Some(edge) = super::range_inside_scalar(self.encoding, self.input, range) {
+                write!(out, "  ({edge} inside a scalar)")?;
             }
             out.write_char('\n')?;
         }
@@ -343,7 +357,7 @@ impl Explained<'_> {
                 if skipped > 0 {
                     writeln!(out, "  {skipped} violation{} outside --range", s(skipped))?;
                 }
-                further(out, kept, refused.total(), "violation")?;
+                further_violations(out, kept, refused, self.args.findings_cap)?;
                 if self.args.detail && cut.detail() {
                     human_diagnostic(out, refused)?;
                 }
