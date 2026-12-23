@@ -265,7 +265,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             return [script["code"] for script in full.scripts[item["script_set"]]["scripts"]]
 
         self.assertEqual(
-            [(item["scalar"], item["category"], item["white_space"], scripts_of(item)) for item in full.scalars.items],
+            [(item["scalar"], item["category"], item["white_space"], scripts_of(item)) for item in full.scalars["items"]],
             [
                 (0x20, "Zs", True, None),
                 (0x31, "Nd", False, None),
@@ -279,20 +279,20 @@ class TestTextPolicyBindings(unittest.TestCase):
                 (0xFE00, "Mn", False, None),
             ],
         )
-        self.assertEqual((full.scalars.total, full.scalars.truncated), (10, False))
+        self.assertEqual((full.scalars["total"], full.scalars["truncated"]), (10, False))
         # Script entries count scalars, the two a's twice; the table lists each scalar once.
         self.assertEqual([entry["scalars"] for entry in full.scripts], [3, 1, 1, 1])
 
         # Keeping fewer keeps the lowest, with the exact total, and changes no count.
         four = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=4)
-        self.assertEqual(four.scalars, tp.KeptList(full.scalars.items[:4], total=10, truncated=True))
+        self.assertEqual(four.scalars, {"items": full.scalars["items"][:4], "total": 10, "truncated": True})
         self.assertEqual((four.counts, four.features, four.scripts), (full.counts, full.features, full.scripts))
         exact = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=10)
         self.assertEqual(exact.scalars, full.scalars)
         from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False, scalars=64)
         self.assertEqual(from_bytes.scalars, full.scalars)
         empty = tp.inspect(EDITION_ID, "", options, scalars=4)
-        self.assertEqual(empty.scalars, tp.KeptList([], total=0, truncated=False))
+        self.assertEqual(empty.scalars, {"items": [], "total": 0, "truncated": False})
         with self.assertRaises(tp.TextPolicyError) as too_many:
             tp.inspect(EDITION_ID, text, options, scalars=1 << 32)
         self.assertEqual(too_many.exception.status, tp.STATUS_INVALID_ARGUMENT)
@@ -332,22 +332,22 @@ class TestTextPolicyBindings(unittest.TestCase):
                 location = {"kind": "exact", "span": span}
                 self.assertIn(
                     {"feature": "rule/invisibles@1", "location": location, "match": zwsp},
-                    result.occurrences.items,
+                    result.occurrences["items"],
                 )
                 self.assertEqual(
                     result.characters,
-                    tp.KeptList(
-                        [{"classes": zwsp["classes"], "location": location, "name": "ZERO WIDTH SPACE", "scalar": 0x200B}],
-                        total=1,
-                        truncated=False,
-                    ),
+                    {
+                        "items": [{"classes": zwsp["classes"], "location": location, "name": "ZERO WIDTH SPACE", "scalar": 0x200B}],
+                        "total": 1,
+                        "truncated": False,
+                    },
                 )
                 self.assertIn({"count": 1, "feature": "rule/emoji@1"}, result.features)
         # Keeping less changes no count.
         counted = tp.inspect(EDITION_ID, text, options)
         detailed = tp.inspect(EDITION_ID, text, options, occurrences=64, occurrences_per_feature=8, characters=8)
         self.assertEqual(counted.features, detailed.features)
-        self.assertEqual(counted.characters, tp.KeptList([], total=1, truncated=True))
+        self.assertEqual(counted.characters, {"items": [], "total": 1, "truncated": True})
 
     def test_build_refuses_what_it_cannot_make(self) -> None:
         unknown = tp.STATUS_UNSUPPORTED

@@ -12,7 +12,7 @@ calling the library's inspection.
 
 The records inside the results (counts, repairs, violations, occurrences, characters, scalars)
 are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies, typed
-as the TypedDicts below; a kept list, such as `Refused.violations`, is a `KeptList`.
+as the TypedDicts below; a refusal's violations are a `KeptList`.
 Ranges into the input count bytes for `bytes` input (UTF-16 code units for bytes declared
 `utf-16`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
 `surviving` is a code-point range of the accepted text; its `before` counts UTF-8 bytes of the
@@ -423,14 +423,39 @@ class ScriptSet(TypedDict):
     scripts: list[Script]
 
 
+class KeptOccurrences(TypedDict):
+    """The occurrences an inspection kept, with how many there are in all."""
+
+    items: list[Occurrence]
+    total: int
+    truncated: bool
+
+
+class KeptCharacters(TypedDict):
+    """The characters an inspection kept, with how many there are in all."""
+
+    items: list[Character]
+    total: int
+    truncated: bool
+
+
+class KeptScalars(TypedDict):
+    """The distinct scalars an inspection kept, with how many there are in all."""
+
+    items: list[ScalarFact]
+    total: int
+    truncated: bool
+
+
 _T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
 class KeptList(Generic[_T]):
-    """The first items of a list, in order, and how many there are in all. Iterating, indexing
-    and `len` give the kept items; `total` counts all of them, and `truncated` is True when some
-    are left out, so a short list is never taken for the whole."""
+    """The first items of a list, in order, and how many there are in all: a refusal's
+    violations. Iterating, indexing and `len` give the kept items; `total` counts all of them,
+    and `truncated` is True when some are left out, so a short list is never taken for the
+    whole."""
 
     items: list[_T]
     total: int
@@ -478,18 +503,18 @@ class Refused:
 class Inspection:
     """What a text contains: its `counts`, each counted feature with a nonzero count
     (`features`), one entry per `Script_Extensions` value (`scripts`), the occurrences,
-    characters and distinct scalars kept (`occurrences`, `characters`, `scalars`, each with
-    `total` and `truncated`; `scalars` is None unless asked for), the input's form (`ingress`)
-    and the result's `format`, `INSPECTION_FORMAT`."""
+    characters and distinct scalars kept (`occurrences`, `characters`, `scalars`: `items`,
+    `total`, `truncated`; `scalars` is None unless asked for), the input's form (`ingress`) and
+    the result's `format`, `INSPECTION_FORMAT`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.COMPLETE
-    characters: KeptList[Character]
+    characters: KeptCharacters
     counts: Counts
     features: list[Feature]
     format: str
     ingress: Ingress
-    occurrences: KeptList[Occurrence]
-    scalars: KeptList[ScalarFact] | None
+    occurrences: KeptOccurrences
+    scalars: KeptScalars | None
     scripts: list[ScriptSet]
 
 
@@ -1325,8 +1350,6 @@ def inspect(
             _locate_input_in_code_points(record, input_data)
         outcome = lib.tp_inspection_outcome(out)
         if outcome == INSPECTION_COMPLETE:
-            for key in ("characters", "occurrences", "scalars"):
-                record[key] = None if record[key] is None else _kept(record[key])
             return Inspection(**record)
         if outcome == INSPECTION_INVALID_ENCODING:
             return InvalidEncoding(**record)
@@ -1557,7 +1580,10 @@ __all__ = [
     "InspectionOutcome",
     "InvalidEncoding",
     "InvalidEncodingReason",
+    "KeptCharacters",
     "KeptList",
+    "KeptOccurrences",
+    "KeptScalars",
     "LimitReason",
     "LimitSubject",
     "Location",

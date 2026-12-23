@@ -208,6 +208,24 @@ export interface ScriptSet {
   scalars: number;
   scripts: Script[];
 }
+/** The occurrences an inspection kept, with how many there are in all. */
+export interface KeptOccurrences {
+  items: Occurrence[];
+  total: number;
+  truncated: boolean;
+}
+/** The characters an inspection kept, with how many there are in all. */
+export interface KeptCharacters {
+  items: Character[];
+  total: number;
+  truncated: boolean;
+}
+/** The distinct scalars an inspection kept, with how many there are in all. */
+export interface KeptScalars {
+  items: ScalarFact[];
+  total: number;
+  truncated: boolean;
+}
 /** Inclusive bounds on one unit, counted on the accepted text; a bound left out is open. */
 export interface Bounds {
   max?: number;
@@ -224,9 +242,9 @@ export interface PolicySettings {
 // END RECORDS
 
 /**
- * The first items of a list, in order, with how many there are in all: `total` counts all of
- * them, and `truncated` is true when some are left out. `JSON.stringify` gives the record's form,
- * `{ items, total, truncated }`.
+ * The first items of a list, in order, with how many there are in all, as a refusal's
+ * violations: `total` counts all of them, and `truncated` is true when some are left out.
+ * `JSON.stringify` gives the record's form, `{ items, total, truncated }`.
  */
 export interface KeptList<T> extends Array<T> {
   readonly total: number;
@@ -256,13 +274,13 @@ export type Admission = Pass | Refusal;
 /** Experimental: what a text contains under one edition. */
 export interface Inspection {
   outcome: typeof INSPECTION_COMPLETE;
-  characters: KeptList<Character>;
+  characters: KeptCharacters;
   counts: Counts;
   features: Feature[];
   format: string;
   ingress: Ingress;
-  occurrences: KeptList<Occurrence>;
-  scalars: KeptList<ScalarFact> | null;
+  occurrences: KeptOccurrences;
+  scalars: KeptScalars | null;
   scripts: ScriptSet[];
 }
 

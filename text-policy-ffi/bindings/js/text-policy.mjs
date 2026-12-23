@@ -13,8 +13,8 @@
  *
  * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
  * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
- * in them, the indices `text.slice(start, end)` uses; bytes are located in bytes. A kept list,
- * such as a refusal's `violations`, is an array with `total` and `truncated`. A
+ * in them, the indices `text.slice(start, end)` uses; bytes are located in bytes. A refusal's
+ * `violations` are an array with `total` and `truncated`. A
  * repair's `surviving` is a range of UTF-16 code units of the accepted text; its `before` counts
  * UTF-8 bytes of the repair pass's input.
  */
@@ -307,7 +307,6 @@ function asInput(input, what) {
  * JSON is the record's form again.
  */
 function keptList(record) {
-  if (record === null) return null;
   const { items, total, truncated } = record;
   return Object.defineProperties(items, {
     total: { value: total, enumerable: true },
@@ -915,11 +914,6 @@ class WasmRuntime {
       const outcome = this.exports.tp_inspection_outcome(handle) >>> 0;
       if (outcome !== INSPECTION_COMPLETE && outcome !== INSPECTION_INVALID_ENCODING) {
         throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_inspection_outcome returned ${outcome}`);
-      }
-      if (outcome === INSPECTION_COMPLETE) {
-        for (const key of ["characters", "occurrences", "scalars"]) {
-          record[key] = keptList(record[key]);
-        }
       }
       return { outcome, ...record };
     } finally {

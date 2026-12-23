@@ -43,8 +43,8 @@ with tp.Policy.parse(pinned) as policy:
 
 # Inspection is experimental: counts under one edition, with no policy.
 found = tp.inspect(EDITION, "Caf\u00e9 \u0430", options, rules=[], packs=False, scalars=3)
-print(found.format, [entry["scalars"] for entry in found.scripts], found.scalars.total)
-print(found.scalars[1])
+print(found.format, [entry["scalars"] for entry in found.scripts], found.scalars["total"])
+print(found.scalars["items"][1])
 ```
 
 ```text
@@ -104,7 +104,7 @@ try {
 // Inspection is experimental: counts under one edition, with no policy.
 const found = tp.inspect(EDITION, "Caf\u{E9} \u{430}", options, { rules: [], packs: false, scalars: 3 });
 console.log(found.format, found.scripts.map((entry) => entry.scalars), found.scalars.total);
-console.log(found.scalars[1]);
+console.log(found.scalars.items[1]);
 ```
 
 ```text
@@ -336,7 +336,7 @@ For `"e\u0301\U0001F600x\u200b!"` the zero width space is at `[4, 5]` in Python 
 `tp_admission_json()` writes canonical JSON (RFC 8785): sorted keys, no whitespace, UTF-8 strings, integers only. The bindings give the same members, typed: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, violations, diagnostic)`, JavaScript as one object with `outcome`, and `text` for a pass.
 
 - The records inside are the JSON's dicts and objects, declared once as Python TypedDicts (`tp.Violation`, `tp.Location`, `tp.Reason`, `tp.Repair` and the rest, with the `py.typed` marker), from which [record_types.py](bindings/record_types.py) writes the TypeScript declarations in `text-policy.d.ts`. A union such as `Location` or `Reason` is told apart by its `kind`.
-- A kept list, `violations` here and an inspection's `occurrences`, `characters` and `scalars`, iterates over its items and has `total` and `truncated`: a `tp.KeptList` in Python, an array in JavaScript. `JSON.stringify` writes a JavaScript kept list in the record's form, `{"items": [...], "total": N, "truncated": B}`, and `dataclasses.asdict` gives that form in Python.
+- A refusal's `violations` iterate over the violations and have `total` and `truncated`: a `tp.KeptList` in Python, an array in JavaScript. `JSON.stringify` writes the JavaScript array in the record's form, `{"items": [...], "total": N, "truncated": B}`, and `dataclasses.asdict` gives that form in Python. An inspection's kept lists, which are experimental, keep the record's form.
 
 ### A pass
 

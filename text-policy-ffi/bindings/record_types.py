@@ -67,6 +67,9 @@ RECORDS = [
     "ScalarFact",
     "Script",
     "ScriptSet",
+    "KeptOccurrences",
+    "KeptCharacters",
+    "KeptScalars",
     "Bounds",
     "PolicySettings",
 ]
@@ -240,13 +243,13 @@ SHAPES: dict[str, type] = {
     "inspection": typing.TypedDict(
         "Inspected",
         {
-            "characters": kept(tp.Character),
+            "characters": tp.KeptCharacters,
             "counts": tp.Counts,
             "features": list[tp.Feature],
             "format": str,
             "ingress": tp.Ingress,
-            "occurrences": kept(tp.Occurrence),
-            "scalars": kept(tp.ScalarFact) | None,
+            "occurrences": tp.KeptOccurrences,
+            "scalars": tp.KeptScalars | None,
             "scripts": list[tp.ScriptSet],
         },
     ),

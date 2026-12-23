@@ -212,7 +212,7 @@ test("inspect keeps the lowest distinct scalars with their facts", () => {
   const scriptsOf = (item) =>
     item.script_set === null ? null : full.scripts[item.script_set].scripts.map((script) => script.code);
   assert.deepEqual(
-    full.scalars.map((item) => [item.scalar, item.category, item.white_space, scriptsOf(item)]),
+    full.scalars.items.map((item) => [item.scalar, item.category, item.white_space, scriptsOf(item)]),
     [
       [0x20, "Zs", true, null],
       [0x31, "Nd", false, null],
@@ -233,7 +233,7 @@ test("inspect keeps the lowest distinct scalars with their facts", () => {
   );
   // Keeping fewer keeps the lowest, with the exact total, and changes no count.
   const four = tp.inspect(EDITION_ID, text, options, { ...request, scalars: 4 });
-  assert.deepEqual(asRecord(four.scalars), { items: asRecord(full.scalars).items.slice(0, 4), total: 10, truncated: true });
+  assert.deepEqual(four.scalars, { items: full.scalars.items.slice(0, 4), total: 10, truncated: true });
   assert.deepEqual([four.counts, four.features, four.scripts], [full.counts, full.features, full.scripts]);
   assert.deepEqual(tp.inspect(EDITION_ID, text, options, { ...request, scalars: 10 }).scalars, full.scalars);
   assert.deepEqual(tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, request).scalars, full.scalars);
@@ -278,7 +278,7 @@ test("inspect locates occurrences and characters in the input's units", () => {
     const result = tp.inspect(EDITION_ID, input, options, detail);
     const location = { kind: "exact", span };
     assert.ok(
-      result.occurrences.some(
+      result.occurrences.items.some(
         (o) => JSON.stringify(o) === JSON.stringify({ feature: "rule/invisibles@1", location, match: zwsp }),
       ),
       JSON.stringify(result.occurrences),
@@ -299,7 +299,7 @@ test("inspect locates occurrences and characters in the input's units", () => {
   // skipPlainWhitespace leaves U+0020 and U+000A out of the characters kept.
   const spaced = "a b\nc\u{A0}";
   const kept = (skipPlainWhitespace) =>
-    tp.inspect(EDITION_ID, spaced, options, { characters: 8, skipPlainWhitespace }).characters.map((c) => c.scalar);
+    tp.inspect(EDITION_ID, spaced, options, { characters: 8, skipPlainWhitespace }).characters.items.map((c) => c.scalar);
   assert.deepEqual([kept(false), kept(true)], [[0x20, 0x0a, 0xa0], [0xa0]]);
 });
 
