@@ -351,6 +351,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       syncCaretAndSelection(ev);
     }
   };
+  let onDocumentPaste = null;
   if (typeof document !== "undefined") {
     document.addEventListener("selectionchange", onDocumentSelectionChange);
   }
@@ -372,7 +373,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       callbacks.onInputText?.(textInput.value, { isComposing });
       syncCaretAndSelection();
     });
-    textInput.addEventListener("paste", (ev) => {
+    const handlePaste = (ev) => {
       if (!ev.clipboardData || typeof ev.clipboardData.getData !== "function") return;
       const rawPasted = ev.clipboardData.getData("text/plain");
       if (typeof rawPasted !== "string") return;
@@ -411,7 +412,19 @@ export function createMarkedTextView(container, callbacks = {}) {
         displayStart: selStart,
         displayEnd: selEnd,
       });
-    });
+    };
+    textInput.addEventListener("paste", handlePaste);
+    // A paste anywhere on the page, such as on a freshly opened page where nothing has focus,
+    // goes into the editor, as if the reader had clicked it first. A paste into another field
+    // (a limit box, a select) stays there.
+    onDocumentPaste = (ev) => {
+      const target = ev.target;
+      if (ev.defaultPrevented || target === textInput) return;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) return;
+      textInput.focus({ preventScroll: true });
+      handlePaste(ev);
+    };
+    document.addEventListener("paste", onDocumentPaste);
     textInput.addEventListener("scroll", () => {
       syncMirrorAndHeight(textInput.value);
       renderOverlayAndBands(latestVm);
@@ -1067,6 +1080,8 @@ export function createMarkedTextView(container, callbacks = {}) {
           textContent: seg.token,
           "data-marker-id": seg.markerId,
           "aria-label": `${seg.label} (${seg.codePointHex})`,
+          // The strip repeats the text's own markers, which are the keyboard route to each one.
+          tabIndex: -1,
           "aria-expanded": String(isSelected),
           onClick: () => callbacks.onSelectMarker?.(seg.markerId),
         }),
@@ -1363,6 +1378,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("selectionchange", onDocumentSelectionChange);
+        if (onDocumentPaste) document.removeEventListener("paste", onDocumentPaste);
       }
       root.removeEventListener("dragover", onDragOver);
       root.removeEventListener("drop", onDrop);

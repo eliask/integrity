@@ -79,6 +79,17 @@ export function createReviewView(container, callbacks = {}) {
       ...row.detailLines.map((line) =>
         el("p", { className: "itd-review-note", "data-role": "review-note", textContent: line }),
       ),
+      row.explanation
+        ? el("p", { className: "itd-review-explain", "data-role": "review-explanation", textContent: row.explanation })
+        : null,
+      row.nextStep
+        ? el(
+            "p",
+            { className: "itd-review-next", "data-role": "review-next-step" },
+            el("strong", { textContent: "What to do: " }),
+            row.nextStep,
+          )
+        : null,
     );
   };
 

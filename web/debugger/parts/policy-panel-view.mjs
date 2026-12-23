@@ -242,6 +242,17 @@ export function createPolicyPanelView(target, callbacks = {}) {
   const appliedLength = appliedPart("Length", "policy-limits");
   const appliedBom = appliedPart("Byte-order mark", "policy-bom");
   const appliedEdition = appliedPart("Unicode edition", "policy-edition");
+  const appliedParts = el(
+    "dl",
+    { className: "itd-applied-parts" },
+    appliedRepertoire.row,
+    appliedLength.row,
+    appliedBom.row,
+    appliedEdition.row,
+  );
+  const copyStringButton = copyButton("Copy string", "copy-policy-string", () => callbacks.onCopyPolicyString?.());
+  const copyLinkButton = copyButton("Copy link", "copy-page-link", () => callbacks.onCopyPageLink?.());
+  const appliedCommand = el("p", { className: "itd-applied-command", "data-role": "policy-command" });
   const policyStringRoot = el(
     "section",
     {
@@ -257,27 +268,19 @@ export function createPolicyPanelView(target, callbacks = {}) {
       el(
         "div",
         { className: "itd-copy-row" },
-        copyButton("Copy string", "copy-policy-string", () => callbacks.onCopyPolicyString?.()),
-        copyButton("Copy link", "copy-page-link", () => callbacks.onCopyPageLink?.()),
+        copyStringButton,
+        copyLinkButton,
       ),
     ),
     appliedLabel,
     appliedNote,
-    el(
-      "dl",
-      { className: "itd-applied-parts" },
-      appliedRepertoire.row,
-      appliedLength.row,
-      appliedBom.row,
-      appliedEdition.row,
-    ),
+    appliedParts,
     policyStringCode,
+    appliedCommand,
     el(
       "p",
       { className: "itd-policy-string-note" },
-      "Pass it to ",
-      el("code", { className: "itd-policy-code", textContent: "text-inspect --policy-string" }),
-      " to check files with this exact policy. The page link keeps it too. Both name the Unicode edition, the character data the policy checks with, so they give the same result wherever that edition is installed.",
+      "The page link keeps it too. Both name the Unicode edition, the character data the policy checks with.",
     ),
   );
   headRoot.append(lengthRoot, headFoot, policyStringRoot);
@@ -657,10 +660,23 @@ export function createPolicyPanelView(target, callbacks = {}) {
       syncLength(panel.limits);
 
       const applied = panel.applied;
-      policyStringRoot.hidden = !applied;
-      appliedLabel.textContent = applied?.label ?? "";
-      appliedNote.textContent = applied?.labelNote ?? "";
-      appliedNote.hidden = !applied?.labelNote;
+      // An incomplete selection is no policy: nothing stale is shown and nothing can be copied.
+      const incomplete = panel.policyIncomplete;
+      policyStringRoot.hidden = !applied && !incomplete;
+      policyStringRoot.classList.toggle("is-incomplete", Boolean(incomplete));
+      copyStringButton.disabled = !applied;
+      copyLinkButton.disabled = !applied;
+      appliedLabel.textContent = incomplete ? "No valid policy" : (applied?.label ?? "");
+      appliedNote.textContent = incomplete ?? applied?.labelNote ?? "";
+      appliedNote.hidden = !incomplete && !applied?.labelNote;
+      appliedParts.hidden = !applied;
+      policyStringCode.hidden = !applied;
+      appliedCommand.hidden = !applied?.command;
+      appliedCommand.replaceChildren(
+        ...(applied?.command
+          ? ["Equivalent command: ", el("code", { className: "itd-policy-code", textContent: applied.command })]
+          : []),
+      );
       appliedRepertoire.value.textContent = applied?.repertoire ?? "";
       appliedLength.value.textContent = applied?.length ?? "";
       appliedBom.value.textContent = applied?.bom ?? "";
