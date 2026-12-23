@@ -11,6 +11,12 @@
     feature = "pack-cjk"
 ))]
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used
+)]
 
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
