@@ -399,7 +399,7 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
-        (4, 4)
+        (5, 5)
     );
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
@@ -3663,6 +3663,208 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
             TP_STATUS_INVALID_ARGUMENT
         );
         tp_cleaning_free(ptr::null_mut());
+        tp_policy_free(policy);
+    }
+}
+
+/// Describe finding `index` of `admission` from the byte `input` it read: the status and the words.
+fn describe_bytes(
+    admission: *const TpAdmission,
+    index: usize,
+    encoding: TpEncoding,
+    input: &[u8],
+) -> (TpStatus, String) {
+    let mut needed = 0usize;
+    // SAFETY: `input` outlives the call; a null buffer with capacity 0 measures.
+    let status = unsafe {
+        tp_admission_finding_describe(
+            admission,
+            index,
+            encoding,
+            input.as_ptr(),
+            input.len(),
+            ptr::null_mut(),
+            0,
+            &raw mut needed,
+        )
+    };
+    if status != TP_STATUS_BUFFER_TOO_SMALL {
+        assert_eq!(needed, 0, "no length without words");
+        return (status, String::new());
+    }
+    let mut words = vec![0u8; needed];
+    let mut len = 0usize;
+    // SAFETY: As above, with a buffer of the measured length.
+    let status = unsafe {
+        tp_admission_finding_describe(
+            admission,
+            index,
+            encoding,
+            input.as_ptr(),
+            input.len(),
+            words.as_mut_ptr(),
+            words.len(),
+            &raw mut len,
+        )
+    };
+    assert_eq!((status, len), (TP_STATUS_OK, needed));
+    (status, String::from_utf8(words).unwrap_or_default())
+}
+
+/// Every description of a UTF-8 input under `policy`.
+fn descriptions(policy: *const TpPolicy, input: &str) -> Vec<String> {
+    let (status, admission) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF8,
+        input.as_bytes(),
+        &options_for(4096),
+        false,
+    );
+    assert_eq!(status, TP_STATUS_OK);
+    let words = (0..)
+        .map(|index| describe_bytes(admission, index, TP_ENCODING_UTF8, input.as_bytes()))
+        .take_while(|(status, _)| *status == TP_STATUS_OK)
+        .map(|(_, words)| words)
+        .collect();
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(admission) };
+    words
+}
+
+/// The catalogue's phrase completing "Your name ..." for a rule or reason ID.
+fn found(id: &str) -> &'static str {
+    text_policy::catalogue::explain(id).map_or("", |entry| entry.found)
+}
+
+#[test]
+fn each_finding_reads_as_words_with_the_text_before_it() {
+    let policy = build(&[
+        Set::Preset("label@1"),
+        Set::Action("paste-debris@1", TP_ACTION_REJECT),
+        Set::Pack("latin-text@1"),
+        Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(40)),
+    ]);
+    let invisible = found("invisibles@1");
+    assert_eq!(
+        descriptions(policy, "Jo\u{200B}hn"),
+        [format!("{invisible} (ZERO WIDTH SPACE, U+200B) after 'Jo'")]
+    );
+    assert_eq!(
+        descriptions(policy, "\u{200B}John"),
+        [format!(
+            "{invisible} (ZERO WIDTH SPACE, U+200B) at the start"
+        )]
+    );
+    // A length limit gives its numbers in the catalogue's unit.
+    assert_eq!(
+        descriptions(policy, "ab"),
+        [format!("{} (2 graphemes, at least 3)", found("limit:min"))]
+    );
+    // An earlier invisible character in the quoted text is shown by its code point.
+    assert_eq!(
+        descriptions(policy, "a\u{200B}b\u{200B}c").get(1),
+        Some(&format!(
+            "{invisible} (ZERO WIDTH SPACE, U+200B) after 'a<U+200B>b'"
+        ))
+    );
+    // At most 12 graphemes, cut at a grapheme boundary: neither the flag nor the accented letter
+    // is split.
+    let flags = "\u{1F1EB}\u{1F1EE}";
+    let long = format!("ab{flags}e\u{301}cdefghijkl\u{200B}");
+    assert_eq!(
+        descriptions(policy, &long).last().map(String::as_str),
+        Some(
+            format!("{invisible} (ZERO WIDTH SPACE, U+200B) after '...{flags}e\u{301}cdefghijkl'")
+                .as_str()
+        )
+    );
+    // A malformed input is quoted up to the first malformed byte.
+    let (_, malformed) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF8,
+        b"ab\xFFc",
+        &options_for(64),
+        false,
+    );
+    assert_eq!(
+        describe_bytes(malformed, 0, TP_ENCODING_UTF8, b"ab\xFFc"),
+        (
+            TP_STATUS_OK,
+            format!("{} after 'ab'", found("invalid_encoding:invalid_utf8"))
+        )
+    );
+    // The input must be the one admitted: too short, or cut inside a character there.
+    for wrong in [&b"a"[..], b"a\xC3\xA9"] {
+        assert_eq!(
+            describe_bytes(malformed, 0, TP_ENCODING_UTF8, wrong).0,
+            TP_STATUS_INVALID_ARGUMENT
+        );
+    }
+    assert_eq!(
+        describe_bytes(malformed, 1, TP_ENCODING_UTF8, b"ab\xFFc").0,
+        TP_STATUS_INVALID_ARGUMENT,
+        "past the last finding"
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(malformed) };
+    let (_, pass) = admit_bytes(policy, TP_ENCODING_UTF8, b"alice", &options_for(64), false);
+    assert_eq!(
+        describe_bytes(pass, 0, TP_ENCODING_UTF8, b"alice").0,
+        TP_STATUS_UNSUPPORTED
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(pass) };
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn descriptions_quote_utf16_inputs_and_count_lines() {
+    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let text = "first line\nsecond \u{202E}line";
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (status, admission) = admit_units(policy, &units, &options_for(4096), false);
+    assert_eq!(status, TP_STATUS_OK);
+    let mut words = vec![0u8; 256];
+    let mut len = 0usize;
+    // SAFETY: `units` and `words` outlive the call.
+    let status = unsafe {
+        tp_admission_finding_describe_utf16(
+            admission,
+            0,
+            units.as_ptr(),
+            units.len(),
+            words.as_mut_ptr(),
+            words.len(),
+            &raw mut len,
+        )
+    };
+    assert_eq!(status, TP_STATUS_OK);
+    words.truncate(len);
+    assert_eq!(
+        String::from_utf8(words).unwrap_or_default(),
+        format!(
+            "{} (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'second ' on line 2",
+            found("bidi-controls@1")
+        )
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(admission) };
+    // The same text as UTF-16LE bytes is located in bytes.
+    let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let (_, admission) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF16_LE,
+        &bytes,
+        &options_for(4096),
+        false,
+    );
+    let (status, words) = describe_bytes(admission, 0, TP_ENCODING_UTF16_LE, &bytes);
+    assert_eq!(status, TP_STATUS_OK);
+    assert!(words.ends_with("after 'second ' on line 2"), "{words}");
+    // SAFETY: Freed once.
+    unsafe {
+        tp_admission_free(admission);
         tp_policy_free(policy);
     }
 }

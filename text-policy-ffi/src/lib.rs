@@ -11,6 +11,7 @@
     clippy::indexing_slicing
 )]
 
+mod describe;
 mod json;
 // The JSON form of the admission and inspection records, shared with the inspector and the
 // debugger.
@@ -55,7 +56,7 @@ pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MI
 /// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*`, `tp_review_*`,
 /// `tp_transform_*` and `tp_clean_*` entry points and the findings of an admission. Inspection
 /// results' meaning is the inspection format tag's.
-pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 4;
+pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 5;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -2128,6 +2129,165 @@ impl fmt::Display for FindingName {
             Some(kind) => out.write_str(&kind.label(self.edition)),
             None => Ok(()),
         }
+    }
+}
+
+/// Experimental: write finding `index` of a refusal in words for the person who typed the text,
+/// from the catalogue's phrases ([`describe`]). `input` must be the input the admission read, in
+/// the same encoding: the description quotes the text before the finding from it.
+///
+/// # Safety
+/// - `admission` must be `NULL` or point to a live `TpAdmission`.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_admission_finding_describe(
+    admission: *const TpAdmission,
+    index: usize,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let input = unsafe { slice_from_raw_bytes(input_ptr, input_len) }
+            .ok_or(TP_STATUS_INVALID_ARGUMENT)
+            .and_then(|bytes| byte_input(encoding, bytes));
+        // SAFETY: Upheld by the caller.
+        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+    })
+}
+
+/// Experimental: [`tp_admission_finding_describe`] for an admission of native-endian UTF-16 code
+/// units.
+///
+/// # Safety
+/// - `admission` must be `NULL` or point to a live `TpAdmission`.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned and valid for `units_len`
+///   `u16`s.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_admission_finding_describe_utf16(
+    admission: *const TpAdmission,
+    index: usize,
+    units_ptr: *const u16,
+    units_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let input = unsafe { slice_from_raw_u16(units_ptr, units_len) }
+            .map(Input::Utf16Units)
+            .ok_or(TP_STATUS_INVALID_ARGUMENT);
+        // SAFETY: Upheld by the caller.
+        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+    })
+}
+
+/// Describe finding `index` of `admission`, quoting `input`.
+///
+/// # Safety
+/// `admission` must be `NULL` or live; `out_len` and `out_buf` as for [`write_json`].
+unsafe fn describe_finding(
+    admission: *const TpAdmission,
+    index: usize,
+    input: Result<Input<'_>, TpStatus>,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
+        return TP_STATUS_INVALID_ARGUMENT;
+    }
+    // SAFETY: `out_len` is non-null and the caller guarantees it is writable.
+    unsafe { *out_len = 0 };
+    // SAFETY: Upheld by the caller.
+    let (handle, refused) = match unsafe { refusal(admission) } {
+        Ok(found) => found,
+        Err(status) => return status,
+    };
+    let input = match input {
+        Ok(input) => input,
+        Err(status) => return status,
+    };
+    let findings = refused.findings(handle.edition);
+    let Some(finding) = findings.get(index) else {
+        return TP_STATUS_INVALID_ARGUMENT;
+    };
+    let before = match describe::context_end(&finding).map(|end| decoded_prefix(&input, end)) {
+        None => Ok(String::new()),
+        Some(prefix) => prefix,
+    };
+    let before = match before {
+        Ok(before) => before,
+        Err(status) => return status,
+    };
+    let description = describe::Description {
+        finding,
+        edition: handle.edition,
+        before: &before,
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        write_json(out_buf, out_cap, out_len, |sink| {
+            write!(sink, "{description}")
+        })
+    }
+}
+
+/// The first `end` units of `input` decoded: `INVALID_ARGUMENT` when they are not a well-formed
+/// text of whole characters, as when `input` is not the text the admission read.
+fn decoded_prefix(input: &Input<'_>, end: usize) -> Result<String, TpStatus> {
+    let units = |bytes: &[u8], from: fn([u8; 2]) -> u16| -> Option<Vec<u16>> {
+        let bytes = bytes.get(..end)?;
+        if bytes.len() % 2 != 0 {
+            return None;
+        }
+        let mut units = Vec::new();
+        units.try_reserve_exact(bytes.len() / 2).ok()?;
+        units.extend(bytes.chunks_exact(2).map(|pair| {
+            from([
+                pair.first().copied().unwrap_or(0),
+                pair.get(1).copied().unwrap_or(0),
+            ])
+        }));
+        Some(units)
+    };
+    let decode = |units: &[u16]| -> Result<String, TpStatus> {
+        let mut text = String::new();
+        text.try_reserve_exact(units.len().saturating_mul(3))
+            .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
+        for c in char::decode_utf16(units.iter().copied()) {
+            text.push(c.map_err(|_| TP_STATUS_INVALID_ARGUMENT)?);
+        }
+        Ok(text)
+    };
+    match *input {
+        Input::Utf8Bytes(bytes) => {
+            let prefix = bytes.get(..end).ok_or(TP_STATUS_INVALID_ARGUMENT)?;
+            let text = std::str::from_utf8(prefix).map_err(|_| TP_STATUS_INVALID_ARGUMENT)?;
+            let mut owned = String::new();
+            owned
+                .try_reserve_exact(text.len())
+                .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
+            owned.push_str(text);
+            Ok(owned)
+        }
+        Input::Utf16LeBytes(bytes) => {
+            decode(&units(bytes, u16::from_le_bytes).ok_or(TP_STATUS_INVALID_ARGUMENT)?)
+        }
+        Input::Utf16BeBytes(bytes) => {
+            decode(&units(bytes, u16::from_be_bytes).ok_or(TP_STATUS_INVALID_ARGUMENT)?)
+        }
+        Input::Utf16Units(units) => decode(units.get(..end).ok_or(TP_STATUS_INVALID_ARGUMENT)?),
+        _ => Err(TP_STATUS_UNSUPPORTED),
     }
 }
 

@@ -247,7 +247,7 @@ def kept(item: object) -> type:
 # `text`, `proposed` and `admission`, and `JSON.stringify` of a JavaScript result less `outcome`,
 # `text`, `proposed` and `admission`. A cleaning's admission is checked as a pass or a refusal. A
 # refusal's `diagnostic` is absent from the C record unless asked for, and None or null in the
-# bindings when not kept.
+# bindings when not kept; its `descriptions` come only from the bindings.
 SHAPES: dict[str, type] = {
     "pass": typing.TypedDict("Pass", {"counts": tp.Counts, "ingress": tp.Ingress, "repairs": list[tp.Repair]}),
     "refusal": typing.TypedDict(
@@ -257,6 +257,7 @@ SHAPES: dict[str, type] = {
             "counts": list[tp.SubjectCount],
             "diagnostic": typing.NotRequired[tp.Diagnostic | None],
             "findings": typing.NotRequired[tp.Findings | None],
+            "descriptions": typing.NotRequired[list[str] | None],
             "violations": kept(tp.Violation),
         },
     ),

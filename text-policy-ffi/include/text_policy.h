@@ -26,7 +26,7 @@ extern "C" {
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
  *   new major version and a new library name.
- * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 4, and for inspection results
+ * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 5, and for inspection results
  *   the format tag `tp_inspection_format()` returns): inspection, which counts
  *   what a text contains under one edition with no policy, review with the
  *   `review@1` warning classification, a refusal's findings grouped by
@@ -780,7 +780,7 @@ tp_status_t tp_admission_json(
  * every inspection request.
  */
 
-#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(4)
+#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(5)
 
 /* Return the experimental ABI version implemented by this library (`TP_EXPERIMENTAL_ABI_VERSION`). */
 uint32_t tp_experimental_abi_version(void);
@@ -861,6 +861,50 @@ tp_status_t tp_admission_finding_reason(
 tp_status_t tp_admission_finding_name(
     const TpAdmission *admission,
     size_t index,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Write finding `index` in words for the person who typed the text, as UTF-8
+ * with no NUL terminator, the way a JSON writer does. The words complete a
+ * sentence whose subject is the field: the catalogue's `found` phrase, the
+ * character's name and code point when the finding has one, then the text
+ * before it on its line, at most 12 graphemes cut at a grapheme boundary, with
+ * the line number after the first line, or a length limit's numbers:
+ *
+ *     contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'
+ *     is shorter than this field requires (2 graphemes, at least 3)
+ *
+ * so `printf("Your display name %.*s.\n", (int)len, buf)` shows it. A
+ * character in the quoted text that a reader could not see appears as
+ * `<U+XXXX>`. The catalogue's English can change in any release; key your own
+ * translations by `reason_id`.
+ *
+ * `input_ptr` must be the input the admission read, in the same encoding; for
+ * native UTF-16 units call `tp_admission_finding_describe_utf16()`. Returns
+ * `TP_STATUS_INVALID_ARGUMENT` for an `index` past the findings, or an input
+ * too short for the finding or cut inside a character there, and
+ * `TP_STATUS_UNSUPPORTED` for a pass.
+ */
+tp_status_t tp_admission_finding_describe(
+    const TpAdmission *admission,
+    size_t index,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/* `tp_admission_finding_describe()` for an admission of native UTF-16 code units. */
+tp_status_t tp_admission_finding_describe_utf16(
+    const TpAdmission *admission,
+    size_t index,
+    const uint16_t *units_ptr,
+    size_t units_len,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len

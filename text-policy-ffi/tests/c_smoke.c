@@ -315,6 +315,19 @@ int main(void) {
     check(limit.reason == TP_REASON_LIMIT && limit.unit == TP_UNIT_GRAPHEMES && limit.bound == 3 && limit.actual == 4
               && limit.reason_id_len == strlen("limit:max") && memcmp(limit.reason_id, "limit:max", 9) == 0,
           "a limit's unit, bound and actual length");
+    /* Experimental: the finding in words, measured first, as a JSON writer is. */
+    size_t words_len = 0;
+    check(tp_admission_finding_describe(too_long, 0, TP_ENCODING_UTF8, TP_STR("abcd"), NULL, 0, &words_len)
+              == TP_STATUS_BUFFER_TOO_SMALL,
+          "describe measures");
+    char words[256];
+    const char *numbers = " (4 graphemes, at most 3)";
+    check(words_len < sizeof(words)
+              && tp_admission_finding_describe(too_long, 0, TP_ENCODING_UTF8, TP_STR("abcd"), (uint8_t *)words,
+                                               sizeof(words), &words_len) == TP_STATUS_OK
+              && words_len > strlen(numbers)
+              && memcmp(words + words_len - strlen(numbers), numbers, strlen(numbers)) == 0,
+          "a limit described with its numbers");
     tp_admission_free(too_long);
     tp_policy_free(limited);
 
