@@ -93,6 +93,10 @@ const VALID_LIMIT_DIRECTIONS = Object.freeze(["max", "min"]);
 const VALID_SOURCE_ENCODINGS = Object.freeze(["utf-8", "utf-16le", "utf-16be", "utf-16"]);
 const VALID_OFFSET_UNITS = Object.freeze(["bytes", "utf16_units"]);
 const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse"]);
+// The checks a refusal can leave unrun, in the order admission runs them.
+const VALID_CHECKS = Object.freeze(["repairs", "rules", "normalization", "limits"]);
+const VALID_CHANGE_PRECISIONS = Object.freeze(["exact", "composed", "coarse"]);
+const VALID_CLEAN_KINDS = Object.freeze(["accepted", "refused"]);
 export const VALID_OPS = Object.freeze([
   "capabilities",
   "register-specimen",
@@ -101,6 +105,7 @@ export const VALID_OPS = Object.freeze([
   "inspect-range",
   "read-value",
   "review",
+  "clean",
 ]);
 const VALID_RPC_ERROR_CODES = Object.freeze([
   "invalid-request",
@@ -321,8 +326,20 @@ export function validateCapabilities(capabilities) {
 
 export function validateCatalogue(catalogue) {
   assertPlainObject(catalogue, "catalogue");
-  if (!Array.isArray(catalogue.presets) || !Array.isArray(catalogue.packs) || !Array.isArray(catalogue.rules)) {
-    throw new ProtocolError("invalid-catalogue", "catalogue must define presets, packs, and rules arrays");
+  if (
+    !Array.isArray(catalogue.checks) ||
+    !Array.isArray(catalogue.presets) ||
+    !Array.isArray(catalogue.packs) ||
+    !Array.isArray(catalogue.rules)
+  ) {
+    throw new ProtocolError("invalid-catalogue", "catalogue must define checks, presets, packs, and rules arrays");
+  }
+  // What each check a refusal can leave unrun is called, and what not running it means.
+  for (const check of catalogue.checks) {
+    assertPlainObject(check, "catalogue.check");
+    assertEnum(check.id, VALID_CHECKS, "unknown-check", "catalogue.check.id");
+    assertString(check.title, "catalogue.check.title");
+    assertString(check.explanation, "catalogue.check.explanation");
   }
   for (const preset of catalogue.presets) {
     assertPlainObject(preset, "catalogue.preset");
@@ -794,7 +811,79 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
     return outcome;
   }
   validateRefusalRecord(outcome.refusal, `${label}.refusal`);
+  validateChecksNotRun(outcome.checks_not_run, `${label}.checks_not_run`);
   return outcome;
+}
+
+/** The checks a refusal left unrun, as the engine lists them: known IDs in admission order. */
+function validateChecksNotRun(checks, label) {
+  if (!Array.isArray(checks)) {
+    throw new ProtocolError("invalid-shape", `${label} must be an array`);
+  }
+  let last = -1;
+  for (const [i, id] of checks.entries()) {
+    assertEnum(id, VALID_CHECKS, "unknown-check", `${label}[${i}]`);
+    const at = VALID_CHECKS.indexOf(id);
+    if (at <= last) throw new ProtocolError("invalid-shape", `${label} must list each check once, in order`);
+    last = at;
+  }
+  return checks;
+}
+
+/**
+ * One net change, as the shared record writes it: its ranges in UTF-8 bytes of the original and
+ * of the result, the text it removed and inserted, and the recipe positions and rules behind it.
+ */
+function validateChangeRecord(change, label = "change") {
+  assertPlainObject(change, label);
+  if (!Array.isArray(change.operations) || !Array.isArray(change.rules)) {
+    throw new ProtocolError("invalid-shape", `${label}.operations and .rules must be arrays`);
+  }
+  change.operations.forEach((n, i) => assertIndex(n, `${label}.operations[${i}]`, 63));
+  change.rules.forEach((r, i) => assertNonEmptyString(r, `${label}.rules[${i}]`));
+  validateRecordSpan(change.original, `${label}.original`);
+  validateRecordSpan(change.output, `${label}.output`);
+  assertEnum(change.precision, VALID_CHANGE_PRECISIONS, "unknown-precision", `${label}.precision`);
+  assertString(change.removed, `${label}.removed`);
+  assertString(change.replacement, `${label}.replacement`);
+  return change;
+}
+
+/**
+ * A cleaning: the changes in position order, the text in a buffer, the names of the characters
+ * the changes touch, and for a refusal the refusal and the checks it left unrun.
+ */
+function validateCleanResult(result, label = "operation.result") {
+  assertPlainObject(result, label);
+  assertEnum(result.kind, VALID_CLEAN_KINDS, "unknown-clean-kind", `${label}.kind`);
+  const changes = assertPlainObject(result.changes, `${label}.changes`);
+  if (!Array.isArray(changes.items)) {
+    throw new ProtocolError("invalid-shape", `${label}.changes.items must be an array`);
+  }
+  changes.items.forEach((c, i) => validateChangeRecord(c, `${label}.changes.items[${i}]`));
+  assertIndex(changes.total, `${label}.changes.total`);
+  if (changes.truncated !== changes.total > changes.items.length) {
+    throw new ProtocolError("invalid-shape", `${label}.changes.truncated must say whether total exceeds the items kept`);
+  }
+  if (result.consumed_signature !== null) {
+    validateRecordSpan(result.consumed_signature, `${label}.consumed_signature`);
+  }
+  if (!Array.isArray(result.names)) {
+    throw new ProtocolError("invalid-shape", `${label}.names must be an array`);
+  }
+  for (const [i, entry] of result.names.entries()) {
+    assertPlainObject(entry, `${label}.names[${i}]`);
+    assertUnicodeScalar(entry.scalar, `${label}.names[${i}].scalar`);
+    assertString(entry.name, `${label}.names[${i}].name`);
+  }
+  validateBufferRef(assertPlainObject(result.text, `${label}.text`).buffer, `${label}.text.buffer`);
+  if (result.kind === "refused") {
+    validateRefusalRecord(result.refusal, `${label}.refusal`);
+    validateChecksNotRun(result.checks_not_run, `${label}.checks_not_run`);
+  } else if (result.refusal !== undefined || result.checks_not_run !== undefined) {
+    throw new ProtocolError("invalid-shape", `${label}: an accepted cleaning has no refusal`);
+  }
+  return result;
 }
 
 function validateEvaluationResult(evalRes, label = "evaluation") {
@@ -891,7 +980,20 @@ function validateRequestOperation(op) {
       validateCoreOptions(op.core_options, "operation.core_options");
       assertIndex(op.shown, "operation.shown", PROTOCOL_LIMITS.maxPageItems);
       return op;
+    case "clean":
+      // A recipe over a specimen, then admission of the proposed text under the pinned policy.
+      validateCleanKey(op.key, "operation.key");
+      validateCoreOptions(op.core_options, "operation.core_options");
+      assertIndex(op.shown, "operation.shown", PROTOCOL_LIMITS.maxPageItems);
+      return op;
   }
+}
+
+/** What a cleaning is of: its analysis key, the pinned policy and the recipe text. */
+function validateCleanKey(key, label) {
+  validateEvaluationKey(key, label);
+  assertNonEmptyString(key.recipe, `${label}.recipe`);
+  return key;
 }
 
 function validateRequestEnvelope(req) {
@@ -955,6 +1057,10 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
     case "review":
       validateAnalysisKey(op.key, "operation.key");
       validateReview(op.review);
+      return op;
+    case "clean":
+      validateCleanKey(op.key, "operation.key");
+      validateCleanResult(op.result);
       return op;
   }
 }

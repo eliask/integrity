@@ -14,6 +14,7 @@ import {
   SpecimenError,
 } from "../../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../../shared/worker-client.mjs";
+import { cleaningRecipe, readCleanReply } from "../cleaning.mjs";
 import { deriveEvaluationViewModel } from "../evaluation.mjs";
 import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
 import {
@@ -103,6 +104,8 @@ export const CURATED_EXAMPLES = Object.freeze([
 export const NO_FIELD = "none";
 /** Locations a review reply lists; its counts are exact whatever this is. */
 const REVIEW_SHOWN = 64;
+/** Changes a cleaning reply lists; its total is exact whatever this is. */
+const CLEAN_SHOWN = 256;
 
 // The characters the page marks: up to 256 of the original's, leaving out plain spaces and line
 // feeds.
@@ -406,6 +409,7 @@ export function createDebuggerSession(options = {}) {
             anatomyFrame,
             acceptedText,
           });
+          await refreshClean();
         } catch (err) {
           if (disposed || targetSeq !== state.evalSeq) continue;
           dispatch({
@@ -425,6 +429,38 @@ export function createDebuggerSession(options = {}) {
         void flushRunQueue();
       }
     }
+  };
+
+  /**
+   * Cleans the checked text with the chosen steps under its policy, once its check has settled.
+   * A reply for an older text, policy or choice of steps is dropped. Nothing is retained in the
+   * engine, and a cap the cleaning needs more than comes back as an error, never partial text.
+   */
+  const refreshClean = async () => {
+    const { evalSeq, cleanSeq, specimen, policy } = state;
+    if (!specimen || !policy || !capabilities || state.phase !== "ready") return;
+    if (state.policyDraftError || state.policyLinkError) return;
+    const recipe = cleaningRecipe(policy.edition, state.cleanSteps);
+    if (!recipe) return;
+    const settled = await client.run({
+      op: "clean",
+      key: {
+        run: `${sessionId}-clean-${client.workerEpoch}-${evalSeq}-${cleanSeq}`,
+        specimen: { id: specimen.id, revision: specimen.revision },
+        interpretation: specimen.defaultInterpretation,
+        policy: policy.pinned,
+        recipe,
+      },
+      core_options: coreOptions(),
+      shown: CLEAN_SHOWN,
+    });
+    if (disposed || evalSeq !== state.evalSeq || cleanSeq !== state.cleanSeq) return;
+    dispatch({
+      type: "CLEAN_SETTLED",
+      evalSeq,
+      cleanSeq,
+      clean: readCleanReply(settled, recipe, state.sourceMap),
+    });
   };
 
   /**
@@ -984,6 +1020,19 @@ export function createDebuggerSession(options = {}) {
 
     setCopied(copied) {
       dispatch({ type: "SET_COPIED", copied });
+    },
+
+    /** Turns one cleaning step on or off, and cleans the text again with the steps chosen. */
+    async setCleanStep(stepId, checked) {
+      const steps = new Set(state.cleanSteps);
+      if (checked) steps.add(stepId);
+      else steps.delete(stepId);
+      dispatch({ type: "CLEAN_STEPS_CHANGED", steps: [...steps] });
+      await refreshClean();
+    },
+
+    setCleanCopied(copied) {
+      dispatch({ type: "SET_CLEAN_COPIED", copied });
     },
 
     dispose() {

@@ -1784,3 +1784,210 @@ body.itd-page {
 }
 
 .itd-review .itd-review-note { overflow-wrap: anywhere; }
+
+/* Cleaning: a copy of the text with the steps the reader chose, checked by the field policy. */
+[data-slot="cleaning"]:has(> [hidden]) { display: none; }
+
+.itd-part.itd-cleaning {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.itd-cleaning .itd-eyebrow { margin: 0; }
+
+.itd-cleaning .itd-cleaning-intro {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.itd-cleaning .itd-cleaning-fieldset {
+  margin: 0;
+  padding: 0.5rem 0.7rem 0.6rem;
+  border: 1px solid var(--itd-border);
+  border-radius: 0.45rem;
+  background: var(--itd-surface-subtle);
+  min-width: 0;
+}
+
+.itd-cleaning legend {
+  padding: 0 0.3rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--itd-muted);
+}
+
+/* Numbered, so the order they run in is the order read; two columns read down, then across. */
+.itd-cleaning .itd-cleaning-steps {
+  margin: 0;
+  padding: 0 0 0 1.6rem;
+  columns: 2 16rem;
+  column-gap: 1.6rem;
+  font-size: 0.9rem;
+}
+
+.itd-cleaning .itd-cleaning-step {
+  break-inside: avoid;
+  padding: 0.12rem 0;
+}
+
+.itd-cleaning .itd-cleaning-step label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.4rem;
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.itd-cleaning .itd-cleaning-step input {
+  margin: 0;
+  accent-color: var(--itd-accent);
+  transform: translateY(0.1rem);
+}
+
+.itd-cleaning .itd-cleaning-hint {
+  grid-column: 2;
+  color: var(--itd-muted);
+  font-size: 0.84rem;
+}
+
+.itd-cleaning .itd-cleaning-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.itd-cleaning .itd-result-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.itd-cleaning .itd-decision-policy {
+  font-weight: 700;
+  font-family: var(--itd-mono);
+  font-size: 0.88rem;
+}
+
+.itd-cleaning .itd-verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  background: var(--itd-surface-subtle);
+  color: var(--itd-muted);
+  border: 1px solid var(--itd-border);
+}
+
+.itd-cleaning .itd-verdict-pill.is-pass {
+  background: var(--itd-pass-bg);
+  color: var(--itd-pass-fg);
+  border-color: var(--itd-pass-border);
+}
+
+.itd-cleaning .itd-verdict-pill.is-refuse {
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+  border-color: var(--itd-refuse-border);
+}
+
+.itd-cleaning :is(.itd-result-summary, .itd-result-note, .itd-cleaning-reasons) {
+  margin: 0;
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+
+.itd-cleaning .itd-result-note {
+  color: var(--itd-muted);
+  font-size: 0.88rem;
+}
+
+.itd-cleaning .itd-cleaning-reasons {
+  padding-left: 1.2rem;
+  font-family: var(--itd-mono);
+  font-size: 0.86rem;
+}
+
+.itd-cleaning .itd-cleaning-changes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 28rem;
+  overflow-y: auto;
+}
+
+.itd-cleaning .itd-cleaning-change {
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--itd-border);
+  border-left: 3px solid var(--itd-mark-border);
+  border-radius: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.itd-cleaning .itd-cleaning-change-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+}
+
+.itd-cleaning .itd-cleaning-change-text {
+  font-family: var(--itd-mono);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.itd-cleaning :is(.itd-cleaning-where, .itd-cleaning-by) {
+  color: var(--itd-muted);
+  font-size: 0.84rem;
+}
+
+.itd-cleaning .itd-cleaning-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.45rem;
+  background: var(--itd-surface-subtle);
+  border: 1px solid var(--itd-border);
+  min-width: 0;
+}
+
+/* Proposed text is marked as not accepted wherever it shows. */
+.itd-cleaning .itd-cleaning-preview.is-proposed {
+  border-left: 3px solid var(--itd-refuse-border);
+}
+
+.itd-cleaning .itd-diff-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--itd-muted);
+}
+
+.itd-cleaning .itd-cleaning-text {
+  margin: 0;
+  font-family: var(--itd-mono);
+  font-size: 0.94rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.itd-cleaning .itd-cleaning-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.8rem;
+}

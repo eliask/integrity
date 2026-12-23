@@ -9,6 +9,7 @@ import {
   buildChangedLineDiffPreview,
   buildCompactContextLine,
   buildLogicalLineSegments,
+  checksNotRunSentence,
   describeMultiScalarCluster,
   describeScalarForDisplay,
   findOddLetters,
@@ -29,6 +30,7 @@ import {
   SPECIAL_SCALARS,
   violationSpan,
 } from "./present.mjs";
+import { buildCleaningView, DEFAULT_CLEANING_STEPS } from "./cleaning.mjs";
 import { buildReviewView } from "./review.mjs";
 import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
 
@@ -123,6 +125,8 @@ export function createInitialState(initial = {}) {
     catalogueRules: Object.freeze({}),
     catalogueRuleOrder: Object.freeze([]),
     catalogueReasons: Object.freeze({}),
+    // What each check a refusal can leave unrun is called, by its ID, in the catalogue's words.
+    catalogueChecks: Object.freeze({}),
     ruleOverrides: Object.freeze({ ...(initial.ruleOverrides ?? {}) }),
     example: null,
     inputSource: Object.freeze({ kind: "loading" }),
@@ -135,6 +139,13 @@ export function createInitialState(initial = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    // The cleaning steps the reader chose, which stay as the text and policy change; the engine's
+    // cleaning of the current text with them, null until it arrives; and `cleanSeq`, bumped by
+    // each change of steps so an older cleaning never shows.
+    cleanSteps: Object.freeze([...DEFAULT_CLEANING_STEPS]),
+    cleanSeq: 0,
+    clean: null,
+    cleanCopied: false,
     // The index of the refusal's violation the decision explains: the first, until the reader
     // picks another.
     selectedViolation: 0,
@@ -167,6 +178,10 @@ export function catalogueStateFromProtocol(catalogue) {
   const catalogueReasons = {};
   for (const reason of catalogue.reasons) {
     catalogueReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
+  }
+  const catalogueChecks = {};
+  for (const check of catalogue.checks) {
+    catalogueChecks[check.id] = { title: check.title, explanation: check.explanation };
   }
   // The presets, which the field selector offers as starting points.
   const catalogueFields = {};
@@ -201,6 +216,7 @@ export function catalogueStateFromProtocol(catalogue) {
     catalogueRules,
     catalogueRuleOrder,
     catalogueReasons,
+    catalogueChecks,
     catalogueFields,
     catalogueFieldOrder,
     cataloguePacks,
@@ -256,6 +272,8 @@ function nextEvalState(state, evalSeq, patch = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    clean: null,
+    cleanCopied: false,
     selectedViolation: 0,
     selectedMarkerId: specimenChanged ? null : state.selectedMarkerId,
     activeLineIndex: nextActiveLine,
@@ -278,6 +296,7 @@ export function reduce(state, action) {
         catalogueRules: Object.freeze({ ...(action.catalogueRules ?? {}) }),
         catalogueRuleOrder: Object.freeze([...(action.catalogueRuleOrder ?? Object.keys(action.catalogueRules ?? {}))]),
         catalogueReasons: Object.freeze({ ...(action.catalogueReasons ?? {}) }),
+        catalogueChecks: Object.freeze({ ...(action.catalogueChecks ?? {}) }),
       });
 
     case "EVAL_STARTED":
@@ -535,6 +554,25 @@ export function reduce(state, action) {
         copiedFeedback: Boolean(action.copied),
       });
 
+    case "CLEAN_STEPS_CHANGED":
+      return Object.freeze({
+        ...state,
+        cleanSteps: Object.freeze([...action.steps]),
+        cleanSeq: state.cleanSeq + 1,
+        clean: null,
+        cleanCopied: false,
+      });
+
+    // A cleaning of an older text, policy or choice of steps is never shown.
+    case "CLEAN_SETTLED":
+      if (action.evalSeq !== state.evalSeq || action.cleanSeq !== state.cleanSeq) {
+        return state;
+      }
+      return Object.freeze({ ...state, clean: action.clean, cleanCopied: false });
+
+    case "SET_CLEAN_COPIED":
+      return Object.freeze({ ...state, cleanCopied: Boolean(action.copied) });
+
     default:
       return state;
   }
@@ -756,8 +794,6 @@ function ledgerCount(evaluationVm) {
   return Object.freeze({ shown, found: Number(page?.reference?.total?.value ?? shown) });
 }
 
-// A refusal reports only the stage that failed: the checks after it did not run. What the reader
-// should know about them, or null when the stage was the last.
 /**
  * What the person who typed the text can do about a refusal's reason, in the engine catalogue's
  * words: a rule's next step, or the one of the reason's `kind:member` ID, such as `limit:max`.
@@ -768,24 +804,6 @@ function refusalNextStep(reason, catalogueRules, catalogueReasons) {
   }
   const member = { repertoire: reason?.match?.kind, repair_conflict: reason?.cause, limit: reason?.direction, invalid_encoding: reason?.error }[reason?.kind];
   return catalogueReasons?.[`${reason?.kind}:${member}`]?.nextStep ?? null;
-}
-
-function laterChecksSentence(refusal, policy, catalogueRules) {
-  const at = refusal?.at;
-  if (at?.stage === "ingress") {
-    return "Later characters after this invalid sequence were not checked.";
-  }
-  if (at?.stage === "repair") {
-    const rule = presentRule(at.rule, catalogueRules).name;
-    return `Checking stopped at the ${rule} repair, so the rules that check the repaired text did not run.`;
-  }
-  const hasLimits = Object.values(policy?.limits ?? {}).some(
-    (b) => typeof b?.min === "number" || typeof b?.max === "number",
-  );
-  if (at?.stage === "candidate" && hasLimits) {
-    return "Length limits are checked only once the text passes these checks, so they did not run.";
-  }
-  return null;
 }
 
 function deriveReportCompleteness(state) {
@@ -1604,8 +1622,10 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       overlapSentence,
       otherViolations,
       violationsNote: violationsTruncated ? unlistedViolationsSentence(refusal) : null,
-      incompleteNotice:
-        laterChecksSentence(refusal, state.policy, state.catalogueRules) ?? obsNotice,
+      // What the refusal left unchecked, as the engine lists it, apart from what the page left
+      // unmarked.
+      checksNote: checksNotRunSentence(state.evaluationVm.checksNotRun, state.catalogueChecks),
+      incompleteNotice: obsNotice,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1930,10 +1950,12 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     }
   }
 
-  // The rules listed here come from the violations and repairs; character markers add none.
+  // The rules listed here come from the violations and repairs; character markers add none. A
+  // refusal that left repairs or rules unrun may leave out rules that would match.
+  const checksNotRun = state.evaluationVm?.checksNotRun ?? [];
   let incompleteNotice = null;
-  if (refusal?.at?.stage === "repair") {
-    incompleteNotice = laterChecksSentence(refusal, state.policy, state.catalogueRules);
+  if (affectedRules.length > 0 && checksNotRun.some((id) => id === "repairs" || id === "rules")) {
+    incompleteNotice = checksNotRunSentence(checksNotRun, state.catalogueChecks);
   } else if (affectedRules.length > 0 && repairsTruncated) {
     incompleteNotice = unlistedRepairsSentence(repairList);
   } else if (affectedRules.length > 0 && isIncompleteEval) {
@@ -2155,6 +2177,12 @@ export function deriveFirstScreenViewModel(state) {
 
   const decision = buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sourceMap });
   const review = buildReviewView({ review: state.review, phase: state.phase, sourceMap, markers });
+  const cleaning = buildCleaningView({
+    state,
+    markers,
+    policyName: decision?.policyName ?? null,
+    fieldActive: fieldPolicyActive(state),
+  });
   const policyPanel = buildPolicyPanel({ state, repairs, sourceMap });
   const {
     vm: evalVm,
@@ -2242,6 +2270,8 @@ export function deriveFirstScreenViewModel(state) {
     selectedMarker,
     review,
     decision,
+    cleaning,
+    cleanCopied: state.cleanCopied,
     policyPanel,
     copiedFeedback: state.copiedFeedback,
     aboutLine: aboutParts.join(" · "),

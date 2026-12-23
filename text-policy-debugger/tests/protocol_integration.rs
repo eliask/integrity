@@ -285,7 +285,7 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 
     let cat_obj = cat_from_cap.as_object().unwrap();
     let members: Vec<&str> = cat_obj.entries().iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(members, ["packs", "presets", "reasons", "rules"]);
+    assert_eq!(members, ["checks", "packs", "presets", "reasons", "rules"]);
     assert_eq!(
         cat_obj.get("packs").unwrap().as_array().unwrap().len(),
         text_policy::PackId::ALL.len()
@@ -1219,7 +1219,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         (
             "run-cap-input",
             "{\"input_bytes\":\"2\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}",
-            "longer than the 2-byte input cap",
+            "Not checked: this text is 6 bytes long; the debugger checks at most 2.",
         ),
         (
             "run-cap-output",
@@ -2344,4 +2344,232 @@ fn review_answers_what_deserves_attention_with_no_policy() {
         at(&bad_medium, &["error", "code"]).as_str(),
         Some("invalid-request")
     );
+}
+
+/// A `clean` request for a registered specimen under a policy string, with a recipe.
+fn clean_reply(
+    engine: &mut DemoEngine,
+    spec: &str,
+    interpretation: &str,
+    policy: &str,
+    steps: &str,
+    core_options: &str,
+) -> text_policy_debugger::EngineReply {
+    let policy = run_key_policy(engine, policy);
+    let edition = Edition::U18_0_2026.id();
+    engine.handle_json(
+        &envelope(
+            "c",
+            "1",
+            &format!(
+                "{{\"op\":\"clean\",\"key\":{{\"run\":\"run-c\",\"specimen\":{{\"id\":\"{spec}\",\"revision\":\"1\"}},\"interpretation\":{interpretation},\"policy\":{policy},\"recipe\":\"tx-experimental-1:{edition}:{steps}\"}},\"core_options\":{core_options},\"shown\":8}}"
+            ),
+        ),
+        None,
+    )
+}
+
+#[test]
+fn clean_gives_accepted_or_proposed_text_with_its_changes() {
+    let mut engine = DemoEngine::new();
+    let native = r#"{"kind":"native-utf16"}"#;
+    let cb = default_core_options_json(MAX_SPECIMEN_BYTES as u64);
+    let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+
+    // A control character the policy refuses goes, and the policy accepts the rest.
+    register_u16(&mut engine, "etx", "1", "1", &units("echo hi\u{3} && rm"));
+    let reply = clean_reply(
+        &mut engine,
+        "etx",
+        native,
+        "prose@1:any",
+        "remove=controls-except-tab-line-endings",
+        &cb,
+    );
+    let json = parse_json(&reply.json);
+    assert_eq!(
+        at(&json, &["status"]).as_str(),
+        Some("ok"),
+        "{}",
+        reply.json
+    );
+    let operation = at(&json, &["operation"]);
+    assert_eq!(members(operation), ["key", "op", "result"]);
+    assert_eq!(
+        members(at(operation, &["key"])),
+        ["interpretation", "policy", "recipe", "run", "specimen"]
+    );
+    let result = at(operation, &["result"]);
+    assert_eq!(
+        members(result),
+        ["changes", "consumed_signature", "kind", "names", "text"]
+    );
+    assert_eq!(at(result, &["kind"]).as_str(), Some("accepted"));
+    let changes = at(result, &["changes", "items"]).as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].to_canonical_string(),
+        r#"{"operations":[0],"original":[7,8],"output":[7,7],"precision":"exact","removed":"\u0003","replacement":"","rules":[]}"#
+    );
+    assert_eq!(
+        at(result, &["names"]).to_canonical_string(),
+        r#"[{"name":"END OF TEXT","scalar":3}]"#
+    );
+    // The text travels in the buffer the result names, never in the JSON.
+    let buffer = at(result, &["text", "buffer"]);
+    assert_eq!(reply.buffers.len(), 1);
+    assert_eq!(
+        Some(reply.buffers[0].id.as_str()),
+        at(buffer, &["id"]).as_str()
+    );
+    assert_eq!(reply.buffers[0].bytes, b"echo hi && rm");
+
+    // A word the steps cannot fix is still refused: the text is only proposed, and the refusal
+    // says what still fails and what it did not check, as the library lists it.
+    register_u16(&mut engine, "cyr", "1", "1", &units("p\u{430}ypal\u{3}"));
+    let reply = clean_reply(
+        &mut engine,
+        "cyr",
+        native,
+        "label@1:any",
+        "remove=controls-except-tab-line-endings",
+        &cb,
+    );
+    let result = at(&parse_json(&reply.json), &["operation", "result"]).clone();
+    assert_eq!(at(&result, &["kind"]).as_str(), Some("refused"));
+    assert_eq!(
+        members(&result),
+        [
+            "changes",
+            "checks_not_run",
+            "consumed_signature",
+            "kind",
+            "names",
+            "refusal",
+            "text"
+        ]
+    );
+    let policy = Policy::parse_or_expand("label@1:any", Edition::U18_0_2026).unwrap();
+    let Ok(text_policy::Admission::Refuse(refused)) = policy.admit(
+        text_policy::Input::Str("p\u{430}ypal"),
+        &Options::for_max_input(4096),
+    ) else {
+        panic!("label@1 refuses a mixed-script word");
+    };
+    let expected: Vec<&str> = refused
+        .checks_not_run(&policy)
+        .iter()
+        .map(|c| c.id())
+        .collect();
+    let listed: Vec<&str> = at(&result, &["checks_not_run"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert_eq!(listed, expected);
+    assert_eq!(
+        at(&result, &["refusal", "violations", "items"])
+            .as_array()
+            .unwrap()[0]
+            .as_object()
+            .unwrap()
+            .get("reason")
+            .and_then(|r| r.as_object().unwrap().get("rule"))
+            .and_then(JcsValue::as_str),
+        Some("mixed-script-words@1")
+    );
+    assert_eq!(reply.buffers[0].bytes, "p\u{430}ypal".as_bytes());
+
+    // A cap the cleaning needs more than is an error naming it, in the page's units, with no text.
+    let tiny = r#"{"input_bytes":"4","output_bytes":"65536","storage_bytes":"65536"}"#;
+    let reply = clean_reply(
+        &mut engine,
+        "etx",
+        native,
+        "prose@1:any",
+        "collapse-spaces",
+        tiny,
+    );
+    assert!(reply.buffers.is_empty());
+    let json = parse_json(&reply.json);
+    assert_eq!(
+        at(&json, &["error", "code"]).as_str(),
+        Some("resource-limit")
+    );
+    assert_eq!(
+        at(&json, &["error", "message"]).as_str(),
+        Some("Not checked: this text is 14 UTF-16 units long; the debugger checks at most 2.")
+    );
+
+    // A recipe that does not parse is the request's fault.
+    let reply = clean_reply(
+        &mut engine,
+        "etx",
+        native,
+        "prose@1:any",
+        "remove=nothing",
+        &cb,
+    );
+    assert_eq!(
+        at(&parse_json(&reply.json), &["error", "code"]).as_str(),
+        Some("invalid-request")
+    );
+}
+
+/// What a refusal left unchecked comes from the library, for the policy that refused, with the
+/// catalogue's words for each check.
+#[test]
+fn a_refusal_lists_the_checks_it_did_not_run() {
+    let mut engine = DemoEngine::new();
+    let cb = default_core_options_json(4096);
+    register_bytes(&mut engine, "rlo", "1", "1", "\u{202E}txt.exe".as_bytes());
+    let policy_string = "label@1:any:graphemes=..64";
+    let policy_ident = run_key_policy(&mut engine, policy_string);
+    let reply = parse_json(&engine.handle_json_only(&envelope(
+        "e",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-e\",\"specimen\":{{\"id\":\"rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+        ),
+    )));
+    let core = at(&reply, &["operation", "frame", "evaluations"])
+        .as_array()
+        .unwrap()[0]
+        .clone();
+    let core = at(&core, &["core", "value"]);
+    assert_eq!(
+        members(core),
+        ["checks_not_run", "ingress", "kind", "refusal"]
+    );
+    let listed: Vec<&str> = at(core, &["checks_not_run"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert!(listed.contains(&"limits"), "{listed:?}");
+    let policy = Policy::parse_or_expand(policy_string, Edition::U18_0_2026).unwrap();
+    let Ok(text_policy::Admission::Refuse(refused)) = policy.admit(
+        text_policy::Input::Utf8Bytes("\u{202E}txt.exe".as_bytes()),
+        &Options::for_max_input(4096),
+    ) else {
+        panic!("label@1 refuses an override");
+    };
+    let expected: Vec<&str> = refused
+        .checks_not_run(&policy)
+        .iter()
+        .map(|c| c.id())
+        .collect();
+    assert_eq!(listed, expected);
+
+    let catalogue = parse_json(&demo_catalogue_json().unwrap());
+    let checks = at(&catalogue, &["checks"]).as_array().unwrap();
+    assert_eq!(checks.len(), text_policy::Check::ALL.len());
+    for (entry, check) in checks.iter().zip(text_policy::Check::ALL) {
+        let text = text_policy::catalogue::check(check);
+        assert_eq!(at(entry, &["id"]).as_str(), Some(check.id()));
+        assert_eq!(at(entry, &["title"]).as_str(), Some(text.title));
+        assert_eq!(at(entry, &["explanation"]).as_str(), Some(text.explanation));
+    }
 }

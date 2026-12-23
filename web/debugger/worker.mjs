@@ -3,7 +3,7 @@
  *
  * - Exports `createWasmWorkerHandler` routing every Protocol 0.5 request through
  *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `compile-policy`, `evaluate`,
- *   `inspect-range`, `read-value`), plus `getCatalogue()`.
+ *   `inspect-range`, `read-value`, `review`, `clean`), plus `getCatalogue()`.
  * - When executing inside a real browser Web Worker (`WorkerGlobalScope`), loads
  *   `./wasm/text_policy_debugger.wasm` (single packaged asset path, zero `target/`
  *   fallback), verifies `./build-meta.json` SHA-256 if present, configures

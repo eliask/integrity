@@ -7,21 +7,13 @@
  * Pure ES module (no DOM).
  */
 
-import { formatCodePointHex, formatListPlain } from "./present.mjs";
+import { formatCodePointHex, formatListPlain, quoted } from "./present.mjs";
 
 const count = (n) => n.toLocaleString("en-US");
 const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 
 /** Classes 5 and 6 only describe. */
 const DESCRIBED_CLASS_NAMES = Object.freeze({ 5: "Typography", 6: "Layout" });
-
-/**
- * Text quoted from the input, with every character that could hide or reorder what is drawn
- * (format, private-use, unassigned and separator characters) written as its code point.
- */
-function quoted(text) {
-  return text.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, (ch) => `[${formatCodePointHex(ch.codePointAt(0))}]`);
-}
 
 /** `U+202E RIGHT-TO-LEFT OVERRIDE`, or the code point alone when the engine gave no name. */
 function scalarLabel(item) {

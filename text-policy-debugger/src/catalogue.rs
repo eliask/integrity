@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
-use text_policy::{Edition, PackId, PresetId, RuleId, catalogue};
+use text_policy::{Check, Edition, PackId, PresetId, RuleId, catalogue};
 
 use crate::codec::{CORE_OPTIONS, FallibleString, write_str};
 use crate::generated_catalogue::{ExampleDoc, entry_doc};
@@ -83,10 +83,24 @@ fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt
     out.write_char(']')
 }
 
-/// The packs, the presets with the rules each sets, and every rule in execution order, with the
-/// library's catalogue text and the debugger's examples.
+/// The checks a refusal can leave unrun, the packs, the presets with the rules each sets, and
+/// every rule in execution order, with the library's catalogue text and the debugger's examples.
 pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
-    out.write_str("{\"packs\":[")?;
+    out.write_str("{\"checks\":[")?;
+    for (idx, &check) in Check::ALL.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        let text = catalogue::check(check);
+        out.write_str("{\"explanation\":")?;
+        write_str(out, text.explanation)?;
+        out.write_str(",\"id\":")?;
+        write_str(out, text.id)?;
+        out.write_str(",\"title\":")?;
+        write_str(out, text.title)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"packs\":[")?;
     for (idx, &pack) in PackId::ALL.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;

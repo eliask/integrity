@@ -55,10 +55,11 @@ function replyBindings(response) {
       found.runs.push(op.page.value.reference.run);
       found.specimens.push(op.page.value.reference.specimen);
     }
-  } else if (op.op === "review") {
+  } else if (op.op === "review" || op.op === "clean") {
     found.runs.push(op.key.run);
     found.specimens.push(op.key.specimen);
     found.interpretations.push(op.key.interpretation);
+    if (op.op === "clean") found.policies.push(op.key.policy);
   } else if (op.op === "inspect-range") {
     const anatomy = op.frame.anatomy;
     if (anatomy?.status === "available" || anatomy?.status === "partial") {
@@ -167,13 +168,14 @@ export class DebuggerWorkerClient {
     } else if (
       operation.op === "evaluate" ||
       operation.op === "inspect-range" ||
-      operation.op === "review"
+      operation.op === "review" ||
+      operation.op === "clean"
     ) {
       bindings.runId ??= operation.key.run;
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;
       bindings.interpretation ??= operation.key.interpretation;
-      if (operation.op === "evaluate") bindings.policy ??= operation.key.policy;
+      if (operation.op === "evaluate" || operation.op === "clean") bindings.policy ??= operation.key.policy;
     } else if (operation.op === "read-value") {
       bindings.runId ??= operation.run;
     }

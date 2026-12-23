@@ -11,9 +11,15 @@ The first command needs the Rust target `wasm32-unknown-unknown` (`rustup target
 
 Pass `--port 8000` for a fixed port, `--out DIR` for another site folder, `--wasm FILE` for an engine built elsewhere, and `--zip FILE` for a deterministic offline archive of the site. Without `--serve` the script only assembles the site, and any static file server on `127.0.0.1` can then serve the folder. After editing a file under `web/`, stop the server and run the script again: the site is a copy, not a view of the sources.
 
+## Clean a copy
+
+For text the field refuses or repairs, such as a message with END OF TEXT (U+0003) or hidden tag text, the Clean a copy card below the verdict gives a cleaned copy and every change it makes. Tick the steps to run, such as removing control characters or unexpected invisible characters; as you type or change the policy or the steps, the card lists each change in text order, such as "Removed U+0003 END OF TEXT", with its line and column and the step or field repair that made it, and says whether the field policy accepts the result. It offers Copy accepted text only when the policy accepts the cleaned text. When the policy still refuses it, the card says why, names the checks the refusal did not run, and offers Copy proposed text instead.
+
+The steps run in a fixed order: removals first, then the folds, then collapsing spaces, since a removal or a fold can bring two spaces together. They make one recipe of the library's experimental cleaning layer, which the engine runs and then admits as a whole under the policy. A text over a cap is not checked, so nothing is cleaned or offered. [Clean text before admission](../text-policy/docs/cleaning.md)
+
 ## Layout
 
-- `debugger/` is the page. `state.mjs` turns the engine's results into what the page shows, `present.mjs` holds the wording of policy results and `review.mjs` that of the inspection, and `parts/` draws each region. Only the engine decides what a rule matches and what warns; the page never reimplements a rule or the review classification.
+- `debugger/` is the page. `state.mjs` turns the engine's results into what the page shows, `present.mjs` holds the wording of policy results, `review.mjs` that of the inspection and `cleaning.mjs` that of the cleaning card, and `parts/` draws each region. Only the engine decides what a rule matches and what warns; the page never reimplements a rule or the review classification.
 - The page link (`#tp1:…`) names the field policy only, and only once one is chosen, so a first visit has a plain address. Opening a link with a policy selects it.
 - `shared/` holds the modules with no page code in them: the request and reply protocol, spans and coordinates, how a text is held, and the client that talks to the engine's worker.
 - `index.html` is the landing page.
