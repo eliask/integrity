@@ -3290,6 +3290,7 @@ fn explain(id: &str) -> Option<(String, String)> {
 }
 
 /// The name `tp_scalar_name` writes for `scalar` under `edition`, or its status.
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
 fn scalar_name(edition: &str, scalar: u32) -> Result<String, TpStatus> {
     let mut buf = [0u8; 128];
     let mut len = 99usize;
