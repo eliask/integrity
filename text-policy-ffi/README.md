@@ -38,13 +38,13 @@ with tp.Policy.parse(pinned) as policy:
         if isinstance(result, tp.Accepted):
             print("accept", repr(result.text), [repair["rule"] for repair in result.repairs])
         else:
-            first = result.violations["items"][0]
-            print("refuse", result.violations["total"], first["reason"]["rule"], first["location"])
+            first = result.violations[0]
+            print("refuse", result.violations.total, first["reason"]["rule"], first["location"])
 
 # Inspection is experimental: counts under one edition, with no policy.
 found = tp.inspect(EDITION, "Caf\u00e9 \u0430", options, rules=[], packs=False, scalars=3)
-print(found.format, [entry["scalars"] for entry in found.scripts], found.scalars["total"])
-print(found.scalars["items"][1])
+print(found.format, [entry["scalars"] for entry in found.scripts], found.scalars.total)
+print(found.scalars[1])
 ```
 
 ```text
@@ -93,7 +93,7 @@ try {
     if (result.outcome === OUTCOME_PASS) {
       console.log("accept", JSON.stringify(result.text), result.repairs.map((repair) => repair.rule));
     } else {
-      const [first] = result.violations.items;
+      const [first] = result.violations;
       console.log("refuse", result.violations.total, first.reason.rule, first.location);
     }
   }
@@ -104,7 +104,7 @@ try {
 // Inspection is experimental: counts under one edition, with no policy.
 const found = tp.inspect(EDITION, "Caf\u{E9} \u{430}", options, { rules: [], packs: false, scalars: 3 });
 console.log(found.format, found.scripts.map((entry) => entry.scalars), found.scalars.total);
-console.log(found.scalars.items[1]);
+console.log(found.scalars[1]);
 ```
 
 ```text
@@ -303,14 +303,28 @@ The bindings check the input cap before they copy the input. A zeroed `tp_option
 Every range is a half-open pair `[start, end]` in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations) in the input as passed, and a repair's `surviving` in the accepted text as returned. Only a repair's `before` always counts UTF-8 bytes, of a repair pass's input, which the caller never holds. A pass's record names the input's unit in `ingress.offset_unit`; a refusal's record has no `ingress`, and its ranges count in the unit of the input as passed, as listed below.
 
 - **C:** bytes of a byte input and UTF-16 code units of `tp_*_utf16`; `surviving` in UTF-8 bytes of the accepted text.
-- **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `utf-16-native`); `surviving` in code points of the accepted `str`.
-- **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` (code units for `utf-16-native`); `surviving` in code units of the accepted string.
+- **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving` in code points of the accepted `str`.
+- **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving` in code units of the accepted string.
+
+A browser counts UTF-16 code units, as `textarea.setSelectionRange(start, end)` does, so a Python server that highlights a refused character in a form converts each code-point range of the submitted `str`:
+
+```py
+def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
+    """A code-point range of `value` as UTF-16 code units, the range a browser selects."""
+    units = lambda i: len(value[:i].encode("utf-16-le", "surrogatepass")) // 2
+    return units(start), units(end)
+```
+
+For `"e\u0301\U0001F600x\u200b!"` the zero width space is at `[4, 5]` in Python and `utf16_range` gives `(5, 6)`, the range JavaScript reports for the same string. The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"`, `"utf-16le"`, `"utf-16be"`, and `"utf-16"` for native-endian code units with no byte-order detection. A limit's unit `utf16` and the count `utf16_units` count the same UTF-16 code units: `utf16` is the unit's name in a policy string and its limits, and `utf16_units` is a length in a record, beside `bytes`, `scalars` and `graphemes`.
 
 [Coordinate units](../text-policy/spec/core-1.md#coordinate-units)
 
 ## The admission record
 
-`tp_admission_json()` writes canonical JSON (RFC 8785): sorted keys, no whitespace, UTF-8 strings, integers only. The bindings give the same members: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, violations, diagnostic)` holding dicts and lists, JavaScript as one object with `outcome`, and `text` for a pass.
+`tp_admission_json()` writes canonical JSON (RFC 8785): sorted keys, no whitespace, UTF-8 strings, integers only. The bindings give the same members, typed: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, violations, diagnostic)`, JavaScript as one object with `outcome`, and `text` for a pass.
+
+- The records inside are the JSON's dicts and objects, declared once as Python TypedDicts (`tp.Violation`, `tp.Location`, `tp.Reason`, `tp.Repair` and the rest, with the `py.typed` marker), from which [record_types.py](bindings/record_types.py) writes the TypeScript declarations in `text-policy.d.ts`. A union such as `Location` or `Reason` is told apart by its `kind`.
+- A kept list, `violations` here and an inspection's `occurrences`, `characters` and `scalars`, iterates over its items and has `total` and `truncated`: a `tp.KeptList` in Python, an array in JavaScript. `JSON.stringify` writes a JavaScript kept list in the record's form, `{"items": [...], "total": N, "truncated": B}`, and `dataclasses.asdict` gives that form in Python.
 
 ### A pass
 
@@ -470,19 +484,19 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 
 ## Python reference
 
-`import text_policy as tp`. A failed call raises `tp.TextPolicyError`, whose `status` is a `tp.Status`; a policy string that does not parse also sets `kind`, a `tp.PolicyErrorKind`, and `span`, the `(start, end)` byte range that shows the defect, and `error.is_unavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requested_edition`, the edition a refused pin names or the one a call was given but the library does not install, and `installed_editions`, the IDs it does install; both are `None` otherwise. An argument of the wrong Python type, or a keyword the call does not have, raises `TypeError`. The first call loads the library: the one `TEXT_POLICY_LIB` names, else the one installed beside the module, else a build in this repository's Cargo target directory; finding none raises `INVALID_ARGUMENT`, and a library of another ABI raises `UNSUPPORTED` before any other call. Any call that reaches the library can also raise `ALLOCATION_FAILED` or `INTERNAL_ERROR`: it stopped.
+`import text_policy as tp`. A failed call raises `tp.TextPolicyError`, whose `status` is a `tp.Status`; a policy string that does not parse also sets `kind`, a `tp.PolicyErrorKind`, and `span`, the `(start, end)` byte range that shows the defect, and `error.is_unavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requested_edition`, the edition a refused pin names or the one a call was given but the library does not install, and `installed_editions`, the IDs it does install; both are `None` otherwise. Arguments fail as Python's own calls do: a wrong Python type, a keyword the call does not have or a missing one raises `TypeError`, and setting an attribute `Options` does not have raises `AttributeError`; a value of the right type that the library does not take, such as an unknown encoding name or a cap out of range, raises `TextPolicyError` with `INVALID_ARGUMENT`, or `UNSUPPORTED` for an ID it does not know. The package ships the `py.typed` marker, so type checkers read its annotations. The first call loads the library: the one `TEXT_POLICY_LIB` names, else the one installed beside the module, else a build in this repository's Cargo target directory; finding none raises `INVALID_ARGUMENT`, and a library of another ABI raises `UNSUPPORTED` before any other call. Any call that reaches the library can also raise `ALLOCATION_FAILED` or `INTERNAL_ERROR`: it stopped.
 
 | Call | Returns | Raises |
 | --- | --- | --- |
 | `tp.editions(lib_path=None)` | The installed editions, oldest first: a list of `{"id": ..., "digest": ...}` | — |
-| `tp.Options(input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call. The three attributes can be set later. | `INVALID_ARGUMENT` for any other attribute, or a value outside 0 to 2<sup>64</sup> − 1 |
+| `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
 | `tp.Policy.build(*, edition, repertoire, preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: no repertoire, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
 | `policy.policy_string` | The pinned `tp1:` string, a `str`. Policies compare and hash by it. | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.settings` | A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
-| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic)`, frozen dataclasses holding [the admission record](#the-admission-record) | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16-native"`, `"utf-16-native"` bytes of odd length, or a closed policy. |
+| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation` | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
 | `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
 | `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
 
@@ -497,18 +511,18 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 | `pinned` | `str`, or `bytes`, `bytearray` or `memoryview` | The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first. |
 | `input_data` | `str`, or `bytes`, `bytearray` or `memoryview` | The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point)) |
 | `options` | `tp.Options` | The call's caps |
-| `encoding` | `None`, `"utf-8"`, `"utf-16-le"`, `"utf-16-be"`, `"utf-16-native"` or an `ENCODING_` constant | How bytes are encoded; `None` means UTF-8 for bytes and native UTF-16 for a `str` |
+| `encoding` | `None`, `"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant | How bytes are encoded, by the names `ingress["encoding"]` reports; `"utf-16"` is native-endian code units. `None` means UTF-8 for bytes and native UTF-16 for a `str` |
 | `diagnostic` | `bool`; `False` | Keep the refused text at the failing stage as `Refused.diagnostic`: evidence, never accepted text |
 | `max_input_bytes` | `int`, bytes | The longest input the field takes, never the length of the input at hand |
 | `input_bytes`, `output_bytes`, `storage_bytes` | `int`, bytes | The input, output and storage caps of the [cap table](../text-policy/docs/guarantees.md#enforced-limits) |
 | `lib_path` | `str`, a path, or `None` | A library to load instead of the one found as above |
 | `rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars` | As in the signature | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
 
-Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome` or `tp.InspectionOutcome`.
+Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome` or `tp.InspectionOutcome`. `tp.KeptList(items, total, truncated)` iterates, indexes and measures its `items`.
 
 ## JavaScript reference
 
-`import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, and `span`, the `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python; both are `null` otherwise. An argument of the wrong type, and an object with a member its call does not take, throw `STATUS_INVALID_ARGUMENT`, so a misspelled option never goes unnoticed. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
+`import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants and `statusName` that constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, and `span`, the `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python; both are `null` otherwise. Every argument that is wrong, of the wrong type, an object with a member its call does not take or a value the module does not take, throws `STATUS_INVALID_ARGUMENT` with a message that names it, so a misspelled option never goes unnoticed. The package ships `text-policy.d.ts`, declarations of every export and record. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
 
 | Call | Returns | Throws |
 | --- | --- | --- |
@@ -522,7 +536,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `policy.equals(other)` | Whether `other` is a policy with the same pinned string | `STATUS_INVALID_ARGUMENT` once either is disposed |
 | `policy.settings()` | `{ edition, repertoire, actions, limits, bom }`, the object `Policy.build` takes, that makes this policy | `STATUS_INVALID_ARGUMENT` once disposed |
 | `policy.withEdition(edition)` | A new policy with the same settings under `edition`, as in Python | `STATUS_UNSUPPORTED` with `requestedEdition` and `installedEditions` for an edition the module does not install |
-| `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: OUTCOME_PASS, text, counts, ingress, repairs }` or `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`, as in [the admission record](#the-admission-record); `diagnostic` is `null` unless asked for and kept | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `STATUS_INVALID_ARGUMENT` for `options` that are not `Options`, an unknown encoding, a string with an encoding other than `"utf-16-native"`, `"utf-16-native"` bytes of odd length, or a disposed policy. |
+| `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: OUTCOME_PASS, text, counts, ingress, repairs }` or `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, and `diagnostic` is `null` unless asked for and kept | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `STATUS_INVALID_ARGUMENT` for `options` that are not `Options`, an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy. |
 | `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
 | `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: INSPECTION_COMPLETE, ... }` or `{ outcome: INSPECTION_INVALID_ENCODING, error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
 | `tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)` | The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise | — |
@@ -533,11 +547,11 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is `"text"` unless given | As in Python |
 | `actions` | Object of rule ID to `"reject"`, `"repair"` or `"permit"` | As in Python |
 | `limits` | Object of unit to `{ min, max }` | As in Python; a bound left out or `null` is open |
-| `pinned` | String, or the stored bytes as a `Uint8Array` | As in Python |
+| `pinned` | String, or the stored bytes as a `Uint8Array` or `ArrayBuffer` | As in Python |
 | `other` | A policy | The policy to compare with |
-| `input` | String, or `Uint8Array` | The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point)) |
+| `input` | String, or bytes as a `Uint8Array` or `ArrayBuffer` | The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point)) |
 | `options` | `Options` | The call's caps |
-| `encoding` | `"utf-8"`, `"utf-16-le"`, `"utf-16-be"`, `"utf-16-native"` or an `ENCODING_` constant; optional | How bytes are encoded; left out, UTF-8 for bytes and native UTF-16 for a string |
+| `encoding` | `"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant; optional | As in Python; left out, UTF-8 for bytes and native UTF-16 for a string |
 | `diagnostic` | Boolean; `false` | As in Python |
 | `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes` | A non-negative safe integer or a BigInt, bytes | As in Python's `max_input_bytes` and caps |
 | `rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars` | `rules` is `null` unless given, `packs` `true`, the others 0 or `false` | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import ast
 import ctypes
+import dataclasses
 import inspect
 import json
 import mmap
@@ -25,6 +26,9 @@ POLICY_STRING_VECTORS = json.loads(
 
 sys.path.insert(0, str(BINDINGS_DIR))
 import text_policy as tp  # noqa: E402
+
+sys.path.insert(0, str(BINDINGS_DIR.parent))
+import record_types  # noqa: E402
 
 
 EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
@@ -86,7 +90,7 @@ def refusal_record(result: tp.Refused) -> dict[str, object]:
     record: dict[str, object] = {"at": result.at, "counts": result.counts}
     if result.diagnostic is not None:
         record["diagnostic"] = result.diagnostic
-    record["violations"] = result.violations
+    record["violations"] = dataclasses.asdict(result.violations)
     return record
 
 
@@ -107,7 +111,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(
             (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (5, 1, "inspection-experimental-2")
         )
-        self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
+        self.assertEqual(ctypes.sizeof(tp.Options), 24)
         pointer = ctypes.sizeof(ctypes.c_void_p)
         request = tp._tp_inspection_request_t
         self.assertEqual(ctypes.sizeof(request), 24 + 2 * pointer)
@@ -178,16 +182,19 @@ class TestTextPolicyBindings(unittest.TestCase):
         # Native UTF-16 input: each character takes one code unit.
         self.assertEqual(
             refused.violations,
-            {
-                "items": [
+            tp.KeptList(
+                [
                     rule_violation(nbsp[0], [1, 2], *nbsp[1:]),
                     rule_violation(nbsp[0], [3, 4], *nbsp[1:]),
                     rule_violation(rlo[0], [5, 6], *rlo[1:]),
                 ],
-                "total": 3,
-                "truncated": False,
-            },
+                total=3,
+                truncated=False,
+            ),
         )
+        # Iterating a kept list gives the violations themselves.
+        self.assertEqual([v["reason"]["rule"] for v in refused.violations], [nbsp[0], nbsp[0], rlo[0]])
+        self.assertEqual((len(refused.violations), refused.violations[2]["location"]["span"]), (3, [5, 6]))
         self.assertEqual(
             refused.counts,
             [
@@ -258,7 +265,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             return [script["code"] for script in full.scripts[item["script_set"]]["scripts"]]
 
         self.assertEqual(
-            [(item["scalar"], item["category"], item["white_space"], scripts_of(item)) for item in full.scalars["items"]],
+            [(item["scalar"], item["category"], item["white_space"], scripts_of(item)) for item in full.scalars.items],
             [
                 (0x20, "Zs", True, None),
                 (0x31, "Nd", False, None),
@@ -272,20 +279,20 @@ class TestTextPolicyBindings(unittest.TestCase):
                 (0xFE00, "Mn", False, None),
             ],
         )
-        self.assertEqual((full.scalars["total"], full.scalars["truncated"]), (10, False))
+        self.assertEqual((full.scalars.total, full.scalars.truncated), (10, False))
         # Script entries count scalars, the two a's twice; the table lists each scalar once.
         self.assertEqual([entry["scalars"] for entry in full.scripts], [3, 1, 1, 1])
 
         # Keeping fewer keeps the lowest, with the exact total, and changes no count.
         four = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=4)
-        self.assertEqual(four.scalars, {"items": full.scalars["items"][:4], "total": 10, "truncated": True})
+        self.assertEqual(four.scalars, tp.KeptList(full.scalars.items[:4], total=10, truncated=True))
         self.assertEqual((four.counts, four.features, four.scripts), (full.counts, full.features, full.scripts))
         exact = tp.inspect(EDITION_ID, text, options, rules=[], packs=False, scalars=10)
         self.assertEqual(exact.scalars, full.scalars)
         from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False, scalars=64)
         self.assertEqual(from_bytes.scalars, full.scalars)
         empty = tp.inspect(EDITION_ID, "", options, scalars=4)
-        self.assertEqual(empty.scalars, {"items": [], "total": 0, "truncated": False})
+        self.assertEqual(empty.scalars, tp.KeptList([], total=0, truncated=False))
         with self.assertRaises(tp.TextPolicyError) as too_many:
             tp.inspect(EDITION_ID, text, options, scalars=1 << 32)
         self.assertEqual(too_many.exception.status, tp.STATUS_INVALID_ARGUMENT)
@@ -312,11 +319,11 @@ class TestTextPolicyBindings(unittest.TestCase):
         text = "\U0001f600a\u200bb"
         zwsp = {"classes": ["Cf", "Default_Ignorable_Code_Point"], "kind": "scalar", "name": "ZERO WIDTH SPACE", "scalar": 0x200B}
         self.assertEqual(text[2:3], "\u200b")
-        native = text.encode("utf-16-le" if sys.byteorder == "little" else "utf-16-be")
+        native = text.encode("utf-16le" if sys.byteorder == "little" else "utf-16be")
         for data, encoding, span in (
             (text, None, [2, 3]),
             (text.encode("utf-8"), "utf-8", [5, 8]),
-            (native, "utf-16-native", [3, 4]),
+            (native, "utf-16", [3, 4]),
         ):
             with self.subTest(data=ascii(data)):
                 result = tp.inspect(
@@ -325,22 +332,22 @@ class TestTextPolicyBindings(unittest.TestCase):
                 location = {"kind": "exact", "span": span}
                 self.assertIn(
                     {"feature": "rule/invisibles@1", "location": location, "match": zwsp},
-                    result.occurrences["items"],
+                    result.occurrences.items,
                 )
                 self.assertEqual(
                     result.characters,
-                    {
-                        "items": [{"classes": zwsp["classes"], "location": location, "name": "ZERO WIDTH SPACE", "scalar": 0x200B}],
-                        "total": 1,
-                        "truncated": False,
-                    },
+                    tp.KeptList(
+                        [{"classes": zwsp["classes"], "location": location, "name": "ZERO WIDTH SPACE", "scalar": 0x200B}],
+                        total=1,
+                        truncated=False,
+                    ),
                 )
                 self.assertIn({"count": 1, "feature": "rule/emoji@1"}, result.features)
         # Keeping less changes no count.
         counted = tp.inspect(EDITION_ID, text, options)
         detailed = tp.inspect(EDITION_ID, text, options, occurrences=64, occurrences_per_feature=8, characters=8)
         self.assertEqual(counted.features, detailed.features)
-        self.assertEqual(counted.characters, {"items": [], "total": 1, "truncated": True})
+        self.assertEqual(counted.characters, tp.KeptList([], total=1, truncated=True))
 
     def test_build_refuses_what_it_cannot_make(self) -> None:
         unknown = tp.STATUS_UNSUPPORTED
@@ -550,20 +557,49 @@ class TestTextPolicyBindings(unittest.TestCase):
             tp.Policy.parse(4)  # type: ignore[arg-type]
 
     def test_options_and_mappings_refuse_what_they_do_not_take(self) -> None:
-        def invalid(call: Callable[[], object], message: str) -> None:
-            with self.subTest(message), self.assertRaises(tp.TextPolicyError) as ctx:
+        def raises(error: type[Exception], call: Callable[[], object], message: str) -> None:
+            with self.subTest(message), self.assertRaises(error) as ctx:
                 call()
-            self.assertEqual((ctx.exception.status, str(ctx.exception)), (tp.STATUS_INVALID_ARGUMENT, message))
+            self.assertEqual(str(ctx.exception), message)
+            if error is tp.TextPolicyError:
+                self.assertEqual(ctx.exception.status, tp.STATUS_INVALID_ARGUMENT)  # type: ignore[attr-defined]
 
-        members = "its members are input_bytes, output_bytes, storage_bytes"
+        # A wrong type or keyword is TypeError, a missing attribute AttributeError, and a value of
+        # the right type that the library does not take TextPolicyError, as the README says.
+        attributes = "its attributes are input_bytes, output_bytes, storage_bytes"
         options = tp.Options.for_max_input(64)
-        invalid(lambda: setattr(options, "outputBytes", 1), f"tp_options_t has no member 'outputBytes'; {members}")
-        invalid(lambda: tp.Options(inputBytes=64), f"tp_options_t has no member 'inputBytes'; {members}")
-        invalid(lambda: setattr(options, "storage_bytes", -1), "storage_bytes out of u64 range")
-        invalid(lambda: setattr(options, "storage_bytes", 1 << 64), "storage_bytes out of u64 range")
-        invalid(lambda: setattr(options, "storage_bytes", True), "storage_bytes must be an integer")
-        invalid(lambda: tp.Options(-1), "input_bytes out of u64 range")
+        self.assertEqual(repr(options), f"Options(input_bytes=64, output_bytes=256, storage_bytes={72 * 64 + 65_536})")
+        raises(AttributeError, lambda: setattr(options, "outputBytes", 1), f"Options has no attribute 'outputBytes'; {attributes}")
+        # Python words these itself, differently in each version.
+        with self.assertRaises(TypeError):
+            tp.Options(inputBytes=64)  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            tp.Options(64)  # type: ignore[misc]
+        raises(tp.TextPolicyError, lambda: setattr(options, "storage_bytes", -1), "storage_bytes out of u64 range")
+        raises(tp.TextPolicyError, lambda: setattr(options, "storage_bytes", 1 << 64), "storage_bytes out of u64 range")
+        raises(TypeError, lambda: setattr(options, "storage_bytes", True), "storage_bytes must be an int, got bool")
+        raises(tp.TextPolicyError, lambda: tp.Options(input_bytes=-1), "input_bytes out of u64 range")
+        raises(TypeError, lambda: tp.Options.for_max_input("1"), "max_input_bytes must be an int, got str")  # type: ignore[arg-type]
+        raises(
+            TypeError,
+            lambda: tp.inspect(EDITION_ID, "a", options, characters=1.5),  # type: ignore[arg-type]
+            "characters must be an int, got float",
+        )
         self.assertEqual((options.output_bytes, options.storage_bytes), (256, 72 * 64 + 65_536))
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            raises(
+                TypeError,
+                lambda: policy.admit("a", 4096),  # type: ignore[arg-type]
+                "options must be an Options, such as Options.for_max_input(max_input_bytes), got int",
+            )
+            raises(TypeError, lambda: policy.admit(123, options), "input_data must be str, bytes, bytearray, or memoryview, got int")  # type: ignore[arg-type]
+            raises(TypeError, lambda: policy.admit(b"a", options, encoding=1.5), "encoding must be str, int or None, got float")  # type: ignore[arg-type]
+            raises(
+                tp.TextPolicyError,
+                lambda: policy.admit(b"a", options, encoding="utf-16-le"),
+                "encoding must be one of 'utf-8', 'utf-16le', 'utf-16be', 'utf-16' or an ENCODING_ constant, got 'utf-16-le'",
+            )
+            raises(TypeError, lambda: tp.Policy.build(**LABEL_ANY, actions={"cr@1": 3}), "action must be str, got int")
 
         commonmark = {"edition": EDITION_ID, "preset": "prose@1", "repertoire": "any"}
         # A keyword the signature does not have is Python's TypeError, as for any function.
@@ -584,7 +620,7 @@ class TestTextPolicyBindings(unittest.TestCase):
 
         def first_rule(result: tp.Accepted | tp.Refused) -> str:
             self.assertIsInstance(result, tp.Refused)
-            return result.violations["items"][0]["reason"]["rule"]
+            return result.violations.items[0]["reason"]["rule"]
 
         with tp.Policy.build(**LABEL_ANY) as label_policy:
             for sample in ("\U00020bb7\u7530", "\u0645\u062d\u0645\u062f", "Kal\u0101\u02bbau", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u200b\u0e04\u0e23\u0e31\u0e1a"):
@@ -599,7 +635,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual(first_rule(label_policy.admit("Caf\u00e9   de Paris", options)), "repeated-spaces@1")
             crlf = label_policy.admit("a\r\nb", options)
             self.assertEqual(first_rule(crlf), "line-breaks@1")
-            self.assertEqual(crlf.violations["items"][0]["reason"]["match"]["kind"], "hard_break")
+            self.assertEqual(crlf.violations.items[0]["reason"]["match"]["kind"], "hard_break")
 
         with tp.Policy.build(**PROSE_STRIP) as prose_policy:
             result = prose_policy.admit("Hyv\u00e4\u00e4 p\u00e4iv\u00e4\u00e4!\r\nKuinka voit?", options)
@@ -615,11 +651,11 @@ class TestTextPolicyBindings(unittest.TestCase):
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
             text = astral + "a\u00a0b" + astral + "\u202e"
             refused = policy.admit(text, options)
-            spans = [item["location"]["span"] for item in refused.violations["items"]]
+            spans = [item["location"]["span"] for item in refused.violations.items]
             self.assertEqual(spans, [[3, 4], [7, 8]])
             self.assertEqual([text[start:end] for start, end in spans], ["\u00a0", "\u202e"])
             from_bytes = policy.admit(text.encode("utf-8"), options)
-            self.assertEqual([item["location"]["span"] for item in from_bytes.violations["items"]], [[9, 11], [20, 23]])
+            self.assertEqual([item["location"]["span"] for item in from_bytes.violations.items], [[9, 11], [20, 23]])
 
         with tp.Policy.build(**NO_RULES, actions={"space-variants@1": "repair"}) as policy:
             text = astral + "a\u00a0b"
@@ -660,7 +696,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with tp.Policy.build(**NO_RULES, actions={"paste-debris@1": "repair"}) as policy:
             text = astral + "e\u200b\u0301"
             conflict = policy.admit(text, options)
-            location = conflict.violations["items"][0]["location"]
+            location = conflict.violations.items[0]["location"]
             self.assertEqual(location, {"kind": "disjoint", "spans": [[2, 3], [4, 5]]})
             self.assertEqual([text[start:end] for start, end in location["spans"]], ["e", "\u0301"])
 
@@ -668,7 +704,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with tp.Policy.build(**PROSE_STRIP) as policy:
             text = "a" + astral + "\udc00"
             lone = policy.admit(text, options)
-            self.assertEqual(lone.violations["items"][0]["location"], {"kind": "exact", "span": [3, 4]})
+            self.assertEqual(lone.violations.items[0]["location"], {"kind": "exact", "span": [3, 4]})
             self.assertEqual(text[3:4], "\udc00")
             # A str has no encoded signature: a leading U+FEFF is text, here removed by a repair.
             leading = policy.admit("\ufeff" + astral, options)
@@ -709,7 +745,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                     self.assertEqual(result.at, {"stage": "ingress"})
                     self.assertEqual(result.counts, [{"count": 1, "subject": {"kind": "encoding"}}])
                     self.assertEqual(
-                        result.violations["items"],
+                        result.violations.items,
                         [
                             {
                                 "at": {"stage": "ingress"},
@@ -736,7 +772,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with tp.Policy.build(**PROSE_STRIP) as prose:
             refused = prose.admit(b"a\x00b", options, encoding="utf-8")
         self.assertEqual(
-            refused.violations["items"][0],
+            refused.violations.items[0],
             rule_violation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
         )
 
@@ -746,8 +782,8 @@ class TestTextPolicyBindings(unittest.TestCase):
         with tp.Policy.build(**PROSE_STRIP) as policy:
             for data, encoding, signature in [
                 (b"\xef\xbb\xbf" + decomposed.encode("utf-8"), "utf-8", [0, 3]),
-                (b"\xff\xfe" + decomposed.encode("utf-16-le"), "utf-16-le", [0, 2]),
-                (b"\xfe\xff" + decomposed.encode("utf-16-be"), "utf-16-be", [0, 2]),
+                (b"\xff\xfe" + decomposed.encode("utf-16le"), "utf-16le", [0, 2]),
+                (b"\xfe\xff" + decomposed.encode("utf-16be"), "utf-16be", [0, 2]),
             ]:
                 with self.subTest(encoding=encoding):
                     result = policy.admit(data, options, encoding=encoding)
@@ -766,10 +802,10 @@ class TestTextPolicyBindings(unittest.TestCase):
             if kind == "str":
                 data, encoding = inp["text"].encode("utf-8", "surrogatepass"), "utf-8"
             elif kind == "utf16_units":
-                data, encoding = native_units(inp["units"]), "utf-16-native"
+                data, encoding = native_units(inp["units"]), "utf-16"
             else:
                 data = bytes(inp["bytes"])
-                encoding = {"utf8_bytes": "utf-8", "utf16le_bytes": "utf-16-le", "utf16be_bytes": "utf-16-be"}[kind]
+                encoding = {"utf8_bytes": "utf-8", "utf16le_bytes": "utf-16le", "utf16be_bytes": "utf-16be"}[kind]
             return policy.admit(data, options, encoding=encoding, diagnostic=True)
 
         def verify(result: tp.Accepted | tp.Refused, exp: dict[str, object], ctx: str) -> None:
@@ -897,21 +933,90 @@ class TestReference(unittest.TestCase):
                     self.assertIsNone(params)
                     continue
                 if target is tp.Options:
-                    actual = [(name, "positional", 0) for name, _ in tp.Options._fields_]
+                    function = tp.Options.__init__
                 else:
                     function = target.__func__ if isinstance(target, classmethod) else target
-                    signature = list(inspect.signature(function).parameters.values())
-                    if signature and signature[0].name in ("self", "cls"):
-                        signature = signature[1:]
-                    actual = [
-                        (p.name, "keyword" if p.kind is p.KEYWORD_ONLY else "positional", p.default) for p in signature
-                    ]
+                signature = list(inspect.signature(function).parameters.values())
+                if signature and signature[0].name in ("self", "cls"):
+                    signature = signature[1:]
+                actual = [(p.name, "keyword" if p.kind is p.KEYWORD_ONLY else "positional", p.default) for p in signature]
                 self.assertEqual(params, actual)
 
         named = {name for params in documented.values() for name, _, _ in params or ()}
         listed = [name.strip() for row in parameters for span in code_spans(row[0]) for name in span.split(",")]
         self.assertEqual(len(set(listed)), len(listed), "a parameter is listed twice")
         self.assertEqual(set(listed), named)
+
+
+def c_record(policy: tp.Policy, data: bytes, encoding: int, options: tp.Options) -> dict[str, object]:
+    """The record C gets for `data`: the library's own JSON, read through ctypes."""
+    lib, out = policy._lib, tp._TpAdmissionPtr()
+    buf, length = tp._bytes_arg(data)
+    status = lib.tp_admit_bytes(policy._require_ptr(), encoding, buf, length, ctypes.byref(options), 1, ctypes.byref(out))
+    assert status == tp.STATUS_OK, status
+    try:
+        return tp._read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
+    finally:
+        lib.tp_admission_free(out)
+
+
+def python_record(result: object) -> tuple[str, dict[str, object]]:
+    """A Python result's shape and its record in JSON form, as record_types.py checks it."""
+    record = dataclasses.asdict(result)  # type: ignore[call-overload]
+    record.pop("text", None)
+    shape = {tp.Accepted: "pass", tp.Refused: "refusal", tp.Inspection: "inspection", tp.InvalidEncoding: "invalid_encoding"}
+    return shape[type(result)], record
+
+
+class TestRecordTypes(unittest.TestCase):
+    """The record types have one source, text_policy.py's TypedDicts: record_types.py writes the
+    JavaScript declarations from them and checks real records against them. test.mjs sends the
+    JavaScript records through the same check."""
+
+    def test_the_javascript_declarations_are_written_from_the_typed_dicts(self) -> None:
+        self.assertEqual(record_types.names_cover_the_binding(), [])
+        text = record_types.DTS.read_text(encoding="utf-8")
+        self.assertEqual(text, record_types.updated(text), "run text-policy-ffi/bindings/record_types.py write")
+
+    def test_records_from_c_python_and_the_vectors_have_their_types(self) -> None:
+        doc = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
+        options = tp.Options.for_max_input(65_536)
+        encodings = {"utf8_bytes": tp.ENCODING_UTF8, "utf16le_bytes": tp.ENCODING_UTF16_LE, "utf16be_bytes": tp.ENCODING_UTF16_BE}
+        entries: list[dict[str, object]] = []
+
+        def add(shape: str, record: object) -> None:
+            entries.append({"shape": shape, "record": record})
+
+        for vec in doc["vectors"]:
+            inp, exp = vec["input"], vec["expected"]
+            add(exp["outcome"] if exp["outcome"] == "pass" else "refusal", exp.get("accepted") or exp.get("refusal"))
+            with tp.Policy.parse(vec["policy"]) as policy:
+                add("settings", policy.settings)
+                if inp["kind"] == "str":
+                    add(*python_record(policy.admit(inp["text"], options, diagnostic=True)))
+                    data, encoding = inp["text"].encode("utf-8", "surrogatepass"), tp.ENCODING_UTF8
+                elif inp["kind"] == "utf16_units":
+                    add(*python_record(policy.admit(native_units(inp["units"]), options, encoding="utf-16")))
+                    continue
+                else:
+                    data, encoding = bytes(inp["bytes"]), encodings[inp["kind"]]
+                add(*python_record(policy.admit(data, options, encoding=encoding)))
+                c = c_record(policy, data, encoding, options)
+                add("pass" if "repairs" in c else "refusal", c)
+        for data in ("Caf\u00e9 \u0430\u200b\U0001F600", b"a\xff"):
+            add(*python_record(tp.inspect(EDITION_ID, data, options, occurrences=8, characters=8, scalars=8)))
+        self.assertEqual({entry["shape"] for entry in entries}, set(record_types.SHAPES))
+        self.assertEqual(record_types.check_records(entries), [])
+
+        # The check holds: a type slip, a member too many and a member too few are each found.
+        refusal = next(entry["record"] for entry in entries if entry["shape"] == "refusal")
+        for slip in (
+            {**refusal, "violations": {**refusal["violations"], "total": True}},  # type: ignore[dict-item]
+            {**refusal, "extra": 1},
+            {key: value for key, value in refusal.items() if key != "at"},  # type: ignore[union-attr]
+        ):
+            with self.subTest(slip=slip.keys()):
+                self.assertNotEqual(record_types.check_records([{"shape": "refusal", "record": slip}]), [])
 
 
 class _OtherAbiLibrary:
@@ -1004,8 +1109,8 @@ class TestCaps(unittest.TestCase):
             (b"\xff" + b"a" * 8, "utf-8", 9),
             (bytearray(b"\xffabc"), "utf-8", 4),
             (memoryview(b"\xfe\xffabc"), "utf-8", 5),
-            (b"\x00a\x00", "utf-16-le", 3),
-            (b"\x00a\x00b", "utf-16-native", 4),
+            (b"\x00a\x00", "utf-16le", 3),
+            (b"\x00a\x00b", "utf-16", 4),
         ]
         refuse_copies = mock.patch.multiple(
             tp,
@@ -1082,7 +1187,7 @@ class TestCaps(unittest.TestCase):
             with tp.Policy.build(**PROSE_STRIP) as policy, mock.patch.object(
                 tp, "_copy_input", side_effect=AssertionError("the input was copied")
             ):
-                for encoding in ("utf-8", "utf-16-le", "utf-16-native"):
+                for encoding in ("utf-8", "utf-16le", "utf-16"):
                     with self.subTest(encoding=encoding):
                         self.assertEqual(
                             self._status(lambda: policy.admit(view, unlimited, encoding=encoding)),

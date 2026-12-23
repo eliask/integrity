@@ -13,7 +13,8 @@
  *
  * Each returns a plain object: the records of the library's JSON, which the text-policy FFI
  * guide specifies, with an `outcome`. A JS string passes as its UTF-16 code units and is located
- * in them, the indices `text.slice(start, end)` uses; a Uint8Array is located in bytes. A
+ * in them, the indices `text.slice(start, end)` uses; bytes are located in bytes. A kept list,
+ * such as a refusal's `violations`, is an array with `total` and `truncated`. A
  * repair's `surviving` is a range of UTF-16 code units of the accepted text; its `before` counts
  * UTF-8 bytes of the repair pass's input.
  */
@@ -116,6 +117,7 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lossyUtf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
+// Each status's constant name less `STATUS_`.
 const STATUS_NAMES = {
   [STATUS_OK]: "OK",
   [STATUS_INVALID_ARGUMENT]: "INVALID_ARGUMENT",
@@ -129,8 +131,17 @@ const STATUS_NAMES = {
   [STATUS_STORAGE_CAPACITY]: "STORAGE_CAPACITY",
 };
 
+// The input encodings by name: the names an admission record's `ingress.encoding` uses.
+const ENCODINGS = {
+  "utf-8": ENCODING_UTF8,
+  "utf-16le": ENCODING_UTF16_LE,
+  "utf-16be": ENCODING_UTF16_BE,
+  "utf-16": ENCODING_UTF16_NATIVE,
+};
+
 /**
- * A failed call. A policy string `Policy.parse` refuses also gives its `kind`, one of the
+ * A failed call: `status` is one of the STATUS_ constants, and `statusName` its name, such as
+ * "STATUS_INPUT_TOO_LARGE". A policy string `Policy.parse` refuses also gives its `kind`, one of the
  * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect;
  * `isUnavailable()` says whether the pin is unavailable in this module rather than invalid. An
  * error about an edition, the one a refused pin names or one that `Policy.build`,
@@ -145,6 +156,7 @@ export class TextPolicyError extends Error {
     super(message);
     this.name = "TextPolicyError";
     this.status = status;
+    this.statusName = STATUS_NAMES[status] === undefined ? null : `STATUS_${STATUS_NAMES[status]}`;
     this.kind = kind;
     this.span = span;
     this.requestedEdition = details.requestedEdition ?? null;
@@ -256,35 +268,52 @@ function normalizeEncoding(encoding) {
   if (encoding === undefined || encoding === null) {
     return ENCODING_UTF8;
   }
-  if (typeof encoding === "number") {
-    if (
-      encoding === ENCODING_UTF8 ||
-      encoding === ENCODING_UTF16_NATIVE ||
-      encoding === ENCODING_UTF16_LE ||
-      encoding === ENCODING_UTF16_BE
-    ) {
-      return encoding;
-    }
-    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `unknown encoding: ${encoding}`);
+  if (typeof encoding === "number" && Object.values(ENCODINGS).includes(encoding)) {
+    return encoding;
   }
-  if (typeof encoding === "string") {
-    switch (encoding.toLowerCase()) {
-      case "utf-8":
-      case "utf8":
-        return ENCODING_UTF8;
-      case "utf-16-native":
-        return ENCODING_UTF16_NATIVE;
-      case "utf-16-le":
-      case "utf-16le":
-        return ENCODING_UTF16_LE;
-      case "utf-16-be":
-      case "utf-16be":
-        return ENCODING_UTF16_BE;
-      default:
-        throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `unknown encoding: ${encoding}`);
-    }
+  if (typeof encoding === "string" && Object.hasOwn(ENCODINGS, encoding)) {
+    return ENCODINGS[encoding];
   }
-  throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `invalid encoding argument: ${typeof encoding}`);
+  const names = Object.keys(ENCODINGS)
+    .map((name) => JSON.stringify(name))
+    .join(", ");
+  throw new TextPolicyError(
+    STATUS_INVALID_ARGUMENT,
+    `encoding must be one of ${names} or an ENCODING_ constant, got ${describe(encoding)}`,
+  );
+}
+
+/** A value as an error message names it: a string quoted, an object by its kind. */
+function describe(value) {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (value === null || typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return "an array";
+  if (Object.prototype.toString.call(value) === "[object Object]") return "a plain object";
+  return `a ${value.constructor?.name ?? "value"}`;
+}
+
+/** `input` as a string or a Uint8Array: an ArrayBuffer is viewed, not copied. */
+function asInput(input, what) {
+  if (typeof input === "string" || input instanceof Uint8Array) return input;
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  throw new TextPolicyError(
+    STATUS_INVALID_ARGUMENT,
+    `${what} must be a string, a Uint8Array or an ArrayBuffer, got ${describe(input)}`,
+  );
+}
+
+/**
+ * `{ items, total, truncated }` as an array of its items with `total` and `truncated`, whose
+ * JSON is the record's form again.
+ */
+function keptList(record) {
+  if (record === null) return null;
+  const { items, total, truncated } = record;
+  return Object.defineProperties(items, {
+    total: { value: total, enumerable: true },
+    truncated: { value: truncated, enumerable: true },
+    toJSON: { value: () => ({ items: [...items], total, truncated }) },
+  });
 }
 
 /**
@@ -306,15 +335,15 @@ function requireOptions(options, context) {
   if (!(options instanceof Options)) {
     throw new TextPolicyError(
       STATUS_INVALID_ARGUMENT,
-      `${context} requires explicit Options (never size them from an untrusted input)`,
+      `${context} takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got ${describe(options)}`,
     );
   }
   checkMembers(options, OPTIONS_MEMBERS, "an Options object");
 }
 
 /**
- * How `input` reaches the library: as native UTF-16 code units (a JS string, or a Uint8Array
- * declared `utf-16-native`) or as bytes in `encoding`. An input longer than the input cap of
+ * How `input` reaches the library: as native UTF-16 code units (a JS string, or bytes declared
+ * "utf-16") or as bytes in `encoding`. An input longer than the input cap of
  * `options`, or than 4294967295 bytes whatever the cap, throws STATUS_INPUT_TOO_LARGE before
  * anything copies it into WASM memory.
  */
@@ -325,7 +354,7 @@ function inputForm(input, encoding, options) {
     if (encoding !== undefined && normalizeEncoding(encoding) !== ENCODING_UTF16_NATIVE) {
       throw new TextPolicyError(
         STATUS_INVALID_ARGUMENT,
-        "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
+        'a string passes as its UTF-16 code units, encoding "utf-16"; pass bytes for another encoding',
       );
     }
     enc = ENCODING_UTF16_NATIVE;
@@ -333,14 +362,9 @@ function inputForm(input, encoding, options) {
   } else if (input instanceof Uint8Array) {
     enc = normalizeEncoding(encoding);
     if (enc === ENCODING_UTF16_NATIVE && input.byteLength % 2 !== 0) {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "utf-16-native Uint8Array input must have an even byte length",
-      );
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, '"utf-16" bytes must have an even length');
     }
     byteLength = input.byteLength;
-  } else {
-    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
   }
   const given = toU64BigInt(options.inputBytes, "inputBytes");
   const cap = given < CAP_CEILING ? given : CAP_CEILING;
@@ -637,14 +661,8 @@ class WasmRuntime {
 
   /** Parse a pinned string, given as a string or as the bytes of a policy file. */
   parsePolicy(pinned) {
-    let bytes;
-    if (typeof pinned === "string") {
-      bytes = utf8Encoder.encode(pinned);
-    } else if (pinned instanceof Uint8Array) {
-      bytes = pinned;
-    } else {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string or Uint8Array");
-    }
+    const given = asInput(pinned, "the policy string");
+    const bytes = typeof given === "string" ? utf8Encoder.encode(given) : given;
     return this.withAlloc(POLICY_ERROR_STRUCT_SIZE, (errorPtr) => {
       const { ptr, len } = this.copyBytesToWasm(bytes);
       try {
@@ -790,6 +808,7 @@ class WasmRuntime {
     requireOptions(options, "admit");
     checkMembers(plainObject(args, "admit's third argument"), ADMIT_MEMBERS, "admit's third argument");
     const { encoding, diagnostic = false } = args;
+    input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const keep = diagnostic ? 1 : 0;
     const handle = this.withOptions(options, (optionsPtr) =>
@@ -818,7 +837,7 @@ class WasmRuntime {
         return { outcome, text: utf8Decoder.decode(accepted), ...record };
       }
       if (outcome === OUTCOME_REFUSE) {
-        return { outcome, diagnostic: null, ...record };
+        return { outcome, diagnostic: null, ...record, violations: keptList(record.violations) };
       }
       throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
     } finally {
@@ -849,6 +868,7 @@ class WasmRuntime {
     if (rules !== null && !(Array.isArray(rules) && rules.every((rule) => typeof rule === "string"))) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "rules must be an array of rule ID strings or null");
     }
+    input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const { offsets, size } = INSPECTION_REQUEST;
     const handle = this.withAlloc(size, (requestPtr) =>
@@ -895,6 +915,11 @@ class WasmRuntime {
       const outcome = this.exports.tp_inspection_outcome(handle) >>> 0;
       if (outcome !== INSPECTION_COMPLETE && outcome !== INSPECTION_INVALID_ENCODING) {
         throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_inspection_outcome returned ${outcome}`);
+      }
+      if (outcome === INSPECTION_COMPLETE) {
+        for (const key of ["characters", "occurrences", "scalars"]) {
+          record[key] = keptList(record[key]);
+        }
       }
       return { outcome, ...record };
     } finally {
@@ -968,12 +993,13 @@ class WasmPolicy {
   /**
    * Admit `input` within the caps in `options`: `admit(input, options, { encoding, diagnostic })`.
    * A JS string passes as its UTF-16 code units, so a lone surrogate is refused at ingress, and
-   * its ranges into it (violation locations, repair `source`) count them; a Uint8Array is UTF-8
-   * unless `encoding` says otherwise, located in bytes, or in code units for "utf-16-native".
+   * its ranges into it (violation locations, repair `source`) count them; bytes, a Uint8Array or
+   * an ArrayBuffer, are UTF-8 unless `encoding` says otherwise, located in bytes, or in code
+   * units for "utf-16".
    * Repair `surviving` is a range of UTF-16 code units of the accepted `text` whatever the
    * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: OUTCOME_PASS, text, counts, ingress,
-   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations: { items,
-   * total, truncated }, diagnostic }`, where `diagnostic` is the refused text at the failing
+   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`,
+   * with `violations` an array that has `total` and `truncated`, where `diagnostic` is the refused text at the failing
    * stage when `diagnostic: true` asked for it, else null; it is never accepted text. Only these
    * two carry a decision: on any thrown error, withhold the text. An input longer than its cap
    * throws STATUS_INPUT_TOO_LARGE before it is copied; a call that needs more output or storage

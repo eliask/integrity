@@ -11,9 +11,10 @@ implements inspection ABI `INSPECTION_ABI_VERSION` and writes results in the for
 calling the library's inspection.
 
 The records inside the results (counts, repairs, violations, occurrences, characters, scalars)
-are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies.
+are the dicts and lists of the library's JSON, which the text-policy FFI guide specifies, typed
+as the TypedDicts below; a kept list, such as `Refused.violations`, is a `KeptList`.
 Ranges into the input count bytes for `bytes` input (UTF-16 code units for bytes declared
-`utf-16-native`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
+`utf-16`) and code points for a `str`: the indices `text[start:end]` uses. A repair's
 `surviving` is a code-point range of the accepted text; its `before` counts UTF-8 bytes of the
 repair pass's input.
 """
@@ -25,11 +26,11 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, ClassVar, Literal, NotRequired, TypedDict
+from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION = 5
 """The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
@@ -166,21 +167,287 @@ class TextPolicyError(Exception):
         return self._unavailable
 
 
-class Bounds(TypedDict):
-    """Inclusive bounds on one unit; a bound left out is open."""
+# Records ---------------------------------------------------------------------------------------
+# The records inside the results, as the library's JSON gives them and the FFI guide specifies
+# them: TypedDicts, so they stay the JSON dicts every binding shares, cost nothing to build, and
+# keep a member a later release adds. Each union is told apart by its `kind`, or by `stage` for
+# a stage. bindings/record_types.py writes the JavaScript declarations from these and checks
+# records from C, Python and JavaScript against them.
 
-    min: NotRequired[int]
-    max: NotRequired[int]
+Unit = Literal["bytes", "scalars", "utf16", "graphemes"]
+"""A length unit of a limit. `utf16` counts UTF-16 code units, as `Counts["utf16_units"]` does."""
 
 
-class PolicySettings(TypedDict):
-    """What a policy is made of, as `Policy.settings` gives it and `Policy.build` takes it."""
+class Counts(TypedDict):
+    """A text's lengths: UTF-8 bytes, extended grapheme clusters, scalars and UTF-16 code units."""
 
-    edition: str
-    repertoire: Literal["any"] | list[str]
-    actions: dict[str, Literal["reject", "repair"]]
-    limits: dict[Literal["bytes", "scalars", "utf16", "graphemes"], Bounds]
-    bom: Literal["text", "strip"]
+    bytes: int
+    graphemes: int
+    scalars: int
+    utf16_units: int
+
+
+class Ingress(TypedDict):
+    """The input's form: the byte-order mark `bom="strip"` removed, if any, the encoding read, and
+    the unit of every range into the input."""
+
+    consumed_signature: list[int] | None
+    encoding: Literal["utf-8", "utf-16le", "utf-16be", "utf-16"]
+    offset_unit: Literal["bytes", "utf16_units", "code_points"]
+
+
+class ExactLocation(TypedDict):
+    """The range `span`, `[start, end]`."""
+
+    kind: Literal["exact"]
+    span: list[int]
+
+
+class DisjointLocation(TypedDict):
+    """Two or more exact ranges, ascending, with gaps between them."""
+
+    kind: Literal["disjoint"]
+    spans: list[list[int]]
+
+
+class CoveringLocation(TypedDict):
+    """A conservative range covering everything that contributed."""
+
+    kind: Literal["covering"]
+    span: list[int]
+
+
+class WholeFieldLocation(TypedDict):
+    """The whole field, as for a length limit."""
+
+    kind: Literal["whole_field"]
+
+
+Location = ExactLocation | DisjointLocation | CoveringLocation | WholeFieldLocation
+"""Where a violation is, in the units of the input as passed."""
+
+Source = ExactLocation | DisjointLocation | CoveringLocation
+"""Where a repair's replaced text came from in the input."""
+
+
+class Repair(TypedDict):
+    """One coalesced edit of a repair pass. `before` counts UTF-8 bytes of the pass's input, and
+    `surviving` is the range of the accepted text the replacement survives in, when it is one."""
+
+    before: list[int]
+    replacement: str
+    rule: str
+    source: Source
+    surviving: list[int] | None
+
+
+class _MatchKindAndName(TypedDict):
+    kind: Literal[
+        "scalar",
+        "styled_compatibility",
+        "tag_payload",
+        "emoji",
+        "non_nfc",
+        "crlf",
+        "cr",
+        "hard_break",
+        "line_end_whitespace",
+        "outer_whitespace",
+        "repeated_spaces",
+        "outside_repertoire",
+        "invalid_mark_sequence",
+        "excessive_marks",
+        "blank_field",
+        "ideographic_space_context",
+        "mixed_script_word",
+    ]
+    name: str
+
+
+class Match(_MatchKindAndName, total=False):
+    """What a rule or the repertoire found. `scalar` and `name` name one scalar; `name` otherwise
+    describes the match. `classes` comes with kind `scalar`, `tag` with `styled_compatibility`."""
+
+    classes: list[str]
+    scalar: int
+    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>"]
+
+
+class RuleReason(TypedDict):
+    """A rejected rule matched."""
+
+    kind: Literal["rule"]
+    match: Match
+    rule: str
+
+
+class RepertoireReason(TypedDict):
+    """A character outside the repertoire."""
+
+    kind: Literal["repertoire"]
+    match: Match
+
+
+class RepairConflictReason(TypedDict):
+    """A repair would change grapheme boundaries, or its rule still matches the repaired value."""
+
+    cause: Literal["changes_grapheme_segmentation", "still_matches"]
+    kind: Literal["repair_conflict"]
+    rule: str
+
+
+class LimitReason(TypedDict):
+    """The repaired value's length `actual` is outside the policy's `bound`."""
+
+    actual: int
+    bound: int
+    direction: Literal["max", "min"]
+    kind: Literal["limit"]
+    unit: Unit
+
+
+class InvalidEncodingReason(TypedDict):
+    """The input is malformed in its encoding at the location."""
+
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
+    kind: Literal["invalid_encoding"]
+
+
+Reason = RuleReason | RepertoireReason | RepairConflictReason | LimitReason | InvalidEncodingReason
+"""Why a violation fails its stage."""
+
+
+class CheckStage(TypedDict):
+    """The stage that failed: the input's encoding, the candidate or the output."""
+
+    stage: Literal["ingress", "candidate", "output"]
+
+
+class RepairStage(TypedDict):
+    """A repair pass that failed."""
+
+    rule: str
+    stage: Literal["repair"]
+
+
+Stage = CheckStage | RepairStage
+
+
+class RuleSubject(TypedDict):
+    kind: Literal["rule"]
+    rule: str
+
+
+class RepertoireSubject(TypedDict):
+    kind: Literal["repertoire"]
+
+
+class LimitSubject(TypedDict):
+    direction: Literal["max", "min"]
+    kind: Literal["limit"]
+    unit: Unit
+
+
+class EncodingSubject(TypedDict):
+    kind: Literal["encoding"]
+
+
+Subject = RuleSubject | RepertoireSubject | LimitSubject | EncodingSubject
+"""What violations count against."""
+
+
+class SubjectCount(TypedDict):
+    """The exact number of violations of one subject."""
+
+    count: int
+    subject: Subject
+
+
+class Violation(TypedDict):
+    """One violation: the stage, where it is and why."""
+
+    at: Stage
+    location: Location
+    reason: Reason
+
+
+class Diagnostic(TypedDict):
+    """The refused text at the failing stage: evidence for a reviewer, never accepted text."""
+
+    at: Stage
+    text: str
+
+
+class Feature(TypedDict):
+    """An inspection feature with a nonzero count."""
+
+    count: int
+    feature: str
+
+
+class Occurrence(TypedDict):
+    """Where an inspection feature occurs; `match` is None for an exemption."""
+
+    feature: str
+    location: ExactLocation
+    match: Match | None
+
+
+class Character(TypedDict):
+    """A scalar with one of the classes a match can name."""
+
+    classes: list[str]
+    location: ExactLocation
+    name: str
+    scalar: int
+
+
+class ScalarFact(TypedDict):
+    """The facts of one distinct scalar; `script_set` indexes `Inspection.scripts`."""
+
+    category: str
+    scalar: int
+    script_set: int | None
+    white_space: bool
+
+
+class Script(TypedDict):
+    code: str
+    name: str
+
+
+class ScriptSet(TypedDict):
+    """The scalars counted under one Script_Extensions value."""
+
+    scalars: int
+    scripts: list[Script]
+
+
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class KeptList(Generic[_T]):
+    """The first items of a list, in order, and how many there are in all. Iterating, indexing
+    and `len` give the kept items; `total` counts all of them, and `truncated` is True when some
+    are left out, so a short list is never taken for the whole."""
+
+    items: list[_T]
+    total: int
+    truncated: bool
+
+    def __iter__(self) -> Iterator[_T]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, index: int) -> _T:
+        return self.items[index]
+
+
+def _kept(record: dict[str, Any]) -> KeptList[Any]:
+    return KeptList(record["items"], record["total"], record["truncated"])
 
 
 @dataclass(frozen=True)
@@ -189,41 +456,41 @@ class Accepted:
 
     outcome: ClassVar[Outcome] = Outcome.PASS
     text: str
-    counts: dict[str, int]
-    ingress: dict[str, Any]
-    repairs: list[dict[str, Any]]
+    counts: Counts
+    ingress: Ingress
+    repairs: list[Repair]
 
 
 @dataclass(frozen=True)
 class Refused:
     """A refusal: the stage that failed (`at`), the exact number of violations of each subject
-    (`counts`), the first violations in order (`violations`: `items`, `total`, `truncated`), and
+    (`counts`), the first violations in order (`violations`, with `total` and `truncated`), and
     the refused text at the failing stage when asked for and kept (`diagnostic`)."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
-    at: dict[str, str]
-    counts: list[dict[str, Any]]
-    violations: dict[str, Any]
-    diagnostic: dict[str, Any] | None
+    at: Stage
+    counts: list[SubjectCount]
+    violations: KeptList[Violation]
+    diagnostic: Diagnostic | None
 
 
 @dataclass(frozen=True)
 class Inspection:
     """What a text contains: its `counts`, each counted feature with a nonzero count
     (`features`), one entry per `Script_Extensions` value (`scripts`), the occurrences,
-    characters and distinct scalars kept (`occurrences`, `characters`, `scalars`: `items`,
-    `total`, `truncated`; `scalars` is None unless asked for), the input's form (`ingress`) and
-    the result's `format`, `INSPECTION_FORMAT`."""
+    characters and distinct scalars kept (`occurrences`, `characters`, `scalars`, each with
+    `total` and `truncated`; `scalars` is None unless asked for), the input's form (`ingress`)
+    and the result's `format`, `INSPECTION_FORMAT`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.COMPLETE
-    characters: dict[str, Any]
-    counts: dict[str, int]
-    features: list[dict[str, Any]]
+    characters: KeptList[Character]
+    counts: Counts
+    features: list[Feature]
     format: str
-    ingress: dict[str, Any]
-    occurrences: dict[str, Any]
-    scalars: dict[str, Any] | None
-    scripts: list[dict[str, Any]]
+    ingress: Ingress
+    occurrences: KeptList[Occurrence]
+    scalars: KeptList[ScalarFact] | None
+    scripts: list[ScriptSet]
 
 
 @dataclass(frozen=True)
@@ -232,9 +499,26 @@ class InvalidEncoding:
     of the first malformed subsequence and the result's `format`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.INVALID_ENCODING
-    error: str
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
-    location: dict[str, Any]
+    location: ExactLocation
+
+
+class Bounds(TypedDict, total=False):
+    """Inclusive bounds on one unit, counted on the accepted text; a bound left out is open."""
+
+    max: int
+    min: int
+
+
+class PolicySettings(TypedDict):
+    """What a policy is made of, as `Policy.settings` gives it and `Policy.build` takes it."""
+
+    edition: str
+    repertoire: Literal["any"] | list[str]
+    actions: dict[str, Literal["reject", "repair"]]
+    limits: dict[Unit, Bounds]
+    bom: Literal["text", "strip"]
 
 
 class _TpPolicy(ctypes.Structure):
@@ -259,12 +543,13 @@ _TpAdmissionPtr = ctypes.POINTER(_TpAdmission)
 _TpInspectionPtr = ctypes.POINTER(_TpInspection)
 
 
-class tp_options_t(ctypes.Structure):
-    """C ABI `tp_options_t` (24 bytes): caps in bytes for one call's input, output and storage.
+class Options(ctypes.Structure):
+    """Caps in bytes for one call's input, output and storage: the C ABI's `tp_options_t`.
 
     The input cap counts the bytes passed, 2 per UTF-16 code unit. Zero caps refuse every
-    non-empty input. Setting any other attribute, or a cap outside 0 to 2**64 - 1, raises
-    `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, in the constructor too.
+    non-empty input. A cap that is not an `int` raises `TypeError`, and one outside 0 to
+    2**64 - 1 `TextPolicyError` with `STATUS_INVALID_ARGUMENT`; setting any other attribute
+    raises `AttributeError`.
     """
 
     _fields_ = [
@@ -273,22 +558,30 @@ class tp_options_t(ctypes.Structure):
         ("storage_bytes", ctypes.c_uint64),
     ]
 
+    def __init__(self, *, input_bytes: int = 0, output_bytes: int = 0, storage_bytes: int = 0) -> None:
+        super().__init__()
+        self.input_bytes = input_bytes
+        self.output_bytes = output_bytes
+        self.storage_bytes = storage_bytes
+
     def __setattr__(self, name: str, value: object) -> None:
         # ctypes would keep an unknown name as a plain attribute the library never reads, and
         # wrap a negative or oversized cap.
         members = [field for field, _ in self._fields_]
         if name not in members:
-            raise TextPolicyError(
-                STATUS_INVALID_ARGUMENT, f"tp_options_t has no member {name!r}; its members are {', '.join(members)}"
-            )
+            raise AttributeError(f"Options has no attribute {name!r}; its attributes are {', '.join(members)}")
         super().__setattr__(name, _check_u64(value, name))  # type: ignore[arg-type]
+
+    def __repr__(self) -> str:
+        caps = ", ".join(f"{name}={getattr(self, name)}" for name, _ in self._fields_)
+        return f"Options({caps})"
 
     @classmethod
     def for_max_input(
         cls,
         max_input_bytes: int,
         lib_path: str | os.PathLike[str] | None = None,
-    ) -> tp_options_t:
+    ) -> Options:
         """The default caps for inputs up to `max_input_bytes`, which every such input fits.
 
         Size it from what the application accepts, never from an untrusted input's own length.
@@ -300,8 +593,6 @@ class tp_options_t(ctypes.Structure):
         _check_status(status, "tp_options_for_max_input")
         return out
 
-
-Options = tp_options_t
 
 
 class _tp_policy_error_t(ctypes.Structure):
@@ -333,14 +624,16 @@ class _tp_inspection_request_t(ctypes.Structure):
 
 def _check_u64(value: int, name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
-        raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer")
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
     if value < 0 or value > _U64_MAX:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} out of u64 range")
     return value
 
 
 def _check_u32(value: int, name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= _U32_MAX:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    if not 0 <= value <= _U32_MAX:
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{name} must be an integer from 0 to {_U32_MAX}")
     return value
 
@@ -417,7 +710,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     u8_ptr = ctypes.POINTER(u8)
     u16_ptr = ctypes.POINTER(ctypes.c_uint16)
     size_ptr = ctypes.POINTER(size)
-    options_ptr = ctypes.POINTER(tp_options_t)
+    options_ptr = ctypes.POINTER(Options)
     request_ptr = ctypes.POINTER(_tp_inspection_request_t)
 
     def declare(name: str, restype: Any, *argtypes: Any) -> None:
@@ -553,28 +846,27 @@ def _read_borrowed_bytes(call: Any, context: str) -> bytes:
     return ctypes.string_at(ptr, length.value)
 
 
+# The input encodings by name: the names an admission record's `ingress["encoding"]` uses.
+_ENCODINGS = {
+    "utf-8": Encoding.UTF8,
+    "utf-16le": Encoding.UTF16_LE,
+    "utf-16be": Encoding.UTF16_BE,
+    "utf-16": Encoding.UTF16_NATIVE,
+}
+
+
 def _normalize_encoding(encoding: str | int | None) -> Encoding:
     if encoding is None:
         return Encoding.UTF8
-    if isinstance(encoding, int) and not isinstance(encoding, bool):
-        try:
-            return Encoding(encoding)
-        except ValueError as exc:
-            raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"unknown encoding {encoding!r}") from exc
-    if isinstance(encoding, str):
-        mapping = {
-            "utf-8": Encoding.UTF8,
-            "utf8": Encoding.UTF8,
-            "utf-16-native": Encoding.UTF16_NATIVE,
-            "utf-16-le": Encoding.UTF16_LE,
-            "utf-16le": Encoding.UTF16_LE,
-            "utf-16-be": Encoding.UTF16_BE,
-            "utf-16be": Encoding.UTF16_BE,
-        }
-        norm = mapping.get(encoding.lower())
-        if norm is not None:
-            return norm
-    raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"unknown encoding {encoding!r}")
+    if not isinstance(encoding, (str, int)) or isinstance(encoding, bool):
+        raise TypeError(f"encoding must be str, int or None, got {type(encoding).__name__}")
+    found = _ENCODINGS.get(encoding) if isinstance(encoding, str) else Encoding._value2member_map_.get(encoding)
+    if found is None:
+        names = ", ".join(repr(name) for name in _ENCODINGS)
+        raise TextPolicyError(
+            STATUS_INVALID_ARGUMENT, f"encoding must be one of {names} or an ENCODING_ constant, got {encoding!r}"
+        )
+    return Encoding(found)
 
 
 def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, str]]:
@@ -612,7 +904,9 @@ def _id_arg(value: object, kind: str) -> tuple[Any, int]:
 
 
 def _choice(table: dict[str, int], value: object, kind: str) -> int:
-    if not isinstance(value, str) or value not in table:
+    if not isinstance(value, str):
+        raise TypeError(f"{kind} must be str, got {type(value).__name__}")
+    if value not in table:
         names = ", ".join(repr(name) for name in table)
         raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{kind} must be one of {names}, got {value!r}")
     return table[value]
@@ -897,7 +1191,7 @@ class Policy:
     def admit(
         self,
         input_data: str | bytes | bytearray | memoryview,
-        options: tp_options_t,
+        options: Options,
         *,
         encoding: str | int | None = None,
         diagnostic: bool = False,
@@ -910,7 +1204,7 @@ class Policy:
         surrogate, even when a low one follows a high one. Ranges into a `str` (violation
         locations, repair `source`) are code-point indices of `input_data`, with
         `ingress["offset_unit"]` set to `"code_points"`. Bytes are UTF-8 unless `encoding` says otherwise, located in bytes (in
-        code units for `"utf-16-native"`). Repair `surviving` is a code-point range of the
+        code units for `"utf-16"`). Repair `surviving` is a code-point range of the
         accepted text whatever the input; `before` counts UTF-8 bytes of the repair pass's
         input. `diagnostic=True` asks a refusal at the candidate or the output to keep the
         refused text at that stage, as evidence, never as accepted text. A call that needs more
@@ -940,7 +1234,12 @@ class Policy:
                 _locate_surviving_in_code_points(record["repairs"], accepted)
                 return Accepted(text=accepted, **record)
             if outcome == OUTCOME_REFUSE:
-                return Refused(diagnostic=record.pop("diagnostic", None), **record)
+                return Refused(
+                    at=record["at"],
+                    counts=record["counts"],
+                    violations=_kept(record["violations"]),
+                    diagnostic=record.get("diagnostic"),
+                )
             raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_admission_outcome returned {outcome}")
         finally:
             lib.tp_admission_free(out)
@@ -949,7 +1248,7 @@ class Policy:
 def inspect(
     edition: str,
     input_data: str | bytes | bytearray | memoryview,
-    options: tp_options_t,
+    options: Options,
     *,
     encoding: str | int | None = None,
     rules: Sequence[str] | None = None,
@@ -1026,6 +1325,8 @@ def inspect(
             _locate_input_in_code_points(record, input_data)
         outcome = lib.tp_inspection_outcome(out)
         if outcome == INSPECTION_COMPLETE:
+            for key in ("characters", "occurrences", "scalars"):
+                record[key] = None if record[key] is None else _kept(record[key])
             return Inspection(**record)
         if outcome == INSPECTION_INVALID_ENCODING:
             return InvalidEncoding(**record)
@@ -1133,8 +1434,10 @@ def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: st
 
 
 def _check_options(options: Any) -> None:
-    if not isinstance(options, tp_options_t):
-        raise TypeError(f"options must be tp_options_t, got {type(options).__name__}")
+    if not isinstance(options, Options):
+        raise TypeError(
+            f"options must be an Options, such as Options.for_max_input(max_input_bytes), got {type(options).__name__}"
+        )
 
 
 def _input_size(input_data: str | memoryview) -> int:
@@ -1185,7 +1488,7 @@ def _input_buffer(
         if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
-                "a str passes as UTF-16 code units; encode it to bytes for another encoding",
+                'a str passes as UTF-16 code units, encoding "utf-16"; encode it to bytes for another encoding',
             )
         enc = Encoding.UTF16_NATIVE
         data = input_data
@@ -1207,7 +1510,7 @@ def _input_buffer(
         if len(raw) % 2 != 0:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
-                "utf-16-native byte input must have an even byte length",
+                '"utf-16" bytes must have an even length',
             )
         return True, enc, _copy_input(raw, True), len(raw) // 2
     return False, enc, _copy_input(raw, False), len(raw)
@@ -1215,13 +1518,13 @@ def _input_buffer(
 
 __all__ = [
     "ABI_VERSION",
-    "INSPECTION_ABI_VERSION",
-    "INSPECTION_FORMAT",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
+    "INSPECTION_ABI_VERSION",
     "INSPECTION_COMPLETE",
+    "INSPECTION_FORMAT",
     "INSPECTION_INVALID",
     "INSPECTION_INVALID_ENCODING",
     "OUTCOME_INVALID",
@@ -1238,20 +1541,54 @@ __all__ = [
     "STATUS_STORAGE_CAPACITY",
     "STATUS_UNSUPPORTED",
     "Accepted",
+    "Bounds",
+    "Character",
+    "CheckStage",
+    "Counts",
+    "CoveringLocation",
+    "Diagnostic",
+    "DisjointLocation",
     "Encoding",
+    "EncodingSubject",
+    "ExactLocation",
+    "Feature",
+    "Ingress",
     "Inspection",
     "InspectionOutcome",
     "InvalidEncoding",
+    "InvalidEncodingReason",
+    "KeptList",
+    "LimitReason",
+    "LimitSubject",
+    "Location",
+    "Match",
+    "Occurrence",
     "Options",
     "Outcome",
     "Policy",
     "PolicyErrorKind",
     "PolicySettings",
-    "Bounds",
+    "Reason",
     "Refused",
+    "Repair",
+    "RepairConflictReason",
+    "RepairStage",
+    "RepertoireReason",
+    "RepertoireSubject",
+    "RuleReason",
+    "RuleSubject",
+    "ScalarFact",
+    "Script",
+    "ScriptSet",
+    "Source",
+    "Stage",
     "Status",
+    "Subject",
+    "SubjectCount",
     "TextPolicyError",
+    "Unit",
+    "Violation",
+    "WholeFieldLocation",
     "editions",
     "inspect",
-    "tp_options_t",
 ]
