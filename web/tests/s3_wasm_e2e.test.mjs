@@ -270,7 +270,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     // 1. Only NFC repair: rules that match no preset are labelled Custom.
     const compNfc = await compilePolicyString(client, "any:non-nfc@1=repair");
     assert.equal(compNfc.ok, true);
-    assert.equal(compNfc.policy.label, "Custom");
+    assert.equal(compNfc.policy.label, "Selected checks (1 rule)");
 
     const f13 = instantiateFixture("F13"); // "e\u0301" (3 UTF-8 bytes -> 2 UTF-8 bytes)
     const coreOptions = announcedCoreOptions(capabilities);
@@ -364,7 +364,7 @@ test("An accepted text longer than one page is read whole, so copying it copies 
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 60000 });
   // 500,000 letters around a zero-width space, which prose@1 removes: two pages of text.
   const letters = "a".repeat(250000);
-  const session = createDebuggerSession({ client, initialText: `${letters}\u200B${letters}` });
+  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: `${letters}\u200B${letters}` });
   try {
     await session.init();
     const vm = session.getViewModel();

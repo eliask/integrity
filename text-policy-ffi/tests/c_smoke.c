@@ -60,6 +60,19 @@ static char *inspection_json(const TpInspection *inspection) {
     return buf;
 }
 
+/* The review's JSON, NUL-terminated, in a buffer the caller frees. */
+static char *review_json(const TpReview *review) {
+    size_t needed = 0;
+    check(tp_review_json(review, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "review json size probe");
+    char *buf = malloc(needed + 1);
+    check(buf != NULL, "malloc");
+    size_t written = 0;
+    check(tp_review_json(review, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "review json");
+    check(written == needed, "written == needed");
+    buf[written] = '\0';
+    return buf;
+}
+
 int main(void) {
     check(tp_abi_version() == TP_ABI_VERSION, "abi version");
     check(TP_ABI_VERSION == 5, "abi version 5");
@@ -67,7 +80,7 @@ int main(void) {
     check(strcmp(tp_status_name(99), "unknown status") == 0, "unknown status name");
 
     /* Negotiate inspection before any inspection: the request layout and the result format. */
-    const char *format = "inspection-experimental-2";
+    const char *format = "inspection-experimental-3";
     check(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection abi version");
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
@@ -309,6 +322,31 @@ int main(void) {
     check(munmap(unread, unread_len) == 0, "munmap");
 #endif
 
+    /* The review@1 classification: an override warns, and an input over the cap gives no handle. */
+    TpReview *review = NULL;
+    const char *rlo = "a\xE2\x80\xAE" "b";
+    check(
+        tp_review_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)rlo,
+            strlen(rlo), TP_MEDIUM_STRING, 64, &options, &review
+        ) == TP_STATUS_OK,
+        "review"
+    );
+    check(tp_review_outcome(review) == TP_REVIEW_ATTENTION, "review outcome");
+    char *reviewed = review_json(review);
+    check(strstr(reviewed, "\"reason\":\"direction-override\"") != NULL, "review names the override");
+    check(strstr(reviewed, "\"classification\":\"review@1\"") != NULL, "review classification");
+    free(reviewed);
+    tp_review_free(review);
+    TpReview *not_reviewed = NULL;
+    check(
+        tp_review_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, TP_MEDIUM_FILE,
+            64, &two, &not_reviewed
+        ) == TP_STATUS_INPUT_TOO_LARGE && not_reviewed == NULL,
+        "review over the cap"
+    );
+
     /* 7. The pinned string of the built policy parses back to the same policy. */
     const uint8_t *ps_ptr = NULL;
     size_t ps_len = 0;
@@ -372,7 +410,7 @@ int main(void) {
                         "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]}") != NULL,
         "inspection scripts"
     );
-    check(strstr(scripts, "\"format\":\"inspection-experimental-2\"") != NULL, "result carries the format");
+    check(strstr(scripts, "\"format\":\"inspection-experimental-3\"") != NULL, "result carries the format");
     check(strstr(scripts, "\"scalars\":null") != NULL, "no scalar table unless asked for");
     free(scripts);
     tp_inspection_free(inspected);

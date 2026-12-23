@@ -51,7 +51,7 @@ print(found.scalars["items"][1])
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :4d648dce7a0b9014
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
-inspection-experimental-2 [4, 1] 6
+inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
 
@@ -111,7 +111,7 @@ console.log(found.scalars.items[1]);
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :4d648dce7a0b9014
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
-inspection-experimental-2 [ 4, 1 ] 6
+inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
 
@@ -217,7 +217,7 @@ int main(void) {
     tp_policy_free(policy);
 
     /* Inspection is experimental: check its ABI and format before the first call. */
-    const char *format = "inspection-experimental-2";
+    const char *format = "inspection-experimental-3";
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
     tp_inspection_format(&tag, &tag_len);
@@ -298,7 +298,7 @@ The kind says more where the reader has evidence. `FEATURE_DISABLED` means the b
 Two interfaces carry separate versions.
 
 - **Admission, ABI 5, stable.** Policies, builders, editions, caps, admission and its record. Within one ABI version the functions, structs, constants and the meaning of every record member stay as written in the header. A later release may add record members, and a reader ignores members it does not know. A pinned policy string's record never changes, so a reader never meets an unknown value from a policy it pinned. A value its documentation does not list, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown, so show the value as given. Call `tp_abi_version()` before any other function and stop unless it equals `TP_ABI_VERSION`; the bindings check it when they load the library and raise or throw `UNSUPPORTED`.
-- **Inspection, experimental.** Its request layout has its own version, `TP_INSPECTION_ABI_VERSION` (1), and its results a format tag, `inspection-experimental-2`, which every result carries in `format`. Either can change in any release. Before inspecting, compare `tp_inspection_abi_version()` with the version you write and `tp_inspection_format()` with the tag you read. The bindings check both before each inspection and raise or throw `UNSUPPORTED` without calling the library's inspection; admission keeps working.
+- **Inspection, experimental.** Its calls (`tp_inspect_*` and `tp_review_*`) and request layout have their own version, `TP_INSPECTION_ABI_VERSION` (2), and its results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before inspecting, compare `tp_inspection_abi_version()` with the version you write and `tp_inspection_format()` with the tag you read. The bindings check both before each inspection and raise or throw `UNSUPPORTED` without calling the library's inspection; admission keeps working.
 
 The library reads only the leading `uint32_t version` of an inspection request until it knows the layout, and refuses any other version with `UNSUPPORTED`, so a request written for another layout is never misread.
 
@@ -405,7 +405,7 @@ A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"...
 
 ## The inspection record
 
-An inspection counts what a text contains under one edition, with no policy and no repairs. It reads the text as given: a leading U+FEFF is text, and `consumed_signature` is always null. The format `inspection-experimental-2` defines everything below. Python returns `Inspection` or `InvalidEncoding` with these members, JavaScript one object with `outcome` added.
+An inspection counts what a text contains under one edition, with no policy and no repairs. It reads the text as given: a leading U+FEFF is text, and `consumed_signature` is always null. The format `inspection-experimental-3` defines everything below. Python returns `Inspection` or `InvalidEncoding` with these members, JavaScript one object with `outcome` added.
 
 ### What to count and keep
 
@@ -424,7 +424,7 @@ Scalar properties and scripts are always counted. Each rule and pack counted run
 ### A complete inspection
 
 ```text
-{"characters":D, "counts":C, "features":[{"count":N, "feature":"id"}, ...], "format":"inspection-experimental-2",
+{"characters":D, "counts":C, "features":[{"count":N, "feature":"id"}, ...], "format":"inspection-experimental-3",
  "ingress":I, "occurrences":D, "scalars":D|null, "scripts":[{"scalars":N, "scripts":[{"code":"Latn", "name":"Latin"}, ...]}, ...]}
 ```
 
@@ -440,10 +440,28 @@ Each kept list `D` is `{"items":[...], "total":N, "truncated":B}`: `total` is ex
 ### A malformed input
 
 ```text
-{"error":E, "format":"inspection-experimental-2", "location":{"kind":"exact", "span":[S,E]}}
+{"error":E, "format":"inspection-experimental-3", "location":{"kind":"exact", "span":[S,E]}}
 ```
 
 Nothing is counted. `error` and `location` are as in an admission's `invalid_encoding` violation.
+
+## The review document
+
+To learn what in a text deserves a reader's attention, review it: `tp_review_bytes` or `tp_review_utf16` in C, `tp.review(edition, input, options, { medium, shown })` in JavaScript. A review classifies the text with `review@1`, with no policy and no repairs, and gives the JSON document that `text-inspect` and the debugger read too; the [Rust guide](../text-policy/docs/design.md#inspect-a-text-experimental) lists the classes and reasons. `medium` is `"string"` (`TP_MEDIUM_STRING`) for a copied or typed text, where a leading U+FEFF is hidden spacing that warns, or `"file"` (`TP_MEDIUM_FILE`), where it is the file's signature. `shown` (64 in JavaScript unless given) bounds the locations kept; every count stays exact.
+
+```text
+{"classes":[{"class":1, "id":"direction-and-controls", "locations":N, "warning":true}, ...],
+ "classification":"review@1", "counts":C, "edition":{"digest":"...", "id":"..."}, "format":"inspection-experimental-3",
+ "ingress":I, "locations":D, "medium":"string", "outcome":"clear"|"attention",
+ "reasons":[{"class":N, "label":"Direction override", "locations":N, "reason":"direction-override"}, ...],
+ "rules":[{"matches":N, "rule":"id"}, ...], "warnings":N}
+```
+
+- `outcome` is `attention` when a location of class 1 to 4 exists, and `warnings` counts those locations. `classes` counts the locations of each class; `reasons` each nonempty primary reason in rank order, with an English `label` every client shows; `rules` each rule's raw matches, several of which can fall on one location.
+- `locations`: items in rank order (class, then severity, then position): `{"class":N, "column":C, "line":L, "possible_bytes":{"bytes":"68 69", "length":N, "text":"..."|null}|null, "reason":"id", "rules":[...], "scalars":D, "secondary":[...], "span":[S,E], "tags":{"length":N, "text":"...", "truncated":B}|null, "word":{"majority":{"code":"Latn", "name":"Latin"}|null, "odd":D}|null}`. `span` is in the input's units, `line` and `column` count from 1, the column in scalars. `tags` decodes a run of tag characters, `possible_bytes` reads unexplained variation selectors as bytes, a possibility rather than a claim, and `word` names each odd letter of a mixed-script word with its scripts. The kept items hold a representative of every nonempty class, then the first location of every nonempty reason, before the rest.
+- A malformed input gives `{"classification":"review@1", "edition":{...}, "error":E, "format":"...", "limit":null, "location":{"kind":"exact", "span":[S,E]}, "medium":"...", "outcome":"invalid"}`.
+
+A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` with no handle, and JavaScript throws them. Say the text was not checked; never treat it as clear. `tp_review_outcome()` gives `TP_REVIEW_CLEAR`, `TP_REVIEW_ATTENTION` or `TP_REVIEW_INVALID_ENCODING` without parsing the JSON.
 
 ## C reference
 
@@ -470,7 +488,8 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 | `tp_admission_violation(admission, index, violation)` | A refusal's violation: its location kind and range, its reason kind and its rule; `TP_STATUS_INVALID_ARGUMENT` past the last one kept |
 | `tp_admission_json(admission, buf, cap, len)` | The whole record as JSON |
 | `tp_inspection_abi_version()`, `tp_inspection_format(ptr, len)`, `tp_inspect_bytes(...)`, `tp_inspect_utf16(...)`, `tp_inspection_outcome(...)`, `tp_inspection_json(...)` | Experimental inspection ([The inspection record](#the-inspection-record)) |
-| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free` | Free a handle; `NULL` does nothing |
+| `tp_review_bytes(edition, len, encoding, input, len, medium, shown, options, review)`, `tp_review_utf16(...)`, `tp_review_outcome(...)`, `tp_review_json(...)` | Experimental review with `review@1` ([The review document](#the-review-document)) |
+| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free`, `tp_review_free` | Free a handle; `NULL` does nothing |
 | `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | WebAssembly hosts' allocator |
 
 ### Handles and ownership
@@ -481,6 +500,7 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 | `TpPolicyBuilder *` | caller | freed | `tp_policy_builder_free()` |
 | `TpAdmission *` | caller | freed | `tp_admission_free()` |
 | `TpInspection *` | caller | freed | `tp_inspection_free()` |
+| `TpReview *` | caller | freed | `tp_review_free()` |
 | `tp_policy_string()` bytes | the policy | `tp_policy_free(policy)` | borrowed |
 | `tp_admission_accepted_utf8()` bytes | the admission | `tp_admission_free(admission)` | borrowed |
 | `tp_inspection_format()` bytes, `tp_status_name()` strings, `tp_violation_t.rule` bytes | the library | the library is unloaded | borrowed |
@@ -551,6 +571,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: OUTCOME_PASS, text, counts, ingress, repairs }` or `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, and `diagnostic` is `null` unless asked for and kept | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `STATUS_INVALID_ARGUMENT` for `options` that are not `Options`, an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy. |
 | `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
 | `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: INSPECTION_COMPLETE, ... }` or `{ outcome: INSPECTION_INVALID_ENCODING, error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
+| `tp.review(edition, input, options, { encoding, medium, shown })` | Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"` | `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `STATUS_INVALID_ARGUMENT` for another member or medium |
 | `tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)` | The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise | — |
 
 | Parameter | Type and default | Meaning |
@@ -567,6 +588,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `diagnostic` | Boolean; `false` | As in Python |
 | `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes` | A non-negative safe integer or a BigInt, bytes | As in Python's `max_input_bytes` and caps |
 | `rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars` | `rules` is `null` unless given, `packs` `true`, the others 0 or `false` | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
+| `medium`, `shown` | `"string"` unless given, and 64 | Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document) |
 | `size`, `ptr` | Numbers, bytes and a memory address | As `tp_wasm_alloc` and `tp_wasm_dealloc` take them |
 
 A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.

@@ -1,6 +1,6 @@
 # Text policy debugger
 
-The debugger is a web page that shows what a text-policy policy does to a text: which characters it marks, why it accepts or refuses the text, and the `tp1:` policy string you can pass to `text-inspect --policy-string`. It runs the policy engine in your browser as WebAssembly (a compiled module the page loads), so no text leaves the page. To try it locally, build the engine once, then assemble and serve the site:
+The debugger is a web page that shows what in a text deserves attention, and what a field policy would do to it. It opens on an empty editor: paste text and it shows the `review@1` inspection at once, the same warnings `text-inspect` and the Firefox extension give, with no field policy selected. Choose a field policy, such as a single-line label, to also see whether the text meets that field's requirements, which characters the policy marks, and the `tp1:` policy string you can pass to `text-inspect --policy-string`. It runs the engine in your browser as WebAssembly (a compiled module the page loads), so no text leaves the page. To try it locally, build the engine once, then assemble and serve the site:
 
 ```sh
 cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --locked
@@ -13,7 +13,8 @@ Pass `--port 8000` for a fixed port, `--out DIR` for another site folder, `--was
 
 ## Layout
 
-- `debugger/` is the page. `state.mjs` turns the engine's results into what the page shows, `present.mjs` holds the wording, and `parts/` draws each region. Only the engine decides what a rule matches; the page never reimplements a rule.
+- `debugger/` is the page. `state.mjs` turns the engine's results into what the page shows, `present.mjs` holds the wording of policy results and `review.mjs` that of the inspection, and `parts/` draws each region. Only the engine decides what a rule matches and what warns; the page never reimplements a rule or the review classification.
+- The page link (`#tp1:…`) names the field policy only, and only once one is chosen, so a first visit has a plain address. Opening a link with a policy selects it.
 - `shared/` holds the modules with no page code in them: the request and reply protocol, spans and coordinates, how a text is held, and the client that talks to the engine's worker.
 - `index.html` is the landing page.
 

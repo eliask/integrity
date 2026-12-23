@@ -108,7 +108,7 @@ std::string admission_json(const TpAdmission* admission) {
 int main() {
     require(tp_abi_version() == TP_ABI_VERSION, "ABI version mismatch");
     // Negotiate inspection: the request layout and the result format.
-    const std::string format = "inspection-experimental-2";
+    const std::string format = "inspection-experimental-3";
     require(tp_inspection_abi_version() == TP_INSPECTION_ABI_VERSION, "inspection ABI version mismatch");
     const uint8_t* tag = nullptr;
     size_t tag_len = 0;

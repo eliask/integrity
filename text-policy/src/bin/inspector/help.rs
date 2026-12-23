@@ -65,12 +65,18 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
 const INSPECT: &str = "\
 Usage: text-inspect [inspect] [--detail] [--json] [--findings N] [--edition ID] [FILE|-]
 
-List the characters worth a look, such as controls, format characters and unusual spaces,
-with their byte ranges, and count the bytes, scalars, UTF-16 units and grapheme clusters of
-the input. Without --detail it lists the first such character; --detail lists up to
---findings of them and shows the source in printable ASCII, with escapes such as \\u{202E}.
-inspect exits 0 for any valid UTF-8, whatever it lists: to refuse text, check it against a
-policy (text-inspect help policy) or a target (text-inspect help target).
+Say what in the file deserves attention, with no policy: review@1 classifies direction
+controls and other control characters, hidden content (tag characters, unexplained variation
+selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
+lookalikes, blank substitutes, direction marks between letters) and other unusual text as
+warnings, and describes typography and layout without warning. It prints one line per kind of
+warning with its count and its first location (line:column), then the described kinds, and
+\"K of N warning locations shown\" when it showed fewer than it counted. Counts are exact.
+--detail lists every location kept, up to --findings, with what else was found there, and the
+source in printable ASCII. A leading U+FEFF is read as the file's signature.
+Exit 0 means no warning (clear), 1 a warning (attention) or malformed UTF-8 (invalid), and 3
+that the file was not read or the review could not finish. To decide whether a field accepts
+the text, check it against a policy instead (text-inspect help policy).
 
 Examples:
   text-inspect --detail copied.txt
@@ -111,7 +117,8 @@ Examples:
 ";
 
 const POLICY: &str = "\
-Usage: text-inspect POLICY [--write] [--detail] [--json] [--findings N] [FILE|-]
+Usage: text-inspect POLICY [--write] [--require-unchanged] [--detail] [--json] [--findings N]
+       [FILE|-]
 POLICY is one of:
   --policy FILE                 the pinned tp1: string in FILE
   --policy-string STRING        a pinned tp1: string, or a short form such as prose@1:any
@@ -121,9 +128,13 @@ POLICY is one of:
   [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=BOUND]... [--edition ID]
                                 the named rules alone
 
-Check the input as a field with this policy would: pass, with the counts of the accepted
-output and each repair, or refuse, naming the first violation. --write puts the accepted bytes
-alone on standard output, and its status on standard error, instead of a report.
+Check the input as a field with this policy would. The headline names the policy by what it
+checks (a preset, \"prose@1, modified (...)\", \"Selected checks (...)\", \"Writing systems
+only (...)\", \"Length only (...)\" or \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
+output differs)\" or \"refused\", naming the first violation. --require-unchanged refuses a text
+the policy would repair (outcome changed, exit 1), for CI checks that must not rewrite. --write
+puts the accepted bytes alone on standard output, and its status on standard error, instead of
+a report.
 --limit takes UNIT=MAX, UNIT=MIN..MAX, UNIT=MIN.. or UNIT=..MAX, with UNIT one of bytes,
 scalars, utf16 or graphemes; limits count the accepted output. --print-policy-string with a
 POLICY prints its pinned tp1: string instead of checking input.
@@ -166,32 +177,40 @@ Examples:
 ";
 
 const TARGET: &str = "\
-Usage: text-inspect target code-bidi [--detail] [--json] [--edition ID] FILE|-
-       text-inspect target terminal [--detail] [--json] [--edition ID] FILE|-
+Usage: text-inspect target terminal-output [--detail] [--json] [--edition ID] FILE|-
+       text-inspect target terminal-paste [--detail] [--json] [--edition ID] FILE|-
 
-code-bidi refuses literal direction controls (bidi-controls@1) such as a RIGHT-TO-LEFT
-OVERRIDE in source code; ASCII escape spellings such as \\u202E pass. terminal lists the bytes
-that can act on a terminal or the program reading it when pasted, such as ESC, Ctrl+C or a
-line feed, and says what each can do.
+terminal-output: what in the text can act on a terminal when a program prints it, as a log
+is: escape sequences (colour and cursor control, window titles, OSC 8 links, OSC 52 clipboard
+access, unfinished sequences), a CR without LF that overwrites the line, backspace and other
+control characters. LF, CRLF and TAB are ordinary.
+terminal-paste: what in the text can act as input when pasted at a prompt: every line break,
+a final one included, runs a command; Ctrl+C, Ctrl+\\ and Ctrl+Z stop the reader; Ctrl+D ends
+its input; erase keys, TAB completion, escape sequences and a bracketed-paste end marker
+change what runs.
+The headline names the most serious finding. Each finding says what can happen in plain words;
+--detail lists them all with the terminal terms. Exit 1 when anything was found.
+To refuse literal direction controls in source code, check it against a policy:
+--reject bidi-controls@1 now, or the source@1 preset once it is available.
 
 Examples:
-  text-inspect target code-bidi src/main.rs
-  text-inspect target terminal --detail command.txt
+  text-inspect target terminal-output app.log
+  xclip -o | text-inspect target terminal-paste --detail -
 ";
 
 const OVERVIEW: &str = "\
 text-inspect: inspect text, check it against a text policy, or compare two texts.
 
 Usage:
-  text-inspect [inspect] [FILE|-]            list unusual characters and count the text
+  text-inspect [inspect] [FILE|-]            what in the text deserves attention (review@1)
   text-inspect measure [FILE|-]              check UTF-8 and count the text
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
   text-inspect POLICY [--write] [FILE|-]     check the text against a policy
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
   text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string
   text-inspect compare BEFORE AFTER          byte equality or the first differing byte
-  text-inspect target code-bidi FILE|-       refuse literal direction controls in code
-  text-inspect target terminal FILE|-        what the bytes can do pasted into a terminal
+  text-inspect target terminal-output FILE|- what the text can do printed to a terminal
+  text-inspect target terminal-paste FILE|-  what the text can do pasted at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON
   text-inspect help [OPERATION]              this page, or one operation's page with examples
 POLICY is --policy FILE, --policy-string STRING, or rules built from --field, --allow,
@@ -199,7 +218,7 @@ POLICY is --policy FILE, --policy-string STRING, or rules built from --field, --
 
 Input is FILE, or standard input for - or no FILE; put -- before a FILE that starts with -.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V is --version.
---detail lists more and shows the input escaped; --json writes one JSON report (schema 7).
+--detail lists more and shows the input escaped; --json writes one JSON report (schema 8).
 --range START..END limits anatomy, and marks and filters explain, to a half-open byte range of
 the file. --encoding utf8|utf16le|utf16be decodes the input for anatomy or explain.
 ";
@@ -223,14 +242,17 @@ Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-v
 hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the
 candidate before NFC and every selected rule must pass on the output.
 --write writes passing accepted output bytes to stdout and a status headline to stderr.
+--require-unchanged refuses a text the policy accepts only with repairs.
 A refusal names its first violation, the check that failed and the exact count per rule, limit
 or repertoire; --detail lists the violations kept and the refused value at that check.
 Outcomes (JSON \"outcome\" and exit status):
-  pass           0  valid input, accepted text, identical bytes or nothing to flag
+  clear          0  inspect found nothing that warns
+  pass           0  accepted text, valid input, identical bytes or nothing to flag
+  attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
-  invalid        1  inspect, measure, anatomy or target terminal read malformed input
+  changed        1  --require-unchanged and the policy would repair the input
+  invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte
-  attention      1  target terminal found bytes that can act on a terminal or its reader
   not-evaluated  3  an input is longer than --input-bytes
   stopped        3  the operation or its report needs more output or storage than its cap
 Usage, I/O and internal errors exit 2. When the reader of standard output stops early, as
@@ -250,8 +272,8 @@ Caps: --input-bytes {DEFAULT_INPUT_BYTES} (bytes of each input),
       --output-bytes {output} (text an operation produces, and the whole report; the default
                is {OUTPUT_BYTES_PER_INPUT_BYTE} per input byte, so it scales with --input-bytes),
       --storage-bytes {storage} (the engine's working storage in inspect, measure, a policy
-               check, explain and target code-bidi; the default scales with --input-bytes;
-               anatomy, compare and target terminal use none and do not take it),
+               check and explain; the default scales with --input-bytes; anatomy, compare
+               and the terminal targets use none and do not take it),
       --findings {DEFAULT_FINDINGS} (entries listed per report section; a refusal keeps at most its
                first {WITNESSES} violations).
 An input longer than the input cap is not evaluated. An operation that needs more output or

@@ -82,7 +82,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
-    [5, 1, "inspection-experimental-2"],
+    [5, 2, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.abiVersion, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -571,6 +571,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "policy.admit": policy.admit,
     "policy.dispose": policy.dispose,
     "tp.inspect": tp.inspect,
+    "tp.review": tp.review,
   };
   const publicCalls = new Set();
   for (const [name, value] of Object.entries(binding)) {
@@ -599,6 +600,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "tp.Policy.build": (group) => tp.Policy.build(group),
     "policy.admit": (group) => policy.admit("a", tp.Options.forMaxInput(8), group),
     "tp.inspect": (group) => tp.inspect(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
+    "tp.review": (group) => tp.review(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
   };
   for (const [path, params] of documented) {
     if (params === null) continue;
@@ -1160,6 +1162,8 @@ function stubLibrary(abi, inspectionAbi, tag) {
       tp_wasm_dealloc: [2, i32(0)],
       tp_inspect_bytes: [8, UNREACHABLE],
       tp_inspect_utf16: [7, UNREACHABLE],
+      tp_review_bytes: [9, UNREACHABLE],
+      tp_review_utf16: [8, UNREACHABLE],
     },
     bytes,
   );
@@ -1180,21 +1184,23 @@ test("a module of another ABI is refused when it loads", async () => {
 test("inspection of another version or format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
   for (const [inspectionAbi, tag, message] of [
-    [2, INSPECTION_FORMAT, "the module implements inspection ABI 2; this binding writes 1"],
+    [3, INSPECTION_FORMAT, "the module implements inspection ABI 3; this binding writes 2"],
     [
       INSPECTION_ABI_VERSION,
-      "inspection-experimental-3",
-      'the module writes inspection format "inspection-experimental-3"; this binding reads "inspection-experimental-2"',
+      "inspection-experimental-4",
+      'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
     const stub = await loadTextPolicy(stubLibrary(ABI_VERSION, inspectionAbi, tag));
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
+      assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
   const compatible = await loadTextPolicy(stubLibrary(ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT));
   assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
+  assert.throws(() => compatible.review(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   // The real module reports what the binding reads, and every result carries the format.
   assert.equal(tp.inspect(EDITION_ID, "a", caps).format, INSPECTION_FORMAT);
 });
@@ -1283,6 +1289,60 @@ test("wrong arguments throw STATUS_INVALID_ARGUMENT with a status name, and byte
   assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0x61]).buffer, options).counts.bytes, 1);
   assert.throws(
     () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
+    (err) => err.statusName === "STATUS_UNSUPPORTED",
+  );
+});
+
+test("review gives the review@1 document, located in the input's units", () => {
+  const caps = tp.Options.forMaxInput(4096);
+  const text = "\u{1F600}a\u202Eb";
+  const asString = tp.review(EDITION_ID, text, caps);
+  assert.equal(asString.classification, "review@1");
+  assert.equal(asString.format, INSPECTION_FORMAT);
+  assert.equal(asString.edition.id, EDITION_ID);
+  assert.equal(asString.medium, "string");
+  assert.equal(asString.outcome, "attention");
+  assert.equal(asString.warnings, 1);
+  const first = asString.locations.items[0];
+  assert.equal(first.reason, "direction-override");
+  // UTF-16 code units of the string; bytes of UTF-8 bytes.
+  assert.deepEqual(first.span, [3, 4]);
+  assert.equal(text.slice(...first.span), "\u202E");
+  const asBytes = tp.review(EDITION_ID, new TextEncoder().encode(text), caps);
+  assert.deepEqual(asBytes.locations.items[0].span, [5, 8]);
+  assert.equal(asString.reasons[0].label, "Direction override");
+
+  // The medium decides a leading U+FEFF.
+  assert.equal(tp.review(EDITION_ID, "\uFEFF# title\n", caps, { medium: "file" }).outcome, "clear");
+  assert.equal(tp.review(EDITION_ID, "\uFEFF# title\n", caps).outcome, "attention");
+  // Counts stay exact however few locations are shown.
+  const capped = tp.review(EDITION_ID, `${"\u200B".repeat(150)}x\u202E`, caps, { shown: 2 });
+  assert.equal(capped.warnings, 151);
+  assert.deepEqual(
+    [capped.locations.items.length, capped.locations.total, capped.locations.truncated],
+    [2, 151, true],
+  );
+  assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
+  // Malformed input is invalid, never clear.
+  const invalid = tp.review(EDITION_ID, "a\uDC00", caps);
+  assert.deepEqual([invalid.outcome, invalid.error, invalid.location.span], ["invalid", "unpaired_low_surrogate", [1, 2]]);
+  // A review that cannot finish throws.
+  assert.throws(() => tp.review(EDITION_ID, "abcdef", tp.Options.forMaxInput(2)), tooLarge);
+  const tight = new Options({ inputBytes: 1 << 16, outputBytes: 1 << 18, storageBytes: 1024 });
+  assert.throws(
+    () => tp.review(EDITION_ID, "\u200B".repeat(4000), tight),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_STORAGE_CAPACITY,
+  );
+  assert.throws(
+    () => tp.review(EDITION_ID, "a", caps, { medium: "paper" }),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
+  );
+  assert.throws(
+    () => tp.review(EDITION_ID, "a", caps, { shwn: 3 }),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_INVALID_ARGUMENT,
+  );
+  assert.throws(
+    () => tp.review("u99.0.0-e99.0-cldr99-r1", "a", caps),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
   );
 });

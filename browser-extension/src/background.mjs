@@ -19,12 +19,8 @@ let engine = null;
 
 function loadEngine() {
   engine ??= (async () => {
-    const [wasm, catalogue] = await Promise.all([
-      fetch(browser.runtime.getURL("engine/text_policy_ffi.wasm")).then((response) => response.arrayBuffer()),
-      fetch(browser.runtime.getURL("engine/catalogue.json")).then((response) => response.json()),
-    ]);
-    const tp = await loadTextPolicy(wasm);
-    return { inspector: createInspector(tp, catalogue), catalogue };
+    const wasm = await fetch(browser.runtime.getURL("engine/text_policy_ffi.wasm")).then((response) => response.arrayBuffer());
+    return createInspector(await loadTextPolicy(wasm));
   })();
   return engine;
 }
@@ -68,12 +64,12 @@ function validCopy(message) {
 }
 
 async function inspectText({ text, length }) {
-  const { inspector, catalogue } = await loadEngine();
+  const inspector = await loadEngine();
   if (text === null && length === null) {
     return null;
   }
   const result = text === null ? tooLongResult(length) : inspector.inspect(text);
-  return presentInspection(result, text ?? "", catalogue);
+  return presentInspection(result, text ?? "");
 }
 
 async function handleCopy(message, sender) {

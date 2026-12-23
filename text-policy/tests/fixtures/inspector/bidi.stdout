@@ -1,4 +1,4 @@
-code-bidi: refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at bytes 2..5) | edition u18.0.0-e18.0-cldr49-r1
+Selected checks (rejects bidi-controls@1): refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at bytes 2..5) | edition u18.0.0-e18.0-cldr49-r1
   Refused at the candidate check: 1 violation (bidi-controls@1 1)
   bytes 2..5  bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E)
   Refused value at the candidate check  \u{00E9}\u{202E}x

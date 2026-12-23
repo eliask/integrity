@@ -98,7 +98,7 @@ Matches per million scalars, for features with at least one match.
 
 Sixty-one short texts written for this project test what rules do with mathematical typography, Braille, joining controls, words that change script and deliberately altered text. Each altered fixture adds one effect to ordinary text, such as a Cyrillic letter in a Latin word or a right-to-left override in a file name. The table gives each fixture's rule matches and exemptions, with counts above one in parentheses. [Fixture texts](../../../tools/corpus/fixtures/attention-1.jsonl)
 
-`styled-alphanumerics@1` matches 10 of the 13 mathematical fixtures. The browser extension names a superscript or subscript digit, or a styled letter with no letter beside it, such as U+211D DOUBLE-STRUCK CAPITAL R or a mathematical italic x, without a warning. Of the maths fixtures it warns only for the ordinal 1ˢᵗ (U+02E2 U+1D57), whose two styled letters touch, and it warns for the mathematical bold a inside `altered/bold-letter`. The four `words/` fixtures match no rule, while the altered fixtures that hide a Cyrillic, Greek, Latin, Thai, Lao, Khmer or Myanmar letter in a word still match `mixed-script-words@1`, including inside Thai text, after tatweel and with tatweel on both sides of the inserted letter. The extension names the non-joiners in `joining/persian-comma`, `joining/persian-tanwin` and `joining/persian-word-start` without a warning, since beside a space or punctuation in Arabic-script text they change nothing visible, and warns for the one between Latin letters in `altered/latin-zwnj`. Four fixtures carry an effect that no rule matches. Three altered ones mix Latin and Arabic-Indic digits in a number, spell a word in fullwidth letters and contain U+FFFD REPLACEMENT CHARACTER, and `braille/inside-latin` puts a Braille blank (U+2800) inside a Latin label. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred).
+`styled-alphanumerics@1` matches 10 of the 13 mathematical fixtures. The browser extension names a superscript or subscript digit, or a styled letter with no letter beside it, such as U+211D DOUBLE-STRUCK CAPITAL R or a mathematical italic x, without a warning. Of the maths fixtures it warns only for the ordinal 1ˢᵗ (U+02E2 U+1D57), whose two styled letters touch, and it warns for the mathematical bold a inside `altered/bold-letter`. The four `words/` fixtures match no rule, while the altered fixtures that hide a Cyrillic, Greek, Latin, Thai, Lao, Khmer or Myanmar letter in a word still match `mixed-script-words@1`, including inside Thai text, after tatweel and with tatweel on both sides of the inserted letter. The extension names the non-joiners in `joining/persian-comma`, `joining/persian-tanwin` and `joining/persian-word-start` without a warning, since beside a space or punctuation in Arabic-script text they change nothing visible, and warns for the one between Latin letters in `altered/latin-zwnj`. Four fixtures carry an effect that no rule matches. Three altered ones mix Latin and Arabic-Indic digits in a number, spell a word in fullwidth letters and contain U+FFFD REPLACEMENT CHARACTER, and `braille/inside-latin` puts a Braille blank (U+2800) inside a Latin label. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred). The extension still warns for the Braille blank in `braille/inside-latin`, and for the label of Braille blanks alone in `braille/blank-only`: its `review@1` classification judges U+2800 from the characters beside it, a blank substitute outside Braille text and nothing inside it, as in `braille/two-words`.
 
 <!-- BEGIN TABLE: fixtures -->
 | Fixture | Rule matches and exemptions |
@@ -227,7 +227,7 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 
 ## What the extension shows
 
-Each sentence was given to the browser extension's own inspection and presentation code, running its packaged WebAssembly engine under Node.js, as if it had been copied. The headline the popup and tooltip show either warns, with a red `!` on the toolbar button, names ordinary typography without a warning, names only the writing system, or says the check could not finish. [`createInspector` in inspect.mjs](../../../../browser-extension/src/inspect.mjs) · [`presentInspection` in present.mjs](../../../../browser-extension/src/present.mjs)
+Each sentence was given to the browser extension's own check and presentation code, running its packaged WebAssembly engine under Node.js, as if it had been copied. The check is the `review@1` classification that `text-inspect` and the debugger use too, so this is also what they report for each sentence. The headline the popup and tooltip show either warns, with a red `!` on the toolbar button, names ordinary typography without a warning, names only the writing system, or says the check could not finish. [`createInspector` in inspect.mjs](../../../../browser-extension/src/inspect.mjs) · [`presentInspection` in present.mjs](../../../../browser-extension/src/present.mjs)
 
 <!-- BEGIN TABLE: notifications -->
 | Headline | `eng_Latn` | `fra_Latn` | `tha_Thai` | `pes_Arab` | `arb_Arab` | `jpn_Jpan` | `hin_Deva` | `yor_Latn` |
@@ -246,16 +246,16 @@ These are all the warning headlines, with the quoted word in the mixed-script wa
 <!-- BEGIN TABLE: warnings -->
 | Warning headline | Sentences |
 | --- | --- |
-| `Invisible characters (2): zero width space · U+200B` | `hin_Deva` 7 |
-| `Detached combining marks: U+0300` | `yor_Latn` 4 |
-| `Detached combining marks: U+0301` | `yor_Latn` 2 |
-| `Detached combining marks: U+064C` | `arb_Arab` 2 |
-| `Invisible characters: zero width space · U+200B` | `tha_Thai` 2 |
-| `Detached combining marks (2): U+0301` | `yor_Latn` 1 |
-| `Detached combining marks: U+0323` | `yor_Latn` 1 |
-| `Detached combining marks: U+0948` | `hin_Deva` 1 |
-| `Detached combining marks: U+0E49` | `tha_Thai` 1 |
-| `Mixed-script words: … · Latin U+0069` | `pes_Arab` 1 |
+| `Hidden spacing (2): zero width space · U+200B` | `hin_Deva` 7 |
+| `Detached combining mark: combining grave accent · U+0300` | `yor_Latn` 4 |
+| `Detached combining mark: arabic dammatan · U+064C` | `arb_Arab` 2 |
+| `Detached combining mark: combining acute accent · U+0301` | `yor_Latn` 2 |
+| `Hidden spacing: zero width space · U+200B` | `tha_Thai` 2 |
+| `Detached combining mark (2): combining acute accent · U+0301` | `yor_Latn` 1 |
+| `Detached combining mark: combining dot below · U+0323` | `yor_Latn` 1 |
+| `Detached combining mark: devanagari vowel sign ai · U+0948` | `hin_Deva` 1 |
+| `Detached combining mark: thai character mai tho · U+0E49` | `tha_Thai` 1 |
+| `Mixed-script word: … · Latin U+0069` | `pes_Arab` 1 |
 <!-- END TABLE: warnings -->
 
 Every warning names the character, or for a mixed-script word the odd letter's script, so a reader can judge it from the headline alone.
@@ -265,67 +265,67 @@ For the project fixtures, the table gives the decisions of both fields with any 
 <!-- BEGIN TABLE: fixture-outcomes -->
 | Fixture | `prose@1` | `label@1` | Extension headline |
 | --- | --- | --- | --- |
-| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
-| `maths/mass-energy` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
-| `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
-| `maths/water` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 subscript two` |
-| `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
-| `maths/fraction-degree` | passes | passes | names: `Latin text` |
-| `maths/bold-vector` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical bold small v` |
-| `maths/prime-minus` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
-| `maths/inequality` | passes | passes | names: `Latin text` |
-| `maths/temperature` | passes | passes | names: `Latin text` |
-| `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript three` |
-| `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits (2)` |
-| `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical italic small x` |
-| `braille/two-words` | passes | passes | names: `Braille text` |
-| `braille/blank-only` | passes | refuses: `blank@1` | names: `Braille text` |
-| `braille/inside-latin` | passes | passes | names: `Latin and Braille text` |
-| `joining/persian-zwnj` | passes | passes | names: `Arabic text` |
-| `joining/persian-plural` | passes | passes | names: `Arabic text` |
-| `joining/hindi-zwj` | passes | passes | names: `Devanagari text` |
-| `joining/hindi-zwnj` | passes | passes | names: `Devanagari text` |
-| `joining/emoji-zwj` | passes | passes | names: `Digits, punctuation and symbols · Emoji (1)` |
-| `joining/flag-tags` | passes | passes | names: `Digits, punctuation and symbols · Emoji (1)` |
-| `joining/thai-zwsp` | passes | passes | names: `Thai text` |
-| `joining/khmer-zwsp` | passes | passes | names: `Khmer text` |
-| `joining/variation-pair` | passes | passes | names: `Latin text` |
-| `joining/persian-plural-reh` | passes | passes | names: `Arabic text` |
-| `joining/persian-comma` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
-| `joining/persian-tanwin` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
-| `joining/persian-word-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
-| `words/thai-latin` | passes | passes | names: `Thai and Latin text` |
-| `words/arabic-tatweel` | passes | passes | names: `Latin and Arabic text` |
-| `words/chinese-greek` | passes | passes | names: `Han and Greek text` |
-| `words/japanese-latin` | passes | passes | names: `Katakana and Latin text` |
-| `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
-| `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
-| `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction controls: right-to-left override · U+202E` |
-| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
-| `altered/mixed-digits` | passes | passes | names: `Latin and Arabic/Thaana/Yezidi text` |
-| `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0065 U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
-| `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `Latin text` |
-| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | warns: `Hidden tag text: U+E0041 U+E0042 U+E0043` |
-| `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned and noncharacter codes: noncharacter · U+FDD0` |
-| `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: variation selector-16 · U+FE0F` |
-| `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
-| `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width no-break space · U+FEFF` |
-| `altered/soft-hyphen` | passes | repairs `soft-hyphens@1` | names: `Latin text · 1 soft hyphen` |
-| `altered/private-use` | refuses: `private-use@1` | refuses: `private-use@1` | names: `Latin text · 1 private use` |
-| `altered/fullwidth` | passes | passes | names: `Latin text` |
-| `altered/replacement` | passes | passes | names: `Latin text` |
-| `altered/latin-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
-| `altered/emoji-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
-| `altered/persian-latin-i` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: <0645><0631><062F>[i] · Latin U+0069` |
-| `altered/greek-o` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<03BF>][<03BF>]gle` |
-| `altered/thai-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
-| `altered/tatweel-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
-| `altered/bold-letter` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits: mathematical bold small a · <1D41A>` |
-| `altered/tatweel-split` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0640>][<0430>][<0640>]ypal` |
-| `altered/thai-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: ba[<0E17>]k · Thai U+0E17` |
-| `altered/lao-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: yo[<0E9A>]tube · Lao U+0E9A` |
-| `altered/khmer-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: face[<1794>]ook · Khmer U+1794` |
-| `altered/myanmar-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
+| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
+| `maths/mass-energy` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 superscript two` |
+| `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
+| `maths/water` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 subscript two` |
+| `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
+| `maths/fraction-degree` | passes | passes | names: `No warnings · Latin text` |
+| `maths/bold-vector` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 mathematical bold small v` |
+| `maths/prime-minus` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 superscript two` |
+| `maths/inequality` | passes | passes | names: `No warnings · Latin text` |
+| `maths/temperature` | passes | passes | names: `No warnings · Latin text` |
+| `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 superscript three` |
+| `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled lookalike (2)` |
+| `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · 1 mathematical italic small x` |
+| `braille/two-words` | passes | passes | names: `No warnings · Braille text` |
+| `braille/blank-only` | passes | refuses: `blank@1` | warns: `Blank substitute: braille pattern blank · U+2800` |
+| `braille/inside-latin` | passes | passes | warns: `Blank substitute: braille pattern blank · U+2800` |
+| `joining/persian-zwnj` | passes | passes | names: `No warnings · Arabic text` |
+| `joining/persian-plural` | passes | passes | names: `No warnings · Arabic text` |
+| `joining/hindi-zwj` | passes | passes | names: `No warnings · Devanagari text` |
+| `joining/hindi-zwnj` | passes | passes | names: `No warnings · Devanagari text` |
+| `joining/emoji-zwj` | passes | passes | names: `No warnings · Digits, punctuation and symbols · Emoji` |
+| `joining/flag-tags` | passes | passes | names: `No warnings · Digits, punctuation and symbols · Emoji` |
+| `joining/thai-zwsp` | passes | passes | names: `No warnings · Thai text` |
+| `joining/khmer-zwsp` | passes | passes | names: `No warnings · Khmer text` |
+| `joining/variation-pair` | passes | passes | names: `No warnings · Latin text` |
+| `joining/persian-plural-reh` | passes | passes | names: `No warnings · Arabic text` |
+| `joining/persian-comma` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `No warnings · Arabic text · 1 zero width non-joiner` |
+| `joining/persian-tanwin` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `No warnings · Arabic text · 1 zero width non-joiner` |
+| `joining/persian-word-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `No warnings · Arabic text · 1 zero width non-joiner` |
+| `words/thai-latin` | passes | passes | names: `No warnings · Thai and Latin text` |
+| `words/arabic-tatweel` | passes | passes | names: `No warnings · Latin and Arabic text` |
+| `words/chinese-greek` | passes | passes | names: `No warnings · Han and Greek text` |
+| `words/japanese-latin` | passes | passes | names: `No warnings · Katakana and Latin text` |
+| `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: zero width space · U+200B` |
+| `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction override: right-to-left override · U+202E` |
+| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control character: bell · U+0007` |
+| `altered/mixed-digits` | passes | passes | names: `No warnings · Latin and Arabic/Thaana/Yezidi text` |
+| `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
+| `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `No warnings · Latin text` |
+| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | warns: `Hidden tag characters: <201C>ABC<201D>` |
+| `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned character: noncharacter · U+FDD0` |
+| `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unexplained variation selectors: variation selector-16 · U+FE0F` |
+| `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: zero width space · U+200B` |
+| `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: zero width no-break space · U+FEFF` |
+| `altered/soft-hyphen` | passes | repairs `soft-hyphens@1` | names: `No warnings · Latin text · 1 soft hyphen` |
+| `altered/private-use` | refuses: `private-use@1` | refuses: `private-use@1` | names: `No warnings · Latin text · 1 private use` |
+| `altered/fullwidth` | passes | passes | names: `No warnings · Latin text` |
+| `altered/replacement` | passes | passes | names: `No warnings · Latin text` |
+| `altered/latin-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unjustified joiner: zero width non-joiner · U+200C` |
+| `altered/emoji-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unjustified joiner: zero width non-joiner · U+200C` |
+| `altered/persian-latin-i` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: <0645><0631><062F>[i] · Latin U+0069` |
+| `altered/greek-o` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: g[<03BF>][<03BF>]gle` |
+| `altered/thai-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/tatweel-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/bold-letter` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled lookalike: mathematical bold small a · U+1D41A` |
+| `altered/tatweel-split` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0640>][<0430>][<0640>]ypal` |
+| `altered/thai-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: ba[<0E17>]k · Thai U+0E17` |
+| `altered/lao-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: yo[<0E9A>]tube · Lao U+0E9A` |
+| `altered/khmer-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: face[<1794>]ook · Khmer U+1794` |
+| `altered/myanmar-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: g[<101D>]ogle · Myanmar U+101D` |
 <!-- END TABLE: fixture-outcomes -->
 
 Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 3 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` keeps the soft hyphen in `altered/soft-hyphen`, and `label@1` deletes it. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 22 altered fixtures, including `altered/bold-letter` and `altered/zalgo`, whose stack of eight marks it names as excessive marks although `non-nfc@1` also matches it, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` and `altered/soft-hyphen` without a warning, as it does every private-use character and soft hyphen.

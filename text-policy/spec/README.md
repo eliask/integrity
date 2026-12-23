@@ -18,9 +18,9 @@ Each identifier answers one question, and none substitutes for another: an editi
 | `core@1` | The evaluation semantics every `tp1:` string selects | Never within `tp1`. |
 | Edition ID and manifest digest | The Unicode, Emoji and CLDR data and algorithm revisions | Any data, algorithm revision or tailoring change gets a new edition. |
 | Rule, pack and preset IDs, such as `invisibles@1` | One definition each, which the edition digest does not cover | A changed algorithm, parameter, fixed list or action gets a new ID. |
-| `inspection-experimental-2` | The experimental inspection result: vocabulary, counting units and result shape | Any release can change it, with a new tag. |
+| `inspection-experimental-3` | The experimental inspection result: vocabulary, counting units and result shape | Any release can change it, with a new tag. |
 | C ABI version 5 (`TP_ABI_VERSION`) | How to call admission through the C library | An incompatible change to the stable admission interface. |
-| Inspection ABI version 1 (`TP_INSPECTION_ABI_VERSION`) | How to call the experimental inspection through the C library | A new inspection request layout. |
+| Inspection ABI version 2 (`TP_INSPECTION_ABI_VERSION`) | How to call the experimental inspection and review through the C library | A new inspection request layout or a changed set of inspection calls. |
 
 A stored policy needs only its `tp1:` string, which names its edition and definitions. Inspection is outside this contract: it is experimental, and its format tag and ABI version change independently of everything above. [Stability tiers](../docs/guarantees.md#stability-tiers) · [C header](../../text-policy-ffi/include/text_policy.h)
 

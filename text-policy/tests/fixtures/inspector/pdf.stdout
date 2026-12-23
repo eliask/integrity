@@ -1,5 +1,8 @@
-terminal: attention needed (etx at bytes 8..9) | edition u18.0.0-e18.0-cldr49-r1
-  terminal bytes 8..9  If the byte reaches a tty with its usual VINTR assignment and ISIG enabled, the tty sends SIGINT to the foreground process group. This interrupts the reader by default. Unless NOFLSH is set, the tty can flush queued input, including an unread opening paste marker. Later lines can reach the shell after the reader exits or stops.
-  terminal bytes 9..10  A receiving editor may submit the line at an unbracketed prompt or insert editable text if it recognizes the paste.
-  terminal bytes 18..19  A receiving editor may submit the line at an unbracketed prompt or insert editable text if it recognizes the paste.
+terminal-paste: attention needed (interrupt at bytes 8..9; 3 findings) | edition u18.0.0-e18.0-cldr49-r1
+  bytes 8..9  Ctrl+C: interrupts the program reading the paste, and the lines after it can reach the shell.
+      interrupt: If the byte reaches a tty with its usual VINTR assignment and ISIG enabled, the tty sends SIGINT to the foreground process group. Unless NOFLSH is set, the tty can flush queued input, including an unread opening paste marker.
+  bytes 9..10  A line break: pasted at a shell prompt, it runs the line before it.
+      line-break: LF or CR submits the line at an unbracketed prompt; an editor that recognizes the paste inserts it instead
+  bytes 18..19  A final line break: pasted at a shell prompt, it runs the last line at once.
+      line-break: LF or CR submits the line at an unbracketed prompt; an editor that recognizes the paste inserts it instead
   Source "pdf.input"  echo one\u{0003}\u{000A}echo two\u{000A}

@@ -94,7 +94,7 @@ function watch(session) {
 test("a late result for the previous text is not shown for the new text", async () => {
   const workers = await holdingWorkers();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 0 });
-  const session = createDebuggerSession({ client, initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
   const seen = watch(session);
   try {
     // The first text's evaluation is held back while the reader types another.
@@ -126,7 +126,7 @@ test("a late result for the previous text is not shown for the new text", async 
 test("a late result under the previous policy is not shown after a policy edit", async () => {
   const workers = await holdingWorkers();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 0 });
-  const session = createDebuggerSession({ client, initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
   const seen = watch(session);
   try {
     await session.init();
@@ -162,7 +162,7 @@ test("a late result under the previous policy is not shown after a policy edit",
 test("a late reply from a replaced worker is not shown", async () => {
   const workers = await holdingWorkers();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 50 });
-  const session = createDebuggerSession({ client, initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
   const seen = watch(session);
   try {
     // The first worker never answers the first evaluation; the watchdog replaces it.

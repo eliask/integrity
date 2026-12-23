@@ -80,8 +80,27 @@ function itemNode(item) {
   for (const word of item.words ?? []) {
     node.append(segmentsNode(word.segments));
     for (const odd of word.odd) {
-      node.append(el("div", { class: "muted" }, `${odd.label} · ${odd.scripts.join(" or ")}`));
+      const name = odd.name ? ` ${readerName(odd.name)}` : "";
+      node.append(el("div", { class: "muted" }, `${odd.label}${name} · ${odd.scripts.join(" or ")}`));
     }
+  }
+  for (const tags of item.tags ?? []) {
+    node.append(segmentsNode(tags.segments));
+    const shown = tags.truncated ? `${tags.text}\u2026` : tags.text;
+    node.append(
+      el("div", {}, `Hidden text (${tags.length.toLocaleString("en")} tag characters): \u201C${shown}\u201D`),
+    );
+  }
+  for (const bytes of item.bytes ?? []) {
+    node.append(segmentsNode(bytes.segments));
+    const reading = bytes.text === null ? "" : `, which read as \u201C${bytes.text}\u201D`;
+    node.append(
+      el(
+        "div",
+        { class: "muted" },
+        `Possible byte encoding: ${bytes.length.toLocaleString("en")} selector${bytes.length === 1 ? "" : "s"} as bytes ${bytes.bytes}${bytes.length > 64 ? " \u2026" : ""}${reading}. This is one reading, not proof.`,
+      ),
+    );
   }
   for (const segments of item.excerpts) {
     node.append(segmentsNode(segments));
@@ -106,8 +125,8 @@ function itemNode(item) {
 }
 
 /**
- * Details of one inspected text: why an incomplete check stopped, loud items, the scripts,
- * quiet items, layout, then the numbers behind a stop.
+ * Details of one checked text: why an incomplete check stopped, warnings, how many warning
+ * places are drawn, the scripts, ordinary typography, then layout.
  */
 function detailsNode(view) {
   const box = el("div");
@@ -120,6 +139,9 @@ function detailsNode(view) {
   if (loud.length > 0) {
     box.append(el("ul", {}, ...loud.map(itemNode)));
   }
+  if (view.shown) {
+    box.append(el("p", { class: "muted" }, view.shown));
+  }
   if (view.writing && view.loud) {
     box.append(el("p", { class: "muted" }, view.writing));
   }
@@ -128,9 +150,6 @@ function detailsNode(view) {
   }
   if (layout.length > 0) {
     box.append(el("p", { class: "muted" }, `Spacing: ${layout.map(itemName).join(", ")}`));
-  }
-  if (view.technical) {
-    box.append(el("p", { class: "muted" }, view.technical));
   }
   return box;
 }

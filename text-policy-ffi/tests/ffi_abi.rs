@@ -396,9 +396,9 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!((tp_abi_version(), TP_ABI_VERSION), (5, 5));
     assert_eq!(
         (tp_inspection_abi_version(), TP_INSPECTION_ABI_VERSION),
-        (1, 1)
+        (2, 2)
     );
-    assert_eq!(library_format(), "inspection-experimental-2");
+    assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
     let (mut out_ptr, mut out_len): (*const u8, usize) = (ptr::null(), 0);
     // SAFETY: Null out slots are refused before any write.
@@ -485,7 +485,7 @@ fn abi_version_and_null_fail_closed_defaults() {
         inspection_json(inspection),
         "{\"characters\":{\"items\":[],\"total\":0,\"truncated\":false},\"counts\":{\"bytes\":0,\
          \"graphemes\":0,\"scalars\":0,\"utf16_units\":0},\"features\":[],\
-         \"format\":\"inspection-experimental-2\",\"ingress\":\
+         \"format\":\"inspection-experimental-3\",\"ingress\":\
          {\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\
          \"occurrences\":{\"items\":[],\"total\":0,\"truncated\":false},\"scalars\":null,\
          \"scripts\":[]}"
@@ -1822,7 +1822,7 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
     );
     assert_eq!(
         inspection_json(invalid),
-        "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-2\",\
+        "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-3\",\
          \"location\":{\"kind\":\"exact\",\"span\":[1,2]}}"
     );
     // SAFETY: Freed once.
@@ -2794,4 +2794,194 @@ fn the_header_declares_what_the_library_exports() {
         std::mem::size_of::<tp_inspection_request_t>(),
         24 + 2 * std::mem::size_of::<usize>()
     );
+}
+
+/// Review `bytes` in `encoding`, or as native units for `None`: the status and the handle.
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+fn review_raw(
+    encoding: Option<TpEncoding>,
+    bytes: &[u8],
+    medium: TpMedium,
+    shown: u32,
+    options: &tp_options_t,
+) -> (TpStatus, *mut TpReview) {
+    let mut review: *mut TpReview = ptr::dangling_mut();
+    // SAFETY: `bytes` stays mapped for the call; a UTF-16 run is built from aligned units below.
+    let status = unsafe {
+        match encoding {
+            Some(encoding) => tp_review_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                encoding,
+                bytes.as_ptr(),
+                bytes.len(),
+                medium,
+                shown,
+                options,
+                &raw mut review,
+            ),
+            None => {
+                let units: Vec<u16> = bytes
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
+                    .collect();
+                tp_review_utf16(
+                    EDITION.as_ptr(),
+                    EDITION.len(),
+                    units.as_ptr(),
+                    units.len(),
+                    medium,
+                    shown,
+                    options,
+                    &raw mut review,
+                )
+            }
+        }
+    };
+    (status, review)
+}
+
+/// The review's outcome and parsed JSON; the handle is freed.
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+fn review_result(review: *mut TpReview) -> (TpReviewOutcome, JcsValue) {
+    // SAFETY: `review` is live until freed below.
+    let outcome = unsafe { tp_review_outcome(review) };
+    let json = read_sized_json(|b, c, l| {
+        // SAFETY: `review` is live; the buffer arguments follow the probe protocol.
+        unsafe { tp_review_json(review, b, c, l) }
+    })
+    .unwrap_or_else(|e| e);
+    // SAFETY: Freed once.
+    unsafe { tp_review_free(review) };
+    (
+        outcome,
+        parse_json(&json).unwrap_or_else(|_| panic!("{json}")),
+    )
+}
+
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+fn member<'v>(value: &'v JcsValue, key: &str) -> &'v JcsValue {
+    value
+        .as_object()
+        .and_then(|object| object.get(key))
+        .unwrap_or_else(|| panic!("no {key}"))
+}
+
+/// `tp_review_*` gives the review@1 JSON the command and the debugger read: the same document in
+/// both input forms, locations in the input's units, the medium deciding a leading U+FEFF, and
+/// no handle for a review that could not finish.
+#[test]
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+fn review_gives_the_review_document_and_never_an_unfinished_clear() {
+    let options = options_for(4096);
+    let text = "a\u{202E}b";
+    let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_ne_bytes).collect();
+    let (status, review) = review_raw(
+        Some(TP_ENCODING_UTF8),
+        text.as_bytes(),
+        TP_MEDIUM_STRING,
+        64,
+        &options,
+    );
+    assert_eq!(status, TP_STATUS_OK);
+    let (outcome, utf8) = review_result(review);
+    assert_eq!(outcome, TP_REVIEW_ATTENTION);
+    assert_eq!(member(&utf8, "classification").as_str(), Some("review@1"));
+    assert_eq!(
+        member(&utf8, "format").as_str(),
+        Some(library_format().as_str())
+    );
+    assert_eq!(member(&utf8, "outcome").as_str(), Some("attention"));
+    let first = &member(member(&utf8, "locations"), "items")
+        .as_array()
+        .unwrap()[0];
+    assert_eq!(member(first, "reason").as_str(), Some("direction-override"));
+    assert_eq!(
+        member(first, "span").as_array().unwrap()[0].as_u64(),
+        Some(1)
+    );
+    assert_eq!(
+        member(first, "span").as_array().unwrap()[1].as_u64(),
+        Some(4)
+    );
+    let (status, review) = review_raw(None, &units, TP_MEDIUM_STRING, 64, &options);
+    assert_eq!(status, TP_STATUS_OK);
+    let (_, utf16) = review_result(review);
+    let first = &member(member(&utf16, "locations"), "items")
+        .as_array()
+        .unwrap()[0];
+    assert_eq!(
+        member(first, "span").as_array().unwrap()[1].as_u64(),
+        Some(2)
+    );
+
+    let bom = "\u{FEFF}# title\n".as_bytes();
+    let (_, file) = review_raw(Some(TP_ENCODING_UTF8), bom, TP_MEDIUM_FILE, 64, &options);
+    assert_eq!(review_result(file).0, TP_REVIEW_CLEAR);
+    let (_, copied) = review_raw(Some(TP_ENCODING_UTF8), bom, TP_MEDIUM_STRING, 64, &options);
+    assert_eq!(review_result(copied).0, TP_REVIEW_ATTENTION);
+
+    let (status, invalid) = review_raw(
+        Some(TP_ENCODING_UTF8),
+        b"a\xFF",
+        TP_MEDIUM_FILE,
+        64,
+        &options,
+    );
+    assert_eq!(status, TP_STATUS_OK);
+    let (outcome, json) = review_result(invalid);
+    assert_eq!(outcome, TP_REVIEW_INVALID_ENCODING);
+    assert_eq!(member(&json, "outcome").as_str(), Some("invalid"));
+
+    // Counts stay exact however few locations are kept.
+    let many = format!("{}x\u{202E}", "\u{200B}".repeat(150));
+    let (_, capped) = review_raw(
+        Some(TP_ENCODING_UTF8),
+        many.as_bytes(),
+        TP_MEDIUM_STRING,
+        2,
+        &options,
+    );
+    let (_, json) = review_result(capped);
+    assert_eq!(member(&json, "warnings").as_u64(), Some(151));
+    let locations = member(&json, "locations");
+    assert_eq!(member(locations, "items").as_array().unwrap().len(), 2);
+    assert_eq!(member(locations, "total").as_u64(), Some(151));
+
+    // An input over its cap or a review over its storage gives a status and no handle.
+    let tiny = options_for(2);
+    let (status, review) = review_raw(
+        Some(TP_ENCODING_UTF8),
+        text.as_bytes(),
+        TP_MEDIUM_STRING,
+        64,
+        &tiny,
+    );
+    assert_eq!(
+        (status, review),
+        (TP_STATUS_INPUT_TOO_LARGE, ptr::null_mut())
+    );
+    let tight = tp_options_t {
+        storage_bytes: 1024,
+        ..options_for(1 << 16)
+    };
+    let long = "\u{200B}".repeat(4000);
+    let (status, review) = review_raw(
+        Some(TP_ENCODING_UTF8),
+        long.as_bytes(),
+        TP_MEDIUM_STRING,
+        64,
+        &tight,
+    );
+    assert_eq!(
+        (status, review),
+        (TP_STATUS_STORAGE_CAPACITY, ptr::null_mut())
+    );
+    // Unknown medium, unknown edition, null handle.
+    let (status, _) = review_raw(Some(TP_ENCODING_UTF8), b"a", 9, 64, &options);
+    assert_eq!(status, TP_STATUS_INVALID_ARGUMENT);
+    // SAFETY: A null handle is accepted.
+    assert_eq!(unsafe { tp_review_outcome(ptr::null()) }, TP_REVIEW_INVALID);
+    // SAFETY: A null handle is a no-op.
+    unsafe { tp_review_free(ptr::null_mut()) };
 }

@@ -29,7 +29,39 @@ import {
   SPECIAL_SCALARS,
   violationSpan,
 } from "./present.mjs";
+import { buildReviewView } from "./review.mjs";
 import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
+
+/** The engine's label for a policy that checks only that the text decodes. */
+const NO_RESTRICTIONS_LABEL = "No field restrictions";
+
+/**
+ * The engine's policy label in the page's words: each rule, preset and pack ID it names becomes
+ * the name the page shows for it, so "prose@1, modified (rejects emoji@1)" reads "Multiline
+ * prose, modified (rejects Emoji)". Longer IDs go first, so no ID is replaced inside another.
+ */
+function readerPolicyLabel(label, state) {
+  let text = label;
+  const ruleIds = Object.keys(state.catalogueRules ?? {}).sort((a, b) => b.length - a.length);
+  for (const ruleId of ruleIds) {
+    text = text.split(ruleId).join(presentRule(ruleId, state.catalogueRules).name);
+  }
+  for (const fieldId of Object.keys(state.catalogueFields ?? {})) {
+    text = text.split(fieldId).join(presentFieldProfile(fieldId, state.catalogueFields).name);
+  }
+  for (const packId of Object.keys(state.cataloguePacks ?? {})) {
+    text = text.split(packId).join(presentPack(packId, state.cataloguePacks).shortLabel);
+  }
+  return text;
+}
+
+/**
+ * Whether a field policy is chosen: one that checks more than decoding. Without one, the page's
+ * answer is the review alone, and no policy verdict is shown.
+ */
+function fieldPolicyActive(state) {
+  return Boolean(state.policy) && state.policy.label !== NO_RESTRICTIONS_LABEL;
+}
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
@@ -68,7 +100,8 @@ export function createInitialState(initial = {}) {
   return Object.freeze({
     phase: "loading", // "loading" | "checking" | "ready" | "error"
     evalSeq: 0,
-    baseFieldId: initial.baseFieldId ?? "prose@1",
+    // "none" checks no field's requirements: the page then answers with the review alone.
+    baseFieldId: initial.baseFieldId ?? "none",
     baseRules: Object.freeze({}),
     repertoire: Object.freeze({
       mode: initial.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
@@ -96,6 +129,8 @@ export function createInitialState(initial = {}) {
     displayWindowStart: 0,
     sourceMap: buildSourceMap(null),
     policy: null,
+    // The engine's review@1 result for the text: what deserves attention, with no policy.
+    review: null,
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
@@ -209,6 +244,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     specimen,
     displayWindowStart: sourceMap.windowStart ?? windowStart,
     sourceMap,
+    review: null,
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
@@ -256,6 +292,7 @@ export function reduce(state, action) {
         ...state,
         phase: "ready",
         policy: action.policy ?? state.policy,
+        review: action.review ?? null,
         evaluationVm: action.evaluationVm,
         anatomyFrame: action.anatomyFrame ?? null,
         acceptedText: action.acceptedText ?? null,
@@ -272,6 +309,7 @@ export function reduce(state, action) {
         phase: "error",
         ...(action.example !== undefined ? { example: action.example } : {}),
         ...(action.inputSource ? { inputSource: action.inputSource } : {}),
+        review: action.review ?? null,
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
@@ -283,6 +321,7 @@ export function reduce(state, action) {
         ...state,
         evalSeq: action.evalSeq ?? state.evalSeq + 1,
         phase: "error",
+        review: null,
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
@@ -422,7 +461,7 @@ export function reduce(state, action) {
       if (action.evalSeq !== state.evalSeq) {
         return state;
       }
-      return Object.freeze({ ...state, phase: "ready" });
+      return Object.freeze({ ...state, phase: "ready", review: action.review ?? null });
 
     case "SELECT_MARKER": {
       const nextId =
@@ -1356,7 +1395,9 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     return Object.freeze({
       kind: "checking",
       heading: "Checking text…",
-      summary: "Evaluating against the active field policy.",
+      summary: fieldPolicyActive(state)
+        ? "Evaluating against the selected field policy."
+        : "No field policy is selected.",
       orderNote: null,
       refusalLocation: null,
       overlapSentence: null,
@@ -1400,9 +1441,30 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     });
   }
 
+  // With no field policy the review is the answer; a policy verdict appears only once one is chosen.
+  if (!fieldPolicyActive(state)) {
+    return Object.freeze({
+      kind: "none",
+      heading: "No field policy selected",
+      summary:
+        "Choose a field policy to also check whether this text meets a field's requirements, such as a single-line label.",
+      orderNote: null,
+      refusalLocation: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      beforeSegments: Object.freeze([]),
+      afterText: null,
+      showStoredPreview: false,
+      canCopyAccepted: false,
+    });
+  }
+
   const { vm, refusal, characters, obsTruncated, violationsTruncated, repairList } =
     deriveReportCompleteness(state);
   const obsNotice = obsTruncated ? unmarkedCharactersSentence(characters) : null;
+  // Every verdict names what the policy checks, as the engine words it.
+  const policyName = readerPolicyLabel(state.policy.label, state);
+  const named = (decision) => Object.freeze({ ...decision, policyName });
 
   if (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")) {
     return Object.freeze({
@@ -1511,7 +1573,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
         })
       : null;
 
-    return Object.freeze({
+    return named({
       kind: "refuse",
       heading: "Refused",
       summary: refExplain.headline,
@@ -1565,8 +1627,10 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
   // Accepted text has no rule matches to list, so only the character markers can fall short.
   const passIncompleteNotice = obsNotice;
 
-  return Object.freeze({
+  return named({
     kind: "pass",
+    // A repair changes what is stored, so it is shown as a change, never as plain acceptance.
+    repaired: changed,
     heading,
     summary,
     orderNote: null,
@@ -1621,16 +1685,19 @@ const BOM_MODE_TEXT = Object.freeze({
   "strip-encoded-signature": "Removed from the start of encoded bytes",
 });
 
-/** The applied policy as the engine reports it: its label, each part, and its pinned string. */
+/**
+ * The applied policy as the engine reports it: its label, each part, and its pinned string. None
+ * applies until a field policy is chosen.
+ */
 function buildAppliedPolicy(policy, state) {
-  if (!policy || state.policyLinkError) return null;
+  if (!policy || state.policyLinkError || !fieldPolicyActive(state)) return null;
   const isPreset = Object.hasOwn(state.catalogueFields, policy.label);
   const packLabels = (policy.repertoire.packs ?? []).map(
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
   );
   return Object.freeze({
-    label: isPreset ? presentFieldProfile(policy.label, state.catalogueFields).name : policy.label,
-    labelNote: isPreset ? null : "Its rules match no preset exactly.",
+    label: readerPolicyLabel(policy.label, state),
+    labelNote: null,
     repertoire:
       policy.repertoire.mode === "packs" ? formatListPlain(packLabels) : "Any writing system",
     length: formatLimits(policy.limits),
@@ -1641,7 +1708,7 @@ function buildAppliedPolicy(policy, state) {
 }
 
 function buildPolicyPanel({ state, repairs, sourceMap }) {
-  const activeFieldId = state.baseFieldId ?? "prose@1";
+  const activeFieldId = state.baseFieldId ?? "none";
   const catalogueArg = {
     fields: state.catalogueFields,
     packs: state.cataloguePacks,
@@ -1655,6 +1722,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       ? state.catalogueFieldOrder
       : ["prose@1", "label@1"];
   const orderedFieldIds = [
+    "none",
     ...["prose@1", "label@1"].filter((id) => rawFieldOrder.includes(id)),
     ...rawFieldOrder.filter((id) => id !== "prose@1" && id !== "label@1"),
   ];
@@ -1820,6 +1888,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       emptyReason = "Checking active rules…";
     } else if (state.phase === "error") {
       emptyReason = "Inspection did not complete, so whether rules matched is not known.";
+    } else if (state.policy && !fieldPolicyActive(state)) {
+      emptyReason = "No field policy is selected, so no rule checks this text.";
     } else if (isIncompleteEval) {
       emptyReason = "Checking did not finish; rules that did not run may still apply.";
     } else if (isInvalidEncoding) {
@@ -1870,6 +1940,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     canReset,
     applied,
     policyString: applied?.pinned ?? null,
+    // Whether a field policy is chosen; without one the page link names no policy.
+    fieldActive: fieldPolicyActive(state),
     linkError: state.policyLinkError,
     limits: limitsForControl(state.limits),
     affectedRules: Object.freeze(affectedRules),
@@ -2060,6 +2132,7 @@ export function deriveFirstScreenViewModel(state) {
   });
 
   const decision = buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sourceMap });
+  const review = buildReviewView({ review: state.review, phase: state.phase, sourceMap, markers });
   const policyPanel = buildPolicyPanel({ state, repairs, sourceMap });
   const {
     vm: evalVm,
@@ -2088,7 +2161,8 @@ export function deriveFirstScreenViewModel(state) {
     } else if (isInvalidEncoding) {
       emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
     } else if (isCompletePass || (evalVm?.verdictKind === "refuse" && !obsTruncated)) {
-      emptyMarkedLabel = "No marked characters";
+      // The markers show hidden and special characters; the inspection lists every warning.
+      emptyMarkedLabel = "No hidden or special characters";
     } else {
       emptyMarkedLabel = "Inspection did not finish scanning characters";
     }
@@ -2116,7 +2190,7 @@ export function deriveFirstScreenViewModel(state) {
     aboutParts.push(`Unicode edition ${state.policy.edition}`);
   }
   aboutParts.push(
-    "Acceptance checks this field policy only; it does not prove text is safe to paste into every terminal or application.",
+    "Inspection shows what deserves attention; a field policy checks a field's requirements. Neither proves text is safe to paste into every terminal or application.",
   );
 
   return Object.freeze({
@@ -2144,6 +2218,7 @@ export function deriveFirstScreenViewModel(state) {
     emptyMarkedLabel,
     markedGroups,
     selectedMarker,
+    review,
     decision,
     policyPanel,
     copiedFeedback: state.copiedFeedback,

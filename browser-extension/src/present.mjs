@@ -1,24 +1,24 @@
 /**
- * Turn an inspection result into what the reader sees: a one-line headline, whether it is
- * loud, and the items with their counts, samples and excerpts. Labels and explanations come
- * from the generated catalogue, character names from the engine's findings and script names
- * from its Script_Extensions data. Which rules warn comes from inspect.mjs, which names each
- * spot by its most serious finding. Pure ES module.
+ * Turn a checked text into what the reader sees: a one-line headline, whether it warns, and one
+ * item per reason with its exact count, samples and excerpts. Which places warn, how they group,
+ * their order and counts, character names and scripts all come from the engine's `review@1`
+ * review (inspect.mjs); this module only draws them. Pure ES module.
  */
 
-import { CONTROLS_LADDER, LAYOUT_RULES, LOUD_RULES, QUIET_RULES } from "./inspect.mjs";
-
-const BIDI_CONTROLS = "bidi-controls@1";
 const RIGHT_TO_LEFT_OVERRIDE = 0x202e;
 /** Longest text, in characters, after a right-to-left override that the display sentence quotes. */
 const DISPLAYS_AS_SHOWN = 60;
-
-export { LAYOUT_RULES, LOUD_RULES, QUIET_RULES };
-
-/** Rules whose matches are best shown as drawn: their look is the point. */
-const DRAWN_RULES = new Set(["emoji@1", "styled-alphanumerics@1"]);
+/** Reasons whose characters are best shown as drawn: their look is the point. */
+const DRAWN_REASONS = new Set(["emoji", "typography"]);
+/** Longest hidden tag text the headline quotes. */
+const TAG_TEXT_SHOWN = 60;
 
 const EXCERPT_CONTEXT = 12;
+/** Longest excerpt, in code units, that places close together are drawn in. */
+const EXCERPT_JOINED = 96;
+const EXCERPTS_SHOWN = 3;
+const WORDS_SHOWN = 8;
+const SAMPLES_SHOWN = 6;
 const DIFF_SHOWN = 160;
 const SELECTION_SHOWN = 80;
 const QUIET_IN_HEADLINE = 2;
@@ -31,6 +31,32 @@ const RUN_SHOWN = 6;
  * this browser draws: a character the browser does not know is shown as its code point.
  */
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
+
+/** What each warning reason means for a reader, in plain words. */
+const EXPLANATIONS = {
+  "direction-override": "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
+  "direction-embedding": "Changes the direction in which the text after it is displayed.",
+  "direction-isolate": "Displays the text after it in a direction of its own, which can reorder what you see.",
+  "direction-terminator": "Ends direction formatting. On its own it suggests the text was cut from something longer.",
+  escape: "Starts a terminal command. Pasted into a terminal, it can change the screen or act as keys.",
+  control: "An invisible control character. Pasted into a terminal or another program, it can act as a key such as Ctrl+C.",
+  "tag-payload": "Invisible tag characters that spell hidden text, which some programs and AI tools read.",
+  "variation-selectors": "Invisible selectors that no registered character variant explains. A run of them can hide data.",
+  joiner: "An invisible joiner where no writing system needs one.",
+  "zero-width-space": "Invisible spacing that splits words for search and filters without showing.",
+  invisible: "An invisible character.",
+  "mixed-script-word": "A word mixes letters from different alphabets, as look-alike web addresses do.",
+  "direction-mark-in-word":
+    "A direction mark between letters or digits. In right-to-left text it can reorder what is displayed, so a file name can seem to end differently.",
+  "styled-letter": "A styled letter that looks like an ordinary one but is a different character.",
+  "blank-substitute": "A character that looks blank but is not a space, used to fake an empty name.",
+  "object-placeholder": "A placeholder for an embedded object that is missing; it is usually left over from copying.",
+  "detached-mark": "An accent with no letter to sit on.",
+  "excessive-marks": "Many accents stacked on one letter, which can spill over other lines.",
+  unassigned: "A code point that has no character in this edition of Unicode.",
+  separator: "A line or paragraph separator, or a space outside the writing system it belongs to.",
+  "direction-mark": "An invisible direction mark. Names and quotations use it; it can change how nearby right-to-left text displays.",
+};
 
 export function codePointLabel(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -61,12 +87,6 @@ function countedName(count, name) {
   return plural(count, one, /(s|x|z|ch|sh)$/.test(one) ? `${one}es` : `${one}s`);
 }
 
-/** The engine's name for a text that is exactly one character, if it gave one. */
-function nameOf(text, names) {
-  const cp = text.codePointAt(0);
-  return text.length === (cp > 0xffff ? 2 : 1) ? (names.get(cp) ?? null) : null;
-}
-
 /** A UCD script name as running text: "Hanifi_Rohingya" becomes "Hanifi Rohingya". */
 function scriptName(name) {
   return name.replaceAll("_", " ");
@@ -77,18 +97,9 @@ function listed(names) {
   return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function catalogueIndex(catalogue) {
-  return { rule: new Map(catalogue.rules.map((rule) => [rule.id, rule])) };
-}
-
-function level(item) {
-  if (item.ordinary) {
-    return "quiet";
-  }
-  if (LOUD_RULES.has(item.rule)) {
-    return "loud";
-  }
-  return LAYOUT_RULES.has(item.rule) ? "layout" : "quiet";
+/** "warning" for classes 1 to 4, "quiet" for ordinary typography (5), "layout" (6). */
+function levelOf(reasonClass) {
+  return reasonClass <= 4 ? "loud" : reasonClass === 5 ? "quiet" : "layout";
 }
 
 /**
@@ -129,16 +140,14 @@ export function safeSegments(text, from = 0, to = text.length, marked = []) {
 function collapseRuns(segments) {
   const out = [];
   for (let i = 0; i < segments.length; ) {
+    // A run is drawn as code points and marked alike, so a count never mixes marked and unmarked.
     let j = i;
-    while (j < segments.length && segments[j].cp !== undefined) {
+    while (j < segments.length && segments[j].cp !== undefined && segments[j].mark === segments[i].mark) {
       j += 1;
     }
     const run = j - i;
     if (run > RUN_SHOWN + 1) {
-      out.push(...segments.slice(i, i + RUN_SHOWN), {
-        more: run - RUN_SHOWN,
-        mark: segments.slice(i + RUN_SHOWN, j).some((segment) => segment.mark),
-      });
+      out.push(...segments.slice(i, i + RUN_SHOWN), { more: run - RUN_SHOWN, mark: segments[i].mark });
       i = j;
     } else if (run > 0) {
       out.push(...segments.slice(i, j));
@@ -200,30 +209,43 @@ export function segmentsText(segments) {
 }
 
 /**
- * A sample is drawn as itself when its look is the point, otherwise named by its code points
- * and, for a single character, its Unicode name.
+ * The distinct characters of an item's kept places, most frequent first: drawn as themselves
+ * when their look is the point, otherwise named by their code points and, for a single
+ * character, the engine's Unicode name.
  */
-function describeSample(rule, sample, names) {
-  const drawn = DRAWN_RULES.has(rule);
-  return {
-    drawn: drawn ? sample.text : null,
-    label: drawn ? sample.text : codePoints(sample.text).map(codePointLabel).join(" "),
-    name: nameOf(sample.text, names),
-    count: sample.count,
-  };
+function samplesOf(reason, locations, text) {
+  const drawn = DRAWN_REASONS.has(reason);
+  const counts = new Map();
+  for (const location of locations) {
+    const sample = text.slice(location.span[0], location.span[1]);
+    if (sample.length === 0 || sample.length > 16) {
+      continue;
+    }
+    const entry = counts.get(sample) ?? {
+      drawn: drawn ? sample : null,
+      label: drawn ? sample : codePoints(sample).map(codePointLabel).join(" "),
+      name: location.scalars.total === 1 ? location.scalars.items[0].name : null,
+      count: 0,
+    };
+    entry.count += 1;
+    counts.set(sample, entry);
+  }
+  return [...counts.values()]
+    .sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0))
+    .slice(0, SAMPLES_SHOWN);
 }
 
 /**
- * For the first right-to-left override, how the rest of its line is stored and how most viewers
- * show it: reversed. Null when the item has no such override.
+ * For a right-to-left override, how the rest of its line is stored and how most viewers show
+ * it: reversed. Null when nothing follows it on its line.
  */
-function displaysAs(text, spots) {
-  const spot = spots.find((candidate) => candidate.start !== null && text.codePointAt(candidate.start) === RIGHT_TO_LEFT_OVERRIDE);
-  if (!spot) {
+function displaysAs(text, location) {
+  if (!location || text.codePointAt(location.span[0]) !== RIGHT_TO_LEFT_OVERRIDE) {
     return null;
   }
-  const lineEnd = text.slice(spot.end).search(/[\r\n]/);
-  const after = (lineEnd < 0 ? text.slice(spot.end) : text.slice(spot.end, spot.end + lineEnd)).trim();
+  const end = location.span[1];
+  const lineEnd = text.slice(end).search(/[\r\n]/);
+  const after = (lineEnd < 0 ? text.slice(end) : text.slice(end, end + lineEnd)).trim();
   if (after === "") {
     return null;
   }
@@ -237,61 +259,114 @@ function displaysAs(text, spots) {
   };
 }
 
-function describeItem(item, text, index, names) {
-  const entry = index.rule.get(item.rule);
+/**
+ * Excerpts of the first places of an item, each with its places marked. Places close together
+ * share one excerpt, so the same text is not drawn twice. Returns the excerpts and how many
+ * places they draw.
+ */
+function joinedExcerpts(text, locations) {
+  const excerpts = [];
+  let drawn = 0;
+  let i = 0;
+  while (i < locations.length && excerpts.length < EXCERPTS_SHOWN) {
+    const first = locations[i];
+    const marked = [first.span];
+    let end = first.span[1];
+    i += 1;
+    while (
+      i < locations.length &&
+      locations[i].span[0] - EXCERPT_CONTEXT <= end + EXCERPT_CONTEXT &&
+      locations[i].span[1] - first.span[0] <= EXCERPT_JOINED
+    ) {
+      marked.push(locations[i].span);
+      end = Math.max(end, locations[i].span[1]);
+      i += 1;
+    }
+    excerpts.push(excerpt(text, first.span[0], end, marked));
+    drawn += marked.length;
+  }
+  return { excerpts, drawn };
+}
+
+/** One reason of a review as an item: its label, exact count, level and what to draw. */
+function describeItem(reason, locations, text) {
   const view = {
-    rule: item.rule,
-    // An item without a count is a rule that matched in a check that stopped. The control
-    // rules' content labels name what the other rules leave of their matches, such as "Tabs",
-    // so there they go by their titles.
-    title: item.count === null && CONTROLS_LADDER.includes(item.rule) ? entry.title : entry.content_label,
-    // A rule with its own content label names its characters better than their Unicode names.
-    labelled: entry.content_label !== entry.title,
-    explanation: entry.summary,
-    count: item.count,
-    ...(item.characters !== undefined ? { characters: item.characters } : {}),
-    level: level(item),
-    samples: item.samples.map((sample) => describeSample(item.rule, sample, names)),
+    reason: reason.reason,
+    title: reason.label,
+    count: reason.locations,
+    level: levelOf(reason.class),
+    explanation: EXPLANATIONS[reason.reason] ?? null,
+    samples: samplesOf(reason.reason, locations, text),
     excerpts: [],
+    drawnPlaces: 0,
   };
-  if (item.words) {
-    view.words = item.words.map((word) => ({
-      segments: safeSegments(
-        text,
-        word.start,
-        word.end,
-        word.odd.map((o) => [word.start + o.offset, word.start + o.offset + (o.cp > 0xffff ? 2 : 1)]),
-      ),
-      odd: word.odd.map((o) => ({
-        cp: o.cp,
-        label: codePointLabel(o.cp),
-        scripts: o.scripts.map(scriptName),
-      })),
-    }));
+  if (reason.reason === "mixed-script-word") {
+    view.words = locations
+      .filter((location) => location.word !== null)
+      .slice(0, WORDS_SHOWN)
+      .map((location) => ({
+        segments: safeSegments(
+          text,
+          location.span[0],
+          location.span[1],
+          location.word.odd.items.map((odd) => odd.span),
+        ),
+        odd: location.word.odd.items.map((odd) => ({
+          cp: odd.scalar,
+          label: codePointLabel(odd.scalar),
+          name: odd.name,
+          scripts: odd.scripts.map((script) => scriptName(script.name)),
+        })),
+      }));
+    view.samples = [];
+    view.drawnPlaces = view.words.length;
+    return view;
   }
-  if (item.rule === BIDI_CONTROLS) {
-    view.displaysAs = displaysAs(text, item.spots);
+  if (reason.reason === "tag-payload") {
+    view.tags = locations
+      .filter((location) => location.tags !== null)
+      .slice(0, EXCERPTS_SHOWN)
+      .map((location) => ({ ...location.tags, segments: excerpt(text, location.span[0], location.span[1]) }));
+    view.samples = [];
+    view.drawnPlaces = view.tags.length;
+    return view;
   }
-  if (view.level === "loud" && !item.words) {
-    view.excerpts = item.spots
-      .filter((spot) => spot.start !== null)
-      .slice(0, 3)
-      .map((spot) => excerpt(text, spot.start, spot.end));
+  if (reason.reason === "variation-selectors") {
+    view.bytes = locations
+      .filter((location) => location.possible_bytes !== null)
+      .slice(0, EXCERPTS_SHOWN)
+      .map((location) => ({ ...location.possible_bytes, segments: excerpt(text, location.span[0], location.span[1]) }));
+    view.drawnPlaces = view.bytes.length;
+    return view;
+  }
+  if (reason.reason === "direction-override") {
+    view.displaysAs = displaysAs(text, locations[0]);
+  }
+  if (view.level === "loud") {
+    // The kept places in text order, as the excerpts read.
+    const ordered = [...locations].sort((a, b) => a.span[0] - b.span[0]);
+    const { excerpts, drawn } = joinedExcerpts(text, ordered);
+    view.excerpts = excerpts;
+    view.drawnPlaces = drawn;
   }
   return view;
 }
 
-/** The item as a short name: "Look-alike spaces (3)", "Tabs (2)", or its title alone without a count. */
+/** The item as a short name: "Space variant (3)", or its title alone for one place. */
 export function itemName(view) {
-  if (view.characters !== undefined) {
-    return `${view.title} (${plural(view.characters, "character")})`;
-  }
-  return view.count === null ? view.title : `${view.title} (${view.count.toLocaleString("en")})`;
+  return view.count === 1 ? view.title : `${view.title} (${view.count.toLocaleString("en")})`;
+}
+
+/** A hidden tag text quoted for a headline, cut to a readable length. */
+function quotedTags(tags) {
+  const chars = Array.from(tags.text);
+  const cut = chars.length > TAG_TEXT_SHOWN || tags.truncated;
+  return `\u201C${chars.slice(0, TAG_TEXT_SHOWN).join("")}${cut ? "…" : ""}\u201D`;
 }
 
 /**
- * A loud item for the headline: its label, then the word or the one kind of character it
- * found, by name and code point: "Direction controls: right-to-left override · U+202E".
+ * The first warning for the headline: its label, then the word, hidden text or one kind of
+ * character it found: "Direction override: right-to-left override · U+202E".
  */
 function loudLine(view) {
   const count = view.count > 1 ? ` (${view.count.toLocaleString("en")})` : "";
@@ -301,6 +376,12 @@ function loudLine(view) {
     const where = word.odd.length === 1 ? ` · ${odd.scripts.join("/")} ${odd.label}` : "";
     return `${view.title}${count}: ${segmentsText(word.segments)}${where}`;
   }
+  if (view.tags && view.tags.length > 0) {
+    return `${view.title}${count}: ${quotedTags(view.tags[0])}`;
+  }
+  if (view.bytes && view.bytes.length > 0 && view.bytes[0].text !== null) {
+    return `${view.title}${count}: possibly \u201C${view.bytes[0].text}\u201D`;
+  }
   if (view.samples.length !== 1) {
     return itemName(view);
   }
@@ -308,10 +389,10 @@ function loudLine(view) {
   return `${view.title}${count}: ${sample.name ? `${readerName(sample.name)} · ` : ""}${sample.label}`;
 }
 
-/** A quiet item for the headline: "3 no-break spaces" for one named kind, else "Tabs (2)". */
+/** A described item for the headline: "3 no-break spaces" for one named kind, else "Emoji (2)". */
 function quietLine(view) {
   const [sample] = view.samples;
-  return !view.labelled && view.samples.length === 1 && sample.name ? countedName(view.count, sample.name) : itemName(view);
+  return view.samples.length === 1 && sample.name && view.reason !== "emoji" ? countedName(view.count, sample.name) : itemName(view);
 }
 
 /**
@@ -339,63 +420,62 @@ function scriptLine(result, text) {
 }
 
 /**
- * The reader's view of one inspected text: { headline, loud, writing, items, incomplete,
- * technical }. The headline is one line; everything else is detail. An incomplete check says
- * why it stopped; when it stopped at rule matches, its items are the rules that matched, without
- * counts, and `technical` gives the numbers.
+ * The reader's view of one checked text: { headline, loud, writing, items, shown, incomplete }.
+ * The headline is one line; everything else is detail. Items follow the review's rank: warnings
+ * first. `shown` says how many warning places the popup draws of how many there are, when that is
+ * fewer. A check that could not finish says why and is never quiet.
  */
-export function presentInspection(result, text, catalogue) {
-  const index = catalogueIndex(catalogue);
-  const order = { loud: 0, quiet: 1, layout: 2 };
-  const items = result.items
-    .map((item) => describeItem(item, text, index, result.names))
-    .sort((a, b) => order[a.level] - order[b.level]);
+export function presentInspection(result, text) {
   if (result.status !== "complete") {
     return {
       headline: "Could not finish checking this text",
       loud: true,
       incomplete: describeIncomplete(result),
-      technical: result.reason === "too-many-findings" ? matchesBeyondLimit(result.detail) : null,
       writing: null,
-      items,
+      items: [],
+      shown: null,
     };
   }
+  const { review } = result;
+  const byReason = new Map();
+  for (const location of review.locations.items) {
+    if (!byReason.has(location.reason)) {
+      byReason.set(location.reason, []);
+    }
+    byReason.get(location.reason).push(location);
+  }
+  const items = review.reasons.map((reason) => describeItem(reason, byReason.get(reason.reason) ?? [], text));
   const writing = scriptLine(result, text);
   const loudItems = items.filter((item) => item.level === "loud");
   const quietItems = items.filter((item) => item.level === "quiet");
+  const loud = review.outcome === "attention";
   const headline =
-    loudItems.length > 0
-      ? loudLine(loudItems[0])
-      : [writing, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(quietLine)].join(" · ");
+    text.length === 0
+      ? writing
+      : loud
+        ? loudLine(loudItems[0])
+        : ["No warnings", writing, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(quietLine)].join(" · ");
+  const drawn = loudItems.reduce((sum, item) => sum + item.drawnPlaces, 0);
   return {
     headline,
-    loud: loudItems.length > 0,
+    loud,
     incomplete: null,
-    technical: null,
     writing,
     items,
+    shown: loud && drawn < review.warnings ? `${drawn.toLocaleString("en")} of ${plural(review.warnings, "warning location")} shown` : null,
   };
-}
-
-/** Why a check stopped at rule matches, in the inspection's own units. */
-function matchesBeyondLimit({ matches, limit }) {
-  return `${plural(matches, "rule match", "rule matches")} exceeded the inspection's detail limit of ${limit.toLocaleString("en")}. Several rules can match the same character.`;
 }
 
 function describeIncomplete(result) {
   switch (result.reason) {
     case "too-long":
       return `It is ${plural(result.units, "character")} long; the check stops at ${result.maxUnits.toLocaleString("en")}.`;
-    case "too-many-findings":
-      return "There is too much in it to check in full. It contains:";
     case "invalid-encoding":
       return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0].toLocaleString("en")}.`;
     case "capacity":
       return "It needs more memory to check than the extension allows.";
-    case "too-many-characters":
-      return `It has more than ${result.detail.listed.toLocaleString("en")} different characters, too many to look up.`;
     default:
-      throw new Error(`no description for an inspection stopped by ${result.reason}`);
+      throw new Error(`no description for a check stopped by ${result.reason}`);
   }
 }
 

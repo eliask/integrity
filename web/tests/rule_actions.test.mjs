@@ -45,7 +45,7 @@ async function startSession() {
   });
   const capabilities = (await client.run({ op: "capabilities" })).response.operation
     .capabilities;
-  const session = createDebuggerSession({ client });
+  const session = createDebuggerSession({ client, baseFieldId: "prose@1" });
   await session.init();
   return { session, catalogue: capabilities.catalogue };
 }

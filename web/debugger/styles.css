@@ -151,8 +151,8 @@ body.itd-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
     grid-template-areas:
-      "policy-head"
       "main"
+      "policy-head"
       "policy-rules"
       "policy-string";
     gap: 0.75rem;
@@ -1013,6 +1013,18 @@ body.itd-page {
   border: 1px solid var(--itd-refuse-border);
 }
 
+.itd-decision .itd-decision-policy {
+  font-weight: 700;
+  font-family: var(--itd-mono);
+  font-size: 0.88rem;
+}
+
+.itd-decision .itd-verdict-pill.is-repaired {
+  background: var(--itd-mark-bg);
+  color: var(--itd-mark-fg);
+  border: 1px solid var(--itd-mark-border);
+}
+
 .itd-decision .itd-verdict-pill.is-checking {
   background: var(--itd-surface-subtle);
   color: var(--itd-muted);
@@ -1677,3 +1689,98 @@ body.itd-page {
   padding: 0.1rem 0.55rem;
   font-size: 0.8rem;
 }
+
+/* Inspection: what deserves attention, before any field policy. */
+.itd-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.itd-review .itd-review-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  border: 1px solid var(--itd-border);
+  background: var(--itd-surface-subtle);
+  color: var(--itd-muted);
+}
+
+.itd-review .itd-review-pill.is-attention {
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+  border-color: var(--itd-refuse-border);
+}
+
+/* "No inspection warnings" is not a safety verdict, so it is neutral, not green. */
+.itd-review .itd-review-pill.is-clear {
+  background: var(--itd-surface);
+  color: var(--itd-fg);
+}
+
+.itd-review .itd-review-pill.is-unfinished {
+  background: var(--itd-mark-bg);
+  color: var(--itd-mark-fg);
+  border-color: var(--itd-mark-border);
+}
+
+.itd-review :is(.itd-review-detail, .itd-review-shown, .itd-review-described, .itd-review-note) {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.itd-review :is(.itd-review-detail, .itd-review-shown) {
+  color: var(--itd-muted);
+}
+
+.itd-review .itd-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.itd-review .itd-review-item {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--itd-border);
+  border-left: 3px solid var(--itd-refuse-border);
+  border-radius: 0.45rem;
+  background: var(--itd-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.itd-review .itd-review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.8rem;
+}
+
+.itd-review .itd-review-label { font-weight: 700; }
+.itd-review .itd-review-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+.itd-review .itd-review-where { color: var(--itd-muted); font-size: 0.88rem; }
+.itd-review .itd-review-what { font-family: var(--itd-mono); font-size: 0.86rem; overflow-wrap: anywhere; }
+
+.itd-review .itd-review-word {
+  margin: 0;
+  font-family: var(--itd-mono);
+  font-size: 1.05rem;
+  unicode-bidi: isolate;
+}
+
+.itd-review .itd-review-odd {
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+  outline: 2px solid var(--itd-refuse-border);
+  border-radius: 0.15rem;
+  padding: 0 0.1rem;
+}
+
+.itd-review .itd-review-note { overflow-wrap: anywhere; }

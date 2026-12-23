@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   buildSite,
   launchChromiumCdp,
+  openWithProsePolicy,
   requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
@@ -80,7 +81,7 @@ test("Increment C source-map contracts: exact UTF-16 units, CRLF mapping, BOM de
 });
 
 test("Req 15 absence-claim guard across every kind of violation, incomplete, error, and cut lists + wording clarity", () => {
-  const ABSENCE_RE = /No rule matched|No marked characters|No characters were removed|nothing marked/i;
+  const ABSENCE_RE = /No rule matched|No hidden or special characters|No characters were removed|nothing marked/i;
   const spec = createSpecimen({
     kind: "utf16-units",
     data: stringToUtf16Units("alpha"),
@@ -258,7 +259,7 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
     const vm = deriveFirstScreenViewModel(state);
     assert.doesNotMatch(
       collectVisibleStrings(vm),
-      /No marked characters|nothing marked/i,
+      /No hidden or special characters|nothing marked/i,
       "A pass with characters past the limit must not claim nothing is marked",
     );
   }
@@ -332,6 +333,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const sessA = createDebuggerSession({
       client,
       sessionId: "embed-a",
+      baseFieldId: "prose@1",
       initialText: "note\\u200Bbook",
     });
     const textA = createMarkedTextView(document.getElementById("mount-a-text"), {
@@ -349,6 +351,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const sessB = createDebuggerSession({
       client,
       sessionId: "embed-b",
+      baseFieldId: "prose@1",
       initialText: "\\u202Etxt.exe",
       initialRuleOverrides: { "bidi-controls@1": "permit" },
     });
@@ -460,7 +463,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       })()`);
     };
 
-    await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
+    await openWithProsePolicy(cdp, `${originPrefix}text-policy/`);
     await setViewport(1280, 800);
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with 1 repair')",
@@ -725,7 +728,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     );
     assert.doesNotMatch(
       badFileCheck.fullBody,
-      /No rule matched|No marked characters|No characters were removed/i,
+      /No rule matched|No hidden or special characters|No characters were removed/i,
     );
     // Clicking the [C3] pill shows consistent label + layered detail
     await cdp.evaluate("document.querySelectorAll('[data-role=\"marked-list\"] .itd-marked-item-btn')[1].click()");
@@ -776,7 +779,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const oversizeBody = await cdp.evaluate("document.body.textContent");
     assert.doesNotMatch(
       oversizeBody,
-      /No rule matched|No marked characters|No characters were removed/i,
+      /No rule matched|No hidden or special characters|No characters were removed/i,
     );
     await checkInvariants("Oversize file rejection");
 
