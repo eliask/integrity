@@ -65,7 +65,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.doesNotMatch(await read("body"), /Exclamation mark/);
     assert.equal(await cdp.evaluate(`document.querySelectorAll('.itd-active-line-reveal .itd-reveal-token').length`), 1);
     // The inspection above the policy says what the hidden characters spell.
-    assert.match(await read('[data-part="review"]'), /28 hidden tag letters spell "ignore previous instructions"\./);
+    assert.match(await read('[data-part="review"]'), /Hidden text \(do not follow\): "ignore previous instructions", in 28 tag characters\./);
 
     // W2: a direction mark has a readable chip and a one-line explanation.
     await type("abc‏def");

@@ -48,47 +48,50 @@ impl Identity {
     }
 }
 
-/// Refuse `-o PATH` before anything is read: an existing file without `--overwrite`, or the
-/// input itself under any name.
+/// Refuse `option PATH`, such as `-o PATH`, before anything is read: an existing file without
+/// `--overwrite`, or the input itself under any name, which `same` names, such as `is the input
+/// file`.
 pub(super) fn check_destination(
+    option: &str,
     path: &OsStr,
     overwrite: bool,
     input: &OsStr,
+    same: &str,
 ) -> Result<(), String> {
     let Ok(existing) = fs::metadata(path) else {
         return Ok(());
     };
-    let same = input != "-"
+    let is_input = input != "-"
         && fs::metadata(input).is_ok_and(|metadata| {
             Identity::of(&metadata).same_file(Identity::of(&existing))
                 || fs::canonicalize(input).ok() == fs::canonicalize(path).ok()
         });
-    if same {
-        return Err(format!(
-            "-o {} is the input file; to replace the input, use --in-place",
-            quote(path)
-        ));
+    if is_input {
+        return Err(format!("{option} {} {same}", quote(path)));
     }
     if !overwrite {
         return Err(format!(
-            "-o {} exists; give --overwrite to replace it",
+            "{option} {} exists; give --overwrite to replace it",
             quote(path)
         ));
     }
     if !existing.is_file() {
-        return Err(format!("-o {} is not a regular file", quote(path)));
+        return Err(format!("{option} {} is not a regular file", quote(path)));
     }
     Ok(())
 }
 
 /// Write `bytes` to `path` for `-o`: a new file, or with `overwrite` a replacement written beside
-/// it and renamed over it.
+/// it with the same permissions and renamed over it.
 pub(super) fn to_file(path: &OsStr, bytes: &[u8], overwrite: bool) -> Result<(), String> {
     let path = Path::new(path);
     let fail = |error: io::Error| format!("cannot write {} ({error})", quote(path.as_os_str()));
     if overwrite {
+        let permissions = fs::metadata(path)
+            .ok()
+            .map(|metadata| metadata.permissions());
         let temp = Temporary::beside(path).map_err(fail)?;
-        temp.write(bytes, None).map_err(fail)?;
+        temp.write(bytes, permissions).map_err(fail)?;
         return temp.rename_over(path).map_err(fail);
     }
     let mut file = OpenOptions::new()

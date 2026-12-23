@@ -87,7 +87,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         const docEl = document.documentElement;
         // The policy string is text for text-inspect, so it names versioned IDs by design.
         const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
-        const text = (document.body.innerText || '').replaceAll(policyString, '');
+        const text = [...document.querySelectorAll('[data-role$="command"] code')].reduce((t, n) => t.replaceAll(n.textContent, ''), (document.body.innerText || '').replaceAll(policyString, ''));
         const clipped = [];
         for (const el of document.querySelectorAll('.itd-part button, .itd-part select, .itd-part a')) {
           let cur = el;

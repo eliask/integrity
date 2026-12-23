@@ -1422,6 +1422,27 @@ body.itd-page {
   max-width: 100%;
 }
 
+.itd-policy-string .itd-applied-command {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.itd-policy-string .itd-applied-command code {
+  user-select: all;
+}
+
+.itd-policy-string .itd-applied-command[hidden],
+.itd-policy-string .itd-applied-parts[hidden],
+.itd-policy-string .itd-policy-string-code[hidden] {
+  display: none !important;
+}
+
+.itd-policy-string.is-incomplete .itd-applied-label {
+  color: var(--itd-refuse-fg);
+}
+
 .itd-policy-string .itd-policy-string-note {
   margin: 0;
   font-size: 0.8rem;
@@ -1727,7 +1748,7 @@ body.itd-page {
   border-color: var(--itd-mark-border);
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-shown, .itd-review-described, .itd-review-note) {
+.itd-review :is(.itd-review-detail, .itd-review-shown, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
   margin: 0;
   font-size: 0.9rem;
 }
@@ -1783,7 +1804,7 @@ body.itd-page {
   padding: 0 0.1rem;
 }
 
-.itd-review .itd-review-note { overflow-wrap: anywhere; }
+.itd-review :is(.itd-review-note, .itd-review-explain, .itd-review-next) { overflow-wrap: anywhere; }
 
 /* Cleaning: a copy of the text with the steps the reader chose, checked by the field policy. */
 [data-slot="cleaning"]:has(> [hidden]) { display: none; }
@@ -1912,6 +1933,28 @@ body.itd-page {
   font-size: 0.86rem;
 }
 
+.itd-cleaning .itd-cleaning-command {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--itd-muted);
+  overflow-wrap: anywhere;
+}
+
+.itd-cleaning .itd-cleaning-command[hidden] { display: none; }
+
+.itd-cleaning .itd-cleaning-command-code {
+  font-family: var(--itd-mono);
+  color: var(--itd-fg);
+  user-select: all;
+}
+
+.itd-cleaning .itd-cleaning-unfixed {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+
 .itd-cleaning .itd-cleaning-changes {
   margin: 0;
   padding: 0;
@@ -1990,4 +2033,11 @@ body.itd-page {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.8rem;
+}
+
+/* A copy the browser refused: said next to the button, in the refusal colour. */
+.itd-copy-failed {
+  color: var(--itd-refuse-fg);
+  font-size: 0.88rem;
+  font-weight: 600;
 }

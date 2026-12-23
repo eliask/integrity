@@ -29,6 +29,10 @@ export {
   getSharedEngineClient,
 };
 
+/** How long a copy button says it copied, and how long it says the browser refused. */
+const COPIED_MS = 2000;
+const COPY_FAILED_MS = 8000;
+
 /** Puts text on the clipboard; whether it got there. */
 async function writeClipboard(text) {
   try {
@@ -48,6 +52,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
 
   const client = options.client ?? getSharedEngineClient(options);
   let copiedTimer = null;
+  let cleanCopiedTimer = null;
   let disposed = false;
 
   const session = createDebuggerSession({
@@ -136,22 +141,17 @@ export function mountDebuggerPage(rootEl, options = {}) {
     },
     onCopyAccepted: async (text) => {
       if (!text) return;
-      if (await writeClipboard(text)) {
-        session.setCopied(true);
-        if (copiedTimer) clearTimeout(copiedTimer);
-      if (cleanCopiedTimer) clearTimeout(cleanCopiedTimer);
-        copiedTimer = setTimeout(() => {
-          if (!disposed) session.setCopied(false);
-        }, 2000);
-      } else {
-        session.setCopied(false);
-      }
+      const copied = await writeClipboard(text);
+      session.setCopied(copied ? true : "failed");
+      if (copiedTimer) clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        if (!disposed) session.setCopied(false);
+      }, copied ? COPIED_MS : COPY_FAILED_MS);
     },
   });
 
   // A host page without the slot offers no cleaning.
   const cleaningSlot = slot("cleaning");
-  let cleanCopiedTimer = null;
   const cleaning = cleaningSlot
     ? createCleaningView(cleaningSlot, {
         onToggleStep: (stepId, checked) => {
@@ -162,13 +162,11 @@ export function mountDebuggerPage(rootEl, options = {}) {
         },
         onCopy: async (text) => {
           const copied = await writeClipboard(text);
-          session.setCleanCopied(copied);
+          session.setCleanCopied(copied ? true : "failed");
           if (cleanCopiedTimer) clearTimeout(cleanCopiedTimer);
-          if (copied) {
-            cleanCopiedTimer = setTimeout(() => {
-              if (!disposed) session.setCleanCopied(false);
-            }, 2000);
-          }
+          cleanCopiedTimer = setTimeout(() => {
+            if (!disposed) session.setCleanCopied(false);
+          }, copied ? COPIED_MS : COPY_FAILED_MS);
         },
       })
     : null;
@@ -229,6 +227,8 @@ export function mountDebuggerPage(rootEl, options = {}) {
 
   const unsubscribe = session.subscribe(renderVm);
   renderVm(session.getViewModel());
+  // The first action on a fresh page is a paste, so the editor has the focus.
+  if (options.editable !== false) markedText.getTextInput()?.focus({ preventScroll: true });
 
   return {
     session,
@@ -237,6 +237,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     dispose() {
       disposed = true;
       if (copiedTimer) clearTimeout(copiedTimer);
+      if (cleanCopiedTimer) clearTimeout(cleanCopiedTimer);
       unsubscribe();
       markedText.destroy();
       review?.destroy();

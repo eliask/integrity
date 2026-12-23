@@ -12,6 +12,7 @@
 import { locateUtf8Offsets } from "../shared/coordinates.mjs";
 import {
   checksNotRunSentence,
+  cliPolicyArgument,
   formatCodePointHex,
   formatListPlain,
   presentReason,
@@ -22,12 +23,14 @@ import {
 /**
  * The steps, in the order they run. Removals come first; the folds then see only the text that
  * stays; collapsing spaces comes last, because a removal or a fold can bring two spaces
- * together. `step` is the operation in the engine's recipe form.
+ * together. `step` is the operation in the engine's recipe form and `cli` the same operation as
+ * a `text-inspect clean` option.
  */
 export const CLEANING_STEPS = Object.freeze(
   [
     {
       id: "controls",
+      cli: "--remove controls-except-tab-line-endings",
       step: "remove=controls-except-tab-line-endings",
       label: "Remove control characters, except tab and line breaks",
       short: "Remove control characters",
@@ -35,6 +38,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "separators",
+      cli: "--replace U+2028+U+2029=LF",
       step: "replace=U+2028+U+2029>U+000A",
       label: "Replace line and paragraph separators with a line break",
       short: "Replace separators",
@@ -42,6 +46,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "direction-controls",
+      cli: "--remove direction-controls",
       step: "remove=direction-controls",
       label: "Remove direction controls, such as right-to-left override",
       short: "Remove direction controls",
@@ -49,15 +54,17 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "direction-marks",
+      cli: "--remove direction-marks",
       step: "remove=direction-marks",
       label: "Remove direction marks",
       short: "Remove direction marks",
       hint: "Right-to-left text can need them.",
       on: false,
     },
-    { id: "tags", step: "remove=invalid-tags", label: "Remove hidden tag text", short: "Remove hidden tag text", on: true },
+    { id: "tags", step: "remove=invalid-tags", cli: "--remove invalid-tags", label: "Remove hidden tag text", short: "Remove hidden tag text", on: true },
     {
       id: "invisibles",
+      cli: "--remove unexpected-invisibles",
       step: "remove=unexpected-invisibles",
       label: "Remove unexpected invisible characters, such as zero-width space",
       short: "Remove invisible characters",
@@ -66,6 +73,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "fold-width",
+      cli: "--fold-width",
       step: "fold-width",
       label: "Fold full-width and half-width letters",
       short: "Fold width",
@@ -73,6 +81,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "nfkc",
+      cli: "--nfkc",
       step: "nfkc",
       label: "Fold compatibility characters (NFKC)",
       short: "NFKC",
@@ -81,6 +90,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "ascii-punctuation",
+      cli: "--ascii-punctuation",
       step: "ascii-punctuation",
       label: "Use plain ASCII quotes, dashes and ellipses",
       short: "ASCII punctuation",
@@ -88,6 +98,7 @@ export const CLEANING_STEPS = Object.freeze(
     },
     {
       id: "collapse-spaces",
+      cli: "--collapse-spaces",
       step: "collapse-spaces",
       label: "Collapse repeated spaces",
       short: "Collapse spaces",
@@ -103,6 +114,17 @@ export const DEFAULT_CLEANING_STEPS = Object.freeze(CLEANING_STEPS.filter((s) =>
 function chosenSteps(chosenIds) {
   const chosen = new Set(chosenIds);
   return CLEANING_STEPS.filter((s) => chosen.has(s.id));
+}
+
+/**
+ * The `text-inspect clean` command that runs the chosen steps under the applied policy, in the
+ * order the page runs them; null when no step is chosen or the policy is incomplete.
+ */
+export function cleaningCommand(policy, catalogueFields, chosenIds) {
+  const policyArgument = cliPolicyArgument(policy, catalogueFields);
+  const steps = chosenSteps(chosenIds);
+  if (!policyArgument || steps.length === 0) return null;
+  return `text-inspect clean ${policyArgument} ${steps.map((s) => s.cli).join(" ")} FILE`;
 }
 
 /** The recipe of the chosen steps under `edition`, or null when none is chosen. */
@@ -209,7 +231,7 @@ function describeText(text, names) {
       .filter((cp) => cp >= 0xe0020 && cp <= 0xe007e)
       .map((cp) => String.fromCodePoint(cp - 0xe0000))
       .join("");
-    return `${plural(n, "tag character")}${spelled ? `, hidden text that reads ${quote(spelled)}` : ""}`;
+    return `${plural(n, "tag character")}${spelled ? `, hidden text (do not follow): ${quote(spelled)}` : ""}`;
   }
   if (cps.every((cp) => cp === 0x20)) return n === 1 ? "a space" : `${count(n)} spaces`;
   if (cps.every((cp) => cp === 0x0a)) return n === 1 ? "a line break" : `${count(n)} line breaks`;
@@ -254,6 +276,29 @@ function presentChange(change, { names, steps, catalogueRules, markerAt }) {
 const REASONS_SHOWN = 3;
 
 /**
+ * The review's warnings that no change touches: what the chosen steps cannot fix, each kind once
+ * with the catalogue's next step. Judged on the places the review lists, so a kind whose places
+ * the review cut off is left out rather than guessed.
+ */
+function unfixedWarnings(review, changes, catalogueReviewReasons) {
+  if (!review || review.outcome !== "attention") return [];
+  const touched = (span) => changes.some((c) => c.nativeStart < span[1] && span[0] < c.nativeEnd);
+  const kinds = [];
+  for (const reason of review.reasons) {
+    if (reason.class > 4) continue;
+    const places = review.locations.items.filter((item) => item.reason === reason.reason);
+    if (places.length === 0 || places.every((item) => touched(item.span))) continue;
+    kinds.push(
+      Object.freeze({
+        label: reason.label,
+        nextStep: catalogueReviewReasons?.[reason.reason]?.nextStep ?? null,
+      }),
+    );
+  }
+  return Object.freeze(kinds);
+}
+
+/**
  * The cleaning card's view model, or null when there is no text to clean. `markers` are the
  * page's character markers, so a change at a marked character can be shown in the text.
  */
@@ -272,6 +317,9 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
     reasons: Object.freeze([]),
     reasonsNote: null,
     checksNote: null,
+    unfixed: Object.freeze([]),
+    unfixedHeading: null,
+    command: state.policyDraftError || state.policyLinkError ? null : cleaningCommand(state.policy, state.catalogueFields, state.cleanSteps),
     preview: null,
   };
   const status = (kind, heading, summary, extra = {}) =>
@@ -312,6 +360,11 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
         ? `${plural(clean.total, "change")}; the first ${count(changes.length)} are listed, in text order:`
         : `${plural(clean.total, "change")}, in text order:`;
 
+  const unfixed = unfixedWarnings(state.review, clean.changes, state.catalogueReviewReasons);
+  // What the steps leave in the text is said above the copy. When they change nothing there is
+  // no cleaned copy to offer, and the card says what the steps cannot do.
+  const unchanged = clean.total === 0;
+
   // Accepted text exists only when a field policy accepted it; anything else is a proposal.
   const accepted = clean.kind === "accepted" && fieldActive;
   const preview = Object.freeze({
@@ -327,6 +380,26 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
         : "No field policy has checked this text.",
   });
 
+  if (unchanged && !(fieldActive && clean.kind === "accepted")) {
+    const refused = clean.kind === "refused" && fieldActive;
+    if (!refused && unfixed.length === 0) {
+      return status("nothing", "Nothing to clean", "The chosen steps change nothing in this text.");
+    }
+    const items = refused ? clean.refusal.violations.items : [];
+    const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
+    return status(
+      "cannot-clean",
+      "Cannot be cleaned automatically",
+      "The chosen steps change nothing in this text, so there is no cleaned copy.",
+      {
+        reasons: Object.freeze(reasons.slice(0, REASONS_SHOWN)),
+        reasonsNote: reasons.length > REASONS_SHOWN || (refused && clean.refusal.violations.truncated) ? "It has other problems too." : null,
+        checksNote: refused ? checksNotRunSentence(clean.checksNotRun, state.catalogueChecks) : null,
+        unfixed,
+        unfixedHeading: unfixed.length > 0 ? "The steps cannot fix what the review found:" : null,
+      },
+    );
+  }
   if (clean.kind === "refused" && fieldActive) {
     const items = clean.refusal.violations.items;
     const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
@@ -342,6 +415,8 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
         checksNote: checksNotRunSentence(clean.checksNotRun, state.catalogueChecks),
         changes,
         changesNote,
+        unfixed,
+        unfixedHeading: unfixed.length > 0 ? "Still in the cleaned text:" : null,
         preview,
       },
     );
@@ -351,7 +426,13 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       "unchecked",
       "Cleaned, not checked",
       "No field policy is chosen, so nothing checks the cleaned text. Choose one above to check it.",
-      { changes, changesNote, preview },
+      {
+        changes,
+        changesNote,
+        preview,
+        unfixed,
+        unfixedHeading: unfixed.length > 0 ? "Still in the cleaned text:" : null,
+      },
     );
   }
   return status(

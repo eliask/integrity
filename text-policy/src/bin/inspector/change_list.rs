@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use text_policy::changes::{Change, Changes};
 use text_policy::transform::{Operation, Recipe, Selector};
-use text_policy::{Edition, MatchKind, Policy, PolicyBuilder, PresetId, Reason, Refused, RuleId};
+use text_policy::{Edition, MatchKind, Reason, Refused, RuleId};
 
 use super::{InputEncoding, names};
 
@@ -133,7 +133,8 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
             RuleId::CONTROLS_V1
             | RuleId::CONTROLS_EXCEPT_LF_V1
             | RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => match scalar {
-                Some('\t') => separators.push(('\t', "SPACE")),
+                // TAB and BEL separate columns and table cells: deleting them joins the words.
+                Some(c @ ('\t' | '\u{0007}')) => separators.push((c, "SPACE")),
                 // Word writes a manual line break as VT; NEL is a line break too.
                 Some(c @ ('\u{000B}' | '\u{0085}')) => separators.push((c, "LF")),
                 Some('\r' | '\n') | None => {}
@@ -207,29 +208,15 @@ pub(super) fn suggested_operations(refused: &Refused) -> Option<Vec<String>> {
     (!args.is_empty()).then_some(args)
 }
 
-/// The options that give `policy` to `text-inspect`: its preset when it is one exactly, or its
-/// pinned string.
-pub(super) fn policy_args(policy: &Policy) -> Vec<String> {
-    let preset = policy.preset().filter(|preset| {
-        PolicyBuilder::new(policy.edition())
-            .preset(*preset)
-            .build()
-            .is_ok_and(|exact| exact == *policy)
-    });
-    match preset {
-        Some(preset) => vec!["--policy".to_owned(), PresetId::as_str(&preset).to_owned()],
-        None => vec!["--policy-string".to_owned(), policy.as_str().to_owned()],
-    }
-}
-
-/// `words` as one shell command line: each word bare when it is plain, otherwise in single
-/// quotes.
-pub(super) fn shell_line(words: &[String]) -> String {
+/// `words` as one shell command line that a terminal shows safely: each word bare when it is
+/// plain, in single quotes when it holds only printable ASCII, and otherwise in ANSI-C quotes
+/// (`$'...'`, which bash and zsh read), with every other byte or character as an escape.
+pub(super) fn shell_line(words: &[&[u8]]) -> String {
     words
         .iter()
-        .map(|word| {
+        .map(|&word| {
             let plain = !word.is_empty()
-                && word.bytes().all(|b| {
+                && word.iter().all(|&b| {
                     b.is_ascii_alphanumeric()
                         || matches!(
                             b,
@@ -237,10 +224,32 @@ pub(super) fn shell_line(words: &[String]) -> String {
                         )
                 });
             if plain {
-                word.clone()
-            } else {
-                format!("'{}'", word.replace('\'', r"'\''"))
+                return String::from_utf8_lossy(word).into_owned();
             }
+            if word.iter().all(|&b| (b' '..=b'~').contains(&b)) {
+                return format!("'{}'", String::from_utf8_lossy(word).replace('\'', r"'\''"));
+            }
+            let mut quoted = String::from("$'");
+            for chunk in word.utf8_chunks() {
+                for c in chunk.valid().chars() {
+                    match c {
+                        '\'' | '\\' => {
+                            quoted.push('\\');
+                            quoted.push(c);
+                        }
+                        ' '..='~' => quoted.push(c),
+                        c if u32::from(c) <= 0xFFFF => {
+                            quoted.push_str(&format!("\\u{:04X}", u32::from(c)));
+                        }
+                        c => quoted.push_str(&format!("\\U{:08X}", u32::from(c))),
+                    }
+                }
+                for byte in chunk.invalid() {
+                    quoted.push_str(&format!("\\x{byte:02X}"));
+                }
+            }
+            quoted.push('\'');
+            quoted
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -252,10 +261,8 @@ pub(super) fn operation(option: &str, value: &str) -> Result<Operation, String> 
         "--remove" => Ok(Operation::Remove(selector(value)?)),
         "--replace" => {
             let (selected, replacement) = value.split_once('=').ok_or_else(|| {
-                format!(
-                    "expected SELECTOR=REPLACEMENT, such as U+2028=LF, not \"{value}\"; to delete, \
-                     use --remove"
-                )
+                "expected SELECTOR=REPLACEMENT, such as U+2028=LF; to delete, use --remove"
+                    .to_owned()
             })?;
             let replacement = match replacement {
                 "LF" => "\n".to_owned(),
@@ -278,7 +285,7 @@ fn selector(value: &str) -> Result<Selector, String> {
     }
     let scalars = parse_scalars(value).map_err(|_| {
         format!(
-            "expected U+XXXX scalars joined by + or a selector ({}), not \"{value}\"",
+            "expected U+XXXX scalars joined by + or a selector ({})",
             Selector::names().collect::<Vec<_>>().join(", ")
         )
     })?;
@@ -304,7 +311,7 @@ fn parse_scalars(value: &str) -> Result<Vec<char>, String> {
                 .ok()
                 .filter(|_| (4..=6).contains(&hex.len()))
                 .and_then(char::from_u32)
-                .ok_or_else(|| format!("expected U+XXXX scalars, not \"{value}\""))
+                .ok_or_else(|| "expected U+XXXX scalars, LF or SPACE".to_owned())
         })
         .collect()
 }

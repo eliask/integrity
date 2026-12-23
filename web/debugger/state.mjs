@@ -21,6 +21,7 @@ import {
   isTagCharacter,
   LIMIT_UNIT_NAMES,
   limitsForControl,
+  cliPolicyArgument,
   presentFieldProfile,
   presentPack,
   presentRefusalExplanation,
@@ -125,6 +126,7 @@ export function createInitialState(initial = {}) {
     catalogueRules: Object.freeze({}),
     catalogueRuleOrder: Object.freeze([]),
     catalogueReasons: Object.freeze({}),
+    catalogueReviewReasons: Object.freeze({}),
     // What each check a refusal can leave unrun is called, by its ID, in the catalogue's words.
     catalogueChecks: Object.freeze({}),
     ruleOverrides: Object.freeze({ ...(initial.ruleOverrides ?? {}) }),
@@ -179,6 +181,11 @@ export function catalogueStateFromProtocol(catalogue) {
   for (const reason of catalogue.reasons) {
     catalogueReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
   }
+  // What each review@1 warning means and what to do about it, by its reason ID.
+  const catalogueReviewReasons = {};
+  for (const reason of catalogue.review_reasons ?? []) {
+    catalogueReviewReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
+  }
   const catalogueChecks = {};
   for (const check of catalogue.checks) {
     catalogueChecks[check.id] = { title: check.title, explanation: check.explanation };
@@ -216,6 +223,7 @@ export function catalogueStateFromProtocol(catalogue) {
     catalogueRules,
     catalogueRuleOrder,
     catalogueReasons,
+    catalogueReviewReasons,
     catalogueChecks,
     catalogueFields,
     catalogueFieldOrder,
@@ -296,6 +304,7 @@ export function reduce(state, action) {
         catalogueRules: Object.freeze({ ...(action.catalogueRules ?? {}) }),
         catalogueRuleOrder: Object.freeze([...(action.catalogueRuleOrder ?? Object.keys(action.catalogueRules ?? {}))]),
         catalogueReasons: Object.freeze({ ...(action.catalogueReasons ?? {}) }),
+        catalogueReviewReasons: Object.freeze({ ...(action.catalogueReviewReasons ?? {}) }),
         catalogueChecks: Object.freeze({ ...(action.catalogueChecks ?? {}) }),
       });
 
@@ -551,7 +560,7 @@ export function reduce(state, action) {
     case "SET_COPIED":
       return Object.freeze({
         ...state,
-        copiedFeedback: Boolean(action.copied),
+        copiedFeedback: action.copied === "failed" ? "failed" : Boolean(action.copied),
       });
 
     case "CLEAN_STEPS_CHANGED":
@@ -571,7 +580,7 @@ export function reduce(state, action) {
       return Object.freeze({ ...state, clean: action.clean, cleanCopied: false });
 
     case "SET_CLEAN_COPIED":
-      return Object.freeze({ ...state, cleanCopied: Boolean(action.copied) });
+      return Object.freeze({ ...state, cleanCopied: action.copied === "failed" ? "failed" : Boolean(action.copied) });
 
     default:
       return state;
@@ -1019,6 +1028,33 @@ function buildMarkers({ state, repairs, sourceMap }) {
     });
   }
 
+  // 3a. A place the review warns about that no check of the page marks, such as a mixed-script
+  // word or a styled look-alike letter with no policy to refuse it: the editor marks it, so it
+  // shows what the review lists.
+  const reviewReasons = new Map((state.review?.reasons ?? []).map((r) => [r.reason, r]));
+  // A refused or incomplete policy leaves the characters unchecked and unmarked, as before.
+  const markReview = !state.policyLinkError && !state.policyDraftError;
+  for (const location of markReview ? (state.review?.locations?.items ?? []) : []) {
+    const reason = reviewReasons.get(location.reason);
+    if (!reason || reason.class > 4) continue;
+    const [start, end] = location.span;
+    if (overlapsClaimed(start, end)) continue;
+    spanMap.set(keyFor(start, end), {
+      id: `m-rev-${start}-${end}`,
+      kind: "structure",
+      nativeStart: start,
+      nativeEnd: end,
+      matchingRuleIds: [],
+      reviewMixedScript: Boolean(location.word),
+      refusalKind: null,
+      repairRuleId: null,
+      finalSurvival: null,
+      customLabel: location.word ? null : reason.label,
+      customToken: null,
+      extraSummary: null,
+    });
+  }
+
   // 3b. Folded combining clusters & Hangul jamo runs from bounded sourceMap
   for (const fold of sourceMap.foldedClusters ?? []) {
     const overlap = [...spanMap.values()].find(
@@ -1160,7 +1196,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
       }
     }
 
-    const isMixedScriptWord = seed.matchingRuleIds.includes("mixed-script-words@1");
+    const isMixedScriptWord =
+      seed.matchingRuleIds.includes("mixed-script-words@1") || Boolean(seed.reviewMixedScript);
     const showScript = isMixedScriptWord || seed.refusalKind === "repertoire";
     const showCategory = seed.matchingRuleIds.some(
       (rid) => CATEGORY_RULES.has(rid) || rid.startsWith("controls"),
@@ -1732,7 +1769,8 @@ const BOM_MODE_TEXT = Object.freeze({
  * applies until a field policy is chosen.
  */
 function buildAppliedPolicy(policy, state) {
-  if (!policy || state.policyLinkError || !fieldPolicyActive(state)) return null;
+  // An incomplete selection has no policy: what the engine last applied is not shown as current.
+  if (!policy || state.policyLinkError || state.policyDraftError || !fieldPolicyActive(state)) return null;
   const isPreset = Object.hasOwn(state.catalogueFields, policy.label);
   const packLabels = (policy.repertoire.packs ?? []).map(
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
@@ -1746,6 +1784,9 @@ function buildAppliedPolicy(policy, state) {
     bom: BOM_MODE_TEXT[policy.bom],
     edition: policy.edition,
     pinned: policy.pinned,
+    command: cliPolicyArgument(policy, state.catalogueFields)
+      ? `text-inspect ${cliPolicyArgument(policy, state.catalogueFields)} FILE`
+      : null,
   });
 }
 
@@ -1984,6 +2025,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     canReset,
     applied,
     policyString: applied?.pinned ?? null,
+    // Why there is no policy to show while the selection is incomplete.
+    policyIncomplete: state.policyLinkError ? null : (state.policyDraftError ?? null),
     // Whether a field policy is chosen; without one the page link names no policy.
     fieldActive: fieldPolicyActive(state),
     linkError: state.policyLinkError,
@@ -2176,7 +2219,13 @@ export function deriveFirstScreenViewModel(state) {
   });
 
   const decision = buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sourceMap });
-  const review = buildReviewView({ review: state.review, phase: state.phase, sourceMap, markers });
+  const review = buildReviewView({
+    review: state.review,
+    phase: state.phase,
+    sourceMap,
+    markers,
+    catalogueReviewReasons: state.catalogueReviewReasons,
+  });
   const cleaning = buildCleaningView({
     state,
     markers,
@@ -2210,6 +2259,9 @@ export function deriveFirstScreenViewModel(state) {
       emptyMarkedLabel = null;
     } else if (isInvalidEncoding) {
       emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
+    } else if (state.review?.outcome === "attention") {
+      // The review lists warnings that no single marked character shows; never say all is clear.
+      emptyMarkedLabel = "No character to mark; the warnings are listed below";
     } else if (isCompletePass || (evalVm?.verdictKind === "refuse" && !obsTruncated)) {
       // The markers show hidden and special characters; the inspection lists every warning.
       emptyMarkedLabel = "No hidden or special characters";

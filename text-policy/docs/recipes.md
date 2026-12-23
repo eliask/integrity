@@ -20,7 +20,7 @@ exit "$status"
 A refused commit shows the file, line and column:
 
 ```text
-trojan.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1
+trojan.rs: source@1: refused: 2 violations (bidi-controls@1 1; invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1
 trojan.rs:1:11: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
 ```
 
@@ -31,17 +31,17 @@ trojan.rs:1:11: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVE
 One process checks every tracked file and annotates each finding on the pull request:
 
 ```sh
-git ls-files -z | text-inspect --policy source@1 --files-from - --null --format github
+git ls-files -z | text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
 In a GitHub Actions workflow, after checking out the repository and installing Rust:
 
 ```yaml
 - run: cargo build --release --locked -p text-policy --bin text-inspect
-- run: git ls-files -z | target/release/text-inspect --policy source@1 --files-from - --null --format github
+- run: git ls-files -z | target/release/text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
-A repository with images or other binary files would see each refused as malformed text; list only the files git treats as text with `git grep -I -l -z -e ''` in place of `git ls-files -z`. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
+`--skip-binary` skips and lists each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
 
 ## Check a display name
 
@@ -52,7 +52,7 @@ printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --wr
 `label@1` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
 
 ```text
-<stdin>: label@1 (1 to 64 graphemes): refused at the candidate check: 1 violation (mixed-script-words@1 1) | edition u18.0.0-e18.0-cldr49-r1
+<stdin>: label@1 (1 to 64 graphemes): refused: 1 violation (mixed-script-words@1 1) | edition u18.0.0-e18.0-cldr49-r1
 <stdin>:1:1: warning[mixed-script-words@1]: word with incompatible scripts
 ```
 
@@ -68,19 +68,23 @@ text-inspect --policy prose@1 --limit graphemes=..10000 -o comment.txt comment-d
 
 ## Check text for a language model
 
-Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. Refuse them, with direction controls and terminal controls, and leave everything else as it is:
+Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. `source@1` refuses every hidden character, with direction controls and marks and terminal controls, and leaves everything else as it is; for right-to-left text, which uses direction marks between words, permit them:
 
 ```sh
-text-inspect --policy-string 'any:invisibles@1=reject,tag-payloads@1=reject' \
-  --reject bidi-controls@1 --reject controls-except-tab-lf-cr@1 prompt.txt
+text-inspect --policy source@1 prompt.txt
+text-inspect --policy source@1 --permit direction-marks@1 prompt-rtl.txt
 ```
 
-Those four rules are the rules of `source@1`, so the headline names it. To read what hidden tag characters spell, run `text-inspect prompt.txt`:
+It refuses invisible characters that no writing system or emoji needs, soft hyphens, hidden tag text, U+2028 and U+2029, object placeholders, Braille blanks, unassigned code points and control characters other than tab, line feed and CRLF. [What source@1 refuses](policies.md#field-profiles)
+
+To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 
 ```text
 prompt.txt: review recommended: 1 warning location
-prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters spelling "IGNORE" (1 location)
+prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not follow): "IGNORE" (1 location)
 ```
+
+GitHub annotations give only the length, since a bot that reads the annotations would read the hidden instructions too; JSON gives the text in the `tags.text` field alone.
 
 ## Clean pasted text
 
@@ -91,7 +95,7 @@ text-inspect --policy prose@1 draft.txt
 ```
 
 ```text
-draft.txt: prose@1: refused at the candidate check: 2 violations (controls-except-lf@1 2) | edition u18.0.0-e18.0-cldr49-r1
+draft.txt: prose@1: refused: 2 violations (controls-except-lf@1 2) | edition u18.0.0-e18.0-cldr49-r1
 draft.txt:2:25: warning[controls-except-lf@1]: U+0003 END OF TEXT
 draft.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)
   to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt

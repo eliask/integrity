@@ -285,7 +285,17 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 
     let cat_obj = cat_from_cap.as_object().unwrap();
     let members: Vec<&str> = cat_obj.entries().iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(members, ["checks", "packs", "presets", "reasons", "rules"]);
+    assert_eq!(
+        members,
+        [
+            "checks",
+            "packs",
+            "presets",
+            "reasons",
+            "review_reasons",
+            "rules"
+        ]
+    );
     assert_eq!(
         cat_obj.get("packs").unwrap().as_array().unwrap().len(),
         text_policy::PackId::ALL.len()
@@ -350,6 +360,22 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
                 .next_step
         )
     );
+
+    // Every review@1 reason, with the library's explanation and next step.
+    let review_reasons = cat_obj.get("review_reasons").unwrap().as_array().unwrap();
+    assert_eq!(
+        review_reasons.len(),
+        text_policy::inspection::review::Reason::ALL.len()
+    );
+    for (entry, reason) in review_reasons
+        .iter()
+        .zip(text_policy::inspection::review::Reason::ALL)
+    {
+        let text = text_policy::catalogue::review_reason(*reason);
+        assert_eq!(at(entry, &["id"]).as_str(), Some(text.id));
+        assert_eq!(at(entry, &["explanation"]).as_str(), Some(text.explanation));
+        assert_eq!(at(entry, &["next_step"]).as_str(), Some(text.next_step));
+    }
 
     // The caps every evaluation passes back, which text-policy gives the largest specimen.
     let core_options = caps.get("core_options").unwrap();

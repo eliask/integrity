@@ -6,6 +6,9 @@
  * before/stored diff, and copy action.
  */
 
+/** Shown beside a copy button when the browser refused the write. */
+const COPY_FAILED_NOTE = "The browser did not allow the copy. Select the text above and copy it by hand.";
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, val] of Object.entries(props)) {
@@ -185,7 +188,7 @@ export function createDecisionView(container, callbacks = {}) {
           type: "button",
           className: "itd-btn-secondary",
           "data-role": "copy-accepted",
-          textContent: vm.copiedFeedback ? "Copied" : "Copy accepted text",
+          textContent: vm.copiedFeedback === "failed" ? "Could not copy" : vm.copiedFeedback ? "Copied" : "Copy accepted text",
           onClick: () => callbacks.onCopyAccepted?.(dec.copyText ?? dec.afterText),
         });
 
@@ -205,6 +208,9 @@ export function createDecisionView(container, callbacks = {}) {
                 textContent: dec.afterText,
               }),
               dec.canCopyAccepted ? copyBtn : null,
+              dec.canCopyAccepted && vm.copiedFeedback === "failed"
+                ? el("span", { className: "itd-copy-failed", "data-role": "copy-failed", role: "alert", textContent: COPY_FAILED_NOTE })
+                : null,
             ),
           ),
         );
