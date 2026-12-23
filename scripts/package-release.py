@@ -16,13 +16,18 @@ Packages, each directory with a SHA256SUMS of its files:
 Every link from a packaged page to a repository file outside its package names the commit the
 packages are built from, never a branch, so the tracked files must be committed first.
 
+Only the packaged shared library has a SONAME, libtext_policy_ffi.so.MAJOR with the header's
+TP_ABI_VERSION_MAJOR, which this script links in, so a program linked against the package never
+loads a library of another major version. A plain `cargo build` gives a library without one, which
+links and runs by its own name.
+
 Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
 example for that language (text-policy-ffi/README.md) against it and requires the output the
 guide shows; the JavaScript proof also parses a policy string the Python package wrote. The guide's
 install commands must name the files built here. The version comes from text-policy-ffi's
 Cargo.toml. The builds use the gate's offline Cargo cache, so prepare it first
-(text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs strip, gcc, g++,
-node and npm.
+(text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs strip, readelf,
+gcc, g++, node and npm.
 """
 
 from __future__ import annotations
@@ -57,7 +62,7 @@ CARGO_HOME = ROOT / "target/gate/cargo"
 VERSION = tomllib.loads((FFI / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 # The libraries are built for this machine, so the wheel is tagged for it.
 WHEEL_TAG = f"py3-none-linux_{platform.machine()}"
-TOOLS = ["cargo", "strip", "gcc", "g++", "node", "npm", "uv", "git"]
+TOOLS = ["cargo", "strip", "readelf", "gcc", "g++", "node", "npm", "uv", "git"]
 # The guide's Python example names the one edition the default build installs.
 EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
 SOURCE_URL = "https://github.com/eliask/integrity"
@@ -69,6 +74,18 @@ VECTORS = "text-policy/spec/vectors/"
 MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 SUMMARY = "Admit text under a pinned text policy, with the bundled text-policy library."
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def soname() -> str:
+    """The packaged library's SONAME, which carries the header's ABI major version."""
+    found = re.findall(r"^#define TP_ABI_VERSION_MAJOR UINT32_C\((\d+)\)$",
+                       (FFI / "include/text_policy.h").read_text(encoding="utf-8"), re.M)
+    if len(found) != 1:
+        sys.exit("text_policy.h must define TP_ABI_VERSION_MAJOR once")
+    return f"libtext_policy_ffi.so.{found[0]}"
+
+
+SONAME = soname()
 
 
 def unicode_license() -> Path:
@@ -94,8 +111,9 @@ def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = No
     return done.stdout
 
 
-def cargo(*args: str, target_dir: Path = ROOT / "target") -> None:
-    """Cargo as scripts/gate.sh runs it: offline, from the gate's cache."""
+def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str, ...] = ()) -> None:
+    """Cargo as scripts/gate.sh runs it: offline, from the gate's cache. `rustc_args` go to the
+    final crate's rustc, as `cargo rustc -- ARGS` passes them."""
     env = dict(os.environ)
     env.update(
         CARGO_HOME=str(CARGO_HOME),
@@ -105,7 +123,7 @@ def cargo(*args: str, target_dir: Path = ROOT / "target") -> None:
         RUSTUP_AUTO_INSTALL="0",
     )
     Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
-    run(["cargo", *args, "--locked", "--offline"], env=env)
+    run(["cargo", *args, "--locked", "--offline", *(["--", *rustc_args] if rustc_args else [])], env=env)
 
 
 def clean_env() -> dict[str, str]:
@@ -243,8 +261,10 @@ def package_c(shared: Path, static: Path, commit: str) -> Path:
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     # The library under its SONAME, the major-version name programs load, and the name the
     # linker takes as a link to it.
-    write(c / "lib/libtext_policy_ffi.so.1", stripped(shared), 0o755)
-    (c / "lib/libtext_policy_ffi.so").symlink_to("libtext_policy_ffi.so.1")
+    write(c / f"lib/{SONAME}", stripped(shared), 0o755)
+    if f"Library soname: [{SONAME}]" not in run(["readelf", "-d", str(c / f"lib/{SONAME}")]):
+        sys.exit(f"the packaged library's SONAME is not {SONAME}")
+    (c / "lib/libtext_policy_ffi.so").symlink_to(SONAME)
     write(c / "lib/libtext_policy_ffi.a", stripped(static))
     write(c / "example.c", example("c")[0])
     write(c / "README.md", released_readme(commit))
@@ -409,6 +429,10 @@ def prove_c(c: Path) -> None:
         flags = ["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{c / 'include'}", "example.c"]
         run([*flags, str(c / "lib/libtext_policy_ffi.so"), f"-Wl,-rpath,{c / 'lib'}", "-o", "shared"], cwd=work)
         run([*flags, str(c / "lib/libtext_policy_ffi.a"), "-lpthread", "-ldl", "-lm", "-o", "static"], cwd=work)
+        # The program needs the library by its SONAME, never by the linker's name for it.
+        if f"Shared library: [{SONAME}]" not in run(["readelf", "-d", "shared"], cwd=work):
+            sys.exit(f"the C example linked against the package does not need {SONAME}")
+        print(f"ok: the C example needs the packaged library as {SONAME}", flush=True)
         expect_output("C example, shared library", run(["./shared"], cwd=work, env=clean_env()), output)
         expect_output("C example, static library", run(["./static"], cwd=work, env=clean_env()), output)
         run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c++", f"-I{c / 'include'}",
@@ -526,7 +550,8 @@ def main() -> None:
     check_prerequisites()
     commit = built_commit()
     edition = guide_edition()
-    cargo("build", "-p", "text-policy-ffi", "--release")
+    cargo("rustc", "-p", "text-policy-ffi", "--release", "--lib", "--crate-type", "cdylib,staticlib",
+          rustc_args=("-C", f"link-arg=-Wl,-soname,{SONAME}"))
     cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
     shutil.rmtree(RELEASE, ignore_errors=True)
     shutil.rmtree(WORK, ignore_errors=True)

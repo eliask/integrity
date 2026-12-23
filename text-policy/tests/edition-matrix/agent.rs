@@ -148,14 +148,24 @@ fn admit(pin: &str, input: &[u8]) -> Option<String> {
             format!(r#""{}""#, hex(accepted.as_str().as_bytes()))
         }
         Admission::Refuse(refused) => {
-            // The experimental findings join the record, as the Python and JavaScript bindings
-            // give them.
+            // The experimental findings and their words join the record, as the Python and
+            // JavaScript bindings give them.
             records::refusal(&mut record, style, &refused).ok()?;
             record.pop();
             record.push_str(",\"findings\":");
             let checks = refused.checks_not_run(&policy).bits();
             records::findings(&mut record, style, &refused, checks).ok()?;
-            record.push('}');
+            record.push_str(",\"descriptions\":[");
+            for (index, finding) in refused.findings(policy.edition()).iter().enumerate() {
+                if index > 0 {
+                    record.push(',');
+                }
+                let words = finding
+                    .describe(policy.edition(), Input::utf8_bytes(input))
+                    .ok()?;
+                json::write_jcs_string(&words, &mut record).ok()?;
+            }
+            record.push_str("]}");
             "null".to_owned()
         }
     };

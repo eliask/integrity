@@ -17,6 +17,7 @@
 static tp_options_t options = TP_OPTIONS_INIT;
 static uint8_t json[1 << 20];
 static uint8_t findings[1 << 20];
+static uint8_t descriptions[1 << 20];
 
 static const char *const KINDS[] = {
     "other", "invalid_syntax", "unsupported_version", "unsupported_edition", "unknown_id",
@@ -47,6 +48,42 @@ static void print_hex(const uint8_t *bytes, size_t len) {
         printf("%02x", bytes[i]);
     }
     putchar('"');
+}
+
+/* A refusal's findings in words, from the input it read, as a JSON array of strings in
+   `descriptions`: 1 when every finding was described. */
+static int describe_all(const TpAdmission *admission, const uint8_t *input, size_t input_len, size_t *out_len) {
+    static uint8_t words[1 << 16];
+    tp_finding_t finding = TP_FINDING_INIT;
+    size_t len = 0;
+    descriptions[len++] = '[';
+    for (size_t i = 0; tp_admission_finding(admission, i, &finding) == TP_STATUS_OK; i++) {
+        size_t words_len = 0;
+        if (tp_admission_finding_describe(admission, i, TP_ENCODING_UTF8, input, input_len, words, sizeof words,
+                                          &words_len) != TP_STATUS_OK ||
+            len + 6 * words_len + 4 > sizeof descriptions) {
+            return 0;
+        }
+        if (i > 0) {
+            descriptions[len++] = ',';
+        }
+        descriptions[len++] = '"';
+        for (size_t j = 0; j < words_len; j++) {
+            uint8_t c = words[j];
+            if (c == '"' || c == '\\') {
+                descriptions[len++] = '\\';
+                descriptions[len++] = c;
+            } else if (c < 0x20) {
+                len += (size_t)snprintf((char *)descriptions + len, 7, "\\u%04x", c);
+            } else {
+                descriptions[len++] = c;
+            }
+        }
+        descriptions[len++] = '"';
+    }
+    descriptions[len++] = ']';
+    *out_len = len;
+    return 1;
 }
 
 static const uint8_t *id(const char *text) {
@@ -212,11 +249,13 @@ static void admit(const char *pin, const char *input_hex) {
         agent_error();
         return;
     }
-    /* A refusal's experimental findings join its record, as the Python and JavaScript bindings
-       give them, so every binding's findings are compared too. */
+    /* A refusal's experimental findings and their words join its record, as the Python and
+       JavaScript bindings give them, so every binding's findings and words are compared too. */
     size_t findings_len = 0;
+    size_t descriptions_len = 0;
     if (outcome == TP_OUTCOME_REFUSE &&
-        tp_admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK) {
+        (tp_admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK ||
+         !describe_all(admission, input, input_len, &descriptions_len))) {
         tp_admission_free(admission);
         tp_policy_free(policy);
         agent_error();
@@ -228,9 +267,9 @@ static void admit(const char *pin, const char *input_hex) {
         printf(",\"policy\":\"%.*s\",\"record\":%.*s}\n", (int)canonical_len,
                (const char *)canonical, (int)len, (const char *)json);
     } else {
-        printf("null,\"policy\":\"%.*s\",\"record\":%.*s,\"findings\":%.*s}}\n", (int)canonical_len,
-               (const char *)canonical, (int)len - 1, (const char *)json, (int)findings_len,
-               (const char *)findings);
+        printf("null,\"policy\":\"%.*s\",\"record\":%.*s,\"findings\":%.*s,\"descriptions\":%.*s}}\n",
+               (int)canonical_len, (const char *)canonical, (int)len - 1, (const char *)json, (int)findings_len,
+               (const char *)findings, (int)descriptions_len, (const char *)descriptions);
     }
     tp_admission_free(admission);
     tp_policy_free(policy);

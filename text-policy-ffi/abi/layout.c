@@ -38,5 +38,8 @@ int main(void) {
     MEMBER(tp_violation_t, rule_len);
     MEMBER(tp_violation_t, reason_id);
     MEMBER(tp_violation_t, reason_id_len);
+    MEMBER(tp_violation_t, unit);
+    MEMBER(tp_violation_t, bound);
+    MEMBER(tp_violation_t, actual);
     return 0;
 }

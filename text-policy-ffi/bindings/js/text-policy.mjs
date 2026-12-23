@@ -8,11 +8,12 @@
  *
  * `inspect` counts what a text contains under one edition, `review` classifies what in it
  * deserves attention with `review@1`, a refusal's `findings` group its violations by location,
- * and `transform` and `policy.clean` run a recipe of transforms the caller chose. All are
- * experimental: the binding checks that the module implements experimental ABI
- * `EXPERIMENTAL_ABI_VERSION` (and for inspection the format `INSPECTION_FORMAT`); `inspect`,
- * `review`, `transform` and `clean` throw STATUS_UNSUPPORTED otherwise, without calling the
- * module, and a refusal's `findings` is then null.
+ * its `descriptions` put each finding in words, and `transform` and `policy.clean` run a recipe of
+ * transforms the caller chose. All are experimental: the binding checks that the module
+ * implements experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
+ * `INSPECTION_FORMAT`); `inspect`, `review`, `transform` and `clean` throw STATUS_UNSUPPORTED
+ * otherwise, without calling the module, and a refusal's `findings` and `descriptions` are
+ * then null.
  *
  * `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
  * keyed by IDs that stay when the words change.
@@ -28,9 +29,9 @@
 /** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
-export const ABI_VERSION_MINOR = 0;
+export const ABI_VERSION_MINOR = 1;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
-export const EXPERIMENTAL_ABI_VERSION = 4;
+export const EXPERIMENTAL_ABI_VERSION = 5;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -149,6 +150,23 @@ const STATUS_NAMES = {
   [STATUS_STORAGE_CAPACITY]: "STORAGE_CAPACITY",
 };
 
+// Each policy error kind's constant name.
+const POLICY_ERROR_NAMES = {
+  [POLICY_ERROR_INVALID_SYNTAX]: "POLICY_ERROR_INVALID_SYNTAX",
+  [POLICY_ERROR_UNSUPPORTED_VERSION]: "POLICY_ERROR_UNSUPPORTED_VERSION",
+  [POLICY_ERROR_UNSUPPORTED_EDITION]: "POLICY_ERROR_UNSUPPORTED_EDITION",
+  [POLICY_ERROR_UNKNOWN_ID]: "POLICY_ERROR_UNKNOWN_ID",
+  [POLICY_ERROR_DUPLICATE]: "POLICY_ERROR_DUPLICATE",
+  [POLICY_ERROR_REDUNDANT_SETTING]: "POLICY_ERROR_REDUNDANT_SETTING",
+  [POLICY_ERROR_NONCANONICAL]: "POLICY_ERROR_NONCANONICAL",
+  [POLICY_ERROR_CHECKSUM_MISMATCH]: "POLICY_ERROR_CHECKSUM_MISMATCH",
+  [POLICY_ERROR_UNEXPECTED_CHECKSUM]: "POLICY_ERROR_UNEXPECTED_CHECKSUM",
+  [POLICY_ERROR_NO_REPAIR]: "POLICY_ERROR_NO_REPAIR",
+  [POLICY_ERROR_CONFLICTING_LIMITS]: "POLICY_ERROR_CONFLICTING_LIMITS",
+  [POLICY_ERROR_INTEGER_OUT_OF_RANGE]: "POLICY_ERROR_INTEGER_OUT_OF_RANGE",
+  [POLICY_ERROR_FEATURE_DISABLED]: "POLICY_ERROR_FEATURE_DISABLED",
+};
+
 // The input encodings by name: the names an admission record's `ingress.encoding` uses.
 const ENCODINGS = {
   "utf-8": ENCODING_UTF8,
@@ -160,12 +178,13 @@ const ENCODINGS = {
 /**
  * A failed call: `status` is one of the STATUS_ constants, and `statusName` its name, such as
  * "STATUS_INPUT_TOO_LARGE". A policy string `Policy.parse` refuses also gives its `kind`, one of the
- * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect;
- * `isUnavailable()` says whether the pin is unavailable in this module rather than invalid. An
- * error about an edition, the one a refused pin names or one that `Policy.build`,
- * `policy.withEdition` or `inspect` was given but the module does not install, gives it as
- * `requestedEdition` and the installed edition IDs as `installedEditions`; both are null
- * otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
+ * POLICY_ERROR_* constants, `kindName`, that constant's name, and `span`, the `[start, end]` byte
+ * range that shows the defect; `isUnavailable()` says whether the pin is unavailable in this module
+ * rather than invalid. The edition a refused pin names, for every kind but INVALID_SYNTAX,
+ * UNSUPPORTED_VERSION and CHECKSUM_MISMATCH (UNKNOWN_ID and NO_REPAIR included), or one that
+ * `Policy.build`, `policy.withEdition` or `inspect` was given but the module does not install,
+ * comes as `requestedEdition`, with the installed edition IDs as `installedEditions`; both are
+ * null otherwise. A cap that stopped a call (STATUS_INPUT_TOO_LARGE, STATUS_OUTPUT_CAPACITY,
  * STATUS_STORAGE_CAPACITY) gives `resource` ("input", "output" or "storage"), `limit`, the
  * configured maximum, `actual`, the size the call needed, exact when `actualExact` and
  * otherwise a lower bound, and `unit`, "bytes" or, for options from `policy.optionsForText`,
@@ -181,6 +200,7 @@ export class TextPolicyError extends Error {
     this.status = status;
     this.statusName = STATUS_NAMES[status] === undefined ? null : `STATUS_${STATUS_NAMES[status]}`;
     this.kind = kind;
+    this.kindName = kind === null ? null : POLICY_ERROR_NAMES[kind] ?? null;
     this.span = span;
     this.requestedEdition = details.requestedEdition ?? null;
     this.installedEditions = details.installedEditions ?? null;
@@ -729,7 +749,7 @@ class WasmRuntime {
     const installed = this.editions().map((entry) => entry.id);
     return new TextPolicyError(
       status,
-      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ")}`,
+      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ") || "no edition"}`,
       null,
       null,
       { requestedEdition: edition, installedEditions: installed },
@@ -980,8 +1000,9 @@ class WasmRuntime {
     input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const keep = diagnostic ? 1 : 0;
-    const handle = this.withOptions(options, (optionsPtr) =>
-      this.withInput(input, units, (inPtr, len) =>
+    // The input stays in memory until a refusal's findings are described, which quotes it.
+    return this.withInput(input, units, (inPtr, len) => {
+      const handle = this.withOptions(options, (optionsPtr) =>
         this.makeHandle((slot) => {
           const status = units
             ? this.exports.tp_admit_utf16(policyPtr, inPtr, len, optionsPtr, keep, slot)
@@ -989,21 +1010,26 @@ class WasmRuntime {
           checkCapacity(status >>> 0, options);
           return status;
         }, "tp_admit"),
-      ),
-    );
-    try {
-      return this.readAdmission(handle, null);
-    } finally {
-      this.exports.tp_admission_free(handle);
-    }
+      );
+      try {
+        return this.readAdmission(handle, null, (index, buf, cap, outLen) =>
+          units
+            ? this.exports.tp_admission_finding_describe_utf16(handle, index, inPtr, len, buf, cap, outLen)
+            : this.exports.tp_admission_finding_describe(handle, index, enc, inPtr, len, buf, cap, outLen),
+        );
+      } finally {
+        this.exports.tp_admission_free(handle);
+      }
+    });
   }
 
   /**
    * The result the admission `handle` holds. With `admitted`, the UTF-8 bytes of the text it
    * admitted, its ranges into that text, which the module counts in those bytes, become UTF-16
-   * code units of the string they decode to.
+   * code units of the string they decode to. `describe(index, buf, cap, outLen)` writes finding
+   * `index` in words, quoting the admitted input.
    */
-  readAdmission(handle, admitted) {
+  readAdmission(handle, admitted, describe) {
     const record = this.readJson(
       (buf, cap, outLen) => this.exports.tp_admission_json(handle, buf, cap, outLen),
       "tp_admission_json",
@@ -1030,10 +1056,29 @@ class WasmRuntime {
             "tp_admission_findings_json",
           )
         : null;
+      const descriptions =
+        findings === null
+          ? null
+          : findings.items.map((_, index) =>
+              utf8Decoder.decode(
+                this.readSizedBytes(
+                  (buf, cap, outLen) => describe(index, buf, cap, outLen),
+                  "tp_admission_finding_describe",
+                  256,
+                ),
+              ),
+            );
       if (findings !== null && admitted !== null) {
         inUtf16Units(findingSpans(findings), admitted);
       }
-      return { outcome, diagnostic: null, ...record, violations: keptList(record.violations), findings };
+      return {
+        outcome,
+        diagnostic: null,
+        ...record,
+        violations: keptList(record.violations),
+        findings,
+        descriptions,
+      };
     }
     throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
   }
@@ -1112,7 +1157,21 @@ class WasmRuntime {
         );
         return { outcome, proposed: utf8Decoder.decode(proposed), changes, history };
       }
-      const admission = this.readAdmission(this.exports.tp_cleaning_admission(handle) >>> 0, proposed);
+      const admitted = this.exports.tp_cleaning_admission(handle) >>> 0;
+      const admission = this.withInput(proposed, false, (proposedPtr, proposedLen) =>
+        this.readAdmission(admitted, proposed, (index, buf, cap, outLen) =>
+          this.exports.tp_admission_finding_describe(
+            admitted,
+            index,
+            ENCODING_UTF8,
+            proposedPtr,
+            proposedLen,
+            buf,
+            cap,
+            outLen,
+          ),
+        ),
+      );
       if (changes !== null) {
         inUtf16Units(
           changes.map((change) => change.output),
@@ -1353,8 +1412,8 @@ class WasmPolicy {
 
   /**
    * The caps for admitting inputs of up to `maxInputBytes` bytes under this policy, two per
-   * UTF-16 code unit: `Options.forMaxInput`'s, with a lower output cap for a policy that repairs
-   * nothing. Size it from what the field takes, never from the input at hand.
+   * UTF-16 code unit: `Options.forMaxInput`'s, with an output cap of one and a half times the input, rounded
+   * down, for a policy that repairs nothing. Size it from what the field takes, never from the input at hand.
    */
   optionsForInput(maxInputBytes) {
     return this.#rt.optionsForInput(this.#requirePtr(), maxInputBytes);

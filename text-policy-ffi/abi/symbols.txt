@@ -6,6 +6,8 @@ tp_abi_version 1.0
 tp_admission_accepted_utf8 1.0
 tp_admission_checks_not_run experimental
 tp_admission_finding experimental
+tp_admission_finding_describe experimental
+tp_admission_finding_describe_utf16 experimental
 tp_admission_finding_name experimental
 tp_admission_finding_reason experimental
 tp_admission_findings_json experimental

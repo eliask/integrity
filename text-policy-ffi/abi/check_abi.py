@@ -9,8 +9,8 @@ version). A removed symbol, a changed offset or size, a member inserted before t
 or member the tables do not list, an edited frozen entry, or an entry newer than the header's
 TP_ABI_VERSION_MINOR fails. A new symbol or a struct grown at its end passes when its entries carry
 a version above every frozen one and the header's minor version is raised to it. The header must
-compile as C11 and C++17 with -Wall -Wextra -Werror -pedantic, and on Linux the library's SONAME
-must carry the header's major version.
+compile as C11 and C++17 with -Wall -Wextra -Werror -pedantic. The SONAME, which carries the major
+version, is set and checked by scripts/package-release.py, since only the packaged library has one.
 """
 
 from __future__ import annotations
@@ -206,10 +206,6 @@ def check_library(library: Path) -> list[str]:
     reported = lib.tp_abi_version()
     if reported != (version.major << 16 | version.minor):
         errors.append(f"the library reports ABI {reported >> 16}.{reported & 0xFFFF}, the header {version}")
-    if sys.platform.startswith("linux"):
-        soname = f"libtext_policy_ffi.so.{version.major}"
-        if f"[{soname}]" not in run(["readelf", "-d", str(library)]):
-            errors.append(f"the library's SONAME is not {soname}")
     with tempfile.TemporaryDirectory() as scratch:
         check_header_compiles(Path(scratch))
         errors += compare(load_tables(), exported_symbols(library), observed_layout(Path(scratch)), version)
@@ -222,7 +218,10 @@ def self_test() -> None:
     exported = {name for name in tables.symbols}
     observed = {key: (offset, size) for key, (offset, size, _) in tables.layout.items() if " sizeof " not in key}
     observed |= {f"{key.split()[0]} sizeof": (0, size) for key, (_, size, _) in tables.layout.items() if " sizeof " in key}
-    v10, v11 = Version(1, 0), Version(1, 1)
+    # The header's version, and the minor version an addition would take next.
+    current = header_version(HEADER.read_text(encoding="utf-8"))
+    following = Version(current.major, current.minor + 1)
+    later = str(following)
 
     def expect(errors: list[str], needle: str | None, case: str) -> None:
         if needle is None and errors:
@@ -230,24 +229,24 @@ def self_test() -> None:
         if needle is not None and not any(needle in error for error in errors):
             raise SystemExit(f"self-test: {case}: expected an error with {needle!r}, got {errors}")
 
-    expect(compare(tables, exported, observed, v10), None, "the committed tables")
-    expect(compare(tables, exported - {"tp_admit_bytes"}, observed, v10), "removed symbol tp_admit_bytes", "a removed symbol")
-    expect(compare(tables, exported | {"tp_new_call"}, observed, v10), "new symbol tp_new_call", "an unlisted export")
+    expect(compare(tables, exported, observed, current), None, "the committed tables")
+    expect(compare(tables, exported - {"tp_admit_bytes"}, observed, current), "removed symbol tp_admit_bytes", "a removed symbol")
+    expect(compare(tables, exported | {"tp_new_call"}, observed, current), "new symbol tp_new_call", "an unlisted export")
     as_frozen = replace(tables, symbols={**tables.symbols, "tp_new_call": "1.0"})
-    expect(compare(as_frozen, exported | {"tp_new_call"}, observed, v10), "frozen ABI 1.0 changed", "an addition under a frozen version")
-    added = replace(tables, symbols={**tables.symbols, "tp_new_call": "1.1"})
-    expect(compare(added, exported | {"tp_new_call"}, observed, v10), "raise TP_ABI_VERSION_MINOR", "an addition without a minor bump")
-    expect(compare(added, exported | {"tp_new_call"}, observed, v11), None, "an addition with a minor bump")
+    expect(compare(as_frozen, exported | {"tp_new_call"}, observed, current), "frozen ABI 1.0 changed", "an addition under a frozen version")
+    added = replace(tables, symbols={**tables.symbols, "tp_new_call": later})
+    expect(compare(added, exported | {"tp_new_call"}, observed, current), "raise TP_ABI_VERSION_MINOR", "an addition without a minor bump")
+    expect(compare(added, exported | {"tp_new_call"}, observed, following), None, "an addition with a minor bump")
     moved = {**observed, "tp_options_t.input_bytes": (16, 8)}
-    expect(compare(tables, exported, moved, v10), "tp_options_t.input_bytes is (offset, size) (16, 8)", "a changed offset")
-    grown_layout = {**tables.layout, "tp_options_t.later": (32, 8, "1.1"), "tp_options_t sizeof 1.1": (0, 40, "1.1")}
+    expect(compare(tables, exported, moved, current), "tp_options_t.input_bytes is (offset, size) (16, 8)", "a changed offset")
+    grown_layout = {**tables.layout, "tp_options_t.later": (32, 8, later), f"tp_options_t sizeof {later}": (0, 40, later)}
     grown = replace(tables, layout=grown_layout)
     grown_observed = {**observed, "tp_options_t.later": (32, 8), "tp_options_t sizeof": (0, 40)}
-    expect(compare(grown, exported, grown_observed, v10), "raise TP_ABI_VERSION_MINOR", "growth without a minor bump")
-    expect(compare(grown, exported, grown_observed, v11), None, "growth at the end with a minor bump")
-    inserted = replace(tables, layout={**grown_layout, "tp_options_t.later": (4, 4, "1.1")})
-    expect(compare(inserted, exported, {**grown_observed, "tp_options_t.later": (4, 4)}, v11), "only at the end", "a member inserted before the end")
-    expect(compare(tables, exported, {**observed, "tp_options_t sizeof": (0, 40)}, v10), "tp_options_t sizeof", "a member the program does not print")
+    expect(compare(grown, exported, grown_observed, current), "raise TP_ABI_VERSION_MINOR", "growth without a minor bump")
+    expect(compare(grown, exported, grown_observed, following), None, "growth at the end with a minor bump")
+    inserted = replace(tables, layout={**grown_layout, "tp_options_t.later": (4, 4, later)})
+    expect(compare(inserted, exported, {**grown_observed, "tp_options_t.later": (4, 4)}, following), "only at the end", "a member inserted before the end")
+    expect(compare(tables, exported, {**observed, "tp_options_t sizeof": (0, 40)}, current), "tp_options_t sizeof", "a member the program does not print")
     print("check_abi.py self-test passed: 11 cases")
 
 
