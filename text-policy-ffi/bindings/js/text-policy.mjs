@@ -19,7 +19,7 @@
  */
 
 /** The admission ABI version this binding is written for: `TP_ABI_VERSION`. */
-export const ABI_VERSION = 4;
+export const ABI_VERSION = 5;
 /** The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`. */
 export const INSPECTION_ABI_VERSION = 1;
 /** The inspection result format this binding reads, which every inspection result carries. */
@@ -68,7 +68,7 @@ export const POLICY_ERROR_INTEGER_OUT_OF_RANGE = 12;
 export const POLICY_ERROR_FEATURE_DISABLED = 13;
 
 const OPTIONS_STRUCT_SIZE = 24;
-const POLICY_ERROR_STRUCT_SIZE = 24;
+const POLICY_ERROR_STRUCT_SIZE = 40;
 
 /**
  * The C layout of a struct on wasm32, where pointers and `size_t` take 4 bytes: each member at
@@ -131,15 +131,34 @@ const STATUS_NAMES = {
 
 /**
  * A failed call. A policy string `Policy.parse` refuses also gives its `kind`, one of the
- * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect.
+ * POLICY_ERROR_* constants, and `span`, the `[start, end]` byte range that shows the defect;
+ * `isUnavailable()` says whether the pin is unavailable in this module rather than invalid. An
+ * error about an edition, the one a refused pin names or one that `Policy.build`,
+ * `policy.withEdition` or `inspect` was given but the module does not install, gives it as
+ * `requestedEdition` and the installed edition IDs as `installedEditions`; both are null
+ * otherwise.
  */
 export class TextPolicyError extends Error {
-  constructor(status, message, kind = null, span = null) {
+  #unavailable;
+
+  constructor(status, message, kind = null, span = null, details = {}) {
     super(message);
     this.name = "TextPolicyError";
     this.status = status;
     this.kind = kind;
     this.span = span;
+    this.requestedEdition = details.requestedEdition ?? null;
+    this.installedEditions = details.installedEditions ?? null;
+    this.#unavailable = details.unavailable ?? false;
+  }
+
+  /**
+   * True when `Policy.parse` refused the pin because it names a later format version, or an
+   * edition or definition this module does not have: keep the pin, and change the module or
+   * migrate the pin. False for an invalid pin and for every other error.
+   */
+  isUnavailable() {
+    return this.#unavailable;
   }
 }
 
@@ -232,12 +251,6 @@ function checkMembers(value, allowed, what) {
   return value;
 }
 
-function checkBuilder(status, context, what) {
-  if (status === STATUS_UNSUPPORTED) {
-    throw new TextPolicyError(status, `this library does not know ${what}`);
-  }
-  checkStatus(status, context, what);
-}
 
 function normalizeEncoding(encoding) {
   if (encoding === undefined || encoding === null) {
@@ -564,6 +577,36 @@ class WasmRuntime {
     );
   }
 
+  /** The error for an edition this module does not install, with the editions it does. */
+  editionError(status, edition) {
+    const installed = this.editions().map((entry) => entry.id);
+    return new TextPolicyError(
+      status,
+      `this library does not install edition ${JSON.stringify(edition)}; it installs ${installed.join(", ")}`,
+      null,
+      null,
+      { requestedEdition: edition, installedEditions: installed },
+    );
+  }
+
+  /**
+   * Throw for a builder setter that refused `what`: an ID the module does not know, or a setting
+   * that makes no policy even alone, with the module's reason.
+   */
+  checkSetter(builder, status, context, what) {
+    if (status === STATUS_UNSUPPORTED) {
+      throw new TextPolicyError(status, `this library does not know ${what}`);
+    }
+    if (status === STATUS_POLICY_ERROR) {
+      const message = this.readSizedBytes(
+        (buf, cap, outLen) => this.exports.tp_policy_builder_message(builder, buf, cap, outLen),
+        "tp_policy_builder_message",
+      );
+      throw new TextPolicyError(status, lossyUtf8Decoder.decode(message));
+    }
+    checkStatus(status, context, what);
+  }
+
   optionsForMaxInput(maxInputBytes) {
     const uMax = toU64BigInt(maxInputBytes, "maxInputBytes");
     return this.withAlloc(OPTIONS_STRUCT_SIZE, (ptr) => {
@@ -610,6 +653,7 @@ class WasmRuntime {
             this.exports.tp_policy_parse(ptr, len, outPolicy, errorPtr, errBuf, errCap, errLen),
           "tp_policy_parse",
           errorPtr,
+          bytes,
         );
       } finally {
         this.dealloc(ptr, len);
@@ -623,37 +667,37 @@ class WasmRuntime {
     plainObject(actions, "actions");
     plainObject(limits, "limits");
     const builder = this.withAlloc(4, (slot) => {
-      const status = this.withId(edition, "edition", (ptr, len) =>
-        this.exports.tp_policy_builder_new(ptr, len, slot),
-      );
-      checkBuilder(status >>> 0, "tp_policy_builder_new", `edition ${JSON.stringify(edition)}`);
+      const status =
+        this.withId(edition, "edition", (ptr, len) => this.exports.tp_policy_builder_new(ptr, len, slot)) >>> 0;
+      if (status === STATUS_UNSUPPORTED) {
+        throw this.editionError(status, edition);
+      }
+      checkStatus(status, "tp_policy_builder_new");
       return this.view().getUint32(slot, true);
     });
+    const check = (status, context, what) => this.checkSetter(builder, status >>> 0, context, what);
     try {
       if (preset !== undefined) {
         const status = this.withId(preset, "preset", (ptr, len) =>
           this.exports.tp_policy_builder_preset(builder, ptr, len),
         );
-        checkBuilder(status >>> 0, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
+        check(status, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
       }
       for (const [rule, action] of Object.entries(actions)) {
         const code = choice(ACTIONS, action, "action");
         const status = this.withId(rule, "rule", (ptr, len) =>
           this.exports.tp_policy_builder_action(builder, ptr, len, code),
         );
-        checkBuilder(status >>> 0, "tp_policy_builder_action", `rule ${JSON.stringify(rule)}`);
+        check(status, "tp_policy_builder_action", `rule ${JSON.stringify(rule)}`);
       }
       if (repertoire === "any") {
-        checkStatus(
-          this.exports.tp_policy_builder_repertoire_any(builder) >>> 0,
-          "tp_policy_builder_repertoire_any",
-        );
+        check(this.exports.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "");
       } else if (Array.isArray(repertoire)) {
         for (const pack of repertoire) {
           const status = this.withId(pack, "pack", (ptr, len) =>
             this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
           );
-          checkBuilder(status >>> 0, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
+          check(status, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
         }
       } else if (repertoire !== undefined) {
         throw new TextPolicyError(
@@ -674,12 +718,9 @@ class WasmRuntime {
           max === null ? 0 : 1,
           max === null ? 0n : toU64BigInt(max, `${unit} max`),
         );
-        checkStatus(status >>> 0, "tp_policy_builder_limit");
+        check(status, "tp_policy_builder_limit", `${unit} bounds`);
       }
-      checkStatus(
-        this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")) >>> 0,
-        "tp_policy_builder_bom",
-      );
+      check(this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")), "tp_policy_builder_bom", "");
       return this.#makePolicy(
         (outPolicy, errBuf, errCap, errLen) =>
           this.exports.tp_policy_builder_build(builder, outPolicy, errBuf, errCap, errLen),
@@ -691,10 +732,10 @@ class WasmRuntime {
   }
 
   /**
-   * Run a call that makes a policy, throwing its diagnostic on a policy error, with the kind and
-   * span the call wrote at `errorPtr`.
+   * Run a call that makes a policy, throwing its diagnostic on a policy error. For the refused
+   * pin `pinned`, the error has the kind, the span and the edition the call wrote at `errorPtr`.
    */
-  #makePolicy(callFn, context, errorPtr = 0) {
+  #makePolicy(callFn, context, errorPtr = 0, pinned = null) {
     return this.withAlloc(8, (slotsPtr) => {
       const outPolicyPtr = slotsPtr;
       const errLenPtr = slotsPtr + 4;
@@ -704,14 +745,20 @@ class WasmRuntime {
         const dv = this.view();
         const policyHandle = dv.getUint32(outPolicyPtr, true);
         const errLen = dv.getUint32(errLenPtr, true);
-        if (status === STATUS_POLICY_ERROR) {
+        if ((status === STATUS_POLICY_ERROR || status === STATUS_UNSUPPORTED) && errLen > 0) {
           const shown = Math.min(errLen, errCap);
           const msg = lossyUtf8Decoder.decode(new Uint8Array(this.memory.buffer, errBufPtr, shown));
-          if (errorPtr === 0) {
-            throw new TextPolicyError(STATUS_POLICY_ERROR, msg);
+          if (errorPtr === 0 || status !== STATUS_POLICY_ERROR) {
+            throw new TextPolicyError(status, msg);
           }
-          const span = [dv.getBigUint64(errorPtr + 8, true), dv.getBigUint64(errorPtr + 16, true)];
-          throw new TextPolicyError(STATUS_POLICY_ERROR, msg, dv.getUint32(errorPtr, true), span.map(Number));
+          const at = (offset) => Number(dv.getBigUint64(errorPtr + offset, true));
+          const kind = dv.getUint32(errorPtr, true);
+          const named = lossyUtf8Decoder.decode(pinned.subarray(at(24), at(32)));
+          throw new TextPolicyError(STATUS_POLICY_ERROR, msg, kind, [at(8), at(16)], {
+            unavailable: this.exports.tp_policy_error_is_unavailable(kind) === 1,
+            requestedEdition: named === "" ? null : named,
+            installedEditions: named === "" ? null : this.editions().map((entry) => entry.id),
+          });
         }
         checkStatus(status, context);
         if (policyHandle === 0) {
@@ -720,6 +767,23 @@ class WasmRuntime {
         return new WasmPolicy(this, policyHandle);
       });
     });
+  }
+
+  withEdition(policyPtr, edition) {
+    try {
+      return this.withId(edition, "edition", (ptr, len) =>
+        this.#makePolicy(
+          (outPolicy, errBuf, errCap, errLen) =>
+            this.exports.tp_policy_with_edition(policyPtr, ptr, len, outPolicy, errBuf, errCap, errLen),
+          "tp_policy_with_edition",
+        ),
+      );
+    } catch (error) {
+      if (error instanceof TextPolicyError && error.status === STATUS_UNSUPPORTED) {
+        throw this.editionError(STATUS_UNSUPPORTED, edition);
+      }
+      throw error;
+    }
   }
 
   admit(policyPtr, input, options, args) {
@@ -808,9 +872,12 @@ class WasmRuntime {
                   ? this.exports.tp_inspect_utf16(edPtr, edLen, inPtr, len, requestPtr, optionsPtr, slot)
                   : this.exports.tp_inspect_bytes(edPtr, edLen, enc, inPtr, len, requestPtr, optionsPtr, slot);
                 if (status >>> 0 === STATUS_UNSUPPORTED) {
+                  if (!this.editions().some((entry) => entry.id === edition)) {
+                    throw this.editionError(STATUS_UNSUPPORTED, edition);
+                  }
                   throw new TextPolicyError(
                     STATUS_UNSUPPORTED,
-                    `this library does not install edition ${JSON.stringify(edition)} or know a rule in ${JSON.stringify(rules ?? [])}`,
+                    `this library does not know a rule in ${JSON.stringify(rules ?? [])}`,
                   );
                 }
                 return status;
@@ -868,6 +935,34 @@ class WasmPolicy {
       "tp_policy_string",
     );
     return utf8Decoder.decode(bytes);
+  }
+
+  /** Whether `other` is a policy with the same pinned string: the same policy. */
+  equals(other) {
+    return other instanceof WasmPolicy && other.policyString() === this.policyString();
+  }
+
+  /**
+   * What the policy is made of, as the object `Policy.build` takes: `{ edition, repertoire,
+   * actions, limits, bom }`, with the rules that reject or repair and the units with a bound.
+   * `Policy.build(policy.settings())` makes the same policy again.
+   */
+  settings() {
+    const ptr = this.#requirePtr();
+    return this.#rt.readJson(
+      (buf, cap, outLen) => this.#rt.exports.tp_policy_settings_json(ptr, buf, cap, outLen),
+      "tp_policy_settings_json",
+    );
+  }
+
+  /**
+   * A new policy with these settings under the installed `edition`, with its own pin. Another
+   * edition's Unicode data can change decisions, so admit your stored values under the new policy
+   * before storing its pin. Nothing chooses an edition for you: an edition the module does not
+   * install throws STATUS_UNSUPPORTED with `requestedEdition` and `installedEditions`.
+   */
+  withEdition(edition) {
+    return this.#rt.withEdition(this.#requirePtr(), edition);
   }
 
   /**

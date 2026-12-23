@@ -74,7 +74,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION, INSPECTION_ABI_VERSION, INSPECTION_FORMAT],
-    [4, 1, "inspection-experimental-2"],
+    [5, 1, "inspection-experimental-2"],
   );
   assert.deepEqual(
     [tp.abiVersion, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -86,10 +86,10 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   // With no argument the binding loads text_policy_ffi.wasm beside itself, where a package puts
   // it; this source directory has none.
   await assert.rejects(loadTextPolicy(), (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi.wasm"));
-  assert.equal((await loadTextPolicy(WASM_URL)).abiVersion, 4);
+  assert.equal((await loadTextPolicy(WASM_URL)).abiVersion, 5);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.abiVersion, 4);
+  assert.equal(tpFromModule.abiVersion, 5);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -392,10 +392,51 @@ test("Policy.build refuses what it cannot make", () => {
       message,
     );
   }
+  const absent = "u99.0.0-e99.0-cldr99-r1";
   assert.throws(
-    () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
-    (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
+    () => tp.Policy.build({ edition: absent, repertoire: "any" }),
+    (err) =>
+      err instanceof TextPolicyError &&
+      err.status === STATUS_UNSUPPORTED &&
+      err.message === `this library does not install edition "${absent}"; it installs ${EDITION_ID}` &&
+      err.requestedEdition === absent &&
+      err.installedEditions.join() === EDITION_ID &&
+      !err.isUnavailable(),
   );
+});
+
+test("a policy reads back its settings, compares by its pin and migrates only to a named edition", () => {
+  const settings = {
+    actions: { "cr@1": "repair", "emoji@1": "reject" },
+    bom: "strip",
+    edition: EDITION_ID,
+    limits: { bytes: { max: 64 }, graphemes: { max: 20, min: 3 } },
+    repertoire: ["greek-limited@1", "latin@1"],
+  };
+  withPolicy(settings, (built) => {
+    const parsed = tp.Policy.parse(built.policyString());
+    try {
+      assert.deepEqual(parsed.settings(), settings);
+      assert.ok(parsed.equals(built) && built.equals(parsed));
+      assert.ok(!parsed.equals(parsed.policyString()));
+      withPolicy({ ...settings, bom: "text" }, (other) => assert.ok(!other.equals(built)));
+      const same = parsed.withEdition(EDITION_ID);
+      assert.ok(same.equals(parsed));
+      same.dispose();
+      const absent = "u99.0.0-e99.0-cldr99-r1";
+      assert.throws(
+        () => parsed.withEdition(absent),
+        (err) =>
+          err.status === STATUS_UNSUPPORTED &&
+          err.requestedEdition === absent &&
+          err.installedEditions.join() === EDITION_ID,
+      );
+    } finally {
+      parsed.dispose();
+    }
+    built.dispose();
+    assert.throws(() => built.settings(), TextPolicyError);
+  });
 });
 
 test("every options object refuses a member it does not take", () => {
@@ -633,6 +674,16 @@ test("policy strings parse, build and refuse like the vectors", async () => {
     const parsed = tp.Policy.parse(entry.string);
     try {
       assert.equal(parsed.policyString(), entry.string, name);
+      // A parsed policy reads back the settings it was built from, and they build it again.
+      const limits = Object.fromEntries(
+        Object.entries(entry.limits).map(([unit, bounds]) => [
+          unit,
+          Object.fromEntries(Object.entries(bounds).filter(([, bound]) => bound !== null)),
+        ]),
+      );
+      const { edition, repertoire, bom, rules: actions } = entry;
+      assert.deepEqual(parsed.settings(), { actions, bom, edition, limits, repertoire }, name);
+      withPolicy(parsed.settings(), (again) => assert.ok(again.equals(parsed), name));
     } finally {
       parsed.dispose();
     }
@@ -653,13 +704,19 @@ test("policy strings parse, build and refuse like the vectors", async () => {
   for (const [name, entry] of Object.entries(vectors.invalid)) {
     const kind = tp[`POLICY_ERROR_${entry.error.replace(/(?<!^)(?=[A-Z])/g, "_").toUpperCase()}`];
     assert.ok(kind !== undefined, entry.error);
+    const unavailable = ["UnsupportedVersion", "UnsupportedEdition", "UnknownId", "FeatureDisabled"];
+    // From the reader's edition step on, the error names the pin's edition.
+    const named = ["InvalidSyntax", "UnsupportedVersion"].includes(entry.error) ? null : entry.string.split(":")[1];
     assert.throws(
       () => tp.Policy.parse(entry.string),
       (error) =>
         error instanceof TextPolicyError &&
         error.status === STATUS_POLICY_ERROR &&
         error.kind === kind &&
-        error.message.endsWith(`(bytes ${error.span[0]}..${error.span[1]})`),
+        error.message.endsWith(`(bytes ${error.span[0]}..${error.span[1]})`) &&
+        error.isUnavailable() === unavailable.includes(entry.error) &&
+        error.requestedEdition === named &&
+        JSON.stringify(error.installedEditions) === JSON.stringify(named === null ? null : [EDITION_ID]),
       name,
     );
   }
@@ -1093,10 +1150,10 @@ const unsupported = (message) => (err) =>
   err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED && err.message === message;
 
 test("a module of another ABI is refused when it loads", async () => {
-  for (const abi of [3, 5, 0]) {
+  for (const abi of [4, 6, 0]) {
     await assert.rejects(
       loadTextPolicy(stubLibrary(abi, INSPECTION_ABI_VERSION, INSPECTION_FORMAT)),
-      unsupported(`the module implements text-policy ABI ${abi}; this binding needs ABI 4`),
+      unsupported(`the module implements text-policy ABI ${abi}; this binding needs ABI 5`),
     );
   }
 });

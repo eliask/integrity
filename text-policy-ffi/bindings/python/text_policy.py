@@ -29,9 +29,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, NotRequired, TypedDict
 
-ABI_VERSION = 4
+ABI_VERSION = 5
 """The admission ABI version this binding is written for: `TP_ABI_VERSION`."""
 INSPECTION_ABI_VERSION = 1
 """The inspection request layout this binding writes: `TP_INSPECTION_ABI_VERSION`."""
@@ -133,7 +133,11 @@ class TextPolicyError(Exception):
     """Error raised when a text-policy ABI call fails or a handle is misused.
 
     A policy string `Policy.parse` refuses also gives its `kind`, a `PolicyErrorKind`, and
-    `span`, the `(start, end)` byte range of the string that shows the defect.
+    `span`, the `(start, end)` byte range of the string that shows the defect;
+    `is_unavailable()` says whether the pin is unavailable in this library rather than invalid.
+    An error about an edition, the one a refused pin names or one that `Policy.build`,
+    `Policy.with_edition` or `inspect` was given but the library does not install, gives it as
+    `requested_edition` and the installed edition IDs as `installed_editions`.
     """
 
     def __init__(
@@ -142,11 +146,41 @@ class TextPolicyError(Exception):
         message: str,
         kind: PolicyErrorKind | None = None,
         span: tuple[int, int] | None = None,
+        *,
+        unavailable: bool = False,
+        requested_edition: str | None = None,
+        installed_editions: list[str] | None = None,
     ) -> None:
         self.status = Status(status) if status in Status._value2member_map_ else status
         self.kind = kind
         self.span = span
+        self.requested_edition = requested_edition
+        self.installed_editions = installed_editions
+        self._unavailable = unavailable
         super().__init__(message)
+
+    def is_unavailable(self) -> bool:
+        """True when `Policy.parse` refused the pin because it names a later format version, or
+        an edition or definition this library does not have: keep the pin, and change the
+        library or migrate the pin. False for an invalid pin and for every other error."""
+        return self._unavailable
+
+
+class Bounds(TypedDict):
+    """Inclusive bounds on one unit; a bound left out is open."""
+
+    min: NotRequired[int]
+    max: NotRequired[int]
+
+
+class PolicySettings(TypedDict):
+    """What a policy is made of, as `Policy.settings` gives it and `Policy.build` takes it."""
+
+    edition: str
+    repertoire: Literal["any"] | list[str]
+    actions: dict[str, Literal["reject", "repair"]]
+    limits: dict[Literal["bytes", "scalars", "utf16", "graphemes"], Bounds]
+    bom: Literal["text", "strip"]
 
 
 @dataclass(frozen=True)
@@ -275,6 +309,8 @@ class _tp_policy_error_t(ctypes.Structure):
         ("kind", ctypes.c_uint32),
         ("start", ctypes.c_uint64),
         ("end", ctypes.c_uint64),
+        ("edition_start", ctypes.c_uint64),
+        ("edition_end", ctypes.c_uint64),
     ]
 
 
@@ -411,8 +447,21 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size,
         size_ptr,
     )
+    declare("tp_policy_error_is_unavailable", u8, u32)
     declare("tp_policy_free", None, _TpPolicyPtr)
     declare("tp_policy_string", u32, _TpPolicyPtr, ctypes.POINTER(u8_ptr), size_ptr)
+    declare("tp_policy_settings_json", u32, _TpPolicyPtr, u8_ptr, size, size_ptr)
+    declare(
+        "tp_policy_with_edition",
+        u32,
+        _TpPolicyPtr,
+        u8_ptr,
+        size,
+        ctypes.POINTER(_TpPolicyPtr),
+        u8_ptr,
+        size,
+        size_ptr,
+    )
 
     declare("tp_policy_builder_new", u32, u8_ptr, size, ctypes.POINTER(_TpPolicyBuilderPtr))
     declare("tp_policy_builder_preset", u32, _TpPolicyBuilderPtr, u8_ptr, size)
@@ -432,6 +481,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size,
         size_ptr,
     )
+    declare("tp_policy_builder_message", u32, _TpPolicyBuilderPtr, u8_ptr, size, size_ptr)
     declare("tp_policy_builder_free", None, _TpPolicyBuilderPtr)
 
     out_admission = ctypes.POINTER(_TpAdmissionPtr)
@@ -528,10 +578,26 @@ def _normalize_encoding(encoding: str | int | None) -> Encoding:
 
 
 def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, str]]:
-    """Return the editions this library installs, oldest first, as `{id, digest}` dicts."""
-    lib = _get_library(lib_path)
-    raw = _read_sized_bytes(lib.tp_editions_json, "tp_editions_json")
-    return json.loads(raw.decode("utf-8"))
+    """Return the editions this library installs, oldest first, as `{id, digest}` dicts.
+
+    The last one is the newest only until the library is upgraded: pin an edition ID in your
+    code or configuration and change it deliberately, never `editions()[-1]`."""
+    return _editions(_get_library(lib_path))
+
+
+def _editions(lib: ctypes.CDLL) -> list[dict[str, str]]:
+    return json.loads(_read_sized_bytes(lib.tp_editions_json, "tp_editions_json").decode("utf-8"))
+
+
+def _edition_error(lib: ctypes.CDLL, status: int, edition: str) -> TextPolicyError:
+    """The error for an edition `lib` does not install, with the editions it does."""
+    installed = [entry["id"] for entry in _editions(lib)]
+    return TextPolicyError(
+        status,
+        f"this library does not install edition {edition!r}; it installs {', '.join(installed)}",
+        requested_edition=edition,
+        installed_editions=installed,
+    )
 
 
 def _bytes_arg(data: bytes) -> tuple[Any, int]:
@@ -552,34 +618,55 @@ def _choice(table: dict[str, int], value: object, kind: str) -> int:
     return table[value]
 
 
-def _check_builder(status: int, context: str, what: str) -> None:
+def _check_setter(lib: ctypes.CDLL, builder: Any, status: int, context: str, what: str) -> None:
+    """Raise for a builder setter that refused `what`: an ID the library does not know, or a
+    setting that makes no policy even alone, with the library's reason."""
     if status == STATUS_UNSUPPORTED:
         raise TextPolicyError(status, f"this library does not know {what}")
+    if status == STATUS_POLICY_ERROR:
+        message = _read_sized_bytes(
+            lambda buf, cap, out_len: lib.tp_policy_builder_message(builder, buf, cap, out_len),
+            "tp_policy_builder_message",
+        )
+        raise TextPolicyError(status, message.decode("utf-8", "replace"))
     _check_status(status, context, what)
 
 
 def _make_policy(
+    lib: ctypes.CDLL,
     call: Callable[[Any, Any, int, Any], int],
     context: str,
-    error: _tp_policy_error_t | None = None,
+    pinned: bytes | None = None,
 ) -> _TpPolicyPtr:
-    """Run a call that makes a policy, raising its full diagnostic on a policy error, with the
-    kind and span `error` receives."""
+    """Run a call that makes a policy, raising its full diagnostic on a policy error. For the
+    refused pin `pinned`, the error has the kind, the span and the edition the pin names."""
+    error = _tp_policy_error_t()
+    if pinned is not None:
+        run = call
+        call = lambda out, buf, cap, out_len: run(out, ctypes.byref(error), buf, cap, out_len)  # noqa: E731
     err_cap = 4096
     err_buf = (ctypes.c_uint8 * err_cap)()
     err_len = ctypes.c_size_t(0)
     out_policy = _TpPolicyPtr()
     status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status == STATUS_POLICY_ERROR and err_len.value > err_cap:
+    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > err_cap:
         err_cap = err_len.value
         err_buf = (ctypes.c_uint8 * err_cap)()
         status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status == STATUS_POLICY_ERROR:
-        shown = min(err_len.value, err_cap)
-        detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
-        if error is None:
+    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > 0:
+        detail = ctypes.string_at(err_buf, min(err_len.value, err_cap)).decode("utf-8", errors="replace")
+        if pinned is None or status != STATUS_POLICY_ERROR:
             raise TextPolicyError(status, detail)
-        raise TextPolicyError(status, detail, PolicyErrorKind(error.kind), (error.start, error.end))
+        named = pinned[error.edition_start : error.edition_end].decode("ascii")
+        raise TextPolicyError(
+            status,
+            detail,
+            PolicyErrorKind(error.kind),
+            (error.start, error.end),
+            unavailable=bool(lib.tp_policy_error_is_unavailable(error.kind)),
+            requested_edition=named or None,
+            installed_editions=[entry["id"] for entry in _editions(lib)] if named else None,
+        )
     _check_status(status, context)
     if not out_policy:
         raise TextPolicyError(STATUS_INTERNAL_ERROR, f"{context} returned NULL policy")
@@ -587,12 +674,27 @@ def _make_policy(
 
 
 class Policy:
-    """Immutable policy handle. Its pinned `tp1:` string, `policy_string`, is the whole policy."""
+    """Immutable policy handle. Its pinned `tp1:` string, `policy_string`, is the whole policy:
+    two policies are equal, and hash alike, when their pinned strings are equal."""
 
     def __init__(self, lib: ctypes.CDLL, ptr: _TpPolicyPtr) -> None:
         self._lib = lib
         self._free_fn = lib.tp_policy_free
         self._ptr: _TpPolicyPtr | None = ptr
+        self._pinned = _read_borrowed_bytes(
+            lambda out_p, out_l: lib.tp_policy_string(ptr, out_p, out_l), "tp_policy_string"
+        ).decode("ascii")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Policy):
+            return NotImplemented
+        return self._pinned == other._pinned
+
+    def __hash__(self) -> int:
+        return hash(self._pinned)
+
+    def __repr__(self) -> str:
+        return f"Policy.parse({self._pinned!r})"
 
     @classmethod
     def parse(
@@ -615,15 +717,15 @@ class Policy:
             raise TypeError(f"policy string must be str or bytes, got {type(pinned).__name__}")
         lib = _get_library(lib_path)
         buf, length = _bytes_arg(data)
-        error = _tp_policy_error_t()
         return cls(
             lib,
             _make_policy(
-                lambda out, err_buf, err_cap, err_len: lib.tp_policy_parse(
-                    buf, length, out, ctypes.byref(error), err_buf, err_cap, err_len
+                lib,
+                lambda out, error, err_buf, err_cap, err_len: lib.tp_policy_parse(
+                    buf, length, out, error, err_buf, err_cap, err_len
                 ),
                 "tp_policy_parse",
-                error,
+                data,
             ),
         )
 
@@ -655,20 +757,23 @@ class Policy:
                 raise TypeError(f"{unit} bounds must be a mapping, got {type(bounds).__name__}")
         lib = _get_library(lib_path)
         builder = _TpPolicyBuilderPtr()
-        _check_builder(
-            lib.tp_policy_builder_new(*_id_arg(edition, "edition"), ctypes.byref(builder)),
-            "tp_policy_builder_new",
-            f"edition {edition!r}",
-        )
+        status = lib.tp_policy_builder_new(*_id_arg(edition, "edition"), ctypes.byref(builder))
+        if status == STATUS_UNSUPPORTED:
+            raise _edition_error(lib, status, edition)
+        _check_status(status, "tp_policy_builder_new")
+
+        def check(status: int, context: str, what: str) -> None:
+            _check_setter(lib, builder, status, context, what)
+
         try:
             if preset is not None:
-                _check_builder(
+                check(
                     lib.tp_policy_builder_preset(builder, *_id_arg(preset, "preset")),
                     "tp_policy_builder_preset",
                     f"preset {preset!r}",
                 )
             for rule, action in (actions or {}).items():
-                _check_builder(
+                check(
                     lib.tp_policy_builder_action(
                         builder, *_id_arg(rule, "rule"), _choice(_ACTIONS, action, "action")
                     ),
@@ -676,7 +781,7 @@ class Policy:
                     f"rule {rule!r}",
                 )
             if repertoire == "any":
-                _check_status(lib.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any")
+                check(lib.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any", "")
             elif isinstance(repertoire, str):
                 raise TextPolicyError(
                     STATUS_INVALID_ARGUMENT,
@@ -684,7 +789,7 @@ class Policy:
                 )
             else:
                 for pack in repertoire:
-                    _check_builder(
+                    check(
                         lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
                         "tp_policy_builder_repertoire_pack",
                         f"pack {pack!r}",
@@ -696,7 +801,7 @@ class Policy:
                         STATUS_INVALID_ARGUMENT, f"{unit} bounds take min and max, got {sorted(unknown)}"
                     )
                 low, high = bounds.get("min"), bounds.get("max")
-                _check_status(
+                check(
                     lib.tp_policy_builder_limit(
                         builder,
                         _choice(_UNITS, unit, "unit"),
@@ -706,13 +811,13 @@ class Policy:
                         0 if high is None else _check_u64(high, f"{unit} max"),
                     ),
                     "tp_policy_builder_limit",
+                    f"{unit} bounds",
                 )
-            _check_status(
-                lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom"
-            )
+            check(lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom", "")
             return cls(
                 lib,
                 _make_policy(
+                    lib,
                     lambda out, err_buf, err_cap, err_len: lib.tp_policy_builder_build(
                         builder, out, err_buf, err_cap, err_len
                     ),
@@ -748,11 +853,46 @@ class Policy:
     @property
     def policy_string(self) -> str:
         """The pinned `tp1:` string, with edition and checksum. Equal strings mean equal policies."""
+        self._require_ptr()
+        return self._pinned
+
+    @property
+    def settings(self) -> PolicySettings:
+        """What the policy is made of, as the keyword arguments `Policy.build` takes: `edition`,
+        `repertoire`, `actions` (the rules that reject or repair), `limits` (the units with a
+        bound) and `bom`. `Policy.build(**policy.settings)` makes the same policy again."""
         ptr = self._require_ptr()
-        return _read_borrowed_bytes(
-            lambda out_p, out_l: self._lib.tp_policy_string(ptr, out_p, out_l),
-            "tp_policy_string",
-        ).decode("ascii")
+        return _read_json(
+            lambda buf, cap, out_len: self._lib.tp_policy_settings_json(ptr, buf, cap, out_len),
+            "tp_policy_settings_json",
+        )
+
+    def with_edition(self, edition: str) -> Policy:
+        """A new policy with these settings under the installed `edition`, with its own pin.
+
+        Another edition's Unicode data can change decisions, so admit your stored values under the
+        new policy before storing its pin. Nothing chooses an edition for you: an edition the
+        library does not install raises `UNSUPPORTED` with `requested_edition` and
+        `installed_editions`.
+        """
+        ptr = self._require_ptr()
+        lib = self._lib
+        buf, length = _id_arg(edition, "edition")
+        try:
+            return Policy(
+                lib,
+                _make_policy(
+                    lib,
+                    lambda out, err_buf, err_cap, err_len: lib.tp_policy_with_edition(
+                        ptr, buf, length, out, err_buf, err_cap, err_len
+                    ),
+                    "tp_policy_with_edition",
+                ),
+            )
+        except TextPolicyError as error:
+            if error.status == STATUS_UNSUPPORTED:
+                raise _edition_error(lib, error.status, edition) from None
+            raise
 
     def admit(
         self,
@@ -876,9 +1016,9 @@ def inspect(
             ctypes.byref(out),
         )
     if status == STATUS_UNSUPPORTED:
-        raise TextPolicyError(
-            status, f"this library does not install edition {edition!r} or know a rule in {list(rules or ())!r}"
-        )
+        if edition not in (entry["id"] for entry in _editions(lib)):
+            raise _edition_error(lib, status, edition)
+        raise TextPolicyError(status, f"this library does not know a rule in {list(rules or ())!r}")
     _check_status(status, "tp_inspect")
     try:
         record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
@@ -1106,6 +1246,8 @@ __all__ = [
     "Outcome",
     "Policy",
     "PolicyErrorKind",
+    "PolicySettings",
+    "Bounds",
     "Refused",
     "Status",
     "TextPolicyError",

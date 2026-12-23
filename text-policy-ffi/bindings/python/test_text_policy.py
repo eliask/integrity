@@ -105,7 +105,7 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
-            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (4, 1, "inspection-experimental-2")
+            (tp.ABI_VERSION, tp.INSPECTION_ABI_VERSION, tp.INSPECTION_FORMAT), (5, 1, "inspection-experimental-2")
         )
         self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
         pointer = ctypes.sizeof(ctypes.c_void_p)
@@ -394,9 +394,43 @@ class TestTextPolicyBindings(unittest.TestCase):
                 tp.Policy.build(edition=EDITION_ID, **kwargs)
             self.assertEqual(ctx.exception.status, status)
             self.assertEqual(str(ctx.exception), message)
+        absent = "u99.0.0-e99.0-cldr99-r1"
         with self.assertRaises(tp.TextPolicyError) as ctx:
-            tp.Policy.build(edition="u99.0.0-e99.0-cldr99-r1", repertoire="any")
-        self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
+            tp.Policy.build(edition=absent, repertoire="any")
+        error = ctx.exception
+        self.assertEqual(
+            (error.status, error.requested_edition, error.installed_editions, error.is_unavailable()),
+            (tp.STATUS_UNSUPPORTED, absent, [EDITION_ID], False),
+        )
+        self.assertEqual(str(error), f"this library does not install edition {absent!r}; it installs {EDITION_ID}")
+
+    def test_a_policy_reads_back_its_settings_and_migrates_only_to_a_named_edition(self) -> None:
+        settings = {
+            "edition": EDITION_ID,
+            "repertoire": ["greek-limited@1", "latin@1"],
+            "actions": {"cr@1": "repair", "emoji@1": "reject"},
+            "limits": {"bytes": {"max": 64}, "graphemes": {"max": 20, "min": 3}},
+            "bom": "strip",
+        }
+        with tp.Policy.build(**settings) as built, tp.Policy.parse(built.policy_string) as parsed:
+            self.assertEqual(parsed.settings, settings)
+            # Equal pinned strings are equal policies, as the README says, and hash alike.
+            self.assertEqual(parsed, built)
+            self.assertEqual(len({parsed, built}), 1)
+            self.assertEqual(repr(parsed), f"Policy.parse({parsed.policy_string!r})")
+            with tp.Policy.build(**{**settings, "bom": "text"}) as other:
+                self.assertNotEqual(other, built)
+            with parsed.with_edition(EDITION_ID) as same:
+                self.assertEqual(same, parsed)
+            absent = "u99.0.0-e99.0-cldr99-r1"
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                parsed.with_edition(absent)
+            self.assertEqual(
+                (ctx.exception.status, ctx.exception.requested_edition, ctx.exception.installed_editions),
+                (tp.STATUS_UNSUPPORTED, absent, [EDITION_ID]),
+            )
+        with self.assertRaises(tp.TextPolicyError):
+            _ = built.settings
 
     def test_a_built_policy_round_trips_through_its_pinned_string(self) -> None:
         with tp.Policy.build(
@@ -431,6 +465,17 @@ class TestTextPolicyBindings(unittest.TestCase):
             with self.subTest(name=name):
                 with tp.Policy.parse(entry["string"]) as policy:
                     self.assertEqual(policy.policy_string, entry["string"])
+                    limits = {
+                        unit: {key: bound for key, bound in bounds.items() if bound is not None}
+                        for unit, bounds in entry["limits"].items()
+                    }
+                    self.assertEqual(
+                        policy.settings,
+                        {key: entry[key] for key in ("edition", "repertoire", "bom")}
+                        | {"actions": entry["rules"], "limits": limits},
+                    )
+                    with tp.Policy.build(**policy.settings) as again:
+                        self.assertEqual(again, policy)
                 with tp.Policy.build(
                     edition=entry["edition"],
                     repertoire=entry["repertoire"],
@@ -459,6 +504,14 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual(error.status, tp.STATUS_POLICY_ERROR)
             self.assertEqual(error.kind, tp.PolicyErrorKind[re.sub(r"(?<!^)(?=[A-Z])", "_", entry["error"]).upper()])
             self.assertTrue(str(error).endswith(f"(bytes {error.span[0]}..{error.span[1]})"), str(error))
+            unavailable = entry["error"] in ("UnsupportedVersion", "UnsupportedEdition", "UnknownId", "FeatureDisabled")
+            self.assertEqual(error.is_unavailable(), unavailable)
+            # From the reader's edition step on, the error names the pin's edition.
+            if entry["error"] in ("InvalidSyntax", "UnsupportedVersion"):
+                self.assertEqual((error.requested_edition, error.installed_editions), (None, None))
+            else:
+                self.assertEqual(error.requested_edition, entry["string"].split(":")[1])
+                self.assertEqual(error.installed_editions, [EDITION_ID])
 
         # The strict reader refuses every short form, even one that expands to a valid policy.
         for name, entry in POLICY_STRING_VECTORS["short"].items():
@@ -889,12 +942,12 @@ class TestCompatibility(unittest.TestCase):
     make safely."""
 
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
-        for version in (3, 5, 0):
+        for version in (4, 6, 0):
             with self.subTest(version=version), self.assertRaises(tp.TextPolicyError) as ctx:
                 tp._configure_library(_OtherAbiLibrary(version))  # type: ignore[arg-type]
             self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
             self.assertEqual(
-                str(ctx.exception), f"the library implements text-policy ABI {version}; this binding needs ABI 4"
+                str(ctx.exception), f"the library implements text-policy ABI {version}; this binding needs ABI 5"
             )
         # Loading goes through the same check, and caches nothing it refused.
         stand_in = Path(__file__)

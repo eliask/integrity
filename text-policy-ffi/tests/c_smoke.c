@@ -1,4 +1,4 @@
-/* mmap and MAP_ANONYMOUS under -std=c11. */
+/* mmap, MAP_ANONYMOUS and memmem under -std=c11. */
 #define _DEFAULT_SOURCE
 #include "text_policy.h"
 
@@ -19,6 +19,8 @@ _Static_assert(offsetof(tp_inspection_request_t, scalars) == 16, "scalars");
 _Static_assert(offsetof(tp_inspection_request_t, rules) == 24, "rules after the counts and flags");
 _Static_assert(sizeof(tp_inspection_request_t) == 24 + 2 * sizeof(void *), "request size");
 _Static_assert(sizeof(tp_options_t) == 24, "options size");
+_Static_assert(sizeof(tp_policy_error_t) == 40, "policy error size");
+_Static_assert(offsetof(tp_violation_t, rule) == 24, "violation rule after the range");
 
 static void check(int cond, const char *msg) {
     if (!cond) {
@@ -60,7 +62,9 @@ static char *inspection_json(const TpInspection *inspection) {
 
 int main(void) {
     check(tp_abi_version() == TP_ABI_VERSION, "abi version");
-    check(TP_ABI_VERSION == 4, "abi version 4");
+    check(TP_ABI_VERSION == 5, "abi version 5");
+    check(strcmp(tp_status_name(TP_STATUS_INPUT_TOO_LARGE), "TP_STATUS_INPUT_TOO_LARGE") == 0, "status name");
+    check(strcmp(tp_status_name(99), "unknown status") == 0, "unknown status name");
 
     /* Negotiate inspection before any inspection: the request layout and the result format. */
     const char *format = "inspection-experimental-2";
@@ -103,6 +107,23 @@ int main(void) {
     check(error.kind == TP_POLICY_ERROR_INVALID_SYNTAX, "short form is invalid syntax");
     check(error.start <= error.end && error.end <= strlen(short_policy), "short form span");
     check(err_len > 0, "short form diagnostic non-empty");
+    check(error.edition_start == error.edition_end, "a syntax error names no edition");
+    check(!tp_policy_error_is_unavailable(error.kind), "invalid syntax is not unavailable");
+
+    /* An edition this build does not install: unavailable, and named in the error. */
+    const char *later = "tp1:u99.0.0-e99.0-cldr99-r1:any:0000000000000000";
+    check(
+        tp_policy_parse(TP_STR(later), &bad_policy, &error, err_buf, sizeof(err_buf), &err_len)
+            == TP_STATUS_POLICY_ERROR,
+        "later edition refused"
+    );
+    check(error.kind == TP_POLICY_ERROR_UNSUPPORTED_EDITION, "unsupported edition kind");
+    check(tp_policy_error_is_unavailable(error.kind) == 1, "an unsupported edition is unavailable");
+    check(error.edition_start == 4 && error.edition_end == 27, "the pin's edition range");
+    check(
+        err_len < sizeof(err_buf) && memmem(err_buf, err_len, "u99.0.0-e99.0-cldr99-r1", 23) != NULL,
+        "the diagnostic names the edition"
+    );
 
     /* 3. Build prose@1 with any character, stripping an encoded signature. */
     const char *edition = "u18.0.0-e18.0-cldr49-r1";
@@ -111,11 +132,21 @@ int main(void) {
         tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &builder) == TP_STATUS_OK,
         "builder new"
     );
-    check(tp_policy_builder_preset(builder, (const uint8_t *)"prose@1", 7) == TP_STATUS_OK, "preset");
+    check(tp_policy_builder_preset(builder, TP_STR("prose@1")) == TP_STATUS_OK, "preset");
     check(
-        tp_policy_builder_action(builder, (const uint8_t *)"emoji@9", 7, TP_ACTION_REJECT)
-            == TP_STATUS_UNSUPPORTED,
+        tp_policy_builder_action(builder, TP_STR("emoji@9"), TP_ACTION_REJECT) == TP_STATUS_UNSUPPORTED,
         "unknown rule unsupported"
+    );
+    size_t message_len = 0;
+    check(tp_policy_builder_message(builder, err_buf, sizeof(err_buf), &message_len) == TP_STATUS_OK, "message");
+    check(
+        message_len == strlen("this build does not know that rule ID")
+            && memcmp(err_buf, "this build does not know that rule ID", message_len) == 0,
+        "the setter says why at the call"
+    );
+    check(
+        tp_policy_builder_action(builder, TP_STR("emoji@1"), TP_ACTION_REPAIR) == TP_STATUS_POLICY_ERROR,
+        "a repair for a rule without one is refused at the call"
     );
     TpPolicy *policy = NULL;
     check(
@@ -188,6 +219,14 @@ int main(void) {
             && acc_ptr == NULL && acc_len == 0,
         "no accepted text on a refusal"
     );
+    tp_violation_t violation;
+    check(tp_admission_violation(refused, 0, &violation) == TP_STATUS_OK, "first violation");
+    check(
+        violation.location == TP_LOCATION_EXACT && violation.reason == TP_REASON_INVALID_ENCODING
+            && violation.start == 1 && violation.end == 2 && violation.rule == NULL && violation.rule_len == 0,
+        "the first violation without JSON"
+    );
+    check(tp_admission_violation(refused, 1, &violation) == TP_STATUS_INVALID_ARGUMENT, "past the last");
     char *refusal = admission_json(refused, NULL);
     check(strstr(refusal, "{\"at\":{\"stage\":\"ingress\"}") == refusal, "refused at ingress");
     check(
