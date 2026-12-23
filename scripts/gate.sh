@@ -317,6 +317,10 @@ cargo build -p text-policy --bin text-inspect --locked --offline
 "${run_python[@]}" destinations/check.py
 "${run_python[@]}" destinations/tests/test_check.py
 
+# The wheel and npm packages that ship the release binary hold it unchanged and run it.
+echo "== text-inspect packages =="
+"${run_python[@]}" packaging/test.py target/debug/text-inspect
+
 echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-policy-catalogue.py
 "${run_python[@]}" scripts/check-paste-tables.py
