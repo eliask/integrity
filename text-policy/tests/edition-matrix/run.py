@@ -474,7 +474,8 @@ def check_cli(cases, pins, installs) -> None:
         for input_name in cases["inputs"]:
             for args in (["--edition", edition, "--detail"], ["--edition", edition, "--detail", "--json"],
                          ["anatomy", "--edition", edition], ["measure", "--edition", edition],
-                         ["target", "terminal", "--edition", edition]):
+                         ["target", "terminal-output", "--edition", edition],
+                         ["target", "terminal-paste", "--edition", edition]):
                 reports.append((edition, False, (*args, path(input_name))))
     outputs: dict[str, dict[tuple, tuple]] = {}
     for name, spec in cases["installations"].items():
