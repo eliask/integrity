@@ -74,8 +74,8 @@ class Encoding(IntEnum):
 class PolicyErrorKind(IntEnum):
     """What is wrong with a policy string `Policy.parse` refuses.
 
-    `UNSUPPORTED_EDITION`, `UNKNOWN_ID` and `FEATURE_DISABLED` say the string is well formed but
-    names something this library does not have: the policy is unavailable here, so keep the pin
+    `UNSUPPORTED_VERSION`, `UNSUPPORTED_EDITION`, `UNKNOWN_ID` and `FEATURE_DISABLED` say the string
+    names a later format version or something this library does not have: the policy is unavailable here, so keep the pin
     and change the library or migrate the pin. Every other kind says the string is not a policy.
     """
 

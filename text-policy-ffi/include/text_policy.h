@@ -158,9 +158,10 @@ typedef uint32_t tp_bom_t;
 #define TP_BOM_STRIP UINT32_C(2)
 
 /*
- * What is wrong with a policy string that `tp_policy_parse()` refuses. Three
- * kinds say the string is well formed but names something this build does not
- * have, so the policy is unavailable here: `TP_POLICY_ERROR_UNSUPPORTED_EDITION`,
+ * What is wrong with a policy string that `tp_policy_parse()` refuses. Four
+ * kinds say the string names a later format version or something this build
+ * does not have, so the policy is unavailable here:
+ * `TP_POLICY_ERROR_UNSUPPORTED_VERSION`, `TP_POLICY_ERROR_UNSUPPORTED_EDITION`,
  * `TP_POLICY_ERROR_UNKNOWN_ID` and `TP_POLICY_ERROR_FEATURE_DISABLED`. Keep the
  * pin and change the build, or migrate the pin. Every other kind says the
  * string is not a policy.

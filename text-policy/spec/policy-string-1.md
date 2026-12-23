@@ -138,10 +138,11 @@ Unless the last column says otherwise, each string carries the correct checksum 
 
 ## Unavailable or invalid
 
-A refused pinned string is one of two things, and its error kind alone says which. Three kinds mean that the string is well formed and names something this build cannot evaluate: the policy is unavailable here, not wrong. Every other kind means that the string is invalid: it is not a policy at all. No reader substitutes anything for either.
+A refused pinned string is one of two things, and its error kind alone says which. Four kinds mean that the string names something this build cannot evaluate, a later version of the format or an edition or definition the build lacks: the policy is unavailable here, not wrong. Every other kind means that the string is invalid: it is not a policy at all. No reader substitutes anything for either.
 
 | Error | Answer | Cause | What to do |
 | --- | --- | --- | --- |
+| `UnsupportedVersion` | Unavailable | The string starts with another version's marker, such as `tp2:`. This build reads only `tp1:`, so it cannot judge the rest. | Keep the pin. Use a release that reads that version. |
 | `UnsupportedEdition` | Unavailable | No installed edition has this ID, and the build does not know it. | Keep the pin. Use a build that installs the edition, or migrate the pin. [Migration](edition-manifest-1.md#migration) |
 | `UnknownId` | Unavailable | The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired. | Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin. |
 | `FeatureDisabled` | Unavailable | The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin`, `pack-greek`, `pack-cyrillic` and `pack-cjk`. | Keep the pin. Use a build with the named feature. |

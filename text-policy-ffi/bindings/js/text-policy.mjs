@@ -50,8 +50,8 @@ export const ENCODING_UTF16_LE = 3;
 export const ENCODING_UTF16_BE = 4;
 
 // What is wrong with a policy string `Policy.parse` refuses: a `TextPolicyError`'s `kind`.
-// UNSUPPORTED_EDITION, UNKNOWN_ID and FEATURE_DISABLED say the string is well formed but names
-// something this module does not have: the policy is unavailable here, so keep the pin and change
+// UNSUPPORTED_VERSION, UNSUPPORTED_EDITION, UNKNOWN_ID and FEATURE_DISABLED say the string names a
+// later format version or something this module does not have: the policy is unavailable here, so keep the pin and change
 // the module or migrate the pin. Every other kind says the string is not a policy.
 export const POLICY_ERROR_INVALID_SYNTAX = 1;
 export const POLICY_ERROR_UNSUPPORTED_VERSION = 2;

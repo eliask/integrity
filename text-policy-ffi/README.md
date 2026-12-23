@@ -245,13 +245,13 @@ A malformed input is a decision, not an error: admission refuses it at `ingress`
 
 ### Tell unavailable from invalid
 
-A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and its kind says which of two things happened. Three kinds mean the pin is well formed but names an edition or definition this build does not have: it is unavailable here, so keep the pin and change the build or migrate the pin. Every other kind means the string is invalid. [Unavailable or invalid](../text-policy/spec/policy-string-1.md#unavailable-or-invalid)
+A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and its kind says which of two things happened. Four kinds mean the pin names a later format version, or an edition or definition this build does not have: it is unavailable here, so keep the pin and change the build or migrate the pin. Every other kind means the string is invalid. [Unavailable or invalid](../text-policy/spec/policy-string-1.md#unavailable-or-invalid)
 
 | Binding | The pin is unavailable when |
 | --- | --- |
-| C | `out_error->kind` is `TP_POLICY_ERROR_UNSUPPORTED_EDITION`, `TP_POLICY_ERROR_UNKNOWN_ID` or `TP_POLICY_ERROR_FEATURE_DISABLED` |
-| Python | `error.kind` is `tp.PolicyErrorKind.UNSUPPORTED_EDITION`, `UNKNOWN_ID` or `FEATURE_DISABLED` |
-| JavaScript | `error.kind` is `tp.POLICY_ERROR_UNSUPPORTED_EDITION`, `tp.POLICY_ERROR_UNKNOWN_ID` or `tp.POLICY_ERROR_FEATURE_DISABLED` |
+| C | `out_error->kind` is `TP_POLICY_ERROR_UNSUPPORTED_VERSION`, `TP_POLICY_ERROR_UNSUPPORTED_EDITION`, `TP_POLICY_ERROR_UNKNOWN_ID` or `TP_POLICY_ERROR_FEATURE_DISABLED` |
+| Python | `error.kind` is `tp.PolicyErrorKind.UNSUPPORTED_VERSION`, `UNSUPPORTED_EDITION`, `UNKNOWN_ID` or `FEATURE_DISABLED` |
+| JavaScript | `error.kind` is `tp.POLICY_ERROR_UNSUPPORTED_VERSION`, `tp.POLICY_ERROR_UNSUPPORTED_EDITION`, `tp.POLICY_ERROR_UNKNOWN_ID` or `tp.POLICY_ERROR_FEATURE_DISABLED` |
 
 ## What stays fixed
 
