@@ -13,8 +13,7 @@ const { createInspector } = await import(new URL("src/inspect.mjs", PACKAGE));
 const { presentInspection } = await import(new URL("src/present.mjs", PACKAGE));
 
 const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE)));
-const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", PACKAGE), "utf8"));
-const inspector = createInspector(tp, catalogue);
+const inspector = createInspector(tp);
 const fixtures = JSON.parse(await readFile(new URL("fixtures.json", import.meta.url), "utf8"));
 const results = JSON.parse(await readFile(process.argv[2], "utf8"));
 
@@ -54,7 +53,7 @@ for (const fixture of ran) {
       problems.push(`tooltip "${shown(tooltip)}", expected "${shown(fixture.headline)}"`);
     }
     if (relation !== "unchanged") {
-      const described = presentInspection(inspector.inspect(clip), clip, catalogue).headline;
+      const described = presentInspection(inspector.inspect(clip), clip).headline;
       if (relation === "selection" && tooltip !== described) {
         problems.push(`tooltip "${shown(tooltip)}" but the clipboard reads as "${shown(described)}"`);
       }
