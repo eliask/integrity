@@ -1025,7 +1025,7 @@ body.itd-page {
   border: 1px solid var(--itd-mark-border);
 }
 
-.itd-decision .itd-verdict-pill.is-checking {
+.itd-decision .itd-verdict-pill:is(.is-checking, .is-neutral) {
   background: var(--itd-surface-subtle);
   color: var(--itd-muted);
   border: 1px solid var(--itd-border);
@@ -1748,12 +1748,12 @@ body.itd-page {
   border-color: var(--itd-mark-border);
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-shown, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
+.itd-review :is(.itd-review-detail, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
   margin: 0;
   font-size: 0.9rem;
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-shown) {
+.itd-review .itd-review-detail {
   color: var(--itd-muted);
 }
 

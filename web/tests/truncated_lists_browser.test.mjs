@@ -90,7 +90,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
     // 300 right-to-left overrides, each refused by two rules: 600 violations, more than the 64 a
     // refusal keeps, and 300 special characters, more than the 256 the page asks for. The counts
     // per rule are exact, so the rule list is whole.
-    const refused = await check("a\u202E".repeat(300), "Refused", "refused");
+    const refused = await check("a\u202E".repeat(300), "Refused as pasted", "refused");
     assert.equal(refused.marked, "64 of 300 special characters marked:");
     // A chip counts the markers drawn, not the characters in the text, so it says "shown".
     assert.equal(shownTotal(refused.chips), 64, refused.chips.join(" | "));

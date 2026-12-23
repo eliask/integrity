@@ -125,7 +125,7 @@ function describeLinkRefusal(input, refusal, installedEditions) {
   if (!String(input).includes(":")) {
     return {
       message:
-        "This link holds no valid policy: the text after # is not a policy string, such as one copied from the Applied policy box.",
+        "This link holds no valid policy: the text after # is not a policy string, such as one copied from the Field policy box.",
       part: null,
       editions: null,
     };

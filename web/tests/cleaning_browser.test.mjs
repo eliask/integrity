@@ -256,7 +256,7 @@ test("a refusal says which checks it did not run, in the library's list and the 
       ta.value = "\\u202Etxt.exe";
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === "Refused"`, "the refusal");
+    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === "Refused as pasted"`, "the refusal");
     assert.equal(
       await cdp.evaluate(`document.querySelector('[data-role="result-checks-note"]')?.innerText ?? null`),
       "Checking stopped at this problem, so these were not checked: normalization and length limits.",
