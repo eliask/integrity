@@ -311,6 +311,15 @@ pub(super) fn github_error(out: &mut impl Write, name: Option<&str>, message: &s
     out.write_char('\n')
 }
 
+/// A GitHub `::notice` line about an input, such as one `--skip-binary` skipped.
+pub(super) fn github_notice(out: &mut impl Write, name: &str, message: &str) -> fmt::Result {
+    out.write_str("::notice file=")?;
+    github_property(out, name)?;
+    out.write_str("::")?;
+    github_data(out, message)?;
+    out.write_char('\n')
+}
+
 /// The message of a workflow command, with the characters GitHub decodes percent-encoded.
 fn github_data(out: &mut impl Write, text: &str) -> fmt::Result {
     for c in text.chars() {

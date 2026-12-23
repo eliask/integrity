@@ -2736,6 +2736,37 @@ pub(super) fn input_error(
     };
 }
 
+/// The report of an input `--skip-binary` skipped: `PATH: skipped: not text (REASON)`, a JSON
+/// result with outcome `skipped`, or a GitHub notice.
+pub(super) fn skipped(
+    out: &mut Output,
+    args: &Args,
+    check: &super::Check,
+    source: &Source<'_>,
+    reason: &str,
+) {
+    let message = format!("skipped: not text ({reason})");
+    let _ = match args.format {
+        Format::Text => writeln!(out, "{}: {message}", source.display),
+        Format::Github => diagnostic::github_notice(out, &source.display, &message),
+        Format::Json | Format::Jsonl => (|| {
+            write!(
+                out,
+                "{{\"schema\":{SCHEMA},\"operation\":\"{}\"",
+                check.operation()
+            )?;
+            if let Some(label) = check.label() {
+                out.write_str(",\"label\":")?;
+                records::string(out, label, true)?;
+            }
+            out.write_str(",\"outcome\":\"skipped\",\"exit\":0,\"skipped\":")?;
+            records::string(out, reason, true)?;
+            write_paths(out, args, &source.paths())?;
+            out.write_str("}\n")
+        })(),
+    };
+}
+
 /// `,"inputs":N,"outcomes":{"pass":N,...},"exit":N`: the totals that end a batch envelope.
 pub(super) fn batch_totals(out: &mut impl Write, tally: &Tally) -> fmt::Result {
     write!(out, ",\"inputs\":{},\"outcomes\":{{", tally.inputs)?;
@@ -2748,7 +2779,11 @@ pub(super) fn batch_totals(out: &mut impl Write, tally: &Tally) -> fmt::Result {
 
 /// `checked 3 inputs: 2 pass, 1 refuse`: the last line of a batch's text report.
 pub(super) fn batch_summary(out: &mut impl Write, tally: &Tally) -> fmt::Result {
-    write!(out, "checked {} input{}: ", tally.inputs, s(tally.inputs))?;
+    write!(out, "checked {} input{}", tally.inputs, s(tally.inputs))?;
+    if tally.inputs == 0 {
+        return writeln!(out, " (the --files-from list is empty)");
+    }
+    out.write_str(": ")?;
     for (i, (outcome, count)) in tally.outcomes.iter().enumerate() {
         if i > 0 {
             out.write_str(", ")?;

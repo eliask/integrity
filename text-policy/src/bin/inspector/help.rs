@@ -280,8 +280,9 @@ POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --
 
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line, or ended by
 NUL with --null; - is standard input, also when there is no FILE. A list entry is a literal
-path. --stdin-filename NAME names standard input in reports. Put -- before a FILE that starts
-with -. Each input is checked on its own, with its own caps; one that cannot be read is
+path. --stdin-filename NAME names standard input in reports. --skip-binary skips and lists
+each input with a NUL byte or bytes that are not UTF-8 (outcome skipped, exit 0). Put --
+before a FILE that starts with -. Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
@@ -331,6 +332,7 @@ candidate before NFC and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag
+  skipped        0  --skip-binary: the input holds a NUL byte or is not UTF-8
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
   changed        1  --require-unchanged and the policy would repair or a cleaning change it

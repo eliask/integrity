@@ -31,17 +31,17 @@ trojan.rs:1:11: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVE
 One process checks every tracked file and annotates each finding on the pull request:
 
 ```sh
-git ls-files -z | text-inspect --policy source@1 --files-from - --null --format github
+git ls-files -z | text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
 In a GitHub Actions workflow, after checking out the repository and installing Rust:
 
 ```yaml
 - run: cargo build --release --locked -p text-policy --bin text-inspect
-- run: git ls-files -z | target/release/text-inspect --policy source@1 --files-from - --null --format github
+- run: git ls-files -z | target/release/text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
-A repository with images or other binary files would see each refused as malformed text; list only the files git treats as text with `git grep -I -l -z -e ''` in place of `git ls-files -z`. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
+`--skip-binary` skips and lists each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
 
 ## Check a display name
 

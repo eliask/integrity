@@ -4249,6 +4249,61 @@ fn reports_group_what_repeats_and_list_every_limit() {
     );
 }
 
+/// `--skip-binary` skips an input with a NUL byte or bytes that are not UTF-8, and counts and
+/// lists it, so a list of every tracked file checks the text files alone.
+#[test]
+fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
+    let dir = scratch(
+        "skip-binary",
+        &[
+            ("ok.txt", b"ok\n"),
+            ("nul.bin", b"a\0b"),
+            ("latin1.txt", b"caf\xE9\n"),
+            ("bidi.rs", "x\u{202E}y\n".as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let files = ["ok.txt", "nul.bin", "latin1.txt", "bidi.rs"];
+    let text_run = run(&[&["--skip-binary", "--policy", "source@1"][..], &files].concat());
+    assert_eq!(text_run.status.code(), Some(1));
+    let report = text(&text_run);
+    assert!(
+        report.contains("nul.bin: skipped: not text (a NUL byte at byte 1)\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("latin1.txt: skipped: not text (not UTF-8 at byte 3)\n"),
+        "{report}"
+    );
+    assert!(
+        report.ends_with("checked 4 inputs: 1 pass, 2 skipped, 1 refuse\n"),
+        "{report}"
+    );
+    let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..3]].concat());
+    assert_eq!(github.status.code(), Some(0));
+    assert_eq!(
+        text(&github),
+        "::notice file=nul.bin::skipped: not text (a NUL byte at byte 1)\n\
+         ::notice file=latin1.txt::skipped: not text (not UTF-8 at byte 3)\n\
+         checked 3 inputs: 1 clear, 2 skipped\n"
+    );
+    let json = Json::parse(&run(&["--skip-binary", "--format", "json", "nul.bin"]).stdout);
+    assert_eq!(json.field("outcome").text(), "skipped");
+    assert_eq!(json.field("skipped").text(), "a NUL byte at byte 1");
+    // Without it, a binary file is checked, and malformed text refused.
+    assert_eq!(
+        run(&["--policy", "source@1", "latin1.txt"]).status.code(),
+        Some(1)
+    );
+    let empty = run(&["--files-from", "/dev/null"]);
+    assert_eq!(empty.status.code(), Some(0));
+    assert_eq!(
+        text(&empty),
+        "checked 0 inputs (the --files-from list is empty)\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `facts --results` writes a new file: it never writes over the samples file, under any name,
 /// never follows a symbolic link, and replaces an existing file only with --overwrite.
 #[cfg(unix)]
@@ -4533,6 +4588,13 @@ mod hostile {
         let bases: Vec<Vec<OsString>> = vec![
             vec![os(&[b"--files-from"]), os(&[b"list"]), os(&[b"--null"])],
             vec![
+                os(&[b"--skip-binary"]),
+                os(&[b"bad.txt"]),
+                name.clone(),
+                os(&[b"ok.txt"]),
+            ],
+            vec![os(&[b"--files-from"]), os(&[b"/dev/null"])],
+            vec![
                 os(&[b"--policy"]),
                 os(&[b"source@1"]),
                 os(&[b"--files-from"]),
@@ -4784,7 +4846,7 @@ mod hostile {
                     let mut found = Vec::new();
                     outcomes(&doc, &mut found);
                     for (outcome, exit) in found {
-                        if matches!(outcome, "pass" | "clear") != (exit == 0) {
+                        if matches!(outcome, "pass" | "clear" | "skipped") != (exit == 0) {
                             faults.push(format!(
                                 "{:?}: outcome {outcome} with exit {exit}",
                                 one.args

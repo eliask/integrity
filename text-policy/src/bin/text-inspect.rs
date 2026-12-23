@@ -243,13 +243,15 @@ enum Failure {
     Fatal(CliError),
     /// This input could not be read; the others are still checked.
     Input(String),
+    /// `--skip-binary` skipped this input, which is not text, for the reason given.
+    Skipped(String),
 }
 
 impl Failure {
     /// The failure as one that ends the run: for an operation on a single input.
     fn fatal(self) -> Self {
         match self {
-            Self::Input(message) => Self::Fatal(CliError::io(message)),
+            Self::Input(message) | Self::Skipped(message) => Self::Fatal(CliError::io(message)),
             fatal @ Self::Fatal(_) => fatal,
         }
     }
@@ -295,6 +297,8 @@ struct Args {
     policy_args: Vec<OsString>,
     /// The command `--format github` annotates findings with: `warning` or `error`.
     github_level: &'static str,
+    /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
+    skip_binary: bool,
 }
 
 /// What each input is checked by.
@@ -483,6 +487,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--final-newline", false),
     ("--files-from", true),
     ("--null", false),
+    ("--skip-binary", false),
     ("--stdin-filename", true),
     ("--range", true),
     ("--encoding", true),
@@ -1138,6 +1143,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         stdin_name: None,
         policy_args: Vec::new(),
         github_level: "warning",
+        skip_binary: false,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1272,6 +1278,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 files_from = Some(value);
             }
             "--null" => null = true,
+            "--skip-binary" => options.skip_binary = true,
             "--stdin-filename" => {
                 once(options.stdin_name.is_some())?;
                 options.stdin_name = Some(value);
@@ -1520,6 +1527,23 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
              inputs; {operation} takes its own"
         )
         .into());
+    }
+    if options.skip_binary {
+        let refused = if !batch {
+            Some(format!("{operation} takes its own input"))
+        } else if options.writing != Writing::None {
+            Some("--write, -o and --in-place write one input, which is chosen".to_owned())
+        } else if encoding.is_some_and(|encoding| encoding != InputEncoding::Utf8) {
+            Some("UTF-16 text holds NUL bytes".to_owned())
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            return Err(format!(
+                "--skip-binary skips inputs of a batch that are not UTF-8 text, but {why}"
+            )
+            .into());
+        }
     }
     if encoding.is_some() && matches!(operation, "compare" | "target") {
         return Err(format!(
@@ -2016,12 +2040,19 @@ pub(crate) struct Source<'a> {
     name: &'a OsStr,
     /// The path in the human report and annotations.
     display: String,
+    /// Whether an input that is not text is skipped: `--skip-binary`.
+    skip_binary: bool,
 }
 
 impl<'a> Source<'a> {
     /// An input given as `path`; `listed` when a `--files-from` list named it, so that `-` is a
     /// file of that name.
-    fn new(path: &'a OsStr, listed: bool, stdin_name: Option<&'a OsStr>) -> Self {
+    fn new(
+        path: &'a OsStr,
+        listed: bool,
+        stdin_name: Option<&'a OsStr>,
+        skip_binary: bool,
+    ) -> Self {
         let stdin = !listed && path == "-";
         let name = match stdin_name {
             Some(stdin_name) if stdin => stdin_name,
@@ -2037,17 +2068,34 @@ impl<'a> Source<'a> {
             stdin,
             name,
             display,
+            skip_binary,
         }
     }
 
-    /// The input's bytes, at most `limit + 1` of them.
+    /// The input's bytes, at most `limit + 1` of them, or with `--skip-binary` why it was
+    /// skipped: a NUL byte, or bytes that are not UTF-8.
     fn read(&self, limit: usize) -> Result<Vec<u8>, Failure> {
         let path: &OsStr = if !self.stdin && self.path == "-" {
             OsStr::new("./-")
         } else {
             self.path
         };
-        read(path, limit)
+        let bytes = read(path, limit)?;
+        if self.skip_binary {
+            if let Some(at) = bytes.iter().position(|&b| b == 0) {
+                return Err(Failure::Skipped(format!("a NUL byte at byte {at}")));
+            }
+            // A sequence cut by the input cap is not a sign of binary data.
+            if let Err(error) = std::str::from_utf8(&bytes)
+                && (error.error_len().is_some() || bytes.len() <= limit)
+            {
+                return Err(Failure::Skipped(format!(
+                    "not UTF-8 at byte {}",
+                    error.valid_up_to()
+                )));
+            }
+        }
+        Ok(bytes)
     }
 
     /// `error` with this input's real length, when it is a regular file.
@@ -2518,7 +2566,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     let mut tally = Tally::default();
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) => CliError::io(message),
+        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
     if envelope {
         stdout
@@ -2534,7 +2582,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 break;
             }
         };
-        let source = Source::new(&path, listed, args.stdin_name.as_deref());
+        let source = Source::new(&path, listed, args.stdin_name.as_deref(), args.skip_binary);
         let mut out = render::Output::new(args.report_bytes);
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => (
@@ -2542,6 +2590,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 checked.exit(),
                 checked.file_finding,
             ),
+            Err(Failure::Skipped(reason)) => {
+                out = render::Output::new(usize::MAX);
+                render::skipped(&mut out, args, check, &source, &reason);
+                ("skipped", 0, false)
+            }
             Err(Failure::Input(message)) => {
                 out = render::Output::new(usize::MAX);
                 render::input_error(&mut out, args, check, &source, &message);
@@ -2612,7 +2665,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) => CliError::io(message),
+        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
     let mut out = render::Output::new(args.report_bytes);
     let status = match &args.operation {

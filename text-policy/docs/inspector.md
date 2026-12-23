@@ -1,6 +1,6 @@
 # Check text files from the command line
 
-Run `text-inspect FILE...` to learn what in each file deserves attention, and `text-inspect --policy PRESET FILE...` to check the files as a field with that policy would. Each finding is a line `PATH:LINE:COL: warning[ID]: U+XXXX NAME`, the exit status says whether every file passed, and `--format json`, `jsonl` or `github` gives the same results to a program or a CI system. For source code in CI, run `git ls-files -z | text-inspect --policy source@1 --files-from - --null --format github`. To remove what a policy refuses, such as a control character pasted from a PDF, preview `text-inspect clean --policy prose@1 --remove U+0003 FILE`, then add `-o PATH` to write the result. [Recipes](recipes.md) · [Cleaning](cleaning.md)
+Run `text-inspect FILE...` to learn what in each file deserves attention, and `text-inspect --policy PRESET FILE...` to check the files as a field with that policy would. Each finding is a line `PATH:LINE:COL: warning[ID]: U+XXXX NAME`, the exit status says whether every file passed, and `--format json`, `jsonl` or `github` gives the same results to a program or a CI system. For source code in CI, run `git ls-files -z | text-inspect --policy source@1 --skip-binary --files-from - --null --format github`. To remove what a policy refuses, such as a control character pasted from a PDF, preview `text-inspect clean --policy prose@1 --remove U+0003 FILE`, then add `-o PATH` to write the result. [Recipes](recipes.md) · [Cleaning](cleaning.md)
 
 The release packages do not include the inspector: build it once from the root of a checkout, with Rust 1.95 or newer and a system linker, then run the binary it writes.
 
@@ -148,9 +148,9 @@ extra.txt:2:1: warning[final-newline]: 2 extra line endings at the end of the fi
 
 ## Choose the inputs
 
-Inputs are each `FILE` in order, then each path that `--files-from PATH` lists, one per line, or ended by NUL with `--null`. List entries are literal paths, so an entry `-` is a file of that name. `-` as a `FILE` is standard input, as is no `FILE` at all, and `--files-from -` reads the list from it; standard input can be read once. Put `--` before a `FILE` that starts with `-`. `text-inspect` has no recursive mode and no ignore file: choose the files with the tools that already do, such as `git ls-files` or `find -print0`.
+Inputs are each `FILE` in order, then each path that `--files-from PATH` lists, one per line, or ended by NUL with `--null`. List entries are literal paths, so an entry `-` is a file of that name. `-` as a `FILE` is standard input, as is no `FILE` at all, and `--files-from -` reads the list from it; standard input can be read once. Put `--` before a `FILE` that starts with `-`. `text-inspect` has no recursive mode and no ignore file: choose the files with the tools that already do, such as `git ls-files` or `find -print0`. `--skip-binary` skips each input that holds a NUL byte or is not UTF-8, so a list of every tracked file checks the text files alone: each skipped input gets a line such as `logo.png: skipped: not text (a NUL byte at byte 7)`, outcome `skipped` and exit 0, and the summary counts them. It applies to batches read as UTF-8, without writing.
 
-Each input is checked on its own with its own caps. An input that cannot be read is reported, on standard error in a text report, and the others are still checked; an invalid option or policy stops the run before any input is read. A run over several inputs ends with a summary such as `checked 443 inputs: 440 pass, 2 refuse, 1 not-evaluated`. `inspect`, `measure`, `target`, policy checks and `clean` previews take several inputs; `anatomy`, `explain`, writing and `compare` take their own.
+Each input is checked on its own with its own caps. An input that cannot be read is reported, on standard error in a text report, and the others are still checked; an invalid option or policy stops the run before any input is read. A run over several inputs ends with a summary such as `checked 443 inputs: 440 pass, 2 refuse, 1 not-evaluated`, and an empty list says `checked 0 inputs (the --files-from list is empty)`. `inspect`, `measure`, `target`, policy checks and `clean` previews take several inputs; `anatomy`, `explain`, writing and `compare` take their own.
 
 `--quiet`, or `-q`, prints nothing but errors, for scripts that read the exit status alone.
 
@@ -220,6 +220,7 @@ Each conclusion has its own outcome, which JSON gives as `outcome` and the human
 | --- | --- | --- |
 | `clear` | 0 | `inspect` found nothing that warns |
 | `pass` | 0 | An accepted text, valid input for `measure` or `anatomy`, identical bytes, or nothing for a terminal target to flag |
+| `skipped` | 0 | With `--skip-binary`, the input holds a NUL byte or is not UTF-8, so it was not checked |
 | `attention` | 1 | `inspect` found a warning, a terminal target found something that can act on a terminal or the program reading it, or `--final-newline` found something in a file that otherwise passed |
 | `refuse` | 1 | The policy refuses the text, including malformed input it refuses at decoding |
 | `changed` | 1 | With `--require-unchanged`, the policy accepts the text only with repairs, or a cleaning would change it |
