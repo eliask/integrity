@@ -3666,7 +3666,11 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         )),
         "{report}"
     );
-    assert!(report.len() < 500, "{report}");
+    assert!(
+        report.contains("    what to do: Remove the direction control."),
+        "{report}"
+    );
+    assert!(report.len() < 600, "{report}");
     let full = pipe(
         &["--reject", "bidi-controls@1", "--full-source"],
         line.as_bytes(),
@@ -3889,4 +3893,37 @@ fn writing_to_a_file_never_loses_text() {
         );
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A refusal says which checks it never reached, and a repair that would change how the letters
+/// around a character combine is placed at that character and named, with the catalogue's words.
+#[test]
+fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped() {
+    let conflict = pipe(
+        &["--policy", "prose@1", "--detail"],
+        "e\u{200B}\u{0301}".as_bytes(),
+    );
+    let report = text(&conflict);
+    assert!(
+        report.contains(concat!(
+            "<stdin>:1:2: warning[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character",
+            " automatically would join or split the letters around it, which would change what was written.\n"
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "    what to do: Remove the character yourself and check the letters beside it.\n"
+        ),
+        "{report}"
+    );
+    let early = pipe(
+        &["--policy", "label@1", "--limit", "graphemes=1..3"],
+        "Al\u{202E}ice and more".as_bytes(),
+    );
+    assert!(
+        text(&early).contains("; length limits not checked |"),
+        "{}",
+        text(&early)
+    );
 }
