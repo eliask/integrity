@@ -38,7 +38,8 @@ mod inventory;
 mod json;
 #[path = "inspector/names.rs"]
 mod names;
-// Shared with the debugger, so a policy gets one label in both.
+// Shared with the debugger, so a policy gets one label in both; each uses one detail level.
+#[allow(dead_code)]
 #[path = "../policy_label.rs"]
 mod policy_label;
 #[allow(dead_code)]

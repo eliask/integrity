@@ -11,7 +11,8 @@ pub mod generated_catalogue;
 mod json;
 mod ops;
 mod policy_bridge;
-// Shared with the inspector, so a policy gets one label in both.
+// Shared with the inspector, so a policy gets one label in both; each uses one detail level.
+#[allow(dead_code)]
 #[path = "../../text-policy/src/policy_label.rs"]
 mod policy_label;
 // The JSON form of admission and inspection records, shared with the inspector and the C library.
