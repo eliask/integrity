@@ -85,11 +85,12 @@ class = "Bidi controls"
 description = "Overrides, embeddings, isolates and marks modify display order."
 example = "\\u{202E}, \\u{202B}, \\u{2067}, \\u{200F}"
 consequence = "Readers can see a different order from the underlying text."
-handling = "For source text, run `text-inspect target code-bidi FILE` or pipe to `text-inspect target code-bidi -`."
+handling = "`text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --reject bidi-controls@1 FILE`, or the `source@1` preset once it is available."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/inspector_cli.rs::code_bidi_refuses_all_literal_controls_including_balanced_isolates", id = "code-bidi", scalar = "U+202E" },
-    { test = "text-policy/tests/inspector_cli.rs::report_headlines_and_json_match_golden_output", id = "code-bidi" },
+    { test = "text-policy/tests/inspector_cli.rs::rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates", rule = "bidi-controls@1", scalar = "U+202E" },
+    { test = "text-policy/tests/review.rs::class_1_direction_formatting_escape_and_controls", scalar = "U+202E" },
+    { test = "text-policy/tests/review.rs::a_direction_mark_between_letters_or_digits_warns", scalar = "U+200F" },
 ]
 incidents = [{ label = "Trojan Source (CVE-2021-42574)", url = "https://www.usenix.org/conference/usenixsecurity23/presentation/boucher" }]
 gaps = "Legitimate direction marks and isolates are refused. Renderers still own bidi isolation."
@@ -1108,7 +1109,7 @@ consequence = "A user may approve bytes they never saw."
 handling = "Inspect the actual source bytes with `text-inspect --json --detail -`."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/inspector_cli.rs::inspect_lists_unusual_characters_with_original_ranges", scalar = "U+202E" },
+    { test = "text-policy/tests/inspector_cli.rs::inspect_reviews_what_deserves_attention_with_original_ranges", scalar = "U+202E" },
 ]
 incidents = [{ label = "Webpage copy-event substitution demonstration", url = "https://github.com/dxa4481/Pastejacking" }]
 gaps = "A confirmation UI must show the exact value it will send."

@@ -733,6 +733,18 @@ impl Review {
     pub const fn locations(&self) -> &Detail<ReviewLocation> {
         &self.locations
     }
+
+    /// This review keeping only its first `limit` locations, for a report that must fit a
+    /// smaller space. Every count is unchanged.
+    #[must_use]
+    pub fn truncated(&self, limit: usize) -> Self {
+        let items = self.locations.items();
+        let kept = items.get(..limit).unwrap_or(items).to_vec();
+        Self {
+            locations: Detail::new(kept, self.locations.total()),
+            ..self.clone()
+        }
+    }
 }
 
 /// Outcome of [`review`].

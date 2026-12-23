@@ -1,23 +1,28 @@
 //! Reports: the output buffer and its cap, the head every report starts with, the one way a
-//! report longer than the cap is cut, and the reports of inspect, measure, a policy check,
-//! terminal and compare.
+//! report longer than the cap is cut, and the reports of inspect, measure, a policy check, the
+//! terminal targets and compare.
 
 use std::ffi::OsStr;
 use std::fmt::{self, Write};
 use std::io;
 
-use text_policy::inspection::{CharacterInfo, Inspection};
+use text_policy::inspection::Inspection;
+use text_policy::inspection::review::{
+    Reason as ReviewReason, Review, ReviewLocation, ReviewOutcome, ReviewRequest, write_json,
+};
 use text_policy::{
-    Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
-    EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy, Reason,
-    Refused, Repair, Resource, RuleId, Subject, Unit, Violation, escape,
+    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
+    EncodingFailure, LimitBounds, Location, MatchKind, OffsetUnit, OperationError, Policy,
+    PolicyBuilder, PresetId, Reason, Refused, Repair, Repertoire, Resource, RuleId, Subject, Unit,
+    Violation, escape,
 };
 
 use super::records::{self, Style};
-use super::{Args, Check, Status, names};
+use super::terminal::Check;
+use super::{Args, Status, names};
 
 /// The version of the JSON report format.
-const SCHEMA: u32 = 7;
+const SCHEMA: u32 = 8;
 
 /// A report under construction, never longer than its cap.
 pub(super) struct Output {
@@ -97,8 +102,8 @@ pub(super) struct Head<'a> {
     /// The JSON `operation`: `inspect`, `measure`, `anatomy`, `explain`, `admit`, `compare` or
     /// `target`.
     operation: &'static str,
-    /// The JSON `label`: what a policy check or target checked, such as `prose@1`, `Custom` or
-    /// `code-bidi`.
+    /// The JSON `label`: what a policy check or target checked, such as `prose@1`,
+    /// `Selected checks (1 rule)` or `terminal-paste`.
     label: Option<&'a str>,
     /// The first word of the human headline.
     name: &'a str,
@@ -125,6 +130,17 @@ impl<'a> Head<'a> {
             operation,
             label: Some(label),
             name: label,
+            status,
+            subject: None,
+        }
+    }
+
+    /// An operation named by what it read, such as `inspect` by its file.
+    pub(super) const fn named(operation: &'static str, name: &'a str, status: Status) -> Self {
+        Self {
+            operation,
+            label: None,
+            name,
             status,
             subject: None,
         }
@@ -329,10 +345,16 @@ fn write_end(out: &mut Output, args: &Args, cut: bool) -> fmt::Result {
 fn verdict(out: &mut impl Write, head: Head<'_>) -> fmt::Result {
     let explain = head.operation == "explain";
     let word = match head.status {
+        // A policy check says how it passed after the head: requirements met, or repaired.
+        Status::Pass if head.operation == "admit" => return Ok(()),
+        Status::Clear => "no inspection warnings",
+        Status::Changed => "refused by --require-unchanged",
+        Status::Attention if head.operation == "inspect" => "review recommended",
         Status::Pass => match head.operation {
-            "inspect" | "measure" => "valid UTF-8",
+            "measure" => "valid UTF-8",
             "compare" => "identical bytes",
             "anatomy" => "complete",
+            "target" => "nothing to flag",
             "explain" => "PASS",
             _ => "pass",
         },
@@ -514,9 +536,103 @@ pub(super) fn json_edition(out: &mut impl Write, edition: Edition, cut: Cut) -> 
     Ok(())
 }
 
-/// The label a reader sees for a policy: the preset whose rules it has exactly, or `Custom`.
-pub(super) fn policy_label(policy: &Policy) -> &'static str {
-    policy.preset().map_or("Custom", |preset| preset.as_str())
+/// The label a reader sees for a policy, saying what it checks: the preset whose rules it has
+/// exactly, `prose@1, modified (...)` for one built from `base` with changed rules, or a
+/// summary: `Selected checks (rejects bidi-controls@1, latin@1 pack)`, `Selected checks (5 rules)`, `Length only (1 to 40 graphemes)` or `No
+/// field restrictions`. Packs and length limits follow a preset's name in parentheses.
+pub(super) fn policy_label(policy: &Policy, base: Option<PresetId>) -> String {
+    let mut extras: Vec<String> = Vec::new();
+    if let Some(packs) = policy.repertoire().pack_set() {
+        extras.extend(packs.iter().map(|pack| format!("{} pack", pack.as_str())));
+    }
+    extras.extend(policy_limits(policy).map(|(unit, bounds)| length_words(unit, bounds)));
+    if let Some(preset) = policy.preset() {
+        return with_extras(preset.as_str().to_owned(), &extras);
+    }
+    let preset_rules = base.and_then(|base| {
+        PolicyBuilder::new(policy.edition())
+            .preset(base)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .ok()
+    });
+    if let (Some(base), Some(preset)) = (base, preset_rules) {
+        let mut changes: Vec<String> = RuleId::ALL
+            .iter()
+            .filter(|&&rule| policy.action(rule) != preset.action(rule))
+            .map(|&rule| {
+                let verb = match policy.action(rule) {
+                    Action::Reject => "rejects",
+                    Action::Repair => "repairs",
+                    Action::Permit => "permits",
+                };
+                format!("{verb} {}", rule.as_str())
+            })
+            .collect();
+        changes.extend(extras);
+        return with_extras(format!("{}, modified", base.as_str()), &changes);
+    }
+    let rules = policy.rules().count();
+    if rules == 0 && policy.repertoire().pack_set().is_none() {
+        let limits: Vec<String> = policy_limits(policy)
+            .map(|(unit, bounds)| length_words(unit, bounds))
+            .collect();
+        return if limits.is_empty() {
+            "No field restrictions".to_owned()
+        } else {
+            with_extras("Length only".to_owned(), &limits)
+        };
+    }
+    let mut parts = Vec::new();
+    if rules > 3 {
+        parts.push(format!("{rules} rules"));
+    } else {
+        parts.extend(policy.rules().map(|(rule, action)| {
+            let verb = if action == Action::Repair {
+                "repairs"
+            } else {
+                "rejects"
+            };
+            format!("{verb} {}", rule.as_str())
+        }));
+    }
+    parts.extend(extras);
+    with_extras("Selected checks".to_owned(), &parts)
+}
+
+fn with_extras(mut label: String, extras: &[String]) -> String {
+    if !extras.is_empty() {
+        label.push_str(" (");
+        label.push_str(&extras.join(", "));
+        label.push(')');
+    }
+    label
+}
+
+/// `1 to 40 graphemes`, `at most 40 bytes` or `at least 1 scalar`.
+fn length_words(unit: Unit, bounds: LimitBounds) -> String {
+    let noun = match unit {
+        Unit::Bytes => "byte",
+        Unit::Scalars => "scalar",
+        Unit::Utf16Units => "UTF-16 unit",
+        _ => "grapheme",
+    };
+    match (bounds.min, bounds.max) {
+        (Some(min), Some(max)) => format!("{min} to {max} {noun}{}", s(max)),
+        (Some(min), None) => format!("at least {min} {noun}{}", s(min)),
+        (None, Some(max)) => format!("at most {max} {noun}{}", s(max)),
+        (None, None) => format!("any number of {noun}s"),
+    }
+}
+
+/// How a policy check passed: `requirements met`, `valid UTF-8` for a policy that checks
+/// nothing, or `accepted with N repairs`, which says the output differs from the input.
+pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: usize) -> fmt::Result {
+    match repairs {
+        0 if label == "No field restrictions" => out.write_str("valid UTF-8"),
+        0 => out.write_str("requirements met"),
+        n => write!(out, "accepted with {n} repair{} (the output differs)", s(n)),
+    }
 }
 
 /// `,"policy":{"edition":"ID","policy_string":"tp1:..."}`, with the edition's data versions and
@@ -591,28 +707,14 @@ fn policy_limits(policy: &Policy) -> impl Iterator<Item = (Unit, LimitBounds)> +
     .filter(|(_, bounds)| !bounds.is_empty())
 }
 
-/// The policy of a human report: label, repertoire, edition, limits and BOM handling.
-pub(super) fn write_policy_human(out: &mut impl Write, policy: &Policy) -> fmt::Result {
-    write!(out, " | {} (", policy_label(policy))?;
-    if let Some(packs) = policy.repertoire().pack_set() {
-        for (i, pack) in packs.iter().enumerate() {
-            comma(out, i)?;
-            out.write_str(pack.as_str())?;
-        }
-    } else {
-        out.write_str("unrestricted")?;
-    }
-    write!(out, ") | {}", policy.edition().id())?;
-    for (unit, bounds) in policy_limits(policy) {
-        write!(out, " | {} ", unit.id())?;
-        if let Some(min) = bounds.min {
-            write!(out, "{min}")?;
-        }
-        out.write_str("..")?;
-        if let Some(max) = bounds.max {
-            write!(out, "{max}")?;
-        }
-    }
+/// The policy of a human report: its label, which names its packs and limits, the edition and
+/// BOM handling.
+pub(super) fn write_policy_human(
+    out: &mut impl Write,
+    policy: &Policy,
+    label: &str,
+) -> fmt::Result {
+    write!(out, " | {label} | {}", policy.edition().id())?;
     if policy.bom() == BomMode::StripEncodedSignature {
         out.write_str(" | strips a byte-order mark")?;
     }
@@ -941,7 +1043,7 @@ pub(super) fn json_admission(
     Ok(())
 }
 
-/// The report of a policy check or of `target code-bidi`.
+/// The report of a policy check.
 pub(super) fn admission(
     out: &mut Output,
     args: &Args,
@@ -961,7 +1063,9 @@ pub(super) fn admission(
             return Ok(());
         }
         match admission {
-            Admission::Pass(accepted) => human_pass(out, args, cut, edition, accepted)?,
+            Admission::Pass(accepted) => {
+                human_pass(out, args, cut, edition, head, accepted)?;
+            }
             Admission::Refuse(refused) => {
                 human_first_violation(out, edition, refused)?;
                 writeln!(out, " | edition {}", edition.id())?;
@@ -1000,15 +1104,22 @@ fn human_pass(
     args: &Args,
     cut: Cut,
     edition: Edition,
+    head: Head<'_>,
     accepted: &Accepted<'_>,
 ) -> fmt::Result {
     let repairs = accepted.repairs();
+    if head.status == Status::Changed {
+        write!(
+            out,
+            ": the policy repairs {} place{}",
+            repairs.len(),
+            s(repairs.len())
+        )?;
+    } else {
+        pass_words(out, head.name, repairs.len())?;
+    }
     out.write_str(" | output ")?;
     human_counts(out, accepted.counts())?;
-    match repairs.len() {
-        0 => out.write_str(" | no repairs")?,
-        n => write!(out, " | {n} repair{}", s(n))?,
-    }
     writeln!(out, " | edition {}", edition.id())?;
     let unit = accepted.ingress().offset_unit();
     let kept = cut.keep(repairs.len(), args.findings_cap, 0);
@@ -1023,8 +1134,8 @@ fn human_pass(
     )
 }
 
-/// The report of `inspect` or `measure`: an inspection, or the input's encoding failure.
-pub(super) fn inspection(
+/// The report of `measure`: the input's counts, or its encoding failure.
+pub(super) fn measure(
     out: &mut Output,
     args: &Args,
     head: Head<'_>,
@@ -1037,19 +1148,13 @@ pub(super) fn inspection(
         edition,
         ascii: true,
     };
-    let measure = head.operation == "measure";
     report(out, args, head, &[("path", file)], |out, cut| {
         if args.json {
             json_edition(out, edition, cut)?;
             match inspection {
-                Ok(inspection) if measure => {
+                Ok(inspection) => {
                     out.write_str(",\"counts\":")?;
                     records::counts(out, inspection.counts())?;
-                }
-                Ok(inspection) => {
-                    out.write_str(",\"inspection\":")?;
-                    let kept = cut.keep(usize::MAX, args.findings_cap, 0);
-                    records::inspection_kept(out, style, inspection, kept)?;
                 }
                 Err(failure) => {
                     out.write_str(",\"failure\":{\"location\":")?;
@@ -1069,31 +1174,8 @@ pub(super) fn inspection(
                 out.write_str(" | input ")?;
                 human_counts(out, inspection.counts())?;
                 writeln!(out, " | edition {}", edition.id())?;
-                if !measure {
-                    let characters = inspection.characters();
-                    let listed = if args.detail { args.findings_cap } else { 1 };
-                    let kept = cut.keep(characters.items().len(), listed, 0);
-                    let unit = inspection.ingress().offset_unit();
-                    for character in characters.items().iter().take(kept) {
-                        human_character(out, edition, unit, character)?;
-                    }
-                    further(out, kept, characters.total(), "character")?;
-                }
             }
-            Err(failure) => {
-                let span = failure.location();
-                writeln!(
-                    out,
-                    " ({} at bytes {}..{}) | edition {}",
-                    failure.kind(),
-                    span.start,
-                    span.end,
-                    edition.id()
-                )?;
-                if span.start == 0 {
-                    utf16_hint(out, input)?;
-                }
-            }
+            Err(failure) => human_failure(out, edition, input, failure)?,
         }
         if args.detail && cut.detail() {
             writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
@@ -1102,31 +1184,260 @@ pub(super) fn inspection(
     })
 }
 
-/// `  bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, ...)`
-fn human_character(
+/// ` (invalid UTF-8 at bytes 0..1) | edition ID`, and a hint when the input looks like UTF-16.
+fn human_failure(
     out: &mut impl Write,
     edition: Edition,
-    unit: OffsetUnit,
-    character: &CharacterInfo,
+    input: &[u8],
+    failure: &EncodingFailure,
 ) -> fmt::Result {
-    let span = character.location();
-    let scalar = character.scalar();
-    write!(
+    let span = failure.location();
+    writeln!(
         out,
-        "  {} {}..{}  {} (U+{:04X}",
-        unit_words(unit),
+        " ({} at bytes {}..{}) | edition {}",
+        failure.kind(),
         span.start,
         span.end,
-        names::name(edition, scalar),
-        u32::from(scalar)
+        edition.id()
     )?;
-    for class in character.classes().iter() {
-        write!(out, ", {}", class.name())?;
+    if span.start == 0 {
+        utf16_hint(out, input)?;
     }
-    out.write_str(")\n")
+    Ok(())
 }
 
-/// The report of `target terminal`.
+/// The report of `inspect`: the `review@1` classification of the file, or its encoding
+/// failure. A human report gives one line per warning reason with its count and first
+/// location, the described classes in one line each, and how many warning locations it showed;
+/// `--detail` lists every location kept. JSON carries the review record as `review`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn review(
+    out: &mut Output,
+    args: &Args,
+    head: Head<'_>,
+    file: &OsStr,
+    input: &[u8],
+    request: &ReviewRequest,
+    result: Result<&Review, &EncodingFailure>,
+) -> Result<Status, (u8, String)> {
+    let edition = request.edition();
+    report(out, args, head, &[("path", file)], |out, cut| {
+        if args.json {
+            out.write_str(",\"review\":")?;
+            let record = match result {
+                Ok(review) => {
+                    let kept = cut.keep(review.locations().items().len(), usize::MAX, 0);
+                    Ok(ReviewOutcome::Complete(review.truncated(kept)))
+                }
+                Err(failure) => Ok(ReviewOutcome::InvalidEncoding(*failure)),
+            };
+            write_json(out, request, &record, true)?;
+            if args.detail && cut.detail() {
+                json_source(out, "source", input)?;
+            }
+            return Ok(());
+        }
+        let review = match result {
+            Ok(review) => review,
+            Err(failure) => {
+                human_failure(out, edition, input, failure)?;
+                if args.detail && cut.detail() {
+                    writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
+                }
+                return Ok(());
+            }
+        };
+        let warnings = review.warnings();
+        if warnings > 0 {
+            writeln!(out, ": {warnings} warning location{}", s(warnings))?;
+        } else {
+            out.write_char('\n')?;
+            let counts = review.counts();
+            let lines = text_lines(input);
+            writeln!(
+                out,
+                "  UTF-8, {} character{}, {lines} line{}",
+                counts.graphemes,
+                s(counts.graphemes),
+                s(lines)
+            )?;
+        }
+        let items = review.locations().items();
+        let kept = cut.keep(items.len(), usize::MAX, 0);
+        let items = items.get(..kept).unwrap_or(items);
+        let shown = if args.detail {
+            let listed = items.iter().filter(|l| l.class().is_warning()).count();
+            for location in items {
+                human_review_location(out, edition, location)?;
+            }
+            listed
+        } else {
+            human_review_rows(out, edition, review, items)?
+        };
+        for (class, title) in [
+            (
+                text_policy::inspection::review::ReviewClass::Typography,
+                "Typography",
+            ),
+            (
+                text_policy::inspection::review::ReviewClass::Layout,
+                "Layout",
+            ),
+        ] {
+            let described: Vec<String> = review
+                .reason_counts()
+                .filter(|(reason, _)| reason.class() == class)
+                .map(|(reason, count)| format!("{} ({count})", reason.label()))
+                .collect();
+            if !described.is_empty() {
+                writeln!(out, "  {title}: {}", described.join(", "))?;
+            }
+        }
+        let shown = u64::try_from(shown).unwrap_or(u64::MAX);
+        if shown < warnings {
+            writeln!(out, "  {shown} of {warnings} warning locations shown")?;
+        }
+        if args.detail && cut.detail() {
+            writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
+        }
+        Ok(())
+    })
+}
+
+/// Lines of a text: line feeds, and one more for text after the last.
+fn text_lines(input: &[u8]) -> usize {
+    let feeds = input.iter().filter(|&&b| b == b'\n').count();
+    feeds + usize::from(input.last().is_some_and(|&b| b != b'\n'))
+}
+
+/// One line per warning reason: its label, its count, and its first location when the review
+/// kept it. Returns how many locations the lines show.
+fn human_review_rows(
+    out: &mut impl Write,
+    edition: Edition,
+    review: &Review,
+    items: &[ReviewLocation],
+) -> Result<usize, fmt::Error> {
+    let rows: Vec<(ReviewReason, u64)> = review
+        .reason_counts()
+        .filter(|(reason, _)| reason.class().is_warning())
+        .collect();
+    let width = rows
+        .iter()
+        .map(|(reason, _)| reason.label().len())
+        .max()
+        .unwrap_or(0);
+    let mut shown = 0;
+    for (reason, count) in rows {
+        write!(out, "  {:<width$} {count:>5}", reason.label())?;
+        if let Some(location) = items.iter().find(|location| location.reason() == reason) {
+            shown += 1;
+            write!(out, "  {}:{}  ", location.line(), location.column())?;
+            location_sample(out, edition, location)?;
+        }
+        out.write_char('\n')?;
+    }
+    Ok(shown)
+}
+
+/// `  4:18  bytes 37..40  Direction override  U+202E RIGHT-TO-LEFT OVERRIDE (also: ...)`
+fn human_review_location(
+    out: &mut impl Write,
+    edition: Edition,
+    location: &ReviewLocation,
+) -> fmt::Result {
+    let span = location.location();
+    write!(
+        out,
+        "  {}:{}  bytes {}..{}  {}  ",
+        location.line(),
+        location.column(),
+        span.start,
+        span.end,
+        location.reason().label()
+    )?;
+    location_sample(out, edition, location)?;
+    let secondary: Vec<&str> = location
+        .secondary()
+        .iter()
+        .map(ReviewReason::label)
+        .collect();
+    if !secondary.is_empty() {
+        write!(out, " (also: {})", secondary.join(", "))?;
+    }
+    out.write_char('\n')
+}
+
+/// What a location holds, in printable ASCII: a tag run's decoded text, a selector run's
+/// possible bytes, a mixed-script word with its odd letter, or the first character's code
+/// point and name.
+fn location_sample(
+    out: &mut impl Write,
+    edition: Edition,
+    location: &ReviewLocation,
+) -> fmt::Result {
+    if let Some(tags) = location.tags().filter(|tags| tags.length() > 0) {
+        write!(
+            out,
+            "{} hidden tag letter{} spelling \"{}\"",
+            tags.length(),
+            s(tags.length()),
+            escape(tags.text().as_bytes())
+        )?;
+        if tags.is_truncated() {
+            out.write_str("...")?;
+        }
+        return Ok(());
+    }
+    if let Some(bytes) = location.possible_bytes() {
+        write!(
+            out,
+            "{} selector{}; possible byte encoding:",
+            bytes.length(),
+            s(bytes.length())
+        )?;
+        for byte in bytes.bytes() {
+            write!(out, " {byte:02x}")?;
+        }
+        if let Some(text) = bytes.text() {
+            write!(out, " \"{}\"", escape(text.as_bytes()))?;
+        }
+        return Ok(());
+    }
+    if let Some(word) = location.word()
+        && let Some(odd) = word.odd().items().first()
+    {
+        let scripts: Vec<&str> = odd.scripts().iter().map(|script| script.name()).collect();
+        write!(
+            out,
+            "U+{:04X} {} ({})",
+            u32::from(odd.scalar()),
+            names::name(edition, odd.scalar()),
+            scripts.join(", ")
+        )?;
+        if let Some(majority) = word.majority() {
+            write!(out, " in a {} word", majority.name())?;
+        }
+        return Ok(());
+    }
+    let scalars = location.scalars();
+    if let Some(&first) = scalars.items().first() {
+        write!(
+            out,
+            "U+{:04X} {}",
+            u32::from(first),
+            names::name(edition, first)
+        )?;
+        if scalars.total() > 1 {
+            write!(out, " and {} more", scalars.total() - 1)?;
+        }
+    }
+    Ok(())
+}
+
+/// The report of `target terminal-output` or `target terminal-paste`: the most serious finding
+/// in the headline, a count of each kind, and with `--detail` every finding kept, its plain
+/// words first and the terminal terms after.
 pub(super) fn terminal(
     out: &mut Output,
     args: &Args,
@@ -1136,32 +1447,38 @@ pub(super) fn terminal(
     bytes: &[u8],
     check: &Check,
 ) -> Result<Status, (u8, String)> {
-    let total = u64::try_from(check.findings.len() + check.omitted).unwrap_or(u64::MAX);
     report(out, args, head, &[("path", file)], |out, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
         if args.json {
-            let omitted = check.omitted + (check.findings.len() - kept);
+            let omitted = check.total - u64::try_from(kept).unwrap_or(u64::MAX);
             write!(
                 out,
-                ",\"edition\":\"{}\",\"rules_version\":{},\"scanned\":[0,{}],\"omitted_findings\":{omitted},\"findings\":[",
+                ",\"edition\":\"{}\",\"rules_version\":{},\"scanned\":[0,{}],\"total\":{},\"omitted_findings\":{omitted},\"kinds\":[",
                 edition.id(),
                 super::terminal::RULES_VERSION,
                 bytes.len(),
+                check.total,
             )?;
+            for (i, (kind, count)) in check.kinds.iter().enumerate() {
+                comma(out, i)?;
+                write!(out, "{{\"kind\":\"{kind}\",\"count\":{count}}}")?;
+            }
+            out.write_str("],\"findings\":[")?;
             for (i, finding) in check.findings.iter().take(kept).enumerate() {
                 comma(out, i)?;
                 write!(
                     out,
-                    "{{\"rule\":\"{}\",\"stage\":\"{}\",\"source\":",
-                    finding.rule,
-                    finding.stage.id()
+                    "{{\"kind\":\"{}\",\"source\":[{},{}],\"message\":",
+                    finding.kind, finding.source.start, finding.source.end
                 )?;
-                match &finding.source {
-                    Some(span) => write!(out, "[{},{}]", span.start, span.end)?,
-                    None => out.write_str("null")?,
+                records::string(out, finding.message, true)?;
+                out.write_str(",\"detail\":")?;
+                records::string(out, finding.detail, true)?;
+                if let Some(complete) = finding.complete {
+                    write!(out, ",\"complete\":{complete},\"excerpt\":")?;
+                    let excerpt = bytes.get(finding.source.clone()).unwrap_or_default();
+                    json_escaped(out, excerpt.get(..64).unwrap_or(excerpt))?;
                 }
-                out.write_str(",\"message\":")?;
-                records::string(out, &finding.message, true)?;
                 out.write_char('}')?;
             }
             out.write_char(']')?;
@@ -1170,25 +1487,48 @@ pub(super) fn terminal(
             }
             return Ok(());
         }
-        if let Some((rule, span)) = &check.deciding {
-            write!(out, " ({rule}")?;
-            if let Some(span) = span {
-                write!(out, " at bytes {}..{}", span.start, span.end)?;
+        if let Some((kind, span)) = &check.worst {
+            write!(out, " ({kind} at bytes {}..{}", span.start, span.end)?;
+            if check.total > 1 {
+                write!(out, "; {} findings", check.total)?;
             }
             out.write_char(')')?;
         }
         writeln!(out, " | edition {}", edition.id())?;
-        let listed = if args.detail { kept } else { kept.min(1) };
-        for finding in check.findings.iter().take(listed) {
-            write!(out, "  {}", finding.stage.id())?;
-            if let Some(span) = &finding.source {
-                write!(out, " bytes {}..{}", span.start, span.end)?;
+        if !args.detail {
+            if let Some((kind, span)) = &check.worst
+                && let Some(finding) = check
+                    .findings
+                    .iter()
+                    .find(|f| f.kind == *kind && f.source == *span)
+            {
+                writeln!(out, "  {}", finding.message)?;
             }
-            writeln!(out, "  {}", escape(finding.message.as_bytes()))?;
-        }
-        further(out, listed, total, "finding")?;
-        if args.detail && cut.detail() {
-            writeln!(out, "  Source {}  {}", super::quote(file), escape(bytes))?;
+            if check.kinds.len() > 1 || check.total > 1 {
+                let kinds: Vec<String> = check
+                    .kinds
+                    .iter()
+                    .map(|(kind, count)| format!("{kind} {count}"))
+                    .collect();
+                writeln!(out, "  Found: {}", kinds.join(", "))?;
+            }
+        } else {
+            for finding in check.findings.iter().take(kept) {
+                write!(
+                    out,
+                    "  bytes {}..{}  {}",
+                    finding.source.start, finding.source.end, finding.message
+                )?;
+                if finding.complete.is_some() {
+                    let excerpt = bytes.get(finding.source.clone()).unwrap_or_default();
+                    write!(out, " [{}]", escape(excerpt.get(..64).unwrap_or(excerpt)))?;
+                }
+                writeln!(out, "\n      {}: {}", finding.kind, finding.detail)?;
+            }
+            further(out, kept, check.total, "finding")?;
+            if cut.detail() {
+                writeln!(out, "  Source {}  {}", super::quote(file), escape(bytes))?;
+            }
         }
         Ok(())
     })
