@@ -162,3 +162,20 @@ field/source@1:any texts=829e3916c0bc a catalogue example of an ideographic spac
 refusal/source@1:any texts=30b39df6fb30 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
 field/source@1:latin-text@1 texts=2c1fdda88ce8 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
 refusal/source@1:latin-text@1 texts=a1d8b12fa365 a catalogue example of an ideographic space between Latin and Japanese names joined the probe texts
+rule/direction-marks@1 texts=edcd6856343c direction-marks@1 matches a mark at either edge too; the rule's catalogue examples changed to the repairs and a leading mark in source
+rule/controls@1 texts=8c08b3c5febd the rule's catalogue examples changed to the repairs and a leading mark in source
+rule/line-breaks@1 texts=9909ae3fe610 the rule's catalogue examples changed to the repairs and a leading mark in source
+repertoire/cyrillic-text@1 texts=3096e4d7d485 the rule's catalogue examples changed to the repairs and a leading mark in source
+repertoire/east-asian-text@1 texts=4c6432ef1c0b the rule's catalogue examples changed to the repairs and a leading mark in source
+repertoire/greek-text@1 texts=372600c1742d the rule's catalogue examples changed to the repairs and a leading mark in source
+repertoire/latin-text@1 texts=83c4af408088 the rule's catalogue examples changed to the repairs and a leading mark in source
+field/label@1:any scalars=072e7378adb3 contexts=a435f8a9be13 texts=68500f628d84 direction-marks@1 matches every direction mark and label@1 repairs it by removal
+refusal/label@1:any scalars=e5973273d556 contexts=a5951fa823d6 texts=a8a860c68f29 direction-marks@1 matches every direction mark and label@1 repairs it by removal
+field/label@1:latin-text@1 scalars=d02a5cebbdb6 contexts=aeb343ebeb91 texts=8257446775cb direction-marks@1 matches every direction mark and label@1 repairs it by removal
+refusal/label@1:latin-text@1 scalars=a1ea9cfa9319 contexts=f4d5048f325d texts=79a1b5203aae direction-marks@1 matches every direction mark and label@1 repairs it by removal
+field/prose@1:latin-text@1 texts=59c74752cccd the rule's catalogue examples changed to the repairs and a leading mark in source
+refusal/prose@1:latin-text@1 texts=36627737296c the rule's catalogue examples changed to the repairs and a leading mark in source
+field/source@1:any texts=c6b9f87b870a source@1 refuses a direction mark at either edge too; the rule's catalogue examples changed to the repairs and a leading mark in source
+refusal/source@1:any texts=b2ea0187c06d source@1 refuses a direction mark at either edge too; the rule's catalogue examples changed to the repairs and a leading mark in source
+field/source@1:latin-text@1 texts=c369a39745d6 source@1 refuses a direction mark at either edge too; the rule's catalogue examples changed to the repairs and a leading mark in source
+refusal/source@1:latin-text@1 texts=ae8db0a24f36 source@1 refuses a direction mark at either edge too; the rule's catalogue examples changed to the repairs and a leading mark in source

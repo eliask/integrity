@@ -112,7 +112,7 @@ def digest_vector(domain, value):
 REPAIRABLE = {
     "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
     "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
-    "detached-marks@1": False, "direction-marks@1": False, "emoji@1": False,
+    "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
     "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
@@ -140,12 +140,14 @@ PRESETS = {
         **dict.fromkeys(
             [
                 *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
-                "styled-alphanumerics@1", "mixed-script-words@1", "direction-marks@1",
-                "blank-substitutes@1",
+                "styled-alphanumerics@1", "mixed-script-words@1", "blank-substitutes@1",
             ],
             "reject",
         ),
-        **dict.fromkeys([*PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "non-nfc@1"], "repair"),
+        **dict.fromkeys(
+            [*PASTE_REPAIRS, *FOLDS, "direction-marks@1", "outer-whitespace@1", "non-nfc@1"],
+            "repair",
+        ),
     },
     # Literal source text: rejects every hidden character, repairs nothing.
     "source@1": dict.fromkeys(

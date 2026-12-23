@@ -296,7 +296,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
     (RuleId::CR_V1, Action::Repair),
     (RuleId::DETACHED_MARKS_V1, Action::Reject),
-    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
+    (RuleId::DIRECTION_MARKS_V1, Action::Repair),
     (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
     (RuleId::HYPHEN_VARIANTS_V1, Action::Repair),
     (RuleId::INVISIBLES_V1, Action::Reject),

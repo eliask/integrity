@@ -35,9 +35,10 @@ const HORIZONTAL: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 8] = [
+const ALL_REPAIRS: [RuleId; 9] = [
     RuleId::CR_V1,
     RuleId::SOFT_HYPHENS_V1,
+    RuleId::DIRECTION_MARKS_V1,
     RuleId::PASTE_DEBRIS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
@@ -513,15 +514,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         });
     }
     if rule == RuleId::DIRECTION_MARKS_V1 {
-        let mark = |c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
-        let scalars: Vec<_> = input.char_indices().collect();
-        let only_marks = scalars.iter().all(|&(_, c)| mark(c));
-        return scalars
-            .iter()
-            .enumerate()
-            .filter(|&(i, &(_, c))| mark(c) && (only_marks || (i != 0 && i + 1 != scalars.len())))
-            .map(|(_, &(at, c))| (at..at + c.len_utf8(), scalar_kind(c)))
-            .collect();
+        return scalar_findings(|c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'));
     }
     if rule == RuleId::OBJECT_REPLACEMENTS_V1 {
         return scalar_findings(|c| c == '\u{FFFC}');
@@ -671,6 +664,8 @@ impl ReferenceField {
             independent_cr_matches(input)
         } else if rule == RuleId::PASTE_DEBRIS_V1 {
             independent_paste_debris_matches(input)
+        } else if rule == RuleId::DIRECTION_MARKS_V1 {
+            independent_scalar_matches(input, |c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'))
         } else if rule == RuleId::SPACE_VARIANTS_V1 {
             independent_space_variants(input)
         } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
@@ -2325,8 +2320,14 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
     }
     assert_eq!(checked.len(), 6);
 
-    // Ensure all 8 repair rules appear in ALL_REPAIRS constant.
-    assert_eq!(ALL_REPAIRS.len(), 8);
+    // Every repairable rule appears in ALL_REPAIRS.
+    assert_eq!(
+        ALL_REPAIRS.len(),
+        RuleId::ALL
+            .iter()
+            .filter(|rule| rule.repair_impact().is_some())
+            .count()
+    );
 }
 
 #[test]
@@ -3249,19 +3250,31 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
 }
 
 #[test]
-fn direction_marks_pass_at_an_edge_and_refuse_inside() {
+fn direction_marks_match_everywhere_and_repair_by_removal() {
     let marks = unrestricted_policy([(RuleId::DIRECTION_MARKS_V1, Action::Reject)]);
+    let repair = unrestricted_policy([(RuleId::DIRECTION_MARKS_V1, Action::Repair)]);
     let bidi = unrestricted_policy([(RuleId::BIDI_CONTROLS_V1, Action::Reject)]);
     let invisibles = unrestricted_policy([(RuleId::INVISIBLES_V1, Action::Reject)]);
     for mark in ['\u{200E}', '\u{200F}', '\u{061C}'] {
-        // A mark at either edge of a name sets its direction and passes.
-        for text in [
-            format!("\u{05D3}\u{05D5}\u{05D3}{mark}"),
-            format!("{mark}abc"),
+        // At either edge: a leading mark can turn a viewer's paragraph around.
+        for (text, span) in [
+            (
+                format!("\u{05D3}\u{05D5}\u{05D3}{mark}"),
+                exact(6, 6 + mark.len_utf8()),
+            ),
+            (format!("{mark}abc"), exact(0, mark.len_utf8())),
         ] {
-            assert!(passes(&marks, text.as_str()), "{text:?}");
+            assert_rule_refusal(
+                &refuse(&marks, text.as_str()),
+                CheckPoint::Candidate,
+                RuleId::DIRECTION_MARKS_V1,
+                span,
+                scalar_kind(mark),
+                &text,
+            );
         }
         // Inside, it can reorder what is shown: x.exe reads as the start in an RTL context.
+        // The repair removes it, so the name shows its stored order.
         let inside = format!("\u{0635}\u{0648}\u{0631}\u{0629} photo.png{mark}x.exe");
         assert_rule_refusal(
             &refuse(&marks, inside.as_str()),
@@ -3271,31 +3284,26 @@ fn direction_marks_pass_at_an_edge_and_refuse_inside() {
             scalar_kind(mark),
             &inside,
         );
-        // A text of nothing but marks marks no text.
+        assert_eq!(
+            accept(&repair, inside.as_str()).as_str(),
+            "\u{0635}\u{0648}\u{0631}\u{0629} photo.pngx.exe"
+        );
         let alone = format!("{mark}{mark}");
         assert_eq!(refuse(&marks, alone.as_str()).total(), 2, "{alone:?}");
+        assert_eq!(accept(&repair, alone.as_str()).as_str(), "");
         // The marks belong to this rule alone.
         assert!(passes(&bidi, inside.as_str()), "{inside:?}");
         assert!(passes(&invisibles, inside.as_str()), "{inside:?}");
-        assert_eq!(
-            independent_rule_matches(RuleId::DIRECTION_MARKS_V1, &inside).len(),
-            1
-        );
     }
-    // label@1 rejects the rule after trimming, so a mark before trailing spaces is at the edge.
+    // label@1 repairs the rule: a name-final mark goes, and the name passes with one repair.
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    assert_eq!(
-        accept(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ").as_str(),
-        "\u{05D3}\u{05D5}\u{05D3}\u{200F}"
-    );
-    assert_eq!(
-        witnesses(&refuse(&label, "a\u{200F}b")),
-        ["direction-marks@1 E[1,4)"]
-    );
+    let accepted = accept(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
+    assert_eq!(accepted.as_str(), "\u{05D3}\u{05D5}\u{05D3}");
+    assert_eq!(accept(&label, "a\u{200F}b").as_str(), "ab");
 }
 
 #[test]
@@ -3365,14 +3373,13 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    // Layout, LF and CRLF line endings, NFD, typography, Braille, joiners that spelling needs
-    // and a direction mark at the very end pass unchanged.
+    // Layout, LF and CRLF line endings, NFD, typography, Braille and joiners that spelling
+    // needs pass unchanged.
     for text in [
         "fn main() {\r\n\tlet x = 1;   \r\n}\n\n",
         "cafe\u{0301} \u{00A0} a  b \u{2011}",
         "\u{2801}\u{2800}\u{2803} \u{FF41} \u{3042}\u{3000}\u{3044}",
         "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
-        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}",
     ] {
         let accepted = accept(&source, text);
         assert_eq!(accepted.as_str(), text);
@@ -3387,6 +3394,12 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         // terminators, object placeholders, Braille blanks, unassigned code points and
         // noncharacters, and a lone CR.
         ("a\u{200E}b", "direction-marks@1 E[1,4)"),
+        // A direction mark at the very start or end, too.
+        ("\u{200F}// note", "direction-marks@1 E[0,3)"),
+        (
+            "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}",
+            "direction-marks@1 E[8,11)",
+        ),
         ("a\u{200F}b", "direction-marks@1 E[1,4)"),
         ("a\u{061C}b", "direction-marks@1 E[1,3)"),
         ("a\u{00AD}b", "soft-hyphens@1 E[1,3)"),

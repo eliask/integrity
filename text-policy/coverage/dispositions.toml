@@ -166,13 +166,6 @@ relation = "superset"
 note = "The three direction marks; the other Bidi_Control scalars are bidi-controls@1's."
 
 [[disposition]]
-predicate = "rule/direction-marks@1"
-kind = "rule"
-definition = "direction-marks@1"
-relation = "conditional"
-mechanism = "direction-mark-edges"
-
-[[disposition]]
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
@@ -473,12 +466,6 @@ status = "matches only"
 facts = ["rule/tag-payloads@1", "exempt/invisibles@1/emoji-sequence"]
 tests = ["complete_flag_contexts_and_every_other_tag_payload", "arbitrary_text_without_tag_payload_passes_hidden_content"]
 note = "Flag tag sequences are counted; every other payload is a match."
-
-[[mechanism]]
-id = "direction-mark-edges"
-status = "exercised"
-facts = ["rule/direction-marks@1"]
-tests = ["direction_marks_pass_at_an_edge_and_refuse_inside"]
 
 [[mechanism]]
 id = "braille-blanks"
