@@ -1,6 +1,19 @@
-# Check text fields in Rust
+# Check text before you trust it
 
-Give each text field a policy built from a preset, a repertoire and the field's limits, store the policy's pinned `tp1:` string, and publish only the text that `Policy::admit` accepts. A refusal or an `OperationError` means nothing is published. [Configurations for common destinations](docs/destinations.md)
+To check files, run the command-line inspector, `text-inspect`: `text-inspect FILE...` says what deserves attention in each file, and `text-inspect --policy source@1 FILE...` refuses direction controls, hidden characters and terminal controls in source code, with one `PATH:LINE:COL` line per finding. To check a text field in an application, give the field a policy built from a preset, a repertoire and the field's limits, store the policy's pinned `tp1:` string, and publish only the text that `Policy::admit` accepts. [Inspector guide](docs/inspector.md) · [Configurations for common destinations](docs/destinations.md)
+
+## Check files from the command line
+
+Build the inspector once from the root of a checkout, with Rust 1.95 or newer, then run it:
+
+```sh
+cargo build --release --locked -p text-policy --bin text-inspect
+target/release/text-inspect copied.txt
+target/release/text-inspect --policy prose@1 --allow latin-text@1 notes.txt
+git ls-files -z | target/release/text-inspect --policy source@1 --files-from - --null --format github
+```
+
+The first line lists unusual characters with their line and column, the second checks a file as a multiline prose field restricted to Latin text, and the third checks every tracked file in CI, one GitHub annotation per finding. Exit status 0 means every file passed, 1 that a check found something, 2 a usage or read error, 3 a check stopped by a cap and 4 an edition this build lacks. `-o clean.txt` writes the accepted text of a policy check to a new file. The guide defines the terms the reports use, such as preset, repertoire, grapheme and candidate check. [Inspector guide](docs/inspector.md#terms) · [Recipes](docs/recipes.md)
 
 ## Use it in Rust
 
@@ -48,10 +61,6 @@ The limits are part of the policy, so `"   "` is refused: once trimmed, it has n
 - **Admission is stable.** Editions, `PolicyBuilder`, `Policy::parse` and `Policy::admit`, `Options`, `Input`, and everything an admission returns: `Accepted`, `Refused`, the repair ledger and the locations. These are the first release's compatibility promise. The C library's admission interface, ABI version 4, offers the same operations to C, Python and JavaScript. [Operations by tier](docs/guarantees.md#stability-tiers) · [C, Python and WebAssembly](../text-policy-ffi/README.md)
 - **Inspection is experimental.** `text_policy::inspection` counts what a text contains, with no policy. Its vocabulary, counting rules and result shape are versioned together by the format tag `inspection-experimental-3` (`INSPECTION_FORMAT`), which can change in any release; check it before reading a result. [Inspect a text](docs/design.md#inspect-a-text-experimental)
 - **Integrations carry no promise.** `Edition::unicode()` hands out the bounded-unicode tables that the inspector's `anatomy` and the debugger read, the Cargo feature `unstable-retained-heap` adds `Admission::retained_heap_bytes` for the debugger's retention budget, and `escape` writes the inspector's escaped notation. They follow this release's internals.
-
-## Check a file from the command line
-
-The inspector, `text-inspect`, is built from the source repository. Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the root of a checkout to list unusual characters with their byte ranges. Add `--field prose@1 --unrestricted` to check the file as a prose field, or run `cargo run --locked -p text-policy --bin text-inspect -- --print-policy-string --policy-string prose@1:any` to get a configuration's pinned string. [Inspector guide](docs/inspector.md)
 
 ## Choose a field profile
 
