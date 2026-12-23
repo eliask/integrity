@@ -13,6 +13,36 @@ pub fn cmp_utf16(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
+/// Write a string for a report a person or a terminal reads, not for a canonical form: as JSON
+/// escapes it, and DEL and the C1 controls (U+007F..=U+009F) too, so no raw control byte reaches
+/// the output; with `ascii`, every other non-ASCII scalar as `\uXXXX` as well.
+pub fn write_report_string(
+    out: &mut (impl fmt::Write + ?Sized),
+    value: &str,
+    ascii: bool,
+) -> fmt::Result {
+    out.write_char('"')?;
+    for c in value.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            '\x08' => out.write_str("\\b")?,
+            '\t' => out.write_str("\\t")?,
+            '\n' => out.write_str("\\n")?,
+            '\x0C' => out.write_str("\\f")?,
+            '\r' => out.write_str("\\r")?,
+            '\0'..='\u{1F}' | '\u{7F}'..='\u{9F}' => write!(out, "\\u{:04x}", u32::from(c))?,
+            c if ascii && !c.is_ascii() => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    write!(out, "\\u{unit:04x}")?;
+                }
+            }
+            c => out.write_char(c)?,
+        }
+    }
+    out.write_char('"')
+}
+
 /// Write a string formatted according to RFC 8785 §3.2.2.2 minimal escaping.
 pub fn write_jcs_string(s: &str, out: &mut impl fmt::Write) -> fmt::Result {
     out.write_char('"')?;

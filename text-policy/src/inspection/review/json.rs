@@ -357,26 +357,7 @@ impl<W: Write + ?Sized> Write for AsDyn<'_, W> {
 }
 
 fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) -> fmt::Result {
-    out.write_char('"')?;
-    for c in value.chars() {
-        match c {
-            '"' => out.write_str("\\\"")?,
-            '\\' => out.write_str("\\\\")?,
-            '\x08' => out.write_str("\\b")?,
-            '\t' => out.write_str("\\t")?,
-            '\n' => out.write_str("\\n")?,
-            '\x0C' => out.write_str("\\f")?,
-            '\r' => out.write_str("\\r")?,
-            c if u32::from(c) < 0x20 => write!(out, "\\u{:04x}", u32::from(c))?,
-            c if ascii && !c.is_ascii() => {
-                for unit in c.encode_utf16(&mut [0; 2]) {
-                    write!(out, "\\u{unit:04x}")?;
-                }
-            }
-            c => out.write_char(c)?,
-        }
-    }
-    out.write_char('"')
+    crate::json::write_report_string(out, value, ascii)
 }
 
 const fn encoding_id(encoding: SourceEncoding) -> &'static str {
@@ -401,5 +382,21 @@ const fn encoding_error_id(kind: EncodingErrorKind) -> &'static str {
         EncodingErrorKind::UnpairedHighSurrogate => "unpaired_high_surrogate",
         EncodingErrorKind::UnpairedLowSurrogate => "unpaired_low_surrogate",
         EncodingErrorKind::OddUtf16ByteLength => "odd_utf16_byte_length",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::string;
+
+    #[test]
+    fn strings_escape_del_and_the_c1_controls_as_well_as_c0() {
+        for ascii in [false, true] {
+            let mut out = String::new();
+            string(&mut out, "a\u{1B}\u{7F}\u{85}\u{9B}b", ascii).unwrap();
+            assert_eq!(out, "\"a\\u001b\\u007f\\u0085\\u009bb\"");
+        }
     }
 }

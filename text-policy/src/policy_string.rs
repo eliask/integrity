@@ -133,12 +133,12 @@ pub struct PolicyStringError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct EditionName {
     bytes: [u8; Self::CAPACITY],
-    len: usize,
+    len: u8,
     cut: bool,
 }
 
 impl EditionName {
-    const CAPACITY: usize = 64;
+    const CAPACITY: usize = 32;
     const NONE: Self = Self {
         bytes: [0; Self::CAPACITY],
         len: 0,
@@ -157,7 +157,7 @@ impl EditionName {
 
     fn as_str(&self) -> &str {
         self.bytes
-            .get(..self.len)
+            .get(..usize::from(self.len))
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .unwrap_or_default()
     }
