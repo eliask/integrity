@@ -3,7 +3,7 @@
 # Cases live in cases/*.toml and never name a component or a rule. destinations/check.py
 # reads this file, the cases and the evidence named below.
 
-evidence = "evidence/2026-12-23-typography.jsonl"
+evidence = "evidence/2026-12-24-direction-marks.jsonl"
 
 # Observers. Each is pinned by version and by the digest of what ran, and an evidence run that
 # used anything else is invalid.
