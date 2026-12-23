@@ -2,7 +2,7 @@
 
 `core@1` decides whether one field's text is admitted under a pinned `tp1:` policy: strict decoding, the policy's repair passes in a fixed order, a guard on the repaired candidate, NFC, and a check of the final output. A pass returns the accepted text with a complete repair ledger; a refusal returns every violation at the first stage that fails. To check an implementation, compare its decisions and ledgers with the semantic vectors; to check a ledger, replay each pass's records on that pass's input, which proves reconstruction, and evaluate the policy independently, which proves authorization. [Policy string 1](policy-string-1.md) · [Policy catalogue](../docs/policies.md) · [Semantic vectors](vectors/semantic-core-1.json)
 
-Take the Unicode data and algorithms from the edition the policy names, and the matcher definitions, match boundaries and selector behaviour from the policy catalogue.
+Take the Unicode data and algorithms from the edition the policy names, and the matcher definitions, match boundaries and selector behaviour from the policy catalogue, whose Location column gives each rule's match boundaries with an example. [Rule catalogue](../docs/policies.md#first-principles-rules)
 
 ## Evaluation stages
 
@@ -18,7 +18,7 @@ Let `x` be the strictly decoded original text, `c` the candidate after the preli
 
 An unrestricted repertoire supplies a predicate that always succeeds. The source `x` has no rule guard. For example, label edge trimming removes a leading TAB before the candidate guards see it. With `repair(non-nfc@1)` alone, `"e\u{0301}"` reaches NFC and passes as `"\u{00E9}"`. With the Latin repertoire also selected, `"\u{212A}"` fails on the candidate even though its NFC is `"K"`. Candidate guards therefore constrain source spellings after authorized preliminary changes.
 
-An implementation can reuse the candidate results for byte-identical output, so that an occurrence is never reported twice, but it still checks the repair postconditions. It can establish a postcondition by construction, as this implementation does for CR and NFC. These shortcuts must preserve the outcome, the violations and the ledger. [`Stages::run` and `check` in admission.rs](../src/admission.rs)
+An implementation can reuse the candidate results for byte-identical output, so that an occurrence is never reported twice, but it still checks the repair postconditions. It can establish a postcondition by construction, as this implementation does for CR and NFC. These shortcuts must preserve the outcome, the violations and the ledger.
 
 ## Refusals
 
@@ -49,9 +49,9 @@ A refusal carries the exact number of violations for each subject (each rule, th
 
 ### Active matchers
 
-At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, and each occurrence is a violation.
+At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, which the catalogue's Location column gives, and each occurrence is a violation.
 
-For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation (U+3001, U+3002, U+300C, U+300D, U+300E, U+300F, U+3010, U+3011, U+30FB, U+301C, U+FF01, U+FF1F, U+FF08, U+FF09, U+FF0C, U+FF1A, U+FF1B), or U+3007 are admitted (while `cjk-limited@1` under the repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings). [`Matcher` and `run` in matchers.rs](../src/matchers.rs) · [`check` in admission.rs](../src/admission.rs)
+For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation (U+3001, U+3002, U+300C, U+300D, U+300E, U+300F, U+3010, U+3011, U+30FB, U+301C, U+FF01, U+FF1F, U+FF08, U+FF09, U+FF0C, U+FF1A, U+FF1B), or U+3007 are admitted (while `cjk-limited@1` under the repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings).
 
 ### Length limits
 
@@ -73,7 +73,7 @@ The ingress map projects decoded `x` back to the original input scalar by scalar
 
 ### Executed refusal examples
 
-Each row is what `text-inspect` reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
+Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
 
 The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Row 17 fails at the output check, after NFC reorders the virama; row 18 at the candidate check, before NFC could put the virama last.
 
@@ -105,7 +105,7 @@ The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is 
 | 24 | `e\u0301` | `-M scalars=1` | Output | Scalar maximum 1, actual 2, whole field |
 | 25 | `ab` | `-M graphemes=1` | Output | Grapheme maximum 1, actual 2, whole field |
 
-Row 15 refuses because U+0600 is a prepended concatenation mark: deleting the non-joiner would join it to the following space. Run a row from the repository root by substituting its input and expanded options; this runs row 1. In the JSON report, `refusal.at` is the failing check, `refusal.counts` the exact count per subject and `refusal.violations.items` the violations in order, each with its reason and location.
+Row 15 refuses because U+0600 is a prepended concatenation mark: deleting the non-joiner would join it to the following space. The release packages do not include `text-inspect`; build it in a checkout of the source repository and run a row from its root by substituting the row's input and expanded options. This runs row 1. In the JSON report, `refusal.at` is the failing check, `refusal.counts` the exact count per subject and `refusal.violations.items` the violations in order, each with its reason and location.
 
 ```sh
 cargo build --locked --offline -p text-policy --bin text-inspect
@@ -113,7 +113,7 @@ printf '%b' '\x03a\u202e' |
   target/debug/text-inspect --json --detail --reject controls@1 --reject bidi-controls@1 -
 ```
 
-The `a_repaired_rule_matching_the_output_refuses_with_still_matches` test exercises `StillMatches`: with `paste-debris@1` and `non-nfc@1` repaired, U+200B in `"a\u{0303}\u{200B}\u{0E01}"` survives the paste repair but matches it again after NFC. Repair postconditions run in the same output check as rejected rules. [`a_repaired_rule_matching_the_output_refuses_with_still_matches` in profile.rs](../src/profile.rs) · [`check` in admission.rs](../src/admission.rs)
+With `paste-debris@1` and `non-nfc@1` repaired, U+200B in `"a\u{0303}\u{200B}\u{0E01}"` survives the paste repair but matches it again after NFC, so the output check refuses with `StillMatches`. Repair postconditions run in the same output check as rejected rules.
 
 ## Coordinate units
 
@@ -135,7 +135,7 @@ Compare results across bindings after converting ranges to one coordinate system
 
 ## Coordinate ceiling
 
-This implementation addresses text with 32-bit offsets, so its input and output caps are at most 4,294,967,295 bytes. A larger requested cap is clamped to that value, and the cap accessors (`Options::input_bytes`, `output_bytes`) report the clamped value. The storage cap is not clamped. [`Options` in execution.rs](../src/execution.rs) · [The caps and their defaults](../docs/guarantees.md#enforced-limits)
+This implementation addresses text with 32-bit offsets, so its input and output caps are at most 4,294,967,295 bytes. A larger requested cap is clamped to that value, and the cap accessors (`Options::input_bytes`, `output_bytes`) report the clamped value. The storage cap is not clamped. [The caps and their defaults](../docs/guarantees.md#enforced-limits)
 
 An input longer than the input cap is not decoded or evaluated, and an evaluation that needs more output or working storage than its cap stops. Either is an operation error (`OperationError::InputTooLarge` or `OperationError::Capacity`; in C `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY`): no decision, not a policy refusal, not malformed text and not an inspection of a prefix. Withhold the text.
 
@@ -155,7 +155,7 @@ Each record in an accepted text's ledger is one coalesced edit of one repair pas
 
 A replacement that survives only in part can still have a `surviving` range. A deletion never has one. An absent `surviving` does not by itself establish that nothing survived: the surviving bytes can be split.
 
-The ledger lists the passes in repair priority and each pass's records in ascending `before` order. Two complete ledgers for the same evaluation agree on every record and every field: the ledger is a function of the policy, the edition and the original input with its encoding, never of the implementation. A record's rule gives its impact (`spelling`, `layout` or `discarded_whitespace`, in the [repair priority table](#repair-priority); `RuleId::repair_impact` in Rust); the record does not repeat it. [`Repair` in ledger.rs](../src/ledger.rs) · [`Attribution` in coordinates.rs](../src/coordinates.rs)
+The ledger lists the passes in repair priority and each pass's records in ascending `before` order. Two complete ledgers for the same evaluation agree on every record and every field: the ledger is a function of the policy, the edition and the original input with its encoding, never of the implementation. A record's rule gives its impact (`spelling`, `layout` or `discarded_whitespace`, in the [repair priority table](#repair-priority); `RuleId::repair_impact` in Rust); the record does not repeat it.
 
 ## Repair replay
 
@@ -171,7 +171,9 @@ A verifier rejects a ledger whose records
 
 Replay checks reconstruction, not authorization. Anyone can write a ledger that turns a given input into a given output, including one that names the wrong rule or the wrong source. To establish that every edit was authorized and recorded and that the structural checks and guards passed, evaluate the original input independently under the same policy and edition within sufficient caps, with the original encoded input and its ingress, and require a pass with the same accepted text and an identical complete ledger, every `source` and `surviving` included.
 
-For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input range `[0,3)` and the replacement `"\u{00E9}"` in every input form. Its `source` is `[0,3)` bytes for UTF-8, `[0,2)` code units for native UTF-16, and `[2,6)` bytes for UTF-16LE after a consumed byte-order mark. [Ingress and source coordinates](#ingress-and-source-coordinates) · [`replay` in replay.rs](../tests/support/replay.rs)
+An independent evaluation takes its Unicode data from the edition the policy names and from nowhere else. For `u18.0.0-e18.0-cldr49-r1` that is the 24 files its manifest lists, each with its SHA-256, which the manifest digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` identifies together; the edition vector holds the manifest. The files are in the source repository at the release's commit, beside their [input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS), and [Unicode inputs](../tools/README.md) says where each came from upstream; check each file against its hash. The Unicode tables a platform carries, such as Python's `unicodedata`, ICU's or a browser's, belong to another edition and can contradict a genuine ledger: a table older than Unicode 18 counts a character that Unicode 18 assigned as unassigned, so under a policy that rejects `unassigned@1` it refuses a text the edition accepts. Agreement under another edition's tables establishes nothing, and disagreement under them contradicts nothing. The practical reference is another text-policy build that installs the same edition, such as a C, Python or JavaScript release package: admit the original input there and compare its record with the ledger under test. [Edition vector](vectors/vectors.json) · [Edition manifest](edition-manifest-1.md#u1800-e180-cldr49-r1)
+
+For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input range `[0,3)` and the replacement `"\u{00E9}"` in every input form. Its `source` is `[0,3)` bytes for UTF-8, `[0,2)` code units for native UTF-16, and `[2,6)` bytes for UTF-16LE after a consumed byte-order mark. [Ingress and source coordinates](#ingress-and-source-coordinates)
 
 ### Repair priority
 
@@ -179,7 +181,7 @@ The catalogue fixes each repairable rule's repair priority. Read the table from 
 
 Each pass finds its elementary edits against its own immutable input, as the table defines them. These elementary edits, not the coalesced records, are the pass's correspondence between its input and output: a verifier that derives `source` or `surviving` re-derives them from the rule's definition, since the ledger does not carry them.
 
-Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+2029. Horizontal whitespace is `White_Space` in the selected edition excluding those scalars. [`is_line_break` in context.rs](../src/matchers/context.rs) · [`line_end_whitespace` in whitespace.rs](../src/matchers/whitespace.rs)
+Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+2029. Horizontal whitespace is `White_Space` in the selected edition excluding those scalars.
 
 | Priority | Rule | Impact | Elementary edits |
 | --- | --- | --- | --- |
@@ -196,9 +198,9 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 
 Apply a pass's elementary edits in ascending input order, copying untouched text between them and after the last. Coalesce each maximal chain of the pass's elementary edits whose input ranges touch, each starting where the previous one ends, into one record: its `before` spans the whole chain and its `replacement` is the concatenation in input order. Edits with untouched text between them stay separate records. Structural checks and the correspondence use the elementary edits.
 
-For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. A deletion whose first scalar is a grapheme extender (`Extend` or `SpacingMark`) shortens the cluster before it, so at the end of the run before such a deletion a boundary in the output also agrees with no boundary in the input. The run after the deletion is compared as usual. Compare in ascending input order. Each mismatch gives a `ChangesGraphemeSegmentation` conflict whose evidence is the input range of the cluster around it: the output cluster mapped back where the input had a boundary, otherwise the input cluster. A mismatch inside the evidence of a conflict already given adds none. CRLF and CR are already whole line-break clusters, and NFC preserves grapheme boundaries under canonical equivalence, so both passes are exempt from the run comparison. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs) · [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
+For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. A deletion whose first scalar is a grapheme extender (`Extend` or `SpacingMark`) shortens the cluster before it, so at the end of the run before such a deletion a boundary in the output also agrees with no boundary in the input. The run after the deletion is compared as usual. Compare in ascending input order. Each mismatch gives a `ChangesGraphemeSegmentation` conflict whose evidence is the input range of the cluster around it: the output cluster mapped back where the input had a boundary, otherwise the input cluster. A mismatch inside the evidence of a conflict already given adds none. CRLF and CR are already whole line-break clusters, and NFC preserves grapheme boundaries under canonical equivalence, so both passes are exempt from the run comparison. [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
 
-Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it, so each line gives at most one. When the preflight finds a conflict, the pass's conflicts are those of the preflight and the boundary comparison does not run. [`check_line_end_marks` in rewrite.rs](../src/profile/rewrite.rs)
+Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it, so each line gives at most one. When the preflight finds a conflict, the pass's conflicts are those of the preflight and the boundary comparison does not run.
 
 ### NFC records
 
@@ -210,7 +212,7 @@ The NFC pass records the edit it actually makes, segment by segment, with no tri
 
 For correspondence, each elementary edit has common edges: its longest common scalar prefix with its NFC, and then the longest common scalar suffix of what remains on both sides. The common edges stay in the record's `before` and `replacement`, and they correspond scalar for scalar, as untouched text does. The rest of the segment, the changed block, corresponds to the rest of its NFC as one block.
 
-For example, `"q\u{0315}\u{0300}\u{0345}"` is one segment whose NFC `"q\u{0300}\u{0315}\u{0345}"` reorders combining classes 232 and 230. Its record covers `[0,7)` with the whole NFC as replacement; `q` and U+0345 are its common edges, and `[1,5)` is its changed block. `"x\u{0315}\u{0300}y\u{0315}\u{0300}"` has two changed segments that touch, so its one record covers `[0,10)` and is replaced by `"x\u{0300}\u{0315}\u{1EF3}\u{0315}"`. [`changes_for_edition_with_scratch` and `visit_segment` in normalization](../../bounded-unicode/src/normalization/mod.rs) · [`Rewrite::normalize` and `common_edge` in rewrite.rs](../src/profile/rewrite.rs) · [UAX #15 revision 58](https://www.unicode.org/reports/tr15/tr15-58.html)
+For example, `"q\u{0315}\u{0300}\u{0345}"` is one segment whose NFC `"q\u{0300}\u{0315}\u{0345}"` reorders combining classes 232 and 230. Its record covers `[0,7)` with the whole NFC as replacement; `q` and U+0345 are its common edges, and `[1,5)` is its changed block. `"x\u{0315}\u{0300}y\u{0315}\u{0300}"` has two changed segments that touch, so its one record covers `[0,10)` and is replaced by `"x\u{0300}\u{0315}\u{1EF3}\u{0315}"`. [UAX #15 revision 58](https://www.unicode.org/reports/tr15/tr15-58.html)
 
 The boundaries are those of the operation the rule authorizes, not a minimal difference: a client that wants a smaller highlighted region can compute one for display from the record. Replay alone cannot tell this ledger from another that reaches the same output, so the boundaries are normative.
 
@@ -229,11 +231,9 @@ Then map every range through the ingress map into the original's units ([Coordin
 
 Two records can therefore mark the same output bytes. With `space-variants@1` and `non-nfc@1` repaired, `"\u{00A0}\u{0315}\u{0300}"` becomes `" \u{0300}\u{0315}"`. The space replacement survives on the NFC record's common prefix at `[0,1)`, and the NFC record's own range is `[0,5)`, so both records mark the leading space.
 
-[`fill_records`, `try_walk_range_backward_tracked` and `try_propagate_mark_forward_tracked` in location.rs](../src/location.rs) · [Independent replay](../tests/support/replay.rs)
-
 ### This implementation
 
-None of this is part of the contract. Each pass streams its records into the ledger as it writes its output; a record is stored in 36 bytes with 32-bit offsets, its replacement lives in its pass's text, and a disjoint source's ranges live in one list shared by the ledger. A record that joins several elementary edits, or an NFC edit with common edges, keeps them as runs of identical edits until the ledger is finished, then drops them. `Repair` borrows all of this, so reading a ledger allocates nothing. Coalescing keeps a run of 10,000 consecutive CRs to one record, while 10,000 repetitions of `"a\r"` need 10,000 records. [The default storage cap](../docs/guarantees.md#enforced-limits) · [The densest need measured](../docs/guarantees.md#measured-costs) · [`Entry` and `RepairLedger` in ledger.rs](../src/ledger.rs) · [`Pass::push` in location.rs](../src/location.rs)
+None of this is part of the contract. Each pass streams its records into the ledger as it writes its output; a record is stored in 36 bytes with 32-bit offsets, its replacement lives in its pass's text, and a disjoint source's ranges live in one list shared by the ledger. A record that joins several elementary edits, or an NFC edit with common edges, keeps them as runs of identical edits until the ledger is finished, then drops them. `Repair` borrows all of this, so reading a ledger allocates nothing. Coalescing keeps a run of 10,000 consecutive CRs to one record, while 10,000 repetitions of `"a\r"` need 10,000 records. [The default storage cap](../docs/guarantees.md#enforced-limits) · [The densest need measured](../docs/guarantees.md#measured-costs)
 
 ## Worked ledgers
 
@@ -324,7 +324,7 @@ Only the preset rule maps (`prose@1`, `label@1`) guarantee idempotence, with any
 
 An unrestricted policy with only `line-end-whitespace@1=repair` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end, and the second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`, as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"` and `"\u{00A0}\u{1F3FB}\u{2009}"`, on the first pass via `detached-marks@1`, preserving idempotence.
 
-Run from the repository root after building `text-inspect`, in a UTF-8 locale. The first command shows the accepted bytes in hex; the second feeds them back to the same policy, which refuses them.
+`text-inspect` is not in the release packages: build it in a checkout of the source repository, as in [Executed refusal examples](#executed-refusal-examples), and run these from its root in a UTF-8 locale. The first command shows the accepted bytes in hex; the second feeds them back to the same policy, which refuses them.
 
 ```bash
 set -o pipefail

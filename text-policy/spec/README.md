@@ -28,16 +28,20 @@ A stored policy needs only its `tp1:` string, which names its edition and defini
 
 This release supports one edition, `u18.0.0-e18.0-cldr49-r1` (Unicode 18.0.0, Emoji 18.0, CLDR 49), with manifest digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Edition registry](edition-manifest-1.md#edition-registry)
 
-## Conformance artifacts
+## Conformance vectors
 
-| Artifact | What it checks | How |
-| --- | --- | --- |
-| [vectors.json](vectors/vectors.json) | The edition manifest with its canonical bytes and digest, and the policy string vectors: valid strings with their components, invalid strings with their error kinds, short forms with their expansions, and invalid short forms | [make_vectors.py](vectors/make_vectors.py) writes it from the pinned upstream files and its own copy of the catalogue, without reading the implementation; [verify_vectors.mjs](vectors/verify_vectors.mjs) independently recomputes the digest and reads and writes every policy string in Node.js. |
-| [semantic-core-1.json](vectors/semantic-core-1.json) | `core@1` admission across all five input forms, each under a pinned policy: a pass gives its accepted text, counts, ingress and repair records; a refusal its failing stage, every violation in order, the count per subject and, at the candidate or output stage, the refused text. Encoding refusals, several violations at once, declared equivalences and re-entry counterexamples are covered. | The Rust conformance runner admits every vector through `Policy::parse` and `Policy::admit`, compares the records, and replays each ledger with an independent verifier; the Python and JavaScript suites run the same vectors through the C library. [conformance_vectors.rs](../tests/conformance_vectors.rs) · [replay.rs](../tests/support/replay.rs) |
+The vectors are part of the specification. Run each one through your implementation and compare the results with the vector's.
 
-### Run the vector tools
+| Vectors | What they hold |
+| --- | --- |
+| [vectors.json](vectors/vectors.json) | The edition manifest with its canonical bytes and digest, and the policy string vectors: valid strings with their components, invalid strings with their error kinds, short forms with their expansions, and invalid short forms. [Vectors](policy-string-1.md#vectors) gives their members. |
+| [semantic-core-1.json](vectors/semantic-core-1.json) | `core@1` admission across all five input forms, each under a pinned policy: a pass gives its accepted text, counts, ingress and repair records; a refusal its failing stage, every violation in order, the count per subject and, at the candidate or output stage, the refused text. Encoding refusals, several violations at once, declared equivalences and re-entry counterexamples are covered. |
 
-From the repository root, regenerate the vectors with Python, cross-check them offline with Node.js and run the semantic conformance suite with Cargo. The gate runs the Python generator, compares its output byte for byte with the checked-in JSON, and runs the Node checker, which uses only built-in modules and the files in this checkout.
+This implementation gives every semantic vector's result in Rust, and in Python and JavaScript through the C library, and a second verifier, written apart from the engine, replays every ledger. [conformance_vectors.rs](../tests/conformance_vectors.rs)
+
+### Maintain the vectors
+
+The source repository has two maintainer tools beside the vectors, which the release leaves out. `make_vectors.py` writes `vectors.json` from the pinned upstream files and its own copy of the catalogue, without reading the implementation. `verify_vectors.mjs` recomputes the edition digest and reads and writes every policy string in Node.js, with only built-in modules. The gate runs both and requires the generator's output to equal the checked-in file byte for byte. From the repository root:
 
 ```sh
 uv run --offline --no-project python -I text-policy/spec/vectors/make_vectors.py

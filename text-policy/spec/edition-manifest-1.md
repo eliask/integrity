@@ -18,9 +18,9 @@ A build pairs each edition's Unicode tables with text-policy's tables generated 
 - every script name in text-policy's generated tables is a script of that edition;
 - each enabled capability has the edition's tables: `emoji-data` its emoji tables, which `emoji@1` and `invisibles@1` need; `scalar-names` its character names, which explanations use; `anatomy` its anatomy tables, which the inspector's `anatomy` command uses.
 
-An edition that fails a check is never installed, so no build contains an incomplete or inconsistent edition, and every `Edition` value comes from the installed set. A policy, inspection or count runs with exactly its edition's data and explains its results with that edition's names, categories and scripts. Without `scalar-names`, explanations show `U+XXXX` instead of a name; the decision is the same. [`InstalledEdition::check` and `Edition` in editions.rs](../src/editions.rs)
+An edition that fails a check is never installed, so no build contains an incomplete or inconsistent edition, and every `Edition` value comes from the installed set. A policy, inspection or count runs with exactly its edition's data and explains its results with that edition's names, categories and scripts. Without `scalar-names`, explanations show `U+XXXX` instead of a name; the decision is the same.
 
-To check an installation from outside, list its editions (`Edition::installed`, or `tp_editions_json` in C, which gives each edition's ID and digest), compare each digest with the registry, and recompute it from the build's canonical manifest (`Edition::manifest_json`) as [Canonical form and digest](#canonical-form-and-digest) describes. The installed-digest test does the same inside the build. [Installed-digest test](../tests/edition_manifest.rs) · [C header](../../text-policy-ffi/include/text_policy.h)
+To check an installation from outside, list its editions (`Edition::installed`, or `tp_editions_json` in C, which gives each edition's ID and digest), compare each digest with the registry, and recompute it from the build's canonical manifest (`Edition::manifest_json`) as [Canonical form and digest](#canonical-form-and-digest) describes. [C header](../../text-policy-ffi/include/text_policy.h)
 
 ## Unavailable editions
 
@@ -28,7 +28,7 @@ An edition is unavailable to a build when the build does not install it: it was 
 
 | Entry point | Result for an unavailable edition |
 | --- | --- |
-| Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files) | `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature |
+| Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files) | `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature; in C, Python and JavaScript, the policy error status with that kind. Either means the pin is unavailable, not invalid. [Unavailable or invalid](policy-string-1.md#unavailable-or-invalid) |
 | `Edition::from_id` | `None` |
 | Starting a C, Python or JavaScript builder, or inspecting, under an edition ID | The unsupported status (`TP_STATUS_UNSUPPORTED` in C) |
 | `text-inspect --edition ID`, `--policy` or `--policy-string` | A usage error, exit status 2, naming the installed editions or the policy string error |
@@ -73,7 +73,7 @@ Archive the final supporting release's source, manifests and pinned upstream fil
 
 ### Definition retirement
 
-Rule, pack and preset IDs follow the same notice, migration and removal steps. A retired ID is never reused, and a build without the definition refuses strings that name it with `UnknownId`. Edition identity alone does not establish that a definition is available, because the manifest digest does not cover catalogue definitions: check each ID. [Unknown and unavailable definitions](policy-string-1.md#unknown-and-unavailable-definitions)
+Rule, pack and preset IDs follow the same notice, migration and removal steps. A retired ID is never reused, and a build without the definition refuses strings that name it with `UnknownId`. Edition identity alone does not establish that a definition is available, because the manifest digest does not cover catalogue definitions: check each ID. [Unavailable or invalid](policy-string-1.md#unavailable-or-invalid)
 
 ## Members
 
@@ -129,6 +129,6 @@ The manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundl
 | `script_extensions` | `uax-24` revision 41 | Use the explicit `Script_Extensions` set where listed. Else use the singleton `Script` value, including the data's `Unknown` default. No tailoring. Script filtering by a rule or pack belongs to that definition. [UAX #24](https://www.unicode.org/reports/tr24/tr24-41.html) |
 | `emoji_sequences` | `uts-51` revision 31 | Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c@1` for valid flag tag sequence membership below. The `emoji@1` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html) |
 
-`cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences) · [`annex_c` and `emoji_tables`](../../bounded-unicode/tools/generate_properties.py)
+`cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
 
-The complete manifest and its exact canonical string are in the edition vector, which the generator builds after verifying each pinned file hash. [Independent vectors](vectors/vectors.json) · [Generator](vectors/make_vectors.py)
+The complete manifest and its exact canonical string are in the edition vector. [Edition vector](vectors/vectors.json)
