@@ -9,10 +9,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
+use text_policy::changes::{Changes, changes, cleaned_changes, proposed_changes};
 use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
+use text_policy::transform::{self, Recipe, TransformError};
 use text_policy::{
     Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
     PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
@@ -24,8 +26,12 @@ use render::{Head, Stop};
 
 #[path = "inspector/anatomy.rs"]
 mod anatomy;
+#[path = "inspector/change_list.rs"]
+mod change_list;
 #[path = "inspector/diagnostic.rs"]
 mod diagnostic;
+#[path = "inspector/diff.rs"]
+mod diff;
 #[path = "inspector/explain.rs"]
 mod explain;
 #[path = "inspector/facts.rs"]
@@ -282,7 +288,12 @@ struct Args {
 enum Check {
     Inspect(Edition),
     Measure(Edition),
-    Policy { policy: Box<Policy>, label: String },
+    /// A policy check, or with a recipe a cleaning: the recipe's transforms, then the policy.
+    Policy {
+        policy: Box<Policy>,
+        label: String,
+        recipe: Option<Box<Recipe>>,
+    },
     Target(terminal::Direction, Edition),
 }
 
@@ -291,7 +302,8 @@ impl Check {
         match self {
             Self::Inspect(_) => "inspect",
             Self::Measure(_) => "measure",
-            Self::Policy { .. } => "admit",
+            Self::Policy { recipe: None, .. } => "admit",
+            Self::Policy { .. } => "clean",
             Self::Target(..) => "target",
         }
     }
@@ -474,6 +486,22 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--output-bytes", true),
     ("--report-bytes", true),
     ("--findings", true),
+    ("--remove", true),
+    ("--replace", true),
+    ("--collapse-spaces", false),
+    ("--fold-width", false),
+    ("--nfkc", false),
+    ("--ascii-punctuation", false),
+];
+
+/// The options that add a transform to a `clean` recipe, in the order given.
+const CLEAN_OPTIONS: &[&str] = &[
+    "--remove",
+    "--replace",
+    "--collapse-spaces",
+    "--fold-width",
+    "--nfkc",
+    "--ascii-punctuation",
 ];
 
 /// The short options and the long option each stands for.
@@ -498,7 +526,7 @@ const POLICY_OPTIONS: &[&str] = &[
 
 /// The operations a first word can name.
 const OPERATIONS: &[&str] = &[
-    "inspect", "measure", "anatomy", "explain", "compare", "target", "facts", "help",
+    "inspect", "measure", "anatomy", "explain", "compare", "target", "facts", "clean", "help",
 ];
 
 /// The long name of `arg` when it is a short option.
@@ -1051,6 +1079,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     // The first policy option given, which an operation that takes no policy names.
     let mut policy_option: Option<&str> = None;
     let mut positional = false;
+    let mut transforms: Vec<transform::Operation> = Vec::new();
     let mut words = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -1098,6 +1127,16 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         };
         if POLICY_OPTIONS.contains(&option) {
             policy_option.get_or_insert(option);
+        }
+        if CLEAN_OPTIONS.contains(&option) {
+            let text = value
+                .to_str()
+                .ok_or_else(|| invalid_value(option, &value, "not UTF-8"))?;
+            transforms.push(
+                change_list::operation(option, text)
+                    .map_err(|why| invalid_value(option, &value, why))?,
+            );
+            continue;
         }
         let once = |given: bool| {
             if given {
@@ -1337,7 +1376,21 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         _ => ("", words.as_slice()),
     };
     let mut paths: Vec<OsString> = paths.iter().map(|(path, _)| path.clone()).collect();
-    let takes_policy = matches!(operation, "" | "explain");
+    let takes_policy = matches!(operation, "" | "explain" | "clean");
+    if operation == "clean" && transforms.is_empty() {
+        return Err(
+            "clean needs at least one transform: --remove, --replace, --collapse-spaces, \
+             --fold-width, --nfkc or --ascii-punctuation (text-inspect help clean)"
+                .into(),
+        );
+    }
+    if operation != "clean" && !transforms.is_empty() {
+        return Err(
+            "--remove, --replace, --collapse-spaces, --fold-width, --nfkc and --ascii-punctuation \
+             transform text for clean: text-inspect clean --policy PRESET ... FILE"
+                .into(),
+        );
+    }
     if !takes_policy && let Some(given) = policy_option {
         return Err(format!(
             "{operation} does not take a policy, but {given} was given; to check the input \
@@ -1350,7 +1403,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     }
     let has_policy = policy_option.is_some();
     let policy_stdin = matches!(&selectors.base, Some(Base::File(path)) if path == "-");
-    let batch = matches!(operation, "" | "inspect" | "measure" | "target");
+    let batch = matches!(operation, "" | "inspect" | "measure" | "target" | "clean");
     if !batch && (files_from.is_some() || options.stdin_name.is_some()) {
         let given = if files_from.is_some() {
             "--files-from"
@@ -1370,7 +1423,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
-    if writes && !(operation.is_empty() && has_policy) {
+    if writes && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(if operation.is_empty() {
             requires_policy("--write, -o and --in-place each")
         } else {
@@ -1379,6 +1432,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     if options.require_unchanged && !(operation.is_empty() && has_policy) {
+        if operation == "clean" {
+            return Err("--require-unchanged checks a text as it is; clean changes it".into());
+        }
         return Err(requires_policy("--require-unchanged").into());
     }
     if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
@@ -1488,11 +1544,28 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             }
             Operation::Batch(Check::Target(target, selected_edition()?))
         }
+        "clean" => {
+            if !has_policy {
+                return Err(requires_policy("clean").into());
+            }
+            let Selected { policy, label } = selectors.build()?;
+            let recipe = Recipe::new(policy.edition(), std::mem::take(&mut transforms))
+                .map_err(|error| CliError::usage(format!("clean: {error}")))?;
+            Operation::Batch(Check::Policy {
+                policy,
+                label,
+                recipe: Some(Box::new(recipe)),
+            })
+        }
         "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
             let Selected { policy, label } = selectors.build()?;
-            Operation::Batch(Check::Policy { policy, label })
+            Operation::Batch(Check::Policy {
+                policy,
+                label,
+                recipe: None,
+            })
         }
         _ => {
             // A first word that names no file and looks like a word, not a path, was meant as
@@ -1880,16 +1953,19 @@ fn file_check(
     Some((mode, final_newline::check(mode, args.encoding, input)))
 }
 
-/// Check `file` against `policy`: write the accepted bytes where asked, and report.
+/// Check `file` against `policy`, after `recipe`'s transforms for a cleaning: write the accepted
+/// bytes where asked, and report.
 fn run_admission(
     out: &mut render::Output,
     args: &Args,
     label: &str,
     policy: &Policy,
+    recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: &mut Stdout,
 ) -> Result<Checked, Failure> {
-    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let operation = if recipe.is_some() { "clean" } else { "admit" };
+    let head = Head::labelled(operation, label, Status::Pass).with_display(&source.display);
     let (input, identity) = match args.writing {
         Writing::InPlace => {
             let (bytes, identity) =
@@ -1899,17 +1975,76 @@ fn run_admission(
         _ => (source.read(input_cap(args.caps))?, None),
     };
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
-    let admission = match policy.admit(args.encoding.to_input(&input), &options) {
-        Ok(admission) => admission,
-        Err(error) => {
-            let status = stop(out, args, head, &source.paths(), source.measured(error))?;
-            return Ok(Checked {
-                status,
-                file_finding: false,
-            });
-        }
+    let stopped = |out: &mut render::Output, error: OperationError| {
+        let status = stop(out, args, head, &source.paths(), source.measured(error))?;
+        Ok(Checked {
+            status,
+            file_finding: false,
+        })
     };
-    let status = match &admission {
+    let cleaned_slot;
+    let plain_slot;
+    let (admission, cleaned) = match recipe
+        .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &options))
+    {
+        Some(Ok(result)) => {
+            cleaned_slot = result;
+            (cleaned_slot.admission(), Some(&cleaned_slot))
+        }
+        Some(Err(TransformError::Operation(error))) => return stopped(out, error),
+        Some(Err(TransformError::Unavailable { operation })) => {
+            let operation = recipe
+                .and_then(|recipe| recipe.operations().get(operation))
+                .map_or_else(String::new, ToString::to_string);
+            return Err(Failure::Fatal(CliError::usage(format!(
+                "clean: {operation} needs Unicode data this build lacks for edition {}",
+                policy.edition().id()
+            ))));
+        }
+        // Malformed input is refused at decoding, before any transform, as a policy check
+        // refuses it.
+        Some(Err(TransformError::InvalidEncoding(_))) | None => {
+            match policy.admit(args.encoding.to_input(&input), &options) {
+                Ok(admission) => {
+                    plain_slot = admission;
+                    (&plain_slot, None)
+                }
+                Err(error) => return stopped(out, error),
+            }
+        }
+        Some(Err(error)) => return Err(Failure::Fatal(CliError::usage(error.to_string()))),
+    };
+    // The text the changes start from, and the bytes of the input before it.
+    let decoded_slot;
+    let (original, signature) = match (cleaned, admission) {
+        (Some(cleaned), _) => {
+            let transformed = cleaned.transformed();
+            let signature = transformed
+                .consumed_signature()
+                .map_or(0, |range| range.end);
+            (Some(transformed.original()), signature)
+        }
+        (None, Admission::Pass(accepted)) => {
+            let signature = accepted.ingress().consumed_signature();
+            let end = signature.as_ref().map_or(0, |range| range.end);
+            decoded_slot = change_list::decode(args.encoding, &input, signature);
+            (decoded_slot.as_deref(), end)
+        }
+        (None, Admission::Refuse(_)) => (None, 0),
+    };
+    let net: Option<Changes<'_>> = match (cleaned, admission, original) {
+        (Some(cleaned), Admission::Pass(_), _) => {
+            cleaned_changes(cleaned, &options).and_then(Result::ok)
+        }
+        (Some(cleaned), Admission::Refuse(_), _) => {
+            proposed_changes(cleaned.transformed(), &options).ok()
+        }
+        (None, Admission::Pass(accepted), Some(original)) => {
+            changes(original, accepted, &options).ok()
+        }
+        _ => None,
+    };
+    let status = match admission {
         Admission::Pass(accepted) if args.require_unchanged && !accepted.repairs().is_empty() => {
             Status::Changed
         }
@@ -1920,7 +2055,7 @@ fn run_admission(
     let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
     let mut written = render::Written::Nothing;
     if status == Status::Pass
-        && let Admission::Pass(accepted) = &admission
+        && let Admission::Pass(accepted) = admission
     {
         let bytes = accepted.as_str().as_bytes();
         match &args.writing {
@@ -1934,7 +2069,11 @@ fn run_admission(
                 }
                 if !args.quiet {
                     let mut line = format!("{}: {label}: ", source.display);
-                    let _ = render::pass_words(&mut line, label, accepted.repairs().len());
+                    if recipe.is_some() {
+                        line.push_str("accepted after cleaning");
+                    } else {
+                        let _ = render::pass_words(&mut line, label, accepted.repairs().len());
+                    }
                     warn(format_args!(
                         "{line} | wrote {} byte{} to standard output",
                         bytes.len(),
@@ -1967,9 +2106,14 @@ fn run_admission(
         source,
         input: &input,
         policy,
-        admission: &admission,
+        admission,
         checks: checks.as_ref(),
         written,
+        recipe,
+        proposed: cleaned.map(|cleaned| cleaned.transformed()),
+        original,
+        signature,
+        changes: net.as_ref(),
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
@@ -2093,7 +2237,11 @@ fn run_one(
     match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition),
         Check::Measure(edition) => run_measure(out, args, source, *edition).map(plain),
-        Check::Policy { policy, label } => run_admission(out, args, label, policy, source, stdout),
+        Check::Policy {
+            policy,
+            label,
+            recipe,
+        } => run_admission(out, args, label, policy, recipe.as_deref(), source, stdout),
         Check::Target(direction, edition) => {
             run_target(out, args, source, *direction, *edition).map(plain)
         }
@@ -2412,8 +2560,17 @@ fn run_compare(
                 None => Status::Pass,
             };
             let head = head.with_status(status);
+            let aligned = difference.map(|_| diff::diff(&a, &b));
             Ok(render::compare(
-                out, args, head, before, after, &a, &b, difference,
+                out,
+                args,
+                head,
+                before,
+                after,
+                &a,
+                &b,
+                difference,
+                aligned.as_ref(),
             )?)
         }
         Some((error, subject)) => stop(out, args, head.with_subject(subject), &paths, error),

@@ -26,13 +26,20 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
     Layout: Outer whitespace (1)
   ```
 
-  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. Before you paste copied text at a shell prompt, check it: `nothing to flag` means the paste runs nothing by itself.
+  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. To get a copy without it, preview the change and then write it to a new file:
+
+  ```sh
+  target/release/text-inspect clean --policy prose@1 --remove U+0003 paste/try/demo.txt
+  target/release/text-inspect clean --policy prose@1 --remove U+0003 -o clean.txt paste/try/demo.txt
+  ```
+
+  Before you paste copied text at a shell prompt, check it: `nothing to flag` means the paste runs nothing by itself.
 
   ```sh
   xclip -o -selection clipboard | target/release/text-inspect target terminal-paste -
   ```
 
-  [Inspector guide](text-policy/docs/inspector.md) · [Recipes](text-policy/docs/recipes.md)
+  [Inspector guide](text-policy/docs/inspector.md) · [Recipes](text-policy/docs/recipes.md) · [Cleaning](text-policy/docs/cleaning.md)
 - **Check text in Rust.** Add `text-policy` to inspect original bytes or apply a versioned check. [Inspect text in Rust](text-policy/README.md#use-it-in-rust)
 
 ## What the measurements show

@@ -484,7 +484,8 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         text(&human),
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 5 bytes, \
-         4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n  bytes 3..6  non-nfc@1 -> \"\\u{00E9}\" (spelling)\n"
+         4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n<stdin>:1:4: change[non-nfc@1]: \
+         replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
 
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
@@ -924,7 +925,8 @@ fn compare_reports_a_length_difference_with_source_detail() {
         .unwrap();
     assert_eq!(
         text(&output),
-        "compare: bytes differ at byte 4 (before ends there; after is 6 bytes)\n  Before  abcd\n  \
+        "compare: bytes differ at byte 4 (before ends there; after is 6 bytes) | 1 difference: 1 \
+         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd\n  \
          \x20           ^\n  After   abcdef\n              ^\n"
     );
 
@@ -1626,9 +1628,22 @@ fn usage_errors_name_the_real_problem() {
             "--files-from applies to inspect, measure, target and policy checks",
         ),
         (&["ANATOMY", file][..], "did you mean anatomy?"),
+        (&["clean", file][..], "clean needs at least one transform"),
         (
-            &["clean", file][..],
-            "unknown operation \"clean\" (operations:",
+            &["clean", "--remove", "U+0003", file][..],
+            "clean requires a policy",
+        ),
+        (
+            &["--policy", "prose@1", "--remove", "U+0003", file][..],
+            "transform text for clean",
+        ),
+        (
+            &["clean", "--policy", "prose@1", "--replace", "U+2028", file][..],
+            "expected SELECTOR=REPLACEMENT",
+        ),
+        (
+            &["clean", "--policy", "prose@1", "--remove", "tabs", file][..],
+            "expected U+XXXX scalars joined by + or a selector",
         ),
         (&["target", "web", file][..], "unknown target \"web\""),
         (
@@ -2144,7 +2159,8 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "compare: bytes differ at byte 5 (after ends there; before is 6 bytes)\n"
+        "compare: bytes differ at byte 5 (after ends there; before is 6 bytes) | 1 difference: 1 \
+         removal\n  before 1:6, after 1:6: removed U+000A LINE FEED (LF)\n"
     );
     let output = command()
         .args(["compare", "--format=json"])
@@ -2704,7 +2720,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
         "explain: PASS | Selected checks (repairs non-nfc@1) | u18.0.0-e18.0-cldr49-r1\n\
          \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
-         \x20 repair   non-nfc@1 (spelling) | orig [0..3) -> pass [0..3) -> output [0..2)\n\
+         \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
          \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
     );
 
@@ -3264,7 +3280,9 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
          grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
          bidi.rs: source@1: refused at the candidate check: 2 violations (bidi-controls@1 1; \
          invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
+         bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
+         to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
+         bidi.rs\n\
          checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
     );
     assert_eq!(
@@ -3673,7 +3691,8 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         report.contains("    what to do: Remove the direction control."),
         "{report}"
     );
-    assert!(report.len() < 600, "{report}");
+    // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
+    assert!(report.len() < 800, "{report}");
     let full = pipe(
         &["--reject", "bidi-controls@1", "--full-source"],
         line.as_bytes(),

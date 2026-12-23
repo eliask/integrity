@@ -10,7 +10,6 @@ use std::ops::Range;
 use text_policy::{Admission, Attribution, CheckPoint, Location, Policy, Repair, escape};
 
 use super::anatomy::{format_hex, write_hex};
-use super::records;
 use super::render::{
     Cut, Head, Output, ReasonText, further, further_violations, human_counts, human_diagnostic,
     human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source, report,
@@ -116,11 +115,7 @@ fn write_repair(
 ) -> fmt::Result {
     let pass = record.before();
     let source = record.source();
-    write!(out, "  repair   {} (", record.rule().as_str())?;
-    if let Some(impact) = record.rule().repair_impact() {
-        out.write_str(records::impact_id(impact))?;
-    }
-    out.write_str(") | orig ")?;
+    write!(out, "  repair   {} | orig ", record.rule().as_str())?;
     write_attribution(out, &source)?;
     write!(out, " -> pass [{}..{})", pass.start, pass.end)?;
     match record.surviving() {

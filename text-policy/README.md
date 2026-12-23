@@ -13,7 +13,7 @@ target/release/text-inspect --policy prose@1 --allow latin-text@1 notes.txt
 git ls-files -z | target/release/text-inspect --policy source@1 --files-from - --null --format github
 ```
 
-The first line lists unusual characters with their line and column, the second checks a file as a multiline prose field restricted to Latin text, and the third checks every tracked file in CI, one GitHub annotation per finding. Exit status 0 means every file passed, 1 that a check found something, 2 a usage or read error, 3 a check stopped by a cap and 4 an edition this build lacks. `-o clean.txt` writes the accepted text of a policy check to a new file. The guide defines the terms the reports use, such as preset, repertoire, grapheme and candidate check. [Inspector guide](docs/inspector.md#terms) · [Recipes](docs/recipes.md)
+The first line lists unusual characters with their line and column, the second checks a file as a multiline prose field restricted to Latin text, and the third checks every tracked file in CI, one GitHub annotation per finding. Exit status 0 means every file passed, 1 that a check found something, 2 a usage or read error, 3 a check stopped by a cap and 4 an edition this build lacks. `-o clean.txt` writes the accepted text of a policy check to a new file, and `text-inspect clean --policy prose@1 --remove U+0003 draft.txt` previews removing a character the policy refuses before it writes anything. [Cleaning](docs/cleaning.md) The guide defines the terms the reports use, such as preset, repertoire, grapheme and candidate check. [Inspector guide](docs/inspector.md#terms) · [Recipes](docs/recipes.md)
 
 ## Use it in Rust
 

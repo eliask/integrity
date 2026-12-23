@@ -1,6 +1,21 @@
 # Clean text before admission
 
-When a policy refuses text that its author wants changed, such as END OF TEXT (U+0003) from a PDF, a LINE SEPARATOR (U+2028) from Word or a tab from a spreadsheet, run a recipe of transforms and admit the result. Call `text_policy::transform::clean` with the recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The transform layer is experimental: its operations, recipe form and change view may change in a later release. [Policies](policies.md) · [What each preset leaves alone](policies.md#what-each-preset-leaves-alone)
+When a policy refuses text that its author wants changed, such as END OF TEXT (U+0003) from a PDF, a LINE SEPARATOR (U+2028) from Word or a tab from a spreadsheet, transform it and check the result: `text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt` previews each change, and `-o clean.txt` or `--in-place` writes the text once the policy accepts it. A refusal from `text-inspect --policy` prints the `clean` command that would remove or replace what it names, where one exists. Cleaning is experimental: its operations, recipe form and change view may change in a later release. [Policies](policies.md) · [What each preset leaves alone](policies.md#what-each-preset-leaves-alone) · [Inspector guide](inspector.md#clean-text)
+
+```sh
+text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
+text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
+```
+
+```text
+draft.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
+draft.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT
+draft.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)
+draft.txt:4:43: change[line-end-whitespace@1]: removed "  "
+  preview only: nothing written; add -o PATH or --in-place to write the accepted text
+```
+
+Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. The transforms run in the order you give them. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls. [C, Python and JavaScript](../../text-policy-ffi/README.md)
 
 ```rust
 use text_policy::changes::cleaned_changes;
@@ -70,16 +85,16 @@ There is no operation that removes everything a policy refuses, because a refusa
 
 ## Recipes for copied text
 
-These recipes give the accepted text a writer wanted from typical copied text. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens, space and hyphen variants; the commit policy is the same but trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs)
+These recipes give the accepted text a writer wanted from typical copied text. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens, space and hyphen variants: `--policy prose@1 --permit controls-except-lf@1 --reject controls-except-tab-lf@1 --repair soft-hyphens@1 --repair space-variants@1 --repair hyphen-variants@1 --permit line-end-whitespace@1`. The commit policy is the same without the last `--permit`, so it trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs) · [The same cases through the command in transform_cli.rs](../tests/transform_cli.rs)
 
 | Source | Markdown or commit message | Label (`label@1`) |
 | --- | --- | --- |
-| PDF: U+0003, FORM FEED, ligatures, doubled spaces | `remove=controls-except-tab-line-endings,nfkc,collapse-spaces` | `nfkc` |
-| Word: U+2028, curly quotes, dashes | `replace=U+2028>U+000A`; add `ascii-punctuation` for a commit message | `ascii-punctuation` |
-| Word line break and table cell: VERTICAL TAB, BELL | `replace=U+000B>U+000A,remove=U+0007` | None needed |
-| Web: TAB, en dash, ellipsis | None needed, since both policies allow TAB; `replace=U+0009>U+0020` under plain `prose@1`; add `ascii-punctuation` for a commit message | `ascii-punctuation` |
-| Email: em dash | None needed; `ascii-punctuation` for a commit message | None needed |
-| Spreadsheet cell: TAB | `remove=U+0009` | None needed |
+| PDF: U+0003, FORM FEED, ligatures, doubled spaces | `--remove controls-except-tab-line-endings --nfkc --collapse-spaces` | `--nfkc` |
+| Word: U+2028, curly quotes, dashes | `--replace U+2028=LF`; add `--ascii-punctuation` for a commit message | `--ascii-punctuation` |
+| Word line break and table cell: VERTICAL TAB, BELL | `--replace U+000B=LF --remove U+0007` | None needed |
+| Web: TAB, en dash, ellipsis | None needed, since both policies allow TAB; `--replace U+0009=SPACE` under plain `prose@1`; add `--ascii-punctuation` for a commit message | `--ascii-punctuation` |
+| Email: em dash | None needed; `--ascii-punctuation` for a commit message | None needed |
+| Spreadsheet cell: TAB | `--remove U+0009` | None needed |
 
 The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
 

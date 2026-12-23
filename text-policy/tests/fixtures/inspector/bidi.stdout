@@ -3,3 +3,4 @@ bidi.input:1:2: warning[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE
     \u{00E9}\u{202E}x
             ^^^^^^^^
     what to do: Remove the direction control. Right-to-left text displays correctly without it.
+  to preview a cleaning: text-inspect clean --policy-string tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject:f9db789caf828c29 --remove direction-controls bidi.input
