@@ -16,6 +16,7 @@
 
 static tp_options_t options = TP_OPTIONS_INIT;
 static uint8_t json[1 << 20];
+static uint8_t findings[1 << 20];
 
 static const char *const KINDS[] = {
     "other", "invalid_syntax", "unsupported_version", "unsupported_edition", "unknown_id",
@@ -211,14 +212,26 @@ static void admit(const char *pin, const char *input_hex) {
         agent_error();
         return;
     }
+    /* A refusal's experimental findings join its record, as the Python and JavaScript bindings
+       give them, so every binding's findings are compared too. */
+    size_t findings_len = 0;
+    if (outcome == TP_OUTCOME_REFUSE &&
+        tp_admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK) {
+        tp_admission_free(admission);
+        tp_policy_free(policy);
+        agent_error();
+        return;
+    }
     fputs("{\"accepted\":", stdout);
     if (outcome == TP_OUTCOME_PASS) {
         print_hex(accepted, accepted_len);
+        printf(",\"policy\":\"%.*s\",\"record\":%.*s}\n", (int)canonical_len,
+               (const char *)canonical, (int)len, (const char *)json);
     } else {
-        fputs("null", stdout);
+        printf("null,\"policy\":\"%.*s\",\"record\":%.*s,\"findings\":%.*s}}\n", (int)canonical_len,
+               (const char *)canonical, (int)len - 1, (const char *)json, (int)findings_len,
+               (const char *)findings);
     }
-    printf(",\"policy\":\"%.*s\",\"record\":%.*s}\n", (int)canonical_len,
-           (const char *)canonical, (int)len, (const char *)json);
     tp_admission_free(admission);
     tp_policy_free(policy);
 }
