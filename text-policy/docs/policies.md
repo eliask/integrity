@@ -1,10 +1,12 @@
 # Field profiles and rules
 
-A field's policy is a preset's rule map plus a repertoire, length limits and any single-rule changes. Use `prose@1` for multiline text, where it keeps the author's typography, and `label@1` for single-line names and labels, where it folds that typography into plain spaces and hyphens. Store the pinned `tp1:` string the policy gives, never the preset name. [Configuration for each destination](destinations.md) · [Rust API guide](design.md)
+A field's policy is a preset's rule map plus a repertoire, length limits and any single-rule changes. Use `prose@1` for multiline text, where it keeps the author's typography, `label@1` for single-line names and labels, where it folds that typography into plain spaces and hyphens, and `source@1` for source code and other files checked as they are stored, where it changes nothing. Store the pinned `tp1:` string the policy gives, never the preset name. [Configuration for each destination](destinations.md) · [Rust API guide](design.md)
 
 ## Field profiles
 
 `prose@1` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, and soft hyphens, which a browser honours in a narrow column. `label@1` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
+
+`source@1` checks literal source text: the bytes of a file or a code review as they are stored. It cannot tell an identifier from a string or a comment, so it refuses only what is wrong anywhere in such text: direction controls, which make code read differently from how it compiles, unexplained invisible characters, hidden tag text, and control characters other than tab, line feed and carriage return. It repairs nothing, normalizes nothing, trims nothing and sets no repertoire or length, so the accepted text is the input. A narrower check refuses only direction controls: `any:bidi-controls@1=reject`.
 
 The destination decides the rest:
 
@@ -14,28 +16,72 @@ The destination decides the rest:
 
 [Configurations and their pinned strings](destinations.md#configurations) · [Destination results](../../destinations/README.md)
 
-Use an identifier profile such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to keep their exact spelling. On refusal, show the author which character or span was refused and where it is, and keep the rule ID in logs. The table lists what each preset's rules stop; [Presets](../spec/policy-string-1.md#presets) lists each preset's exact actions.
+### What each preset leaves alone
+
+A preset refuses or repairs only what its rules name. Ordinary typography that looks unusual passes unchanged, because readers expect it; add a rule to a field that must give it up.
+
+| Text | `prose@1` | `label@1` | `source@1` | To refuse it |
+| --- | --- | --- | --- | --- |
+| Ligatures such as ﬁ (U+FB01) | Passes | Passes | Passes | No rule or pack refuses them, and `latin@1` admits them; compare an NFKC key where they must equal their letters |
+| Curly quotes and apostrophes | Passes | Passes | Passes | No rule or pack refuses them: every pack shares them; check in the application |
+| En and em dashes | Passes | Passes | Passes | The same as curly quotes |
+| Two spaces in a row | Passes | Refused | Passes | `repeated-spaces@1=reject` |
+| No-break and typographic spaces | Passes | Replaced by a space | Passes | `space-variants@1=reject` |
+| Fullwidth letters and digits, halfwidth katakana | Passes | Passes | Passes | `width-forms@1=reject`, for identifier-like fields |
+| Superscripts and styled letters, such as m² and ℝ | Passes | Refused | Passes | `styled-alphanumerics@1=reject` |
+| A direction mark inside the text | Passes | Refused | Passes | `direction-marks@1=reject` |
+
+Fullwidth forms are everyday Japanese and Chinese writing: 103 of 997 Japanese corpus sentences contain them, and 40 of 54 Japanese display names written for the field trials contained one other than the ideographic space. [Width forms](#width-forms)
+
+### Account names and identifiers
+
+None of the presets is an account-name check. `label@1` is for display fields, and a writing-system pack is not an identifier grammar: `latin@1` admits more than a hundred letters that UTS #39 lists as confusable with ASCII. For an ASCII account name, check the application's exact grammar, its length and its uniqueness in the application's own code:
+
+```rust
+/// An account name: 3 to 32 of a-z, 0-9 and _, unique among the existing names.
+fn valid_account_name(name: &str, taken: &std::collections::HashSet<String>) -> bool {
+    (3..=32).contains(&name.len())
+        && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+        && !taken.contains(name)
+}
+```
+
+An international identifier needs more than any single check here:
+
+- choose an identifier specification, such as PRECIS or UTS #39;
+- derive comparison keys under an explicit, versioned algorithm;
+- enforce uniqueness in the namespace that owns the names;
+- keep the original spelling for display;
+- review collisions when migrating existing names.
+
+text-policy ships no username preset and no table of lookalike letters: which spellings a namespace treats as the same is a decision of that namespace. [UTS #39 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [PRECIS framework, RFC 8264](https://www.rfc-editor.org/rfc/rfc8264.html)
+
+Inspect legal name records without repairs to keep their exact spelling. On refusal, show the author which character or span was refused and where it is, and keep the rule ID in logs. The table lists what each preset's rules stop; [Presets](../spec/policy-string-1.md#presets) lists each preset's exact actions.
 
 <!-- BEGIN TABLE: field-rules -->
 | Rule | Action | What it stops |
 | --- | --- | --- |
-| `cr@1` | Repairs | Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds. Repair converts each to a line feed (LF). |
+| `cr@1` | Repairs, prose and labels only | Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds. Repair converts each to a line feed (LF). |
 | `soft-hyphens@1` | Repairs, labels only | Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison. Repair removes them. |
-| `paste-debris@1` | Repairs | Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
+| `paste-debris@1` | Repairs, prose and labels only | Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
 | `space-variants@1` | Repairs, labels only | Spaces that differ in width or prevent a line break, and can give text another spelling for comparison. Repair replaces each with an ordinary space. |
 | `hyphen-variants@1` | Repairs, labels only | Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line. Repair replaces each with an ordinary hyphen (-). |
-| `non-nfc@1` | Repairs | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
+| `non-nfc@1` | Repairs, prose and labels only | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
-| `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. |
+| `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule. |
+| `direction-marks@1` | Refuses, labels only | Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context. A mark at the start or end only sets the direction of the text. |
 | `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule. |
-| `controls-except-lf@1` | Refuses | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
+| `controls-except-lf@1` | Refuses, prose and labels only | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
+| `controls-except-tab-lf-cr@1` | Refuses, source text only | Control characters such as escape, backspace or Ctrl+C, which terminals and programs can treat as commands. Tabs, line feeds and carriage returns pass, so source files keep their layout and line endings. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
-| `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
-| `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
-| `nonstandard-separators@1` | Refuses | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
-| `detached-marks@1` | Refuses | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
-| `excessive-marks@1` | Refuses | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
+| `private-use@1` | Refuses, prose and labels only | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
+| `unassigned@1` | Refuses, prose and labels only | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
+| `object-replacements@1` | Refuses, prose and labels only | Placeholders for an embedded object, such as an image, that copying left behind without the object. |
+| `nonstandard-separators@1` | Refuses, prose and labels only | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
+| `detached-marks@1` | Refuses, prose and labels only | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
+| `excessive-marks@1` | Refuses, prose and labels only | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
 | `blank@1` | Refuses, labels only | Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match. |
+| `blank-substitutes@1` | Refuses, labels only | The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space. |
 | `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. Repair trims them. |
 | `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them. |
 | `line-breaks@1` | Refuses, labels only | Line breaks, which a one-line label cannot show and which can make one entry look like several. |
@@ -44,7 +90,7 @@ Use an identifier profile such as PRECIS or UTS #39 for account identifiers, and
 | `mixed-script-words@1` | Refuses, labels only | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 <!-- END TABLE: field-rules -->
 
-`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
+`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages, direction marks and Braille blanks. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
 ## Build a policy and pin it
 
@@ -73,7 +119,7 @@ A preset name or a short form such as `label@1:any` names no edition. `text-insp
 
 ## Admitting accepted text again
 
-Under `prose@1` or `label@1`, with any repertoire, admitting an accepted text again passes it with the same bytes and no repairs. That holds for the presets' exact rule maps, not for every rule map. An unrestricted policy that only repairs `line-end-whitespace@1` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"` and then refuses that output:
+Under `prose@1`, `label@1` or `source@1`, with any repertoire, admitting an accepted text again passes it with the same bytes and no repairs; `source@1` repairs nothing, so its accepted text is always the input. That holds for the presets' exact rule maps, not for every rule map. An unrestricted policy that only repairs `line-end-whitespace@1` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"` and then refuses that output:
 
 ```rust
 use text_policy::{Action, Admission, ConflictCause, Edition, Options, PolicyBuilder, Reason, Repertoire, RuleId};
@@ -101,6 +147,8 @@ In the output, the space left before the line feed carries the combining acute a
 
 `limit(unit, LimitBounds { min, max })` sets inclusive bounds for one unit, measured on the accepted value after every repair and NFC. Use `Some(n)` for a bound and `None` for an open end. Calling `limit` again for the same unit replaces both bounds, so set a unit's minimum and maximum in one call; two `None`s remove its limit. Limits in different units apply together, and every bound is at most `MAX_POLICY_INT`, 9,007,199,254,740,991. A limit belongs to the policy and refuses; a cap belongs to the call and gives an error. [Choose a count](design.md#choose-a-count)
 
+NFC can lengthen a text as well as shorten it: it composes, decomposes and reorders. Of 997 Hindi corpus sentences, 90 change under NFC and 88 of them grow, because NFC decomposes the nukta letters U+095B to U+095E into a letter and U+093C; NFC also decomposes Hebrew presentation forms and reorders Arabic marks. Measure limits on the accepted text, which is what they count.
+
 Count in the destination's unit. HTML `maxlength` counts UTF-16 code units. A decomposed spelling of Renée takes six units before composition and five after, so it fits a five-unit field once `non-nfc@1` repairs it. `Li \u{1F469}\u{200D}\u{1F4BB}`, a woman technologist emoji after `Li `, has four grapheme clusters but eight units, so a grapheme maximum of five admits a value the field cuts. Where the check runs matters as much as the unit. [Where to check](destinations.md#where-to-check)
 
 ## Writing-system packs
@@ -111,6 +159,8 @@ Pass `Repertoire::packs(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1
 
 `latin@1` uses the precomposed-canonical spelling model. For multi-scalar Latin orthographies, such as Yoruba, Navajo, Guarani or Lithuanian, select `Repertoire::unrestricted()`.
 
+No pack covers Arabic, Persian, Hebrew, Devanagari, Thai or the many other writing systems whose spelling models nobody has reviewed here yet, and the Latin pack lacks the multi-scalar spellings of languages such as Yoruba. For those fields use the unrestricted repertoire, which every preset accepts: the rules still refuse hidden, direction-changing and control characters. A pack for a writing system arrives only with a reviewed spelling model, real positive and negative examples, a corpus comparison and a reviewer.
+
 | Shared by every pack | Reason |
 | --- | --- |
 | ASCII space and digits | Ordinary word spacing and decimal numbers. |
@@ -119,10 +169,11 @@ Pass `Repertoire::packs(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1
 | Curly quotes `‘ ’ ‚ “ ” „` and guillemets `« » ‹ ›` | Quotation and apostrophe conventions across languages. |
 | En and em dash and ellipsis `…` | Ranges, interruptions and omitted text. |
 | Inverted `¿ ¡` | Opening marks in Spanish. |
-| `€ £ ° § ·` | Currency, degrees, section references and middle-dot orthography. |
+| `·` | Middle-dot orthography, as in Catalan. |
+| `× ÷ ± © ® ™ ¼ ½ ¾ • † ‡ ‰ ← → ° ¢ £ ¥ € § ¶` | Ordinary symbols, each reviewed on its own: arithmetic, publishing, arrows, degrees, currency and section references. |
 | No-break and typographic spaces (U+00A0, U+2000–U+200A, U+202F, U+205F), the hyphens U+2010 and U+2011, and U+00AD SOFT HYPHEN | Typography that `prose@1` keeps, such as the no-break and thin spaces of French. `label@1` folds or removes them before the pack check. |
 
-TAB is outside the shared set because HTML collapses it like a space. CR is outside the shared set because `cr@1` repairs CRLF and lone CR to LF. Other digits, emoji and additional Common symbols are candidates for later packs. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+TAB is outside the shared set because HTML collapses it like a space. CR is outside the shared set because `cr@1` repairs CRLF and lone CR to LF. Symbols that look like other characters, or that NFKC folds into others, stay out: U+2212 MINUS SIGN, which looks like a hyphen-minus; the primes U+2032 and U+2033, which look like an apostrophe and a quotation mark; U+00B5 MICRO SIGN, which NFKC folds to Greek mu; and the superscript digits U+00B2, U+00B3 and U+00B9. Other digits, emoji and additional Common symbols are candidates for later packs. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
 With `latin@1`, `prose@1` makes the same decision for each of the 997 French sentences in the multilingual sample as with an unrestricted repertoire, and keeps their no-break and thin spaces. [What fields decide](evidence/corpus/incidence.md#what-fields-decide)
 
@@ -137,7 +188,7 @@ All packs exclude default ignorables, letters that change under NFC, and letters
 
 `greek-limited@1` covers Greek, `cyrillic-limited@1` covers Cyrillic, and `cjk-limited@1` covers Han, Hiragana, Katakana and Hangul. Each selects letters (`L*`) by primary script, or by `Script_Extensions` for Common and Inherited letters. Bopomofo is reserved for a later pack revision.
 
-The default for limited packs requires UTS #39 `Identifier_Status=Allowed` along with the exclusions above. This admits `々` in `佐々木` and `〆` in `〆切`. It excludes obsolete letters such as polytonic Greek `ἀ` and forms classified as `Not_NFKC` such as Greek `ϐ`, kana digraph `ゟ` and archaic Hangul `ㅥ`. [UTS #39 18.0.0 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
+The default for limited packs requires UTS #39 `Identifier_Status=Allowed` along with the exclusions above. This admits `々` in `佐々木` and `〆` in `〆切`. It excludes obsolete letters such as the archaic digamma `ϝ` and forms classified as `Not_NFKC` such as Greek `ϐ`, kana digraph `ゟ` and archaic Hangul `ㅥ`. `greek-limited@1` also admits polytonic Greek: every letter of the Greek Extended block (U+1F00–U+1FFF) that NFC keeps, such as `ἀ` and `ᾳ`, with their decomposed spellings. [UTS #39 18.0.0 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
 
 For Han-script characters outside the unified ideographs, `cjk-limited@1` also admits letter numbers (`Nl`) marked `Allowed`, subject to the same exclusions. In the pinned data, this admits only `〇` (U+3007), as in `二〇二六年`. All 12 Hangzhou numerals are `Restricted`. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
 
@@ -149,16 +200,27 @@ The limited packs also admit these letters required by modern orthographies, tog
 
 - Bulgarian `ѝ` and `Ѝ` (U+045D and U+040D, NFD `и\u{0300}` and `И\u{0300}`). The grave accent distinguishes the pronoun `ѝ` “her” from the conjunction `и` “and”. [Institute for Bulgarian Language](https://ibl.bas.bg/pishi_pravilno/bukva-i-s-udarenie-v-balgarskiya-ezik/)
 - Macedonian `ѐ` and `Ѐ` (U+0450 and U+0400, NFD `е\u{0300}` and `Е\u{0300}`). The grave accent distinguishes forms such as `сѐ` “everything” and `се` “oneself”. [Macedonian orthography, 2nd edition, §325](https://pravopis.mk/sites/default/files/Pravopis-2017.PDF)
+- Russian stress marks: a Cyrillic vowel `а е и о у ы э ю я`, small or capital, followed by U+0301 COMBINING ACUTE ACCENT, as dictionaries, textbooks and names written for learners mark stress: `за\u{0301}мок` “castle” against `замо\u{0301}к` “lock”. Unicode has no precomposed letters for these spellings, so NFC leaves them as they are. [Unicode, Cyrillic stress marks](https://www.unicode.org/L2/L2004/04101-cyrillic-stress.pdf)
 - Modern standalone Hangul letters U+3131–U+3163 for letter names, shapes such as `ㄱ자`, grammar descriptions such as `ㄷ 불규칙 활용`, and informal expressions such as `ㅋㅋㅋ`. [Korean orthography, 2017](https://www.law.go.kr/%ED%96%89%EC%A0%95%EA%B7%9C%EC%B9%99/%ED%95%9C%EA%B8%80%EB%A7%9E%EC%B6%A4%EB%B2%95/%282017-12%2C20170328%29) · [Unicode 18.0.0 Hangul Compatibility Jamo chart](https://www.unicode.org/Public/18.0.0/charts/PDF/U3130.pdf)
 - Chinese `鿔` (112), `鿭` (113), `𫟷` (116), `鿬` (117), and `鿫` (118). These standardized element names fall outside all three Han sources above. [Chinese Chemical Society periodic table](https://www.chemsoc.org.cn/a2613.html) · [Taiwan's National Academy for Educational Research element names](https://data.gov.tw/en/datasets/14843) · [2017 encoding proposal](https://www.unicode.org/L2/L2017/17156r-wg2n4830-chem-term.pdf)
 
-`cjk-limited@1` also admits `、 。 「 」 『 』 【 】 ・ 〜` and full-width `！ ？ （ ） ， ： ；`. It admits U+3000 IDEOGRAPHIC SPACE beside a CJK pack letter or one of these punctuation marks. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+`cjk-limited@1` also admits `、 。 「 」 『 』 【 】 ・ 〜`, the fullwidth forms of ASCII U+FF01–U+FF5E (fullwidth letters, digits and punctuation, and the fullwidth tilde `～` of ranges such as `月～金`) and the halfwidth katakana and their punctuation U+FF61–U+FF9D. The halfwidth voicing marks U+FF9E and U+FF9F count only after a halfwidth kana that takes them, as in `ﾀﾞ` and `ﾊﾟ`. It admits U+3000 IDEOGRAPHIC SPACE beside a CJK pack letter or one of the punctuation marks listed first. Without these width forms the pack refused 18 of 997 Japanese corpus sentences and 38 of 54 Japanese display names written for the trials; with them it refuses none of the sentences and 3 of the names, for U+3012 POSTAL MARK and U+266A EIGHTH NOTE. A fullwidth Latin word such as `ｐａｙｐａｌ` therefore passes a field that selects this pack; reject `width-forms@1` where that matters. [Hidden channels in whitespace](#hidden-channels-in-whitespace) · [Width forms](#width-forms)
 
-In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. Because pack membership requires equivalence to a single precomposed scalar in the pack, multi-scalar Latin orthographies with no single precomposed NFC scalar — such as Yoruba `ẹ́` (`U+1EB9 U+0301`), `ọ́` (`U+1ECD U+0301`), `m̄` (`U+006D U+0304`), and `n̄` (`U+006E U+0304`) — are outside `latin@1` and require `Repertoire::unrestricted()`. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
+In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack, or be one of the pack's reviewed spellings, which today are the Russian stress marks. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. Because pack membership requires equivalence to a single precomposed scalar in the pack, multi-scalar Latin orthographies with no single precomposed NFC scalar — such as Yoruba `ẹ́` (`U+1EB9 U+0301`), `ọ́` (`U+1ECD U+0301`), `m̄` (`U+006D U+0304`), and `n̄` (`U+006E U+0304`) — are outside `latin@1` and require `Repertoire::unrestricted()`. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
 
 The combining marks U+0340, U+0341 and U+0343 have canonical singleton decompositions. U+0344 decomposes canonically to U+0308 followed by U+0301. All four are outside the admitted scalars and never occur in NFC text. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-Hangul admits the conjoining jamo that spell an admitted syllable, including a partially composed syllable followed by its trailing-consonant jamo. An invalid stack is reported over the base and its entire mark run. A detached run is refused at the first mark and reported over the marks when the full range is available. An outside scalar is reported at its own byte range.
+Hangul admits the conjoining jamo that spell an admitted syllable, including a partially composed syllable followed by its trailing-consonant jamo.
+
+A repertoire refusal says which of three things is wrong, through its match kind:
+
+| Kind | Means | Location | Example under `latin@1` |
+| --- | --- | --- | --- |
+| `OutsideRepertoire { scalar }` | A character of a writing system or symbol set the packs do not cover | The character with the marks attached to it | `\u{0645}\u{064E}`, Arabic meem with fatha: one violation over both |
+| `UnsupportedSpelling` | A letter the packs admit, with marks no pack spells | From the letter through its last mark | Yoruba `\u{1ECD}\u{0301}`, which needs the unrestricted repertoire |
+| `InvalidMarkSequence` | A combining mark with no base character to attach to | The run of marks | `\u{0301}` at the start of the text or after a line break |
+
+A presenter groups `OutsideRepertoire` violations by the writing system of their scalar, such as “Arabic is outside the selected Latin text pack”, with the count of each. The record counts every repertoire violation exactly; a count per writing system is exact while the refusal keeps all its violations (`is_truncated()` is false) and a lower bound otherwise.
 
 ### Mixed-script words
 
@@ -183,16 +245,20 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 <!-- BEGIN TABLE: first-principles-rules -->
 | Rule | Matches | Location | Repair | Data |
 | --- | --- | --- | --- | --- |
-| `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers | Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `tag-payloads@1` | Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences | Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `emoji@1` | Emoji sequences and emoji presentation scalars outside registered text-presentation pairs | A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling. For example, `"a\u{1F469}\u{200D}\u{1F4BB}"` at `[1,12)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `bidi-controls@1` | Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text | Each matched scalar. For example, `"a\u{202E}b"` at `[1,4)`. |  | Unicode 18.0.0 |
-| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts | Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one. For example, `"a\u{200B}b"` at `[1,4)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `bidi-controls@1` | Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C | Each matched scalar. For example, `"a\u{202E}b"` at `[1,4)`. |  | Unicode 18.0.0 |
+| `direction-marks@1` | U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, except one that is the first or the last scalar of a text holding other characters | Each matched scalar. For example, `"a\u{200F}b"` at `[1,4)`. |  | Fixed scalar set |
+| `invisibles@1` | Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks U+200E, U+200F and U+061C, outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts | Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one. For example, `"a\u{200B}b"` at `[1,4)`. |  | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF | Each matched scalar. For example, `"a\rb"` at `[1,2)`. |  | Unicode 18.0.0 |
+| `controls-except-tab-lf-cr@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A) and CR (U+000D) | Each matched scalar. For example, `"a\u{001B}b"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> | Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`. |  | Unicode 18.0.0 |
+| `width-forms@1` | Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE | Each matched scalar. For example, `"a\u{FF41}"` at `[1,4)`. |  | Unicode 18.0.0 |
 | `private-use@1` | Unicode Private_Use scalars (General_Category=Co) | Each matched scalar. For example, `"a\u{E000}"` at `[1,4)`. |  | Unicode 18.0.0 |
 | `unassigned@1` | Unassigned scalars (General_Category=Cn), including Unicode noncharacters | Each matched scalar. For example, `"a\u{0378}"` at `[1,3)`. |  | Unicode 18.0.0 |
+| `object-replacements@1` | Each U+FFFC OBJECT REPLACEMENT CHARACTER | Each matched scalar. For example, `"a\u{FFFC}b"` at `[1,4)`. |  | Fixed scalar |
 | `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Each normalization segment whose NFC differs, its unchanged edges included. For example, `"ae\u{0301}"` at `[1,4)`. | Rewrites each in its composed form (NFC) | Unicode 18.0.0 |
 | `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF | Each CRLF pair or lone CR. For example, `"a\r\nb"` at `[1,3)`. | Converts each to a line feed (LF) | Fixed scalar set |
 | `line-breaks@1` | Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS) | Each CRLF pair or other hard-break scalar. For example, `"a\r\nb"` at `[1,3)`. |  | Fixed scalar set |
@@ -204,11 +270,12 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `line-end-whitespace@1` | Horizontal whitespace runs immediately before a hard line break or at field end | Each maximal horizontal whitespace run before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`. | Trims them | Unicode 18.0.0 |
 | `outer-whitespace@1` | Leading and trailing White_Space runs at the edges of a field | The leading run and the trailing run; a text of only whitespace is one run. For example, `"  a"` at `[0,2)`. | Trims them | Unicode 18.0.0 |
 | `repeated-spaces@1` | Runs of two or more consecutive horizontal whitespace characters | Each maximal run of two or more horizontal whitespace scalars. For example, `"a  b"` at `[1,3)`. |  | Unicode 18.0.0 |
-| `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence | From the first mark or extender with no base to the end of its run of marks and extenders. For example, `"\u{0301}\u{0302}a"` at `[0,4)`. |  | Unicode 18.0.0, Emoji 18.0 |
+| `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence | From the first mark or extender with no base to the end of its run of marks and extenders. For example, `"\u{0301}\u{0302}a"` at `[0,4)`. |  | Unicode 18.0.0, Emoji 18.0 |
 | `excessive-marks@1` | Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD | The whole run of marks, from the scalar that holds its first mark to the end of the scalar that holds its last, so a precomposed letter whose decomposition starts the run is included. For example, `"a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}"` at `[1,15)`. |  | Unicode 18.0.0 |
 | `blank@1` | Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match | The whole text. For example, `" \u{3000}"` at `[0,4)`. |  | Unicode 18.0.0, fixed list |
+| `blank-substitutes@1` | U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side | Each matched scalar. For example, `"a\u{2800}b"` at `[1,4)`. |  | Fixed scalar set |
 | `mixed-script-words@1` | Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script | The whole word. For example, `"p\u{0430}ypal pay"` at `[0,7)`. |  | Unicode 18.0.0 |
-| `repertoire@1` | Scalars and combining sequences outside the selected pack union | Each scalar outside the packs; a combining sequence that no pack spells, from its base, or its first mark when it has none, through its last mark; and under `cjk-limited@1` each U+3000 with no CJK character beside it. For example, `"a\u{0430}"` at `[1,3)`. |  | [Writing-system packs](#writing-system-packs) |
+| `repertoire@1` | Scalars and combining sequences outside the selected pack union | Each scalar outside the packs, with the marks attached to it; a combining sequence whose base the packs admit but no pack spells, from its base through its last mark; a mark with no base, through its run of marks; and under `cjk-limited@1` each U+3000 with no CJK character beside it. For example, `"a\u{0430}"` at `[1,3)`. |  | [Writing-system packs](#writing-system-packs) |
 <!-- END TABLE: first-principles-rules -->
 
 ## What an ID promises
@@ -229,10 +296,10 @@ A rule or pack ID names a definition: an algorithm with its parameters and fixed
 
 ## Hidden tag payloads
 
-Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `tag-payloads@1` refuses the run at its original byte range except in two contexts.
+Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `tag-payloads@1` refuses the run at its original byte range except in one context.
 
 - A black flag U+1F3F4 immediately followed by the payload and U+E007F CANCEL TAG. Subtract U+E0000 from each payload scalar to get ASCII. The result must be a lowercase subdivision ID such as `usca` or a three-digit region code with CLDR status `regular`, `deprecated` or `macroregion`. The sequence has at most 32 scalars including its base and terminator. [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
-- U+E0001 LANGUAGE TAG immediately before a payload whose entire ASCII spelling matches `[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*`. For example, a legacy tag spelling `ja-JP` can precede Japanese text. [Unicode 18 `23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
+A payload after U+E0001 LANGUAGE TAG is refused like any other: Unicode deprecates language tags, no sample in the field trials used one legitimately, and a well-formed tag such as `ja-JP` can spell hidden text as well as any other. [Unicode 18 §23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 The language and cancellation markers themselves pass. So do controls that affect text direction or join letters, variation selectors that choose a glyph form, and other format characters such as zero-width break hints and byte-order marks. Use inspection when the supplied text is a fragment or deliberately quotes a bare payload. [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Special characters](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
@@ -264,6 +331,16 @@ Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085,
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 
+Each whitespace rule assumes a renderer, and is wrong for a destination that renders differently:
+
+| Rule | Assumes the destination | Wrong for |
+| --- | --- | --- |
+| `line-end-whitespace@1` | Shows each line break as a break and drops the whitespace before it, as plain text does | CommonMark, where two or more spaces before a line ending make a hard line break; an email signature, whose separator line is `-- ` with its trailing space; fixed-width text whose trailing spaces are data |
+| `outer-whitespace@1` | Drops whitespace around a single-line value, as compact labels and HTML inline text do | A field whose leading spaces are indentation, such as a code snippet, or a file, whose final line feed is a file convention rather than part of a field |
+| `repeated-spaces@1` | Shows a run of spaces as one space, as default HTML does | Preformatted text, aligned columns and source code |
+
+`source@1` runs none of the three: source files keep their layout. In a CommonMark body permit `line-end-whitespace@1`, as the configuration for it does, and let the parser decide. [Configurations](destinations.md#configurations)
+
 A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}` or attempting to trim the space with an attached accent in `"a \u{0301}\n"`. Deleting a character that extends the cluster before it, such as U+200C before a space, ends that cluster at the deletion and is not a conflict. The conflict gives the original byte ranges involved. [Boundaries and structural checks](../spec/core-1.md#boundaries-and-structural-checks)
 
 ### Hidden channels in whitespace
@@ -272,11 +349,17 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 ## Bidirectional controls
 
-`bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
+`bidi-controls@1` refuses the embeddings, overrides and isolates and their terminators: each Unicode `Bidi_Control` other than the three direction marks, which have their own rule. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
+
+## Direction marks
+
+U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK are invisible characters with the direction of a letter. A name-final mark keeps a right-to-left name from pulling punctuation or digits after it into its own direction, and the field trials' hand-made names used them that way. Inside a value a mark can also reorder what is shown: in a right-to-left context, `<Arabic word> photo.png\u{200F}x.exe` displays as `x.exe photo.png`, so its visible end is not its real one.
+
+`direction-marks@1` matches each mark except one that is the first or the last scalar of a text holding other characters. `label@1` rejects it, so a display name can end with a mark but not hide one inside. `prose@1` and `source@1` leave it out: prose and source text use marks anywhere, such as in a Hebrew string literal. A field that must have none rejects `direction-marks@1` and `bidi-controls@1` both; a text of nothing but marks is refused under the rule, since it marks no text. [Unicode bidirectional algorithm, implicit directional marks](https://www.unicode.org/reports/tr9/tr9-52.html#Implicit_Directional_Marks)
 
 ## Invisibles and format characters
 
-`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, byte-order marks and combining grapheme joiner. U+00AD SOFT HYPHEN has its own rule. To refuse it along with other invisible formatting characters, reject both `soft-hyphens@1` and `invisibles@1`. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
+`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, byte-order marks and combining grapheme joiner. U+00AD SOFT HYPHEN has its own rule: to refuse it along with other invisible formatting characters, reject both `soft-hyphens@1` and `invisibles@1`. The direction marks U+200E, U+200F and U+061C have theirs, `direction-marks@1`. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
 - Listed Emoji 18 spellings, registered emoji variation pairs (`U+FE0F`, such as `U+203C U+FE0F`), registered text-presentation pairs (`U+FE0E`), and valid flag tag sequences must each cover the whole grapheme cluster to qualify. Sanctioned two-scalar non-emoji variation sequences from [StandardizedVariants.txt](../../bounded-unicode/tools/ucd-18.0.0/StandardizedVariants.txt) (such as `U+0030 U+FE00`, `U+2018 U+FE00`, and `U+1820 U+180B`) and [IVD_Sequences.txt](../../bounded-unicode/tools/ucd-18.0.0/IVD_Sequences.txt) (such as `U+3402 U+E0100`) also pass `invisibles@1` and `detached-marks@1` under unrestricted repertoires when the variation selector immediately follows its registered base scalar without intervening marks or chained selectors; restricted packs (`latin@1`, `cjk-limited@1`, and siblings) still admit only pack-defined spellings. The check still refuses bare selectors, unregistered bases, chained selectors, unlisted emoji chains, and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
 - U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between two letters that share a cursive script, whatever their joining types, looking past combining marks such as Arabic vowel marks on either side. A cursive script has a letter of `Joining_Type` Dual, Left or Right, as Arabic, Syriac, N'Ko and Mongolian do. For example, Persian `می\u{200C}خواهم` and the plural `کار\u{200C}ها` pass, although REH never joins the letter after it. ZWNJ inside the Latin `pay\u{200C}pal`, between letters of different scripts, after a digit or inside an emoji or tag sequence is refused. ZWNJ beside a space, punctuation or an end of the text cannot affect shaping and is refused, even after a virama, as other paste debris is; `paste-debris@1` deletes it first when the field repairs that rule. U+200B ZERO WIDTH SPACE passes directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts, skipping U+2060 and U+FEFF on both sides (though those two scalars themselves are still refused unless `paste-debris@1` deletes them). A soft hyphen beside it is a neighbor like any other character, so `ก\u{00AD}\u{200B}ข` refuses the U+200B unless `soft-hyphens@1` removes the soft hyphen first. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
@@ -285,7 +368,7 @@ Reject `emoji@1` if the field also refuses emoji.
 
 ## Control characters
 
-`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. `controls-except-tab-lf-cr@1` also allows a lone CR, so it accepts every line ending a source file can have, and `source@1` rejects it; it still refuses escape, backspace, NUL, DEL and the C1 controls, which terminals treat as commands. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing `cr@1` converts CR and CRLF before the control rule checks the candidate.
 
@@ -293,12 +376,26 @@ Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing
 
 `styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. `label@1` selects it; `prose@1` does not, because mathematics, units and phonetic text use these characters. Add it to prose fields that can give them up. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
+## Width forms
+
+`width-forms@1` matches the scalars whose compatibility decomposition Unicode tags `<wide>` or `<narrow>`: the fullwidth forms of ASCII, the halfwidth katakana and Hangul, and the fullwidth and halfwidth symbols, 225 scalars in Unicode 18. U+3000 IDEOGRAPHIC SPACE is `<wide>` too, but every Japanese name field uses it between family and given name, and `nonstandard-separators@1` already refuses it between non-CJK words, so this rule leaves it out.
+
+The rule is reject-only and no preset selects it: fullwidth digits, Latin letters, punctuation and halfwidth katakana are everyday Japanese and Chinese writing. Reject it in identifier-like fields, where `ＳＯＮＹ` and `SONY` must not be two names; to compare names, derive an NFKC key instead. Folding the forms is a separate, explicit transformation with a preview, never a silent repair. [Unicode compatibility decompositions](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+
+## Object placeholders
+
+`object-replacements@1` matches U+FFFC OBJECT REPLACEMENT CHARACTER, which a rich-text editor puts where an image or other embedded object stood. Copied as plain text it stands for an object the text no longer has. `prose@1` and `label@1` reject it; `source@1` leaves it out, since a file can hold one on purpose.
+
+## Braille blanks
+
+`blank-substitutes@1` matches U+2800 BRAILLE PATTERN BLANK, which displays as empty space but is not whitespace, so trimming leaves it and a name made of it looks empty. Inside Braille text it is the space between words: a run of U+2800 that a non-blank Braille pattern (U+2801–U+28FF) touches on either side passes. `label@1` rejects the rule; `prose@1` and `source@1` leave it out. `blank@1` also matches a text made only of U+2800.
+
 ## Private-use and unassigned scalars
 
 `private-use@1` matches private-use scalars (`Co`). `unassigned@1` matches category `Cn`, including reserved noncharacters. Inspection names the two categories and identifies noncharacters separately. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
 ## Normalization and lines
 
-NFC gives canonically equivalent spellings the same representation. A `non-nfc@1` finding covers the original segment whose NFC differs. Segments split before a scalar with combining class zero and `NFC_Quick_Check=Yes`. The repair performs canonical decomposition, ordering and composition, including Hangul. Reordering or composing marks can change which character precedes a joiner. The guard and the final check preserve the `invisibles@1` requirement on both spellings. [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+NFC gives canonically equivalent spellings the same representation. A `non-nfc@1` finding covers the original segment whose NFC differs. Segments split before a scalar with combining class zero and `NFC_Quick_Check=Yes`. The repair performs canonical decomposition, ordering and composition, including Hangul, so it does not only compose: it decomposes the Devanagari nukta letters U+0958–U+095F and Hebrew presentation forms, which Unicode excludes from composition, and puts combining marks such as Arabic shadda and fatha in canonical order. A repaired text can be longer than its source; see [Length limits](#length-limits). Reordering or composing marks can change which character precedes a joiner. The guard and the final check preserve the `invisibles@1` requirement on both spellings. [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
 `cr@1` reports a CR followed by an LF (CRLF) or a lone CR as one span. The repair replaces each with a single LF. `line-breaks@1` matches CRLF once and also matches LF, vertical tab, form feed, CR, NEXT LINE (U+0085), line separator and paragraph separator. Decide how to join lines in the caller. [Unicode line-break data](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt)

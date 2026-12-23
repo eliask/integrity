@@ -1,5 +1,6 @@
 //! Rules that judge each scalar by itself.
 
+use super::context::is_direction_mark;
 use super::{Emit, Event};
 use crate::{Class, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
@@ -15,7 +16,10 @@ pub(super) fn scalar_rule(
         let classes = edition.classes(scalar);
         let kind = MatchKind::Scalar { scalar, classes };
         let event = match rule {
-            RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
+            // The direction marks have their own rule, `direction-marks@1`.
+            RuleId::BIDI_CONTROLS_V1
+                if classes.contains(Class::BidiControl) && !is_direction_mark(scalar) =>
+            {
                 Event::complete(span, kind)
             }
             RuleId::CONTROLS_V1 if classes.contains(Class::Control) => Event::complete(span, kind),
@@ -24,6 +28,11 @@ pub(super) fn scalar_rule(
                 if classes.contains(Class::Control)
                     && !matches!(scalar, '\t' | '\n')
                     && !(scalar == '\r' && chars.as_str().starts_with('\n')) =>
+            {
+                Event::complete(span, kind)
+            }
+            RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1
+                if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n' | '\r') =>
             {
                 Event::complete(span, kind)
             }
@@ -38,6 +47,13 @@ pub(super) fn scalar_rule(
                     None => continue,
                 }
             }
+            // U+3000 IDEOGRAPHIC SPACE is `<wide>`, but `nonstandard-separators@1` judges it in
+            // context.
+            RuleId::WIDTH_FORMS_V1
+                if scalar != '\u{3000}' && range_value(edition.tables().width_forms, scalar) =>
+            {
+                Event::complete(span, kind)
+            }
             RuleId::PRIVATE_USE_V1 if classes.contains(Class::PrivateUse) => {
                 Event::complete(span, kind)
             }
@@ -46,6 +62,7 @@ pub(super) fn scalar_rule(
             {
                 Event::complete(span, kind)
             }
+            RuleId::OBJECT_REPLACEMENTS_V1 if scalar == '\u{FFFC}' => Event::complete(span, kind),
             RuleId::SPACE_VARIANTS_V1
                 if matches!(
                     scalar,

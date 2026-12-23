@@ -229,7 +229,8 @@ impl Pack {
 
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
         shared(scalar)
-            || (self == Self::CjkLimited && CJK_PUNCTUATION.contains(scalar))
+            || (self == Self::CjkLimited
+                && (CJK_PUNCTUATION.contains(scalar) || is_east_asian_width_form(scalar)))
             || self.contains_letter(tables, scalar)
     }
 
@@ -491,11 +492,46 @@ pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), B
 }
 
 /// What every pack admits besides its own letters: LF, ASCII space, digits, punctuation and
-/// symbols, the listed quotes, dashes and signs, and the typography `prose@1` keeps.
+/// symbols, the listed quotes, dashes and ordinary symbols, and the typography `prose@1` keeps.
 fn shared(scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
-        || "‘’‚“”„«»‹›–—…¿¡€£°§·".contains(scalar)
+        || "‘’‚“”„«»‹›–—…¿¡·".contains(scalar)
+        || ORDINARY_SYMBOLS.contains(scalar)
         || is_kept_typography(scalar)
+}
+
+/// Ordinary symbols every text pack shares, each reviewed on its own: arithmetic, publishing,
+/// arrows, degrees and currency. Lookalikes and compatibility forms that NFKC folds to other
+/// characters stay out: U+2212 MINUS SIGN, the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
+/// the superscript digits U+00B2, U+00B3 and U+00B9.
+const ORDINARY_SYMBOLS: &str = "×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶";
+
+/// The East Asian pack's width forms: the fullwidth forms of ASCII U+FF01..=U+FF5E and the
+/// halfwidth katakana and their punctuation U+FF61..=U+FF9D. The halfwidth voicing marks
+/// U+FF9E and U+FF9F follow a kana that takes them.
+const fn is_east_asian_width_form(scalar: char) -> bool {
+    matches!(scalar, '\u{FF01}'..='\u{FF5E}' | '\u{FF61}'..='\u{FF9D}')
+}
+
+const fn is_halfwidth_voicing(scalar: char) -> bool {
+    matches!(scalar, '\u{FF9E}' | '\u{FF9F}')
+}
+
+/// Whether halfwidth `base` takes `voicing`: U+FF9E (dakuten) after the halfwidth katakana for
+/// u, the k, s, t and h rows, wa and wo; U+FF9F (handakuten) after the h row.
+const fn takes_halfwidth_voicing(base: char, voicing: char) -> bool {
+    match voicing {
+        '\u{FF9E}' => matches!(
+            base,
+            '\u{FF73}' | '\u{FF76}'..='\u{FF84}' | '\u{FF8A}'..='\u{FF8E}' | '\u{FF9C}' | '\u{FF66}'
+        ),
+        '\u{FF9F}' => matches!(base, '\u{FF8A}'..='\u{FF8E}'),
+        _ => false,
+    }
+}
+
+const fn is_line_break(scalar: char) -> bool {
+    matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
 /// The no-break and typographic spaces, the hyphens U+2010 and U+2011 and the soft hyphen,
@@ -555,9 +591,9 @@ fn cjk_on_right(
             && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
 }
 
-/// Each scalar outside the packs, each U+3000 with no CJK character beside it under
-/// `cjk-limited`, and each combining sequence that no pack spells, from its base or from a
-/// mark without one.
+/// Each scalar outside the packs with the marks attached to it, each U+3000 with no CJK
+/// character beside it under `cjk-limited`, each combining sequence with an admitted base that no
+/// pack spells, from its base, and each mark without a base.
 pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
@@ -579,14 +615,44 @@ pub(crate) fn matches(
         let detached = edition.unicode().is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && edition.unicode().modern_hangul_lead(scalar);
+        if cjk && is_halfwidth_voicing(scalar) {
+            // A voicing mark spells a voiced kana with the halfwidth kana before it.
+            let before = text.get(..start).and_then(|head| head.chars().next_back());
+            if !before.is_some_and(|base| takes_halfwidth_voicing(base, scalar)) {
+                let base_start = before
+                    .filter(|&base| !is_line_break(base))
+                    .map_or(start, |base| start - base.len_utf8());
+                let kind = if base_start == start {
+                    MatchKind::InvalidMarkSequence
+                } else {
+                    MatchKind::UnsupportedSpelling
+                };
+                emit(Event::complete(base_start..start + scalar.len_utf8(), kind))?;
+            }
+            previous_cjk = false;
+            next = chars.next();
+            continue;
+        }
         if !detached
             && !space
             && !hangul_lead
             && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
         {
-            emit(outside(scalar))?;
-            previous_cjk = false;
+            // The marks attached to a letter outside the packs belong to its violation.
+            let mut boundaries = edition.unicode().grapheme_boundaries();
+            boundaries.starts_cluster(scalar);
             next = chars.next();
+            while next.is_some_and(|(_, ch)| {
+                edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch)
+            }) {
+                next = chars.next();
+            }
+            let end = next.map_or(text.len(), |(at, _)| at);
+            emit(Event::complete(
+                start..end,
+                MatchKind::OutsideRepertoire { scalar },
+            ))?;
+            previous_cjk = false;
             continue;
         }
         let mut invalid = detached;
@@ -659,7 +725,14 @@ pub(crate) fn matches(
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
-            emit(Event::complete(start..end, MatchKind::InvalidMarkSequence))?;
+            // A mark with no base is an invalid sequence; an admitted base with marks that no
+            // pack spells is a spelling the packs do not support.
+            let kind = if detached {
+                MatchKind::InvalidMarkSequence
+            } else {
+                MatchKind::UnsupportedSpelling
+            };
+            emit(Event::complete(start..end, kind))?;
         }
     }
     Ok(())

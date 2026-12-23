@@ -2038,6 +2038,6 @@ mod tests {
             }
         }
         assert_eq!(latin, 1384);
-        assert_eq!(union, 36347);
+        assert_eq!(union, 36528);
     }
 }

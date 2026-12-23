@@ -173,7 +173,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                         violations,
                         [(
                             &Reason::OutsideRepertoire {
-                                kind: MatchKind::InvalidMarkSequence
+                                kind: MatchKind::UnsupportedSpelling
                             },
                             Location::Exact(whole)
                         )],

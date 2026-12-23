@@ -2,8 +2,8 @@
 //! job. Each exemption is defined here, beside the matcher that names it.
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, is_registered_variation, is_unconditional_paste_debris,
-    is_word_break,
+    NonJoinerContext, NonJoinerScan, is_direction_mark, is_registered_variation,
+    is_unconditional_paste_debris, is_word_break,
 };
 use super::{Emit, Event, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind};
@@ -46,7 +46,8 @@ impl InvisibleExemption {
     }
 }
 
-/// Each format or default-ignorable scalar other than U+00AD that no exemption passes, a run of
+/// Each format or default-ignorable scalar other than U+00AD and the direction marks that no
+/// exemption passes, a run of
 /// tag payload scalars inside one cluster as one occurrence, and each exempted scalar with its
 /// exemption.
 pub(super) fn invisibles(
@@ -87,9 +88,11 @@ pub(super) fn invisibles(
                 if !tag_payload && let Some(start) = payload_start.take() {
                     emit(Event::complete(start..at, MatchKind::TagPayload))?;
                 }
-                // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`.
+                // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`, and the direction marks
+                // theirs, `direction-marks@1`.
                 if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                     || scalar == '\u{00AD}'
+                    || is_direction_mark(scalar)
                 {
                     continue;
                 }

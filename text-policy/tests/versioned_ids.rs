@@ -31,7 +31,7 @@ fn exact(start: usize, end: usize) -> Location<'static> {
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
-    assert_eq!(RuleId::ALL.len(), 25);
+    assert_eq!(RuleId::ALL.len(), 30);
     assert_eq!(RuleId::from_id("repertoire@1"), None);
     assert_eq!(RuleId::from_id("unknown@1"), None);
     assert_eq!(RuleId::from_id(""), None);
@@ -77,8 +77,11 @@ fn pack_and_preset_ids_round_trip_and_sort_lexically() {
         assert!(pair[0].as_str() < pair[1].as_str());
     }
 
-    assert_eq!(PresetId::ALL.len(), 2);
-    assert_eq!(PresetId::ALL, &[PresetId::LABEL_V1, PresetId::PROSE_V1]);
+    assert_eq!(PresetId::ALL.len(), 3);
+    assert_eq!(
+        PresetId::ALL,
+        &[PresetId::LABEL_V1, PresetId::PROSE_V1, PresetId::SOURCE_V1]
+    );
     assert_eq!(PresetId::from_id("unknown@1"), None);
     assert_eq!("unknown@1".parse::<PresetId>(), Err(UnknownId));
     for &id in PresetId::ALL {
@@ -244,7 +247,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         all_rules = all_rules.action(rule, Action::Reject);
     }
     let all_rules = all_rules.build().unwrap();
-    assert_eq!(all_rules.rules().count(), 25);
+    assert_eq!(all_rules.rules().count(), 30);
     assert!(
         all_rules
             .rules()

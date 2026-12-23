@@ -43,7 +43,7 @@ A violation is `(checkpoint, reason, location)`. The checkpoint is the failing s
 
 A location counts in the original input's units ([Coordinate units](#coordinate-units)). It is one exact range, two to 16 disjoint exact ranges, a conservative covering range, or the whole field for a limit. A location of more than 16 disjoint ranges is reported as its covering range. A violation whose correspondence cannot be established has a covering location over the whole input, `[0,len)`. This cap applies to violation locations only: a repair's `source` keeps every range.
 
-Order the violations by the start of their location, then its end (for a disjoint location, the start of its first range and the end of its last), then catalogue order, then the order found. Catalogue order is `tag-payloads`, `emoji`, `bidi-controls`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `styled-alphanumerics`, `private-use`, `unassigned`, `non-nfc`, `cr`, `line-breaks`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, `nonstandard-separators`, `line-end-whitespace`, `outer-whitespace`, `repeated-spaces`, `detached-marks`, `excessive-marks`, `blank`, the repertoire, then `mixed-script-words` (each rule with suffix `@1`). Whole-field limits follow the located violations, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`. Overlapping violations from different matchers are all kept.
+Order the violations by the start of their location, then its end (for a disjoint location, the start of its first range and the end of its last), then catalogue order, then the order found. Catalogue order is `tag-payloads`, `emoji`, `bidi-controls`, `direction-marks`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-tab-lf-cr`, `controls-except-lf`, `styled-alphanumerics`, `width-forms`, `private-use`, `unassigned`, `object-replacements`, `non-nfc`, `cr`, `line-breaks`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, `nonstandard-separators`, `line-end-whitespace`, `outer-whitespace`, `repeated-spaces`, `detached-marks`, `excessive-marks`, `blank`, `blank-substitutes`, the repertoire, then `mixed-script-words` (each rule with suffix `@1`). Whole-field limits follow the located violations, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`. Overlapping violations from different matchers are all kept.
 
 A refusal carries the exact number of violations for each subject (each rule, the repertoire, each limit unit and direction, and the encoding) and the first 64 violations in this order, marked as truncated when there are more. Detail never turns a refusal into a capacity error. A copy of the refused value at the failing stage is optional diagnostic evidence, never accepted text. It is left out when it is longer than the output cap.
 
@@ -53,25 +53,28 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
 
 | `kind` | Members besides `kind` and `name` | Produced by | `name`, as this release writes it |
 | --- | --- | --- | --- |
-| `scalar` | `classes`, `scalar` | `bidi-controls`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `private-use`, `unassigned`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, and `nonstandard-separators` for U+2028, U+2029 and U+1680 | The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names. |
+| `scalar` | `classes`, `scalar` | `bidi-controls`, `direction-marks`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-tab-lf-cr`, `controls-except-lf`, `width-forms`, `private-use`, `unassigned`, `object-replacements`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, `blank-substitutes`, and `nonstandard-separators` for U+2028, U+2029 and U+1680 | The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names. |
 | `styled_compatibility` | `scalar`, `tag` | `styled-alphanumerics` | The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`. |
 | `hard_break` | `scalar` | `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029 | The scalar's name. |
 | `cr` | `scalar` | `cr`, `line-breaks`, for a CR not followed by LF | The scalar's name. |
 | `crlf` | none | `cr`, `line-breaks`, for a CR LF pair | `CRLF` |
 | `ideographic_space_context` | `scalar` | `nonstandard-separators` for U+3000; the repertoire under `cjk-limited@1` | The scalar's name. |
-| `outside_repertoire` | `scalar` | the repertoire | The scalar's name. |
+| `outside_repertoire` | `scalar` | the repertoire, for a character outside every selected pack, located with the marks attached to it | The scalar's name. |
+| `unsupported_spelling` | none | the repertoire, for a combining sequence whose base the packs admit but whose spelling no pack supports | `spelling not supported by the selected packs` |
 | `tag_payload` | none | `tag-payloads`; `invisibles` for a run of tag scalars inside one grapheme cluster | `tag payload` |
 | `emoji` | none | `emoji` | `emoji` |
 | `non_nfc` | none | `non-nfc` | `non-NFC segment` |
 | `line_end_whitespace` | none | `line-end-whitespace` | `line-end whitespace` |
 | `outer_whitespace` | none | `outer-whitespace` | `outer whitespace` |
 | `repeated_spaces` | none | `repeated-spaces` | `repeated spaces` |
-| `invalid_mark_sequence` | none | `detached-marks`; the repertoire, for a combining sequence no pack spells | `invalid combining mark sequence` |
+| `invalid_mark_sequence` | none | `detached-marks`; the repertoire, for a combining mark with no base | `invalid combining mark sequence` |
 | `excessive_marks` | none | `excessive-marks` | `excessive combining marks` |
 | `blank_field` | none | `blank` | `blank field` |
 | `mixed_script_word` | none | `mixed-script-words` | `word with incompatible scripts` |
 
 The table leaves out the `@1` of each rule ID. A `RepairConflict` violation has no match object, only its rule and cause.
+
+A repertoire violation's kind says which of three things is wrong: a character the packs do not cover (`outside_repertoire`), an admitted letter spelled with marks no pack supports (`unsupported_spelling`), or a mark with nothing to attach to (`invalid_mark_sequence`).
 
 `classes` is always present for kind `scalar`, and is an empty array when the scalar has none of the classes, as for U+2010 under `hyphen-variants`. It lists the scalar's classes in this order: `Cc`, `Cf`, `White_Space`, `Bidi_Control`, `Join_Control`, `Variation_Selector`, `Default_Ignorable_Code_Point`, `Tag_Payload`, `Language_Tag`, `Cancel_Tag`, `Co`, `Noncharacter_Code_Point`, `Cn`. No other kind has `classes`.
 
@@ -350,7 +353,7 @@ Each table is the ledger `text-inspect --json --detail` reports, and all but one
 
 ## Idempotence
 
-Only the preset rule maps (`prose@1`, `label@1`) guarantee idempotence, with any repertoire, limits and BOM mode. Within sufficient caps, re-entering their accepted output as decoded text under the same policy passes with identical output and an empty repair ledger.
+Only the preset rule maps (`prose@1`, `label@1`, `source@1`) guarantee idempotence, with any repertoire, limits and BOM mode. `source@1` repairs nothing, so its accepted text is its input. Within sufficient caps, re-entering their accepted output as decoded text under the same policy passes with identical output and an empty repair ledger.
 
 An unrestricted policy with only `line-end-whitespace@1=repair` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end, and the second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`, as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"` and `"\u{00A0}\u{1F3FB}\u{2009}"`, on the first pass via `detached-marks@1`, preserving idempotence.
 
@@ -374,13 +377,14 @@ Exit status: 1
 
 ## Declared field equivalences
 
-The domain of each guarantee is pairs of accepted texts under one policy whose rule map is exactly the `prose@1` or `label@1` expansion, with any repertoire, limits and BOM mode, however it was built. Both fields promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A policy with any other rule map inherits neither equivalence guarantee, even when its rules are similar. These equivalences concern the stated field renderer.
+The domain of each guarantee is pairs of accepted texts under one policy whose rule map is exactly the `prose@1`, `label@1` or `source@1` expansion, with any repertoire, limits and BOM mode, however it was built. Both fields promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A policy with any other rule map inherits neither equivalence guarantee, even when its rules are similar. These equivalences concern the stated field renderer.
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
 Each field has a set of *deleted scalars*: U+2060 and U+FEFF for `prose@1`, and U+00AD, U+2060 and U+FEFF for `label@1`. In each body identify every deleted scalar with the empty spelling, and identify U+200B with the empty spelling except when, skipping any adjacent deleted scalars on either side (without skipping U+200B itself), it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip the deleted scalars, then delete U+200B unless immediately preceded by a Southeast Asian letter or mark and immediately followed by a Southeast Asian letter. Identify U+200C with the empty spelling when, looking past combining marks (`Mn`, `Mc`, `Me`), the deleted scalars, U+200B and U+200C, the nearest scalar before it or the nearest scalar after it is `White_Space` or punctuation (`P*`), or no such scalar remains in the body. Decide each U+200C on the body before any identification; a body edge stands for a break token or the end of the text, both of which the repair treats as whitespace. In `label@1` bodies, also identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the field's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
 
 - **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+00AD, the space variants and the hyphen variants stay distinct. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
+- **`source@1`.** Equivalence is byte identity of the decoded text: the preset repairs nothing, so two accepted texts give the same output exactly when they are the same text.
 - **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
 
 Each pair below gives the stated result with `text-inspect --write` under both `latin@1` and `any`, except where the last column names a refusal.

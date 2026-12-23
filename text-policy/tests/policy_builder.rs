@@ -378,11 +378,14 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
             assert_eq!(switched.limit(Unit::Graphemes), graphemes_1_80);
             assert_eq!(switched.bom(), BomMode::StripEncodedSignature);
 
+            let [(rule, action), ..] = preset.expansion() else {
+                panic!("{preset} sets no rule");
+            };
             let back = switched
                 .clone()
                 .into_builder()
-                .action(RuleId::PASTE_DEBRIS_V1, Action::Permit)
-                .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+                .action(*rule, Action::Permit)
+                .action(*rule, *action)
                 .repertoire(repertoire)
                 .build()
                 .unwrap();
@@ -390,7 +393,7 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
 
             let dropped = switched
                 .into_builder()
-                .action(RuleId::DETACHED_MARKS_V1, Action::Permit)
+                .action(*rule, Action::Permit)
                 .build()
                 .unwrap();
             assert_eq!(dropped.preset(), None);

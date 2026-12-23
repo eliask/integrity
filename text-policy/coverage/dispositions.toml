@@ -66,6 +66,13 @@ mechanism = "crlf"
 [[disposition]]
 predicate = "prop/gc/Cc@1"
 kind = "rule"
+definition = "controls-except-tab-lf-cr@1"
+relation = "superset"
+note = "TAB, LF and CR pass, a lone CR included."
+
+[[disposition]]
+predicate = "prop/gc/Cc@1"
+kind = "rule"
 definition = "cr@1"
 relation = "superset"
 note = "CR alone or in CRLF."
@@ -155,14 +162,29 @@ mechanism = "whole-field-blank"
 predicate = "prop/Bidi_Control@1"
 kind = "rule"
 definition = "bidi-controls@1"
-relation = "exact"
+relation = "superset"
+note = "The direction marks U+200E, U+200F and U+061C have their own rule."
+
+[[disposition]]
+predicate = "prop/Bidi_Control@1"
+kind = "rule"
+definition = "direction-marks@1"
+relation = "superset"
+note = "The three direction marks; the other Bidi_Control scalars are bidi-controls@1's."
+
+[[disposition]]
+predicate = "rule/direction-marks@1"
+kind = "rule"
+definition = "direction-marks@1"
+relation = "conditional"
+mechanism = "direction-mark-edges"
 
 [[disposition]]
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
 relation = "overlap"
-note = "U+00AD has its own rule, soft-hyphens@1."
+note = "U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
@@ -360,22 +382,31 @@ missing = "a scalar feature for U+FFFD"
 reason = "Candidate opt-in rule. U+FFFD can be typed deliberately, so it does not prove decoding loss."
 
 [[disposition]]
-predicate = "scalar/object-replacement@1"
-kind = "deferred"
-missing = "a scalar feature for U+FFFC"
-reason = "Candidate opt-in rule for plain-text fields."
+predicate = "rule/object-replacements@1"
+kind = "rule"
+definition = "object-replacements@1"
+relation = "exact"
+note = "U+FFFC alone."
 
 [[disposition]]
-predicate = "scalar/braille-blank@1"
-kind = "deferred"
-missing = "a scalar feature for U+2800 and a Braille-context signal"
-reason = "blank@1 covers an all-blank field; an embedded blank cell inside a Latin word passes every rule."
+predicate = "rule/blank-substitutes@1"
+kind = "rule"
+definition = "blank-substitutes@1"
+relation = "conditional"
+mechanism = "braille-blanks"
+
+[[disposition]]
+predicate = "rule/width-forms@1"
+kind = "rule"
+definition = "width-forms@1"
+relation = "exact"
+note = "The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context."
 
 [[disposition]]
 predicate = "prop/Decomposition_Type@1"
 kind = "deferred"
 missing = "decomposition types and NFKC changes in the inspection tables"
-reason = "Needed for compatibility lookalikes such as fullwidth letters, which no rule matches."
+reason = "Compatibility lookalikes beyond the width forms, such as ligatures and the letterlike symbols, match no rule."
 
 [[disposition]]
 predicate = "prop/Identifier_Status@1"
@@ -447,8 +478,20 @@ tests = [
 id = "tag-runs"
 status = "matches only"
 facts = ["rule/tag-payloads@1", "exempt/invisibles@1/emoji-sequence"]
-tests = ["complete_flag_and_legacy_tag_contexts", "arbitrary_text_without_tag_payload_passes_hidden_content"]
-note = "Flag tag sequences are counted; a passing legacy language tag is not."
+tests = ["complete_flag_contexts_and_every_other_tag_payload", "arbitrary_text_without_tag_payload_passes_hidden_content"]
+note = "Flag tag sequences are counted; every other payload is a match."
+
+[[mechanism]]
+id = "direction-mark-edges"
+status = "exercised"
+facts = ["rule/direction-marks@1"]
+tests = ["direction_marks_pass_at_an_edge_and_refuse_inside"]
+
+[[mechanism]]
+id = "braille-blanks"
+status = "exercised"
+facts = ["rule/blank-substitutes@1"]
+tests = ["braille_blanks_pass_beside_braille_and_refuse_elsewhere"]
 
 [[mechanism]]
 id = "emoji-sequences"

@@ -65,14 +65,18 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | --- | ---: | ---: | --- |
 | `rule/tag-payloads@1` | 95 | 1 | Cf 95 |
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
-| `rule/bidi-controls@1` | 12 | 4 | Cf 12 |
-| `rule/invisibles@1` | 4,205 | 24 | Cn 3,769, Mn 263, Cf 169, Lo 4 |
+| `rule/bidi-controls@1` | 9 | 2 | Cf 9 |
+| `rule/direction-marks@1` | 3 | 2 | Cf 3 |
+| `rule/invisibles@1` | 4,202 | 23 | Cn 3,769, Mn 263, Cf 166, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
+| `rule/controls-except-tab-lf-cr@1` | 62 | 4 | Cc 62 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
 | `rule/styled-alphanumerics@1` | 2,107 | 125 | Ll 505, So 505, Lu 467, Lm 325 |
+| `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
+| `rule/object-replacements@1` | 1 | 1 | So 1 |
 | `rule/non-nfc@1` | 1,120 | 73 | Lo 1,061, Mn 15, So 13, Ll 10 |
 | `rule/cr@1` | 1 | 1 | Cc 1 |
 | `rule/line-breaks@1` | 7 | 3 | Cc 5, Zl 1, Zp 1 |
@@ -84,14 +88,15 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
 | `rule/outer-whitespace@1` | 25 | 10 | Zs 17, Cc 6, Zl 1, Zp 1 |
 | `rule/repeated-spaces@1` | 0 | 0 |  |
-| `rule/detached-marks@1` | 2,686 | 337 | Mn 2,090, Mc 477, Cf 97, Me 13 |
+| `rule/detached-marks@1` | 2,589 | 335 | Mn 2,090, Mc 477, Me 13, Sk 5 |
 | `rule/excessive-marks@1` | 0 | 0 |  |
 | `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
+| `rule/blank-substitutes@1` | 1 | 1 | So 1 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
-| `repertoire/cjk-limited@1` | 1,077,285 | 3,040 | Cn 801,723, Co 137,468, Lo 118,722, So 7,560 |
-| `repertoire/cyrillic-limited@1` | 1,111,806 | 36 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/greek-limited@1` | 1,111,894 | 33 | Cn 801,723, Lo 153,396, Co 137,468, So 7,560 |
-| `repertoire/latin@1` | 1,110,663 | 52 | Cn 801,723, Lo 153,377, Co 137,468, So 7,560 |
+| `repertoire/cjk-limited@1` | 1,077,119 | 3,043 | Cn 801,723, Co 137,468, Lo 118,667, So 7,557 |
+| `repertoire/cyrillic-limited@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/greek-limited@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/latin@1` | 1,110,645 | 53 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
@@ -114,6 +119,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-lf@1` | superset | LF passes. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | superset | TAB and LF pass; CR passes inside CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | conditional: [crlf](#mechanisms) |  |
+| `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf-cr@1` | superset | TAB, LF and CR pass, a lone CR included. |
 | `prop/gc/Cc@1` | 65 | rule | `cr@1` | superset | CR alone or in CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `line-breaks@1` | overlap | LF, VT, FF, CR and NEL; CRLF counts once. |
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |
@@ -127,8 +133,10 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/White_Space@1` | 25 | rule | `repeated-spaces@1` | conditional: [whitespace-runs](#mechanisms) |  |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | subset | With the rule's listed blank-looking scalars, such as U+2800 and U+3164. |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |
-| `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | exact |  |
-| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1. |
+| `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | superset | The direction marks U+200E, U+200F and U+061C have their own rule. |
+| `prop/Bidi_Control@1` | 12 | rule | `direction-marks@1` | superset | The three direction marks; the other Bidi_Control scalars are bidi-controls@1's. |
+| `rule/direction-marks@1` | 3 | rule | `direction-marks@1` | conditional: [direction-mark-edges](#mechanisms) |  |
+| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | conditional: [invisible-contexts](#mechanisms) |  |
 | `prop/Join_Control@1` | 2 | rule | `invisibles@1` | subset |  |
@@ -157,6 +165,9 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/L*` | 5 populations | rule | `mixed-script-words@1` | conditional: [mixed-script-words](#mechanisms) |  |
 | `repertoire/*` | 4 populations | repertoire |  | [pack-spellings](#mechanisms) | Each singleton population is every scalar the pack refuses on its own; marked spellings are sequences. |
 | `prop/gc/L*` | 5 populations | unrestricted |  |  | Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly. Scope: repertoire:any. |
+| `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
+| `rule/blank-substitutes@1` | 1 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
+| `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
 
 ## Mechanisms
@@ -170,7 +181,9 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | whitespace-runs | exercised | `rule/line-end-whitespace@1`, `rule/outer-whitespace@1`, `rule/repeated-spaces@1` | `a_trailing_whitespace_run_counts_once_per_rule`, `line_end_whitespace_matches_every_hard_break_and_field_end` |
 | whole-field-blank | exercised | `rule/blank@1` | `blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank` |
 | invisible-contexts | exercised | `exempt/invisibles@1/virama-joiner`, `exempt/invisibles@1/joining-zwnj`, `exempt/invisibles@1/word-break-zwsp`, `exempt/invisibles@1/registered-variation`, `exempt/invisibles@1/emoji-sequence` | `joiners_in_their_contexts_are_counted_by_exemption`, `zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match`, `registered_variation_pair_passes_and_an_unregistered_selector_matches`, `invisibles_respect_complete_emoji_and_joining_context`, `joiner_contexts_match_unicode_data`, `a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris`, `paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors` |
-| tag-runs | matches only | `rule/tag-payloads@1`, `exempt/invisibles@1/emoji-sequence` | `complete_flag_and_legacy_tag_contexts`, `arbitrary_text_without_tag_payload_passes_hidden_content`. Flag tag sequences are counted; a passing legacy language tag is not. |
+| tag-runs | matches only | `rule/tag-payloads@1`, `exempt/invisibles@1/emoji-sequence` | `complete_flag_contexts_and_every_other_tag_payload`, `arbitrary_text_without_tag_payload_passes_hidden_content`. Flag tag sequences are counted; every other payload is a match. |
+| direction-mark-edges | exercised | `rule/direction-marks@1` | `direction_marks_pass_at_an_edge_and_refuse_inside` |
+| braille-blanks | exercised | `rule/blank-substitutes@1` | `braille_blanks_pass_beside_braille_and_refuse_elsewhere` |
 | emoji-sequences | matches only | `rule/emoji@1`, `exempt/invisibles@1/emoji-sequence` | `invisibles_respect_complete_emoji_and_joining_context`. Registered sequences are matched, not yet enumerated as a registry. |
 | nfc-segments | exercised | `rule/non-nfc@1` | `whole_and_segmented_nfc_follow_all_five_corpus_columns`, `nfc_can_create_or_remove_an_invisibles_match` |
 | mark-attachment | exercised | `rule/detached-marks@1` | `detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence` |
@@ -195,9 +208,7 @@ These predicates cannot be inspected yet. Each needs the input or capability sho
 | --- | --- | --- |
 | `prop/Deprecated@1` | a Deprecated table in bounded-unicode (PropList.txt is pinned) | Candidate opt-in rule; some deprecated characters are legitimate historical spellings. |
 | `scalar/replacement-character@1` | a scalar feature for U+FFFD | Candidate opt-in rule. U+FFFD can be typed deliberately, so it does not prove decoding loss. |
-| `scalar/object-replacement@1` | a scalar feature for U+FFFC | Candidate opt-in rule for plain-text fields. |
-| `scalar/braille-blank@1` | a scalar feature for U+2800 and a Braille-context signal | blank@1 covers an all-blank field; an embedded blank cell inside a Latin word passes every rule. |
-| `prop/Decomposition_Type@1` | decomposition types and NFKC changes in the inspection tables | Needed for compatibility lookalikes such as fullwidth letters, which no rule matches. |
+| `prop/Decomposition_Type@1` | decomposition types and NFKC changes in the inspection tables | Compatibility lookalikes beyond the width forms, such as ligatures and the letterlike symbols, match no rule. |
 | `prop/Identifier_Status@1` | IdentifierType.txt in a separately pinned inspection-data supplement | Restricted identifiers are described, not refused. |
 | `prop/Bidi_Class@1` | DerivedBidiClass.txt and the bidi algorithm | Implicit reordering without controls needs destination analysis. |
 | `prop/Emoji_Presentation@1` | emoji property features from the pinned emoji-data.txt | emoji@1 matches sequences; the emoji properties are not yet reported per scalar. |

@@ -112,7 +112,7 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
             .collect::<Vec<_>>(),
         [
             "latin@1  +2 -0",
-            "greek-limited@1  +0 -0",
+            "greek-limited@1  +181 -0",
             "cyrillic-limited@1  +4 -0",
             "cjk-limited@1  +3484 -0",
         ]

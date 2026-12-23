@@ -296,7 +296,7 @@ fn manifest_names_the_vocabulary_its_digest_covers() {
         .map(|f| f.field("id").text())
         .filter(|id| id.starts_with("rule/"))
         .collect();
-    assert_eq!(rules.len(), 25);
+    assert_eq!(rules.len(), 30);
     let result = pipe(&["facts", "-"], b"x");
     let digest = Json::parse(&result.stdout)
         .field("feature_digest")

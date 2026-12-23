@@ -20,6 +20,7 @@ use crate::{Classes, DecompositionTag};
 /// text-policy's generated tables for one edition.
 pub(crate) struct PolicyTables {
     pub(crate) styled_compatibility: &'static [(u32, u32, Option<DecompositionTag>)],
+    pub(crate) width_forms: &'static [(u32, u32, bool)],
     pub(crate) word_script_groups: &'static [ScriptSet],
     pub(crate) joining_scripts: ScriptSet,
     pub(crate) unspaced_scripts: ScriptSet,
@@ -145,6 +146,7 @@ macro_rules! install {
             crate::$tables::EDITION_DIGEST,
             PolicyTables {
                 styled_compatibility: crate::$tables::STYLED_COMPATIBILITY,
+                width_forms: crate::$tables::WIDTH_FORMS,
                 word_script_groups: &$groups,
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
                 unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),

@@ -1322,7 +1322,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             &[
                 "e\u{0301}",
                 "\u{212A}",
-                "\u{0430}\u{0301}", // Cyrillic a + combining acute (not in Cyrillic pack)
+                "\u{0431}\u{0301}", // Cyrillic be + acute: no letter and no reviewed stress spelling
             ],
         ),
     ];
@@ -1687,6 +1687,11 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
 }
 
 fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<String, String> {
+    // `source@1` repairs nothing, so its accepted text is its input and its equivalence is
+    // byte identity.
+    if preset == PresetId::SOURCE_V1 {
+        return Ok(input.to_owned());
+    }
     // Step 1: Parse sequence of alternating bodies and break tokens, CRLF as one token.
     let mut segments: Vec<RefSegment> = Vec::new();
     let bytes = input.as_bytes();
@@ -1786,6 +1791,7 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                 }
             }
         }
+        _ => return Err(format!("{preset} has no renderer equation")),
     }
 
     // Step 3: NFC-normalize each body and join with canonical break representations.
@@ -2088,6 +2094,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             "structure_unrestricted",
         )?;
         assert!(acc_unrestricted > 100);
+        // The rest checks the paste repair, which source@1 does not make.
+        if !preset
+            .expansion()
+            .contains(&(RuleId::PASTE_DEBRIS_V1, Action::Repair))
+        {
+            continue;
+        }
 
         // Soundness: SE-Asian letter/mark + U+200B + SE-Asian letter stays distinct from ZWSP-free text.
         for (with_zwsp, without_zwsp) in [
@@ -2872,7 +2885,12 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         }
     }
 
-    for &preset in PresetId::ALL {
+    // The presets that repair paste debris; source@1 refuses it instead.
+    for &preset in PresetId::ALL.iter().filter(|preset| {
+        preset
+            .expansion()
+            .contains(&(RuleId::PASTE_DEBRIS_V1, Action::Repair))
+    }) {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())

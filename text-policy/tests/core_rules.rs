@@ -488,7 +488,53 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         return out;
     }
     if rule == RuleId::BIDI_CONTROLS_V1 {
-        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::BidiControl));
+        return scalar_findings(|c| {
+            Edition::U18_0_2026.classes(c).contains(Class::BidiControl)
+                && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}')
+        });
+    }
+    if rule == RuleId::DIRECTION_MARKS_V1 {
+        let mark = |c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
+        let scalars: Vec<_> = input.char_indices().collect();
+        let only_marks = scalars.iter().all(|&(_, c)| mark(c));
+        return scalars
+            .iter()
+            .enumerate()
+            .filter(|&(i, &(_, c))| mark(c) && (only_marks || (i != 0 && i + 1 != scalars.len())))
+            .map(|(_, &(at, c))| (at..at + c.len_utf8(), scalar_kind(c)))
+            .collect();
+    }
+    if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1 {
+        return scalar_findings(|c| {
+            Edition::U18_0_2026.classes(c).contains(Class::Control)
+                && !matches!(c, '\t' | '\n' | '\r')
+        });
+    }
+    if rule == RuleId::OBJECT_REPLACEMENTS_V1 {
+        return scalar_findings(|c| c == '\u{FFFC}');
+    }
+    if rule == RuleId::BLANK_SUBSTITUTES_V1 {
+        let braille = |c: Option<&(usize, char)>| {
+            c.is_some_and(|&(_, c)| ('\u{2801}'..='\u{28FF}').contains(&c))
+        };
+        let scalars: Vec<_> = input.char_indices().collect();
+        let mut out = Vec::new();
+        for run in scalars.chunk_by(|&(_, a), &(_, b)| (a == '\u{2800}') == (b == '\u{2800}')) {
+            let (start, first) = run[0];
+            if first != '\u{2800}' {
+                continue;
+            }
+            let index = scalars.iter().position(|&(at, _)| at == start).unwrap();
+            let before = index.checked_sub(1).and_then(|i| scalars.get(i));
+            let after = scalars.get(index + run.len());
+            if !braille(before) && !braille(after) {
+                out.extend(
+                    run.iter()
+                        .map(|&(at, c)| (at..at + c.len_utf8(), scalar_kind(c))),
+                );
+            }
+        }
+        return out;
     }
     if rule == RuleId::PRIVATE_USE_V1 {
         return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::PrivateUse));
@@ -2803,51 +2849,41 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
 
     // Persian spellings from the corpus pilot: after the Arabic comma, after tanwin before a
     // space, at the start of a word, after a closing guillemet and at the ends of the text.
-    // After a space or punctuation the non-joiner is also a detached mark; the repair removes
-    // that match too, so prose@1 accepts the text.
+    // A non-joiner is a format character, not a combining mark, so detached-marks@1 passes
+    // over it wherever it stands.
     type Spans = &'static [(usize, usize)];
-    let cases: [(&str, Spans, bool, &str); 8] = [
+    let cases: [(&str, Spans, &str); 8] = [
         (
             "\u{0628}\u{060C}\u{200C} \u{0645}",
             &[(4, 7)],
-            true,
             "\u{0628}\u{060C} \u{0645}",
         ),
         (
             "\u{0627}\u{064B}\u{200C} \u{0628}",
             &[(4, 7)],
-            false,
             "\u{0627}\u{064B} \u{0628}",
         ),
         (
             "\u{0631}\u{0627} \u{200C}\u{0647}",
             &[(5, 8)],
-            true,
             "\u{0631}\u{0627} \u{0647}",
         ),
-        (
-            "\u{00BB}\u{200C} \u{0648}",
-            &[(2, 5)],
-            true,
-            "\u{00BB} \u{0648}",
-        ),
-        ("\u{0645}\u{200C}", &[(2, 5)], false, "\u{0645}"),
-        ("\u{200C}\u{0645}", &[(0, 3)], true, "\u{0645}"),
+        ("\u{00BB}\u{200C} \u{0648}", &[(2, 5)], "\u{00BB} \u{0648}"),
+        ("\u{0645}\u{200C}", &[(2, 5)], "\u{0645}"),
+        ("\u{200C}\u{0645}", &[(0, 3)], "\u{0645}"),
         // Every non-joiner and deletable character in a run beside a space goes in one pass.
         (
             "\u{0628}\u{200C}\u{2060}\u{200C}\u{200B} \u{0628}",
             &[(2, 5), (5, 8), (8, 11), (11, 14)],
-            true,
             "\u{0628} \u{0628}",
         ),
         (
             "\u{0915}\u{094D}\u{200C} \u{0937}",
             &[(6, 9)],
-            false,
             "\u{0915}\u{094D} \u{0937}",
         ),
     ];
-    for (input, matches, detached_before, repaired) in cases {
+    for (input, matches, repaired) in cases {
         let refused = refuse(&debris, input);
         assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
         let found: Vec<_> = refused
@@ -2859,7 +2895,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
             })
             .collect();
         assert_eq!(found, matches, "{input:?}");
-        assert_eq!(!passes(&detached, input), detached_before, "{input:?}");
+        assert!(passes(&detached, input), "{input:?}");
         assert_eq!(accept(&prose, input).as_str(), repaired, "{input:?}");
     }
 
@@ -3203,5 +3239,192 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
                     _ => false,
                 });
         assert!(found, "{input:?}: {:?}", witnesses(&refused));
+    }
+}
+
+#[test]
+fn direction_marks_pass_at_an_edge_and_refuse_inside() {
+    let marks = unrestricted_policy([(RuleId::DIRECTION_MARKS_V1, Action::Reject)]);
+    let bidi = unrestricted_policy([(RuleId::BIDI_CONTROLS_V1, Action::Reject)]);
+    let invisibles = unrestricted_policy([(RuleId::INVISIBLES_V1, Action::Reject)]);
+    for mark in ['\u{200E}', '\u{200F}', '\u{061C}'] {
+        // A mark at either edge of a name sets its direction and passes.
+        for text in [
+            format!("\u{05D3}\u{05D5}\u{05D3}{mark}"),
+            format!("{mark}abc"),
+        ] {
+            assert!(passes(&marks, text.as_str()), "{text:?}");
+        }
+        // Inside, it can reorder what is shown: x.exe reads as the start in an RTL context.
+        let inside = format!("\u{0635}\u{0648}\u{0631}\u{0629} photo.png{mark}x.exe");
+        assert_rule_refusal(
+            &refuse(&marks, inside.as_str()),
+            CheckPoint::Candidate,
+            RuleId::DIRECTION_MARKS_V1,
+            exact(18, 18 + mark.len_utf8()),
+            scalar_kind(mark),
+            &inside,
+        );
+        // A text of nothing but marks marks no text.
+        let alone = format!("{mark}{mark}");
+        assert_eq!(refuse(&marks, alone.as_str()).total(), 2, "{alone:?}");
+        // The marks belong to this rule alone.
+        assert!(passes(&bidi, inside.as_str()), "{inside:?}");
+        assert!(passes(&invisibles, inside.as_str()), "{inside:?}");
+        assert_eq!(
+            independent_rule_matches(RuleId::DIRECTION_MARKS_V1, &inside).len(),
+            1
+        );
+    }
+    // label@1 rejects the rule after trimming, so a mark before trailing spaces is at the edge.
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ").as_str(),
+        "\u{05D3}\u{05D5}\u{05D3}\u{200F}"
+    );
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{200F}b")),
+        ["direction-marks@1 E[1,4)"]
+    );
+}
+
+#[test]
+fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
+    let blanks = unrestricted_policy([(RuleId::BLANK_SUBSTITUTES_V1, Action::Reject)]);
+    for text in [
+        "\u{2813}\u{2811}\u{2800}\u{283A}",
+        "\u{2813}\u{2800}\u{2800}\u{2800}\u{283A}",
+        "\u{2800}\u{2813}",
+        "\u{2813}\u{2800}",
+    ] {
+        assert!(passes(&blanks, text), "{text:?}");
+    }
+    for (text, spans) in [
+        ("\u{2800}", vec!["blank-substitutes@1 E[0,3)"]),
+        ("a\u{2800}b", vec!["blank-substitutes@1 E[1,4)"]),
+        (
+            "\u{2800}\u{2800} x",
+            vec!["blank-substitutes@1 E[0,3)", "blank-substitutes@1 E[3,6)"],
+        ),
+        ("\u{2813} \u{2800}", vec!["blank-substitutes@1 E[4,7)"]),
+    ] {
+        assert_eq!(witnesses(&refuse(&blanks, text)), spans, "{text:?}");
+        assert_eq!(
+            independent_rule_matches(RuleId::BLANK_SUBSTITUTES_V1, text).len(),
+            spans.len(),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
+    let objects = unrestricted_policy([(RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&objects, "See \u{FFFC} here")),
+        ["object-replacements@1 E[4,7)"]
+    );
+    assert!(passes(&objects, "\u{FFFD}\u{FFFB}"));
+
+    // Every <wide> and <narrow> form but U+3000.
+    let width = unrestricted_policy([(RuleId::WIDTH_FORMS_V1, Action::Reject)]);
+    assert!(passes(&width, "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"));
+    for scalar in [
+        '\u{FF01}', '\u{FF21}', '\u{FF5E}', '\u{FF71}', '\u{FF9E}', '\u{FFA0}', '\u{FFE0}',
+        '\u{FFEE}',
+    ] {
+        let text = format!("a{scalar}");
+        assert_rule_refusal(
+            &refuse(&width, text.as_str()),
+            CheckPoint::Candidate,
+            RuleId::WIDTH_FORMS_V1,
+            exact(1, 4),
+            scalar_kind(scalar),
+            &text,
+        );
+    }
+    for scalar in ['\u{FF00}', '\u{FFEF}', '\u{2460}', '\u{FB01}'] {
+        assert!(passes(&width, format!("a{scalar}").as_str()), "{scalar:?}");
+    }
+
+    // TAB, LF, CRLF and a lone CR pass; every other control is refused.
+    let source_controls =
+        unrestricted_policy([(RuleId::CONTROLS_EXCEPT_TAB_LF_CR_V1, Action::Reject)]);
+    assert!(passes(&source_controls, "a\tb\nc\r\nd\re"));
+    assert_eq!(
+        witnesses(&refuse(
+            &source_controls,
+            "\u{0000}\u{001B}[0m\u{007F}\u{0085}"
+        )),
+        [
+            "controls-except-tab-lf-cr@1 E[0,1)",
+            "controls-except-tab-lf-cr@1 E[1,2)",
+            "controls-except-tab-lf-cr@1 E[5,6)",
+            "controls-except-tab-lf-cr@1 E[6,8)",
+        ]
+    );
+}
+
+#[test]
+fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
+    let source = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::SOURCE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    // Layout, line endings, NFD, typography, direction marks and placeholders pass unchanged.
+    for text in [
+        "fn main() {\r\n\tlet x = 1;   \r\n}\n\n",
+        "cafe\u{0301} \u{00A0} a  b \u{2011}",
+        "s = \"\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}\"",
+        "\u{FFFC}\u{2800}\u{FF41}",
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+    ] {
+        let accepted = accept(&source, text);
+        assert_eq!(accepted.as_str(), text);
+        assert!(accepted.repairs().is_empty());
+    }
+    for (text, refused) in [
+        ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
+        ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
+        ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
+        (
+            "print(\"\u{001B}[31m\")",
+            "controls-except-tab-lf-cr@1 E[7,8)",
+        ),
+    ] {
+        assert!(
+            witnesses(&refuse(&source, text)).contains(&refused.to_owned()),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn detached_marks_pass_over_format_extenders() {
+    let detached = unrestricted_policy([(RuleId::DETACHED_MARKS_V1, Action::Reject)]);
+    // Tag characters and U+200C extend a cluster but are format characters, which other rules
+    // judge; a variation selector, an emoji modifier and a halfwidth voicing mark are not.
+    for text in [
+        "noon!\u{E0068}\u{E0069}",
+        "! \u{E0068}",
+        "\u{E0068}",
+        "a \u{200C}b",
+        "\u{200C}a",
+    ] {
+        assert!(passes(&detached, text), "{text:?}");
+    }
+    for (text, span) in [
+        ("! \u{0301}", "detached-marks@1 E[2,4)"),
+        ("! \u{FE0F}", "detached-marks@1 E[2,5)"),
+        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
+        (" \u{FF9E}", "detached-marks@1 E[1,4)"),
+        ("!\u{E0068}\u{0301}", "detached-marks@1 E[5,7)"),
+    ] {
+        assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
     }
 }

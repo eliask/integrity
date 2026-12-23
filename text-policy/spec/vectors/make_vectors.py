@@ -108,23 +108,26 @@ def digest_vector(domain, value):
 
 
 # The catalogue, as policy-string-1.md and policies.md describe it: every rule with whether it has
-# a repair, every pack and the two presets.
+# a repair, every pack and the three presets.
 REPAIRABLE = {
-    "bidi-controls@1": False, "blank@1": False, "controls-except-lf@1": False,
+    "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
+    "controls-except-lf@1": False, "controls-except-tab-lf-cr@1": False,
     "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
-    "detached-marks@1": False, "emoji@1": False, "excessive-marks@1": False,
-    "hyphen-variants@1": True, "invisibles@1": False, "line-breaks@1": False,
-    "line-end-whitespace@1": True, "mixed-script-words@1": False, "non-nfc@1": True,
-    "nonstandard-separators@1": False, "outer-whitespace@1": True, "paste-debris@1": True,
-    "private-use@1": False, "repeated-spaces@1": False, "soft-hyphens@1": True,
-    "space-variants@1": True, "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
+    "detached-marks@1": False, "direction-marks@1": False, "emoji@1": False,
+    "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
+    "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
+    "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
+    "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
+    "repeated-spaces@1": False, "soft-hyphens@1": True, "space-variants@1": True,
+    "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
+    "width-forms@1": False,
 }
 PACKS = ["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
-    "detached-marks@1",
+    "detached-marks@1", "object-replacements@1",
 ]
 # prose@1 keeps the author's spaces, hyphens and soft hyphens; label@1 folds them.
 PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
@@ -138,12 +141,18 @@ PRESETS = {
         **dict.fromkeys(
             [
                 *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
-                "styled-alphanumerics@1", "mixed-script-words@1",
+                "styled-alphanumerics@1", "mixed-script-words@1", "direction-marks@1",
+                "blank-substitutes@1",
             ],
             "reject",
         ),
         **dict.fromkeys([*PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "non-nfc@1"], "repair"),
     },
+    # Literal source text: rejects only, no repairs.
+    "source@1": dict.fromkeys(
+        ["bidi-controls@1", "invisibles@1", "tag-payloads@1", "controls-except-tab-lf-cr@1"],
+        "reject",
+    ),
 }
 
 
@@ -234,6 +243,7 @@ def valid_examples():
         ["latin@1", "greek-limited@1"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
+    yield "source-any", policy("any", PRESETS["source@1"])
     yield "markdown-comment", policy(
         "any", {**prose, "line-end-whitespace@1": "reject"}, {"bytes": {"max": 65535}},
     )
@@ -272,6 +282,7 @@ def short_examples():
     for text in [
         "prose@1:any",
         "label@1:any",
+        "source@1:any",
         "any",
         "latin@1",
         "any:invisibles@1=reject",

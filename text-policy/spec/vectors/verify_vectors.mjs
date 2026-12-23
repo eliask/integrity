@@ -269,13 +269,17 @@ const CATALOGUE_RULES = {
     "tag-payloads@1": false,
     "emoji@1": false,
     "bidi-controls@1": false,
+    "direction-marks@1": false,
     "invisibles@1": false,
     "controls@1": false,
     "controls-except-tab-lf@1": false,
+    "controls-except-tab-lf-cr@1": false,
     "controls-except-lf@1": false,
     "styled-alphanumerics@1": false,
+    "width-forms@1": false,
     "private-use@1": false,
     "unassigned@1": false,
+    "object-replacements@1": false,
     "non-nfc@1": true,
     "cr@1": true,
     "line-breaks@1": false,
@@ -290,10 +294,11 @@ const CATALOGUE_RULES = {
     "detached-marks@1": false,
     "excessive-marks@1": false,
     "blank@1": false,
+    "blank-substitutes@1": false,
     "mixed-script-words@1": false,
 };
 const CATALOGUE_PACKS = new Set(["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]);
-const PRESETS = new Set(["label@1", "prose@1"]);
+const PRESETS = new Set(["label@1", "prose@1", "source@1"]);
 const INSTALLED_EDITION = "u18.0.0-e18.0-cldr49-r1";
 const LIMIT_UNITS = ["bytes", "scalars", "utf16", "graphemes"];
 

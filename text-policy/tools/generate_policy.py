@@ -36,6 +36,18 @@ ORTHOGRAPHY_ADDITIONS = {
     0x9FEB,  # 118 鿫
 }
 
+# Polytonic Greek: the letters of the Greek Extended block, which UTS #39 marks obsolete for
+# identifiers but Greek text written with breathings and accents uses.
+POLYTONIC_GREEK = range(0x1F00, 0x2000)
+
+# Russian stress marks: a Cyrillic vowel followed by U+0301 COMBINING ACUTE ACCENT, as in
+# dictionaries, textbooks and names written for learners. Unicode has no precomposed letters
+# for these spellings. https://www.unicode.org/L2/L2004/04101-cyrillic-stress.pdf
+RUSSIAN_STRESS_VOWELS = "аеиоуыэюяАЕИОУЫЭЮЯ"
+EXTRA_SPELLINGS = {
+    "CYRILLIC_LIMITED": {(ord(vowel), 0x0301) for vowel in RUSSIAN_STRESS_VOWELS},
+}
+
 
 def unihan_points(data, filename, property_name):
     with (data / filename).open(encoding="utf-8") as unihan:
@@ -66,6 +78,17 @@ def styled_table(out, unicode_data):
         for start, end, tag in contiguous(styled)
     ))
     return styled
+
+
+def width_table(out, unicode_data):
+    """Scalars whose compatibility decomposition is tagged <wide> or <narrow>."""
+    width = [False] * LIMIT
+    for _, cp, _, _, fields in unicode_data:
+        if fields[2].partition(" ")[0] in ("<wide>", "<narrow>"):
+            width[cp] = True
+    table(out, "WIDTH_FORMS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(width)
+    ))
 
 
 def bitmap_pages_512(out, prefix, members, cfg):
@@ -379,6 +402,8 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                     continue
                 default = is_letter and bool(allowed[cp])
                 admitted = bool(allowed[cp]) or (cp in unified and cp in han)
+                if name == "GREEK_LIMITED" and is_letter and cp in POLYTONIC_GREEK:
+                    admitted = True
                 if cp in ORTHOGRAPHY_ADDITIONS:
                     assert not admitted, (name, f"redundant orthography addition U+{cp:04X}")
                     admitted = True
@@ -444,6 +469,10 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                     if partial is not None:
                         spellings.add((partial, *order[end:]))
 
+        for word in EXTRA_SPELLINGS.get(name, ()):
+            assert members[word[0]] and word not in composed, (name, word)
+            spellings.add(word)
+
         sorted_spellings = sorted(spellings)
         assert all(2 <= len(w) <= 4 and w[0] < (1 << 14) for w in sorted_spellings), name
         spellings_by_pack[name] = sorted_spellings
@@ -507,6 +536,7 @@ def generate(data, out):
     unicode_data = list(unicode_ranges(data))
     masks = scalar_masks(data, unicode_data)
     styled = styled_table(out, unicode_data)
+    width_table(out, unicode_data)
     repertoire_tables(data, out, unicode_data, masks, styled)
 
 
