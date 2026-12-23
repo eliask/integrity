@@ -303,6 +303,7 @@ export type U64 = number | bigint;
 
 /** A failed call. */
 export declare class TextPolicyError extends Error {
+  constructor(status: Status, message: string, kind?: PolicyErrorKind | null, span?: [number, number] | null);
   readonly name: "TextPolicyError";
   /** One of the STATUS_ constants. */
   readonly status: Status;

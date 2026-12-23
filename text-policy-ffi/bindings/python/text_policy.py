@@ -1056,7 +1056,7 @@ class Policy:
         repertoire: str | Iterable[str],
         preset: str | None = None,
         actions: Mapping[str, str] | None = None,
-        limits: Mapping[str, Mapping[str, int | None]] | None = None,
+        limits: Mapping[str, Bounds | Mapping[str, int | None]] | None = None,
         bom: str = "text",
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
