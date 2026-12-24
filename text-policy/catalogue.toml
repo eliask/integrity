@@ -134,7 +134,7 @@ note = "Refuses double interior spaces that collapse visually."
 [[fields]]
 id = "source@1"
 title = "Literal source text"
-summary = "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing."
+summary = "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing."
 description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
