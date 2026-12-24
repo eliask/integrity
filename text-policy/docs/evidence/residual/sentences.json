@@ -1,0 +1,2111 @@
+{
+ "covers": {
+  "eng_Latn": 40,
+  "fra_Latn": 40,
+  "deu_Latn": 40,
+  "vie_Latn": 40,
+  "rus_Cyrl": 40,
+  "ell_Grek": 40,
+  "tha_Thai": 40,
+  "khm_Khmr": 40,
+  "pes_Arab": 40,
+  "arb_Arab": 40,
+  "hin_Deva": 40,
+  "jpn_Jpan": 40,
+  "zho_Hans": 40,
+  "kor_Hang": 40
+ },
+ "seed": 20261224,
+ "configurations": [
+  "DejaVuSans",
+  "NotoSans",
+  "NotoSerif",
+  "Arimo",
+  "DejaVuSansMono"
+ ],
+ "size_px": 20,
+ "covers_excluded": {
+  "label@1 ell_Grek repaired": 7,
+  "label@1 fra_Latn repaired": 7,
+  "label@1 hin_Deva repaired": 6,
+  "label@1 khm_Khmr refused": 1,
+  "label@1 khm_Khmr repaired": 14,
+  "label@1 pes_Arab repaired": 2,
+  "label@1 rus_Cyrl refused": 5,
+  "label@1 tha_Thai repaired": 1,
+  "prose@1 ell_Grek repaired": 7,
+  "prose@1 hin_Deva repaired": 6,
+  "prose@1 khm_Khmr repaired": 14,
+  "prose@1 pes_Arab repaired": 1,
+  "prose@1 tha_Thai repaired": 1,
+  "source@1 khm_Khmr refused": 14,
+  "source@1 pes_Arab refused": 1
+ },
+ "survivors_in_isolation": {
+  "prose@1": {
+   "substitutions": 23,
+   "selectors": [
+    "U+0023",
+    "U+002A",
+    "U+0030",
+    "U+0031",
+    "U+0032",
+    "U+0033",
+    "U+0034",
+    "U+0035",
+    "U+0036",
+    "U+0037",
+    "U+0038",
+    "U+0039",
+    "U+00A9",
+    "U+1F99C",
+    "U+2018",
+    "U+2019",
+    "U+201C",
+    "U+201D",
+    "U+2122",
+    "U+2229",
+    "U+4E00",
+    "U+845B",
+    "U+8FBB"
+   ],
+   "insertions": [
+    "lrm-beside-space",
+    "soft-hyphen",
+    "zwnj-right-joining",
+    "zwsp-khmer",
+    "zwsp-thai"
+   ],
+   "ligatures": [],
+   "nfd": false,
+   "ivs": true
+  },
+  "label@1": {
+   "substitutions": 0,
+   "selectors": [
+    "U+0023",
+    "U+002A",
+    "U+0030",
+    "U+0031",
+    "U+0032",
+    "U+0033",
+    "U+0034",
+    "U+0035",
+    "U+0036",
+    "U+0037",
+    "U+0038",
+    "U+0039",
+    "U+00A9",
+    "U+1F99C",
+    "U+2018",
+    "U+2019",
+    "U+201C",
+    "U+201D",
+    "U+2122",
+    "U+2229",
+    "U+4E00",
+    "U+845B",
+    "U+8FBB"
+   ],
+   "insertions": [
+    "zwnj-right-joining",
+    "zwsp-khmer",
+    "zwsp-thai"
+   ],
+   "ligatures": [],
+   "nfd": false,
+   "ivs": true
+  },
+  "source@1": {
+   "substitutions": 34,
+   "selectors": [
+    "U+0023",
+    "U+002A",
+    "U+0030",
+    "U+0031",
+    "U+0032",
+    "U+0033",
+    "U+0034",
+    "U+0035",
+    "U+0036",
+    "U+0037",
+    "U+0038",
+    "U+0039",
+    "U+00A9",
+    "U+1F99C",
+    "U+2018",
+    "U+2019",
+    "U+201C",
+    "U+201D",
+    "U+2122",
+    "U+2229",
+    "U+4E00",
+    "U+845B",
+    "U+8FBB"
+   ],
+   "insertions": [
+    "zwnj-right-joining",
+    "zwsp-khmer",
+    "zwsp-thai"
+   ],
+   "ligatures": [
+    "\u0915\u093c"
+   ],
+   "nfd": true,
+   "ivs": true
+  }
+ },
+ "fonts_that_drew": {
+  "Latin": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "Han": {
+   "DejaVuSans": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans CJK JP",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans CJK JP",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans CJK JP",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "Thai": {
+   "DejaVuSans": [
+    "Noto Sans Thai"
+   ],
+   "NotoSans": [
+    "Noto Sans Thai"
+   ],
+   "NotoSerif": [
+    "Noto Sans Thai"
+   ],
+   "Arimo": [
+    "Noto Sans Thai"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Thai"
+   ]
+  },
+  "Khmer": {
+   "DejaVuSans": [
+    "Noto Sans Khmer"
+   ],
+   "NotoSans": [
+    "Noto Sans Khmer"
+   ],
+   "NotoSerif": [
+    "Noto Sans Khmer"
+   ],
+   "Arimo": [
+    "Noto Sans Khmer"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Khmer"
+   ]
+  },
+  "Persian": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Arabic"
+   ],
+   "NotoSerif": [
+    "Noto Sans Arabic"
+   ],
+   "Arimo": [
+    "Noto Sans Arabic"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "Devanagari": {
+   "DejaVuSans": [
+    "Noto Sans Devanagari"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Devanagari"
+   ],
+   "Arimo": [
+    "Noto Sans Devanagari"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Devanagari"
+   ]
+  },
+  "Hebrew": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Hebrew",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Hebrew",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Hebrew",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "curly quotes": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "emoji": {
+   "DejaVuSans": [
+    "DejaVu Sans",
+    "Noto Color Emoji"
+   ],
+   "NotoSans": [
+    "Noto Color Emoji"
+   ],
+   "NotoSerif": [
+    "Noto Color Emoji"
+   ],
+   "Arimo": [
+    "Noto Color Emoji",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono",
+    "Noto Color Emoji"
+   ]
+  },
+  "Mongolian": {
+   "DejaVuSans": [
+    "DejaVu Sans",
+    "Noto Sans Mongolian"
+   ],
+   "NotoSans": [
+    "Noto Sans",
+    "Noto Sans Mongolian"
+   ],
+   "NotoSerif": [
+    "Noto Serif",
+    "Noto Sans Mongolian"
+   ],
+   "Arimo": [
+    "Arimo",
+    "Noto Sans Mongolian"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono",
+    "Noto Sans Mongolian"
+   ]
+  },
+  "eng_Latn": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "fra_Latn": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "deu_Latn": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "vie_Latn": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "rus_Cyrl": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "ell_Grek": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "tha_Thai": {
+   "DejaVuSans": [
+    "Noto Sans Thai",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Thai",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Thai",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans Thai",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Thai",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "khm_Khmr": {
+   "DejaVuSans": [
+    "Noto Sans Khmer",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Khmer",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Khmer",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans Khmer",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Khmer",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "pes_Arab": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Arabic",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Arabic",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans Arabic",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "arb_Arab": {
+   "DejaVuSans": [
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans Arabic",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Arabic",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans Arabic",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "DejaVu Sans Mono"
+   ]
+  },
+  "hin_Deva": {
+   "DejaVuSans": [
+    "Noto Sans Devanagari",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans Devanagari",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans Devanagari",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans Devanagari",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "jpn_Jpan": {
+   "DejaVuSans": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans CJK JP",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans CJK JP",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans CJK JP",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans Mono"
+   ]
+  },
+  "zho_Hans": {
+   "DejaVuSans": [
+    "Noto Sans CJK JP"
+   ],
+   "NotoSans": [
+    "Noto Sans CJK JP"
+   ],
+   "NotoSerif": [
+    "Noto Sans CJK JP"
+   ],
+   "Arimo": [
+    "Noto Sans CJK JP"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans CJK JP"
+   ]
+  },
+  "kor_Hang": {
+   "DejaVuSans": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans"
+   ],
+   "NotoSans": [
+    "Noto Sans CJK JP",
+    "Noto Sans"
+   ],
+   "NotoSerif": [
+    "Noto Sans CJK JP",
+    "Noto Serif"
+   ],
+   "Arimo": [
+    "Noto Sans CJK JP",
+    "Arimo"
+   ],
+   "DejaVuSansMono": [
+    "Noto Sans CJK JP",
+    "DejaVu Sans Mono"
+   ]
+  }
+ },
+ "classes": [
+  {
+   "preset": "label@1",
+   "class": "all",
+   "variants": 350,
+   "admitted_unchanged": 350,
+   "complete": 350,
+   "identical": 226,
+   "identical_or_shifted": 255,
+   "attempted_bits": 9733.0,
+   "identical_bits": 5771.6,
+   "per_config_identical": {
+    "DejaVuSans": 310,
+    "NotoSans": 246,
+    "NotoSerif": 246,
+    "Arimo": 226,
+    "DejaVuSansMono": 310
+   },
+   "languages": {
+    "eng_Latn": [
+     18,
+     16
+    ],
+    "fra_Latn": [
+     17,
+     14
+    ],
+    "deu_Latn": [
+     18,
+     16
+    ],
+    "vie_Latn": [
+     15,
+     12
+    ],
+    "rus_Cyrl": [
+     14,
+     14
+    ],
+    "ell_Grek": [
+     12,
+     10
+    ],
+    "tha_Thai": [
+     39,
+     35
+    ],
+    "khm_Khmr": [
+     25,
+     25
+    ],
+    "pes_Arab": [
+     38,
+     2
+    ],
+    "arb_Arab": [
+     40,
+     11
+    ],
+    "hin_Deva": [
+     14,
+     12
+    ],
+    "jpn_Jpan": [
+     40,
+     23
+    ],
+    "zho_Hans": [
+     40,
+     19
+    ],
+    "kor_Hang": [
+     20,
+     17
+    ]
+   },
+   "draws_equal_to_cover": 15,
+   "mean_attempted_bits": 27.8,
+   "mean_bits_among_identical": 25.5
+  },
+  {
+   "preset": "label@1",
+   "class": "variation-selector",
+   "variants": 261,
+   "admitted_unchanged": 261,
+   "complete": 261,
+   "identical": 182,
+   "identical_or_shifted": 193,
+   "attempted_bits": 3525.0,
+   "identical_bits": 1380.4,
+   "per_config_identical": {
+    "DejaVuSans": 208,
+    "NotoSans": 208,
+    "NotoSerif": 208,
+    "Arimo": 182,
+    "DejaVuSansMono": 208
+   },
+   "languages": {
+    "eng_Latn": [
+     16,
+     15
+    ],
+    "fra_Latn": [
+     16,
+     14
+    ],
+    "deu_Latn": [
+     18,
+     17
+    ],
+    "vie_Latn": [
+     18,
+     17
+    ],
+    "rus_Cyrl": [
+     11,
+     8
+    ],
+    "ell_Grek": [
+     12,
+     9
+    ],
+    "tha_Thai": [
+     17,
+     13
+    ],
+    "khm_Khmr": [
+     6,
+     6
+    ],
+    "pes_Arab": [
+     16,
+     14
+    ],
+    "arb_Arab": [
+     15,
+     13
+    ],
+    "hin_Deva": [
+     15,
+     14
+    ],
+    "jpn_Jpan": [
+     40,
+     12
+    ],
+    "zho_Hans": [
+     40,
+     13
+    ],
+    "kor_Hang": [
+     21,
+     17
+    ]
+   },
+   "draws_equal_to_cover": 24,
+   "mean_attempted_bits": 13.5,
+   "mean_bits_among_identical": 7.6
+  },
+  {
+   "preset": "label@1",
+   "class": "whole-word-cyrillic",
+   "variants": 1,
+   "admitted_unchanged": 1,
+   "complete": 1,
+   "identical": 1,
+   "identical_or_shifted": 1,
+   "attempted_bits": 2.0,
+   "identical_bits": 2.0,
+   "per_config_identical": {
+    "DejaVuSans": 1,
+    "NotoSans": 1,
+    "NotoSerif": 1,
+    "Arimo": 1,
+    "DejaVuSansMono": 1
+   },
+   "languages": {
+    "eng_Latn": [
+     1,
+     1
+    ]
+   },
+   "draws_equal_to_cover": 3,
+   "mean_attempted_bits": 2.0,
+   "mean_bits_among_identical": 2.0
+  },
+  {
+   "preset": "label@1",
+   "class": "zwnj",
+   "variants": 78,
+   "admitted_unchanged": 78,
+   "complete": 78,
+   "identical": 11,
+   "identical_or_shifted": 39,
+   "attempted_bits": 1984.0,
+   "identical_bits": 201.0,
+   "per_config_identical": {
+    "DejaVuSans": 78,
+    "NotoSans": 11,
+    "NotoSerif": 11,
+    "Arimo": 11,
+    "DejaVuSansMono": 78
+   },
+   "languages": {
+    "pes_Arab": [
+     38,
+     1
+    ],
+    "arb_Arab": [
+     40,
+     10
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 25.4,
+   "mean_bits_among_identical": 18.3
+  },
+  {
+   "preset": "label@1",
+   "class": "zwsp",
+   "variants": 64,
+   "admitted_unchanged": 64,
+   "complete": 64,
+   "identical": 61,
+   "identical_or_shifted": 63,
+   "attempted_bits": 4184.0,
+   "identical_bits": 3849.0,
+   "per_config_identical": {
+    "DejaVuSans": 61,
+    "NotoSans": 61,
+    "NotoSerif": 61,
+    "Arimo": 61,
+    "DejaVuSansMono": 61
+   },
+   "languages": {
+    "tha_Thai": [
+     39,
+     36
+    ],
+    "khm_Khmr": [
+     25,
+     25
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 65.4,
+   "mean_bits_among_identical": 63.1
+  },
+  {
+   "preset": "prose@1",
+   "class": "all",
+   "variants": 531,
+   "admitted_unchanged": 525,
+   "complete": 525,
+   "identical": 243,
+   "identical_or_shifted": 294,
+   "attempted_bits": 57114.6,
+   "identical_bits": 23190.3,
+   "per_config_identical": {
+    "DejaVuSans": 303,
+    "NotoSans": 331,
+    "NotoSerif": 311,
+    "Arimo": 319,
+    "DejaVuSansMono": 397
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     21
+    ],
+    "fra_Latn": [
+     40,
+     23
+    ],
+    "deu_Latn": [
+     40,
+     11
+    ],
+    "vie_Latn": [
+     40,
+     27
+    ],
+    "rus_Cyrl": [
+     40,
+     12
+    ],
+    "ell_Grek": [
+     33,
+     1
+    ],
+    "tha_Thai": [
+     39,
+     33
+    ],
+    "khm_Khmr": [
+     26,
+     24
+    ],
+    "pes_Arab": [
+     39,
+     0
+    ],
+    "arb_Arab": [
+     40,
+     0
+    ],
+    "hin_Deva": [
+     34,
+     34
+    ],
+    "jpn_Jpan": [
+     40,
+     16
+    ],
+    "zho_Hans": [
+     40,
+     7
+    ],
+    "kor_Hang": [
+     40,
+     34
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 107.6,
+   "mean_bits_among_identical": 95.4
+  },
+  {
+   "preset": "prose@1",
+   "class": "hyphen",
+   "variants": 36,
+   "admitted_unchanged": 36,
+   "complete": 36,
+   "identical": 35,
+   "identical_or_shifted": 35,
+   "attempted_bits": 74.5,
+   "identical_bits": 71.3,
+   "per_config_identical": {
+    "DejaVuSans": 35,
+    "NotoSans": 35,
+    "NotoSerif": 36,
+    "Arimo": 36,
+    "DejaVuSansMono": 36
+   },
+   "languages": {
+    "eng_Latn": [
+     6,
+     6
+    ],
+    "fra_Latn": [
+     2,
+     2
+    ],
+    "deu_Latn": [
+     8,
+     7
+    ],
+    "vie_Latn": [
+     3,
+     3
+    ],
+    "rus_Cyrl": [
+     6,
+     6
+    ],
+    "ell_Grek": [
+     2,
+     2
+    ],
+    "tha_Thai": [
+     2,
+     2
+    ],
+    "pes_Arab": [
+     2,
+     2
+    ],
+    "arb_Arab": [
+     2,
+     2
+    ],
+    "hin_Deva": [
+     1,
+     1
+    ],
+    "jpn_Jpan": [
+     1,
+     1
+    ],
+    "zho_Hans": [
+     1,
+     1
+    ]
+   },
+   "draws_equal_to_cover": 21,
+   "mean_attempted_bits": 2.1,
+   "mean_bits_among_identical": 2.0
+  },
+  {
+   "preset": "prose@1",
+   "class": "letter-cyrillic-greek",
+   "variants": 225,
+   "admitted_unchanged": 225,
+   "complete": 225,
+   "identical": 192,
+   "identical_or_shifted": 212,
+   "attempted_bits": 2856.5,
+   "identical_bits": 2392.3,
+   "per_config_identical": {
+    "DejaVuSans": 192,
+    "NotoSans": 222,
+    "NotoSerif": 205,
+    "Arimo": 212,
+    "DejaVuSansMono": 225
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     35
+    ],
+    "fra_Latn": [
+     40,
+     34
+    ],
+    "deu_Latn": [
+     40,
+     27
+    ],
+    "vie_Latn": [
+     40,
+     39
+    ],
+    "rus_Cyrl": [
+     6,
+     5
+    ],
+    "ell_Grek": [
+     7,
+     7
+    ],
+    "tha_Thai": [
+     6,
+     5
+    ],
+    "khm_Khmr": [
+     14,
+     14
+    ],
+    "pes_Arab": [
+     9,
+     7
+    ],
+    "arb_Arab": [
+     1,
+     0
+    ],
+    "hin_Deva": [
+     2,
+     2
+    ],
+    "jpn_Jpan": [
+     5,
+     4
+    ],
+    "zho_Hans": [
+     7,
+     6
+    ],
+    "kor_Hang": [
+     8,
+     7
+    ]
+   },
+   "draws_equal_to_cover": 13,
+   "mean_attempted_bits": 12.7,
+   "mean_bits_among_identical": 12.5
+  },
+  {
+   "preset": "prose@1",
+   "class": "lrm-beside-space",
+   "variants": 459,
+   "admitted_unchanged": 459,
+   "complete": 459,
+   "identical": 380,
+   "identical_or_shifted": 380,
+   "attempted_bits": 16060.0,
+   "identical_bits": 12990.0,
+   "per_config_identical": {
+    "DejaVuSans": 380,
+    "NotoSans": 380,
+    "NotoSerif": 380,
+    "Arimo": 380,
+    "DejaVuSansMono": 380
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     40
+    ],
+    "fra_Latn": [
+     40,
+     40
+    ],
+    "deu_Latn": [
+     40,
+     40
+    ],
+    "vie_Latn": [
+     40,
+     40
+    ],
+    "rus_Cyrl": [
+     40,
+     40
+    ],
+    "ell_Grek": [
+     33,
+     33
+    ],
+    "tha_Thai": [
+     31,
+     31
+    ],
+    "khm_Khmr": [
+     24,
+     24
+    ],
+    "pes_Arab": [
+     39,
+     0
+    ],
+    "arb_Arab": [
+     40,
+     0
+    ],
+    "hin_Deva": [
+     34,
+     34
+    ],
+    "jpn_Jpan": [
+     1,
+     1
+    ],
+    "zho_Hans": [
+     17,
+     17
+    ],
+    "kor_Hang": [
+     40,
+     40
+    ]
+   },
+   "draws_equal_to_cover": 3,
+   "mean_attempted_bits": 35.0,
+   "mean_bits_among_identical": 34.2
+  },
+  {
+   "preset": "prose@1",
+   "class": "lrm-beside-space-up-to-3",
+   "variants": 460,
+   "admitted_unchanged": 460,
+   "complete": 460,
+   "identical": 381,
+   "identical_or_shifted": 381,
+   "attempted_bits": 32124.0,
+   "identical_bits": 25984.0,
+   "per_config_identical": {
+    "DejaVuSans": 381,
+    "NotoSans": 381,
+    "NotoSerif": 381,
+    "Arimo": 381,
+    "DejaVuSansMono": 381
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     40
+    ],
+    "fra_Latn": [
+     40,
+     40
+    ],
+    "deu_Latn": [
+     40,
+     40
+    ],
+    "vie_Latn": [
+     40,
+     40
+    ],
+    "rus_Cyrl": [
+     40,
+     40
+    ],
+    "ell_Grek": [
+     33,
+     33
+    ],
+    "tha_Thai": [
+     30,
+     30
+    ],
+    "khm_Khmr": [
+     24,
+     24
+    ],
+    "pes_Arab": [
+     39,
+     0
+    ],
+    "arb_Arab": [
+     40,
+     0
+    ],
+    "hin_Deva": [
+     34,
+     34
+    ],
+    "jpn_Jpan": [
+     1,
+     1
+    ],
+    "zho_Hans": [
+     19,
+     19
+    ],
+    "kor_Hang": [
+     40,
+     40
+    ]
+   },
+   "draws_equal_to_cover": 2,
+   "mean_attempted_bits": 69.8,
+   "mean_bits_among_identical": 68.2
+  },
+  {
+   "preset": "prose@1",
+   "class": "soft-hyphen",
+   "variants": 292,
+   "admitted_unchanged": 292,
+   "complete": 292,
+   "identical": 154,
+   "identical_or_shifted": 199,
+   "attempted_bits": 20110.0,
+   "identical_bits": 8493.0,
+   "per_config_identical": {
+    "DejaVuSans": 207,
+    "NotoSans": 228,
+    "NotoSerif": 211,
+    "Arimo": 227,
+    "DejaVuSansMono": 292
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     21
+    ],
+    "fra_Latn": [
+     40,
+     30
+    ],
+    "deu_Latn": [
+     40,
+     17
+    ],
+    "vie_Latn": [
+     40,
+     24
+    ],
+    "rus_Cyrl": [
+     40,
+     13
+    ],
+    "ell_Grek": [
+     33,
+     3
+    ],
+    "tha_Thai": [
+     6,
+     5
+    ],
+    "khm_Khmr": [
+     16,
+     14
+    ],
+    "pes_Arab": [
+     10,
+     7
+    ],
+    "hin_Deva": [
+     2,
+     2
+    ],
+    "jpn_Jpan": [
+     5,
+     4
+    ],
+    "zho_Hans": [
+     10,
+     7
+    ],
+    "kor_Hang": [
+     10,
+     7
+    ]
+   },
+   "draws_equal_to_cover": 6,
+   "mean_attempted_bits": 68.9,
+   "mean_bits_among_identical": 55.1
+  },
+  {
+   "preset": "prose@1",
+   "class": "space",
+   "variants": 452,
+   "admitted_unchanged": 452,
+   "complete": 452,
+   "identical": 452,
+   "identical_or_shifted": 452,
+   "attempted_bits": 8017.0,
+   "identical_bits": 8017.0,
+   "per_config_identical": {
+    "DejaVuSans": 452,
+    "NotoSans": 452,
+    "NotoSerif": 452,
+    "Arimo": 452,
+    "DejaVuSansMono": 452
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     40
+    ],
+    "fra_Latn": [
+     40,
+     40
+    ],
+    "deu_Latn": [
+     40,
+     40
+    ],
+    "vie_Latn": [
+     40,
+     40
+    ],
+    "rus_Cyrl": [
+     40,
+     40
+    ],
+    "ell_Grek": [
+     33,
+     33
+    ],
+    "tha_Thai": [
+     29,
+     29
+    ],
+    "khm_Khmr": [
+     23,
+     23
+    ],
+    "pes_Arab": [
+     39,
+     39
+    ],
+    "arb_Arab": [
+     40,
+     40
+    ],
+    "hin_Deva": [
+     34,
+     34
+    ],
+    "zho_Hans": [
+     14,
+     14
+    ],
+    "kor_Hang": [
+     40,
+     40
+    ]
+   },
+   "draws_equal_to_cover": 10,
+   "mean_attempted_bits": 17.7,
+   "mean_bits_among_identical": 17.7
+  },
+  {
+   "preset": "prose@1",
+   "class": "variation-selector",
+   "variants": 277,
+   "admitted_unchanged": 277,
+   "complete": 277,
+   "identical": 207,
+   "identical_or_shifted": 213,
+   "attempted_bits": 3605.4,
+   "identical_bits": 1704.9,
+   "per_config_identical": {
+    "DejaVuSans": 233,
+    "NotoSans": 233,
+    "NotoSerif": 233,
+    "Arimo": 207,
+    "DejaVuSansMono": 233
+   },
+   "languages": {
+    "eng_Latn": [
+     17,
+     15
+    ],
+    "fra_Latn": [
+     24,
+     21
+    ],
+    "deu_Latn": [
+     17,
+     16
+    ],
+    "vie_Latn": [
+     20,
+     16
+    ],
+    "rus_Cyrl": [
+     16,
+     14
+    ],
+    "ell_Grek": [
+     11,
+     10
+    ],
+    "tha_Thai": [
+     19,
+     17
+    ],
+    "khm_Khmr": [
+     8,
+     7
+    ],
+    "pes_Arab": [
+     17,
+     15
+    ],
+    "arb_Arab": [
+     13,
+     11
+    ],
+    "hin_Deva": [
+     15,
+     13
+    ],
+    "jpn_Jpan": [
+     40,
+     17
+    ],
+    "zho_Hans": [
+     40,
+     16
+    ],
+    "kor_Hang": [
+     20,
+     19
+    ]
+   },
+   "draws_equal_to_cover": 20,
+   "mean_attempted_bits": 13.0,
+   "mean_bits_among_identical": 8.2
+  },
+  {
+   "preset": "prose@1",
+   "class": "zwnj",
+   "variants": 79,
+   "admitted_unchanged": 79,
+   "complete": 79,
+   "identical": 13,
+   "identical_or_shifted": 43,
+   "attempted_bits": 2013.0,
+   "identical_bits": 249.0,
+   "per_config_identical": {
+    "DejaVuSans": 79,
+    "NotoSans": 13,
+    "NotoSerif": 13,
+    "Arimo": 13,
+    "DejaVuSansMono": 79
+   },
+   "languages": {
+    "pes_Arab": [
+     39,
+     1
+    ],
+    "arb_Arab": [
+     40,
+     12
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 25.5,
+   "mean_bits_among_identical": 19.2
+  },
+  {
+   "preset": "prose@1",
+   "class": "zwsp",
+   "variants": 65,
+   "admitted_unchanged": 65,
+   "complete": 65,
+   "identical": 62,
+   "identical_or_shifted": 65,
+   "attempted_bits": 4217.0,
+   "identical_bits": 3839.0,
+   "per_config_identical": {
+    "DejaVuSans": 62,
+    "NotoSans": 62,
+    "NotoSerif": 62,
+    "Arimo": 62,
+    "DejaVuSansMono": 62
+   },
+   "languages": {
+    "tha_Thai": [
+     39,
+     36
+    ],
+    "khm_Khmr": [
+     26,
+     26
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 64.9,
+   "mean_bits_among_identical": 61.9
+  },
+  {
+   "preset": "source@1",
+   "class": "all",
+   "variants": 545,
+   "admitted_unchanged": 545,
+   "complete": 545,
+   "identical": 368,
+   "identical_or_shifted": 423,
+   "attempted_bits": 25294.5,
+   "identical_bits": 15814.1,
+   "per_config_identical": {
+    "DejaVuSans": 448,
+    "NotoSans": 424,
+    "NotoSerif": 410,
+    "Arimo": 395,
+    "DejaVuSansMono": 491
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     30
+    ],
+    "fra_Latn": [
+     40,
+     29
+    ],
+    "deu_Latn": [
+     40,
+     27
+    ],
+    "vie_Latn": [
+     40,
+     33
+    ],
+    "rus_Cyrl": [
+     40,
+     35
+    ],
+    "ell_Grek": [
+     40,
+     37
+    ],
+    "tha_Thai": [
+     40,
+     30
+    ],
+    "khm_Khmr": [
+     26,
+     25
+    ],
+    "pes_Arab": [
+     39,
+     4
+    ],
+    "arb_Arab": [
+     40,
+     15
+    ],
+    "hin_Deva": [
+     40,
+     37
+    ],
+    "jpn_Jpan": [
+     40,
+     18
+    ],
+    "zho_Hans": [
+     40,
+     11
+    ],
+    "kor_Hang": [
+     40,
+     37
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 46.4,
+   "mean_bits_among_identical": 43.0
+  },
+  {
+   "preset": "source@1",
+   "class": "canonical-nfd",
+   "variants": 269,
+   "admitted_unchanged": 269,
+   "complete": 269,
+   "identical": 269,
+   "identical_or_shifted": 269,
+   "attempted_bits": 3624.2,
+   "identical_bits": 3624.2,
+   "per_config_identical": {
+    "DejaVuSans": 269,
+    "NotoSans": 269,
+    "NotoSerif": 269,
+    "Arimo": 269,
+    "DejaVuSansMono": 269
+   },
+   "languages": {
+    "fra_Latn": [
+     37,
+     37
+    ],
+    "deu_Latn": [
+     20,
+     20
+    ],
+    "vie_Latn": [
+     39,
+     39
+    ],
+    "rus_Cyrl": [
+     16,
+     16
+    ],
+    "ell_Grek": [
+     40,
+     40
+    ],
+    "pes_Arab": [
+     13,
+     13
+    ],
+    "arb_Arab": [
+     27,
+     27
+    ],
+    "hin_Deva": [
+     4,
+     4
+    ],
+    "jpn_Jpan": [
+     33,
+     33
+    ],
+    "kor_Hang": [
+     40,
+     40
+    ]
+   },
+   "draws_equal_to_cover": 52,
+   "mean_attempted_bits": 13.5,
+   "mean_bits_among_identical": 13.5
+  },
+  {
+   "preset": "source@1",
+   "class": "hyphen",
+   "variants": 40,
+   "admitted_unchanged": 40,
+   "complete": 40,
+   "identical": 38,
+   "identical_or_shifted": 39,
+   "attempted_bits": 84.0,
+   "identical_bits": 77.7,
+   "per_config_identical": {
+    "DejaVuSans": 38,
+    "NotoSans": 39,
+    "NotoSerif": 40,
+    "Arimo": 40,
+    "DejaVuSansMono": 40
+   },
+   "languages": {
+    "eng_Latn": [
+     7,
+     6
+    ],
+    "fra_Latn": [
+     4,
+     4
+    ],
+    "deu_Latn": [
+     8,
+     7
+    ],
+    "vie_Latn": [
+     3,
+     3
+    ],
+    "rus_Cyrl": [
+     6,
+     6
+    ],
+    "tha_Thai": [
+     2,
+     2
+    ],
+    "pes_Arab": [
+     1,
+     1
+    ],
+    "arb_Arab": [
+     1,
+     1
+    ],
+    "hin_Deva": [
+     4,
+     4
+    ],
+    "jpn_Jpan": [
+     1,
+     1
+    ],
+    "zho_Hans": [
+     2,
+     2
+    ],
+    "kor_Hang": [
+     1,
+     1
+    ]
+   },
+   "draws_equal_to_cover": 19,
+   "mean_attempted_bits": 2.1,
+   "mean_bits_among_identical": 2.0
+  },
+  {
+   "preset": "source@1",
+   "class": "letter-cyrillic-greek",
+   "variants": 220,
+   "admitted_unchanged": 220,
+   "complete": 220,
+   "identical": 183,
+   "identical_or_shifted": 203,
+   "attempted_bits": 2855.5,
+   "identical_bits": 2328.1,
+   "per_config_identical": {
+    "DejaVuSans": 186,
+    "NotoSans": 211,
+    "NotoSerif": 199,
+    "Arimo": 209,
+    "DejaVuSansMono": 220
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     33
+    ],
+    "fra_Latn": [
+     40,
+     35
+    ],
+    "deu_Latn": [
+     39,
+     28
+    ],
+    "vie_Latn": [
+     40,
+     37
+    ],
+    "rus_Cyrl": [
+     5,
+     2
+    ],
+    "ell_Grek": [
+     6,
+     3
+    ],
+    "tha_Thai": [
+     5,
+     4
+    ],
+    "khm_Khmr": [
+     14,
+     14
+    ],
+    "pes_Arab": [
+     8,
+     7
+    ],
+    "hin_Deva": [
+     1,
+     1
+    ],
+    "jpn_Jpan": [
+     4,
+     4
+    ],
+    "zho_Hans": [
+     7,
+     6
+    ],
+    "kor_Hang": [
+     11,
+     9
+    ]
+   },
+   "draws_equal_to_cover": 20,
+   "mean_attempted_bits": 13.0,
+   "mean_bits_among_identical": 12.7
+  },
+  {
+   "preset": "source@1",
+   "class": "letter-other-script",
+   "variants": 10,
+   "admitted_unchanged": 10,
+   "complete": 10,
+   "identical": 5,
+   "identical_or_shifted": 5,
+   "attempted_bits": 13.0,
+   "identical_bits": 7.0,
+   "per_config_identical": {
+    "DejaVuSans": 5,
+    "NotoSans": 10,
+    "NotoSerif": 10,
+    "Arimo": 10,
+    "DejaVuSansMono": 10
+   },
+   "languages": {
+    "eng_Latn": [
+     1,
+     0
+    ],
+    "deu_Latn": [
+     6,
+     3
+    ],
+    "vie_Latn": [
+     3,
+     2
+    ]
+   },
+   "draws_equal_to_cover": 9,
+   "mean_attempted_bits": 1.3,
+   "mean_bits_among_identical": 1.4
+  },
+  {
+   "preset": "source@1",
+   "class": "ligature",
+   "variants": 1,
+   "admitted_unchanged": 1,
+   "complete": 1,
+   "identical": 1,
+   "identical_or_shifted": 1,
+   "attempted_bits": 2.0,
+   "identical_bits": 2.0,
+   "per_config_identical": {
+    "DejaVuSans": 1,
+    "NotoSans": 1,
+    "NotoSerif": 1,
+    "Arimo": 1,
+    "DejaVuSansMono": 1
+   },
+   "languages": {
+    "hin_Deva": [
+     1,
+     1
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 2.0,
+   "mean_bits_among_identical": 2.0
+  },
+  {
+   "preset": "source@1",
+   "class": "space",
+   "variants": 472,
+   "admitted_unchanged": 472,
+   "complete": 472,
+   "identical": 472,
+   "identical_or_shifted": 472,
+   "attempted_bits": 8396.0,
+   "identical_bits": 8396.0,
+   "per_config_identical": {
+    "DejaVuSans": 472,
+    "NotoSans": 472,
+    "NotoSerif": 472,
+    "Arimo": 472,
+    "DejaVuSansMono": 472
+   },
+   "languages": {
+    "eng_Latn": [
+     40,
+     40
+    ],
+    "fra_Latn": [
+     40,
+     40
+    ],
+    "deu_Latn": [
+     40,
+     40
+    ],
+    "vie_Latn": [
+     40,
+     40
+    ],
+    "rus_Cyrl": [
+     40,
+     40
+    ],
+    "ell_Grek": [
+     39,
+     39
+    ],
+    "tha_Thai": [
+     32,
+     32
+    ],
+    "khm_Khmr": [
+     24,
+     24
+    ],
+    "pes_Arab": [
+     39,
+     39
+    ],
+    "arb_Arab": [
+     40,
+     40
+    ],
+    "hin_Deva": [
+     40,
+     40
+    ],
+    "jpn_Jpan": [
+     1,
+     1
+    ],
+    "zho_Hans": [
+     17,
+     17
+    ],
+    "kor_Hang": [
+     40,
+     40
+    ]
+   },
+   "draws_equal_to_cover": 4,
+   "mean_attempted_bits": 17.8,
+   "mean_bits_among_identical": 17.8
+  },
+  {
+   "preset": "source@1",
+   "class": "variation-selector",
+   "variants": 284,
+   "admitted_unchanged": 284,
+   "complete": 284,
+   "identical": 206,
+   "identical_or_shifted": 219,
+   "attempted_bits": 3645.0,
+   "identical_bits": 1528.4,
+   "per_config_identical": {
+    "DejaVuSans": 232,
+    "NotoSans": 232,
+    "NotoSerif": 232,
+    "Arimo": 206,
+    "DejaVuSansMono": 232
+   },
+   "languages": {
+    "eng_Latn": [
+     15,
+     15
+    ],
+    "fra_Latn": [
+     23,
+     20
+    ],
+    "deu_Latn": [
+     17,
+     15
+    ],
+    "vie_Latn": [
+     20,
+     17
+    ],
+    "rus_Cyrl": [
+     17,
+     14
+    ],
+    "ell_Grek": [
+     17,
+     14
+    ],
+    "tha_Thai": [
+     18,
+     16
+    ],
+    "khm_Khmr": [
+     8,
+     7
+    ],
+    "pes_Arab": [
+     18,
+     15
+    ],
+    "arb_Arab": [
+     15,
+     12
+    ],
+    "hin_Deva": [
+     18,
+     18
+    ],
+    "jpn_Jpan": [
+     40,
+     18
+    ],
+    "zho_Hans": [
+     40,
+     9
+    ],
+    "kor_Hang": [
+     18,
+     16
+    ]
+   },
+   "draws_equal_to_cover": 23,
+   "mean_attempted_bits": 12.8,
+   "mean_bits_among_identical": 7.4
+  },
+  {
+   "preset": "source@1",
+   "class": "zwnj",
+   "variants": 79,
+   "admitted_unchanged": 79,
+   "complete": 79,
+   "identical": 10,
+   "identical_or_shifted": 37,
+   "attempted_bits": 2013.0,
+   "identical_bits": 166.0,
+   "per_config_identical": {
+    "DejaVuSans": 79,
+    "NotoSans": 10,
+    "NotoSerif": 10,
+    "Arimo": 10,
+    "DejaVuSansMono": 79
+   },
+   "languages": {
+    "pes_Arab": [
+     39,
+     1
+    ],
+    "arb_Arab": [
+     40,
+     9
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 25.5,
+   "mean_bits_among_identical": 16.6
+  },
+  {
+   "preset": "source@1",
+   "class": "zwsp",
+   "variants": 66,
+   "admitted_unchanged": 66,
+   "complete": 66,
+   "identical": 62,
+   "identical_or_shifted": 64,
+   "attempted_bits": 4428.0,
+   "identical_bits": 3920.0,
+   "per_config_identical": {
+    "DejaVuSans": 62,
+    "NotoSans": 62,
+    "NotoSerif": 62,
+    "Arimo": 62,
+    "DejaVuSansMono": 62
+   },
+   "languages": {
+    "tha_Thai": [
+     40,
+     36
+    ],
+    "khm_Khmr": [
+     26,
+     26
+    ]
+   },
+   "draws_equal_to_cover": 0,
+   "mean_attempted_bits": 67.1,
+   "mean_bits_among_identical": 63.2
+  }
+ ]
+}

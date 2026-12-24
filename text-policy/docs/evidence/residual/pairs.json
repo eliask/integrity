@@ -1,0 +1,944 @@
+{
+ "size_px": 32,
+ "configurations": [
+  "DejaVuSans",
+  "NotoSans",
+  "NotoSerif",
+  "Arimo",
+  "DejaVuSansMono"
+ ],
+ "pairs": [
+  {
+   "id": "nbsp",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "narrow-nbsp",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "visible",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0.125,
+    "NotoSans": 0.0938,
+    "NotoSerif": 0.0938,
+    "Arimo": 0.0938,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "thin-space",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "visible",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0.125,
+    "NotoSans": 0.0938,
+    "NotoSerif": 0.0938,
+    "Arimo": 0.0938,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "two-spaces",
+   "drawn": "pre",
+   "grades": {
+    "DejaVuSans": "visible",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "visible"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0.3125,
+    "NotoSans": 0.25,
+    "NotoSerif": 0.25,
+    "Arimo": 0.2813,
+    "DejaVuSansMono": 0.5937
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "trailing-space",
+   "drawn": "pre",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "crlf",
+   "drawn": "pre",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "nb-hyphen",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "saltillo",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.0418,
+    "NotoSerif": 0.0906,
+    "Arimo": 0.0073,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "soft-hyphen",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "soft-hyphens-repeated",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "lrm-beside-space",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "lrm-repeated",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "zwnj-right-joining",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "shifted",
+    "NotoSerif": "shifted",
+    "Arimo": "shifted",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.0313,
+    "NotoSerif": 0.0313,
+    "Arimo": 0.0313,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans",
+     "Noto Sans Arabic"
+    ],
+    "NotoSerif": [
+     "Noto Sans Arabic",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "Noto Sans Arabic"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "zwsp-khmer",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans",
+     "Noto Sans Khmer"
+    ],
+    "NotoSans": [
+     "Noto Sans",
+     "Noto Sans Khmer"
+    ],
+    "NotoSerif": [
+     "Noto Sans Khmer",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "Noto Sans Khmer"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono",
+     "Noto Sans Khmer"
+    ]
+   }
+  },
+  {
+   "id": "zwsp-thai",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans",
+     "Noto Sans Thai"
+    ],
+    "NotoSans": [
+     "Noto Sans",
+     "Noto Sans Thai"
+    ],
+    "NotoSerif": [
+     "Noto Sans Thai",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "Noto Sans Thai"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono",
+     "Noto Sans Thai"
+    ]
+   }
+  },
+  {
+   "id": "quote-selector",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "digit-text-selector",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "emoji-selector",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "Noto Color Emoji"
+    ],
+    "NotoSans": [
+     "Noto Color Emoji"
+    ],
+    "NotoSerif": [
+     "Noto Color Emoji"
+    ],
+    "Arimo": [
+     "Noto Color Emoji"
+    ],
+    "DejaVuSansMono": [
+     "Noto Color Emoji"
+    ]
+   }
+  },
+  {
+   "id": "ideographic-variant",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "visible",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "visible"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0.0021,
+    "NotoSans": 0.0021,
+    "NotoSerif": 0.0021,
+    "Arimo": 0.0021,
+    "DejaVuSansMono": 0.0021
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "Noto Sans CJK JP"
+    ],
+    "NotoSans": [
+     "Noto Sans CJK JP"
+    ],
+    "NotoSerif": [
+     "Noto Sans CJK JP"
+    ],
+    "Arimo": [
+     "Noto Sans CJK JP"
+    ],
+    "DejaVuSansMono": [
+     "Noto Sans CJK JP"
+    ]
+   }
+  },
+  {
+   "id": "cyrillic-in-word",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "shifted",
+    "NotoSerif": "shifted",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.0079,
+    "NotoSerif": 0.0323,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "whole-word-cyrillic",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "shifted",
+    "NotoSerif": "shifted",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.0257,
+    "NotoSerif": 0.0545,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "roman-numeral",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "visible",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "visible"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0.0848,
+    "NotoSans": null,
+    "NotoSerif": 0.2378,
+    "Arimo": 0.1443,
+    "DejaVuSansMono": 0.4075
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans",
+     "Noto Sans CJK JP"
+    ],
+    "NotoSerif": [
+     "Noto Sans CJK JP",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "Noto Sans CJK JP"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono",
+     "Noto Sans CJK JP"
+    ]
+   }
+  },
+  {
+   "id": "small-capital",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "shifted",
+    "NotoSerif": "shifted",
+    "Arimo": "identical",
+    "DejaVuSansMono": "visible"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.046,
+    "NotoSerif": 0.0075,
+    "Arimo": 0,
+    "DejaVuSansMono": 0.1032
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono",
+     "Tinos (system)"
+    ]
+   }
+  },
+  {
+   "id": "math-sans",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "visible",
+    "NotoSerif": "visible",
+    "Arimo": "visible",
+    "DejaVuSansMono": "shifted"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0.0414,
+    "NotoSerif": 0.0322,
+    "Arimo": 0.0434,
+    "DejaVuSansMono": 0.0322
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "DejaVu Sans (system)",
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "DejaVu Sans (system)",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "DejaVu Sans (system)"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans (system)",
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "ligature",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "visible",
+    "DejaVuSansMono": "visible"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0.8355,
+    "DejaVuSansMono": null
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "decomposed",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans"
+    ],
+    "NotoSerif": [
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  }
+ ]
+}

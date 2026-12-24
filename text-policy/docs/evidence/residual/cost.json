@@ -1,0 +1,532 @@
+{
+ "sentences": 409836,
+ "classes": {
+  "Cyrillic or Greek letter in a Latin word": {
+   "sentences": 2513,
+   "varieties": 28,
+   "top": [
+    [
+     "aka_Latn",
+     715
+    ],
+    [
+     "dik_Latn",
+     400
+    ],
+    [
+     "knc_Latn",
+     364
+    ],
+    [
+     "ewe_Latn",
+     324
+    ]
+   ],
+   "examples": [
+    "fon_Latn:devtest:328",
+    "fon_Latn:devtest:329",
+    "fon_Latn:devtest:331"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 2513,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 30,
+     "refused": 2483,
+     "removed": 0
+    },
+    "source@1": {
+     "kept": 2513,
+     "refused": 0,
+     "removed": 0
+    }
+   }
+  },
+  "U+00A0": {
+   "sentences": 1492,
+   "varieties": 48,
+   "top": [
+    [
+     "ltz_Latn",
+     305
+    ],
+    [
+     "fra_Latn",
+     284
+    ],
+    [
+     "lvs_Latn",
+     232
+    ],
+    [
+     "mlt_Latn",
+     105
+    ]
+   ],
+   "examples": [
+    "glg_Latn:devtest:42",
+    "glg_Latn:devtest:102",
+    "glg_Latn:devtest:103"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 1438,
+     "refused": 0,
+     "removed": 54
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 63,
+     "removed": 1429
+    },
+    "source@1": {
+     "kept": 1491,
+     "refused": 1,
+     "removed": 0
+    }
+   }
+  },
+  "U+00AD": {
+   "sentences": 12,
+   "varieties": 4,
+   "top": [
+    [
+     "ind_Latn",
+     5
+    ],
+    [
+     "tgl_Latn",
+     3
+    ],
+    [
+     "kbp_Latn",
+     3
+    ],
+    [
+     "tgk_Cyrl",
+     1
+    ]
+   ],
+   "examples": [
+    "ind_Latn:devtest:746",
+    "ind_Latn:devtest:946",
+    "tgk_Cyrl:devtest:907"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 12,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 2,
+     "removed": 10
+    },
+    "source@1": {
+     "kept": 0,
+     "refused": 12,
+     "removed": 0
+    }
+   }
+  },
+  "U+200B between Southeast Asian letters": {
+   "sentences": 1339,
+   "varieties": 4,
+   "top": [
+    [
+     "khm_Khmr",
+     1303
+    ],
+    [
+     "shn_Mymr",
+     30
+    ],
+    [
+     "tha_Thai",
+     5
+    ],
+    [
+     "lao_Laoo",
+     1
+    ]
+   ],
+   "examples": [
+    "tha_Thai:devtest:310",
+    "tha_Thai:devtest:492",
+    "tha_Thai:devtest:680"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 1334,
+     "refused": 1,
+     "removed": 4
+    },
+    "label@1": {
+     "kept": 1323,
+     "refused": 12,
+     "removed": 4
+    },
+    "source@1": {
+     "kept": 714,
+     "refused": 625,
+     "removed": 0
+    }
+   }
+  },
+  "U+200C after a right-joining Arabic letter": {
+   "sentences": 31,
+   "varieties": 3,
+   "top": [
+    [
+     "pes_Arab",
+     27
+    ],
+    [
+     "ace_Arab",
+     2
+    ],
+    [
+     "prs_Arab",
+     2
+    ]
+   ],
+   "examples": [
+    "ace_Arab:devtest:25",
+    "pes_Arab:devtest:27",
+    "pes_Arab:devtest:128"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 31,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 31,
+     "refused": 0,
+     "removed": 0
+    },
+    "source@1": {
+     "kept": 29,
+     "refused": 2,
+     "removed": 0
+    }
+   }
+  },
+  "U+2010, U+2011": {
+   "sentences": 55,
+   "varieties": 5,
+   "top": [
+    [
+     "tgk_Cyrl",
+     28
+    ],
+    [
+     "ltz_Latn",
+     16
+    ],
+    [
+     "tpi_Latn",
+     7
+    ],
+    [
+     "lua_Latn",
+     3
+    ]
+   ],
+   "examples": [
+    "ltz_Latn:devtest:5",
+    "ltz_Latn:devtest:109",
+    "ltz_Latn:devtest:385"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 55,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 0,
+     "removed": 55
+    },
+    "source@1": {
+     "kept": 55,
+     "refused": 0,
+     "removed": 0
+    }
+   }
+  },
+  "U+202F": {
+   "sentences": 39,
+   "varieties": 2,
+   "top": [
+    [
+     "ltz_Latn",
+     32
+    ],
+    [
+     "tat_Cyrl",
+     7
+    ]
+   ],
+   "examples": [
+    "ltz_Latn:devtest:184",
+    "ltz_Latn:devtest:248",
+    "ltz_Latn:devtest:266"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 39,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 4,
+     "removed": 35
+    },
+    "source@1": {
+     "kept": 39,
+     "refused": 0,
+     "removed": 0
+    }
+   }
+  },
+  "direction marks": {
+   "sentences": 67,
+   "varieties": 6,
+   "top": [
+    [
+     "ace_Arab",
+     39
+    ],
+    [
+     "fin_Latn",
+     15
+    ],
+    [
+     "ajp_Arab",
+     5
+    ],
+    [
+     "uig_Arab",
+     5
+    ]
+   ],
+   "examples": [
+    "ajp_Arab:devtest:73",
+    "ajp_Arab:devtest:80",
+    "ajp_Arab:devtest:159"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 67,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 67,
+     "removed": 0
+    },
+    "source@1": {
+     "kept": 0,
+     "refused": 67,
+     "removed": 0
+    }
+   }
+  },
+  "direction marks with no right-to-left letter": {
+   "sentences": 15,
+   "varieties": 1,
+   "top": [
+    [
+     "fin_Latn",
+     15
+    ]
+   ],
+   "examples": [
+    "fin_Latn:devtest:369",
+    "fin_Latn:devtest:416",
+    "fin_Latn:devtest:863"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 15,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 15,
+     "removed": 0
+    },
+    "source@1": {
+     "kept": 0,
+     "refused": 15,
+     "removed": 0
+    }
+   }
+  },
+  "not NFC": {
+   "sentences": 11274,
+   "varieties": 45,
+   "top": [
+    [
+     "kas_Deva",
+     1725
+    ],
+    [
+     "mni_Beng",
+     1657
+    ],
+    [
+     "asm_Beng",
+     1438
+    ],
+    [
+     "ben_Beng",
+     1195
+    ]
+   ],
+   "examples": [
+    "bjn_Arab:devtest:235",
+    "asm_Beng:devtest:1",
+    "asm_Beng:devtest:2"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 0,
+     "refused": 33,
+     "removed": 11241
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 414,
+     "removed": 10860
+    },
+    "source@1": {
+     "kept": 11234,
+     "refused": 40,
+     "removed": 0
+    }
+   }
+  },
+  "other typographic spaces": {
+   "sentences": 64,
+   "varieties": 1,
+   "top": [
+    [
+     "fra_Latn",
+     64
+    ]
+   ],
+   "examples": [
+    "fra_Latn:devtest:50",
+    "fra_Latn:devtest:102",
+    "fra_Latn:devtest:121"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 64,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 0,
+     "removed": 64
+    },
+    "source@1": {
+     "kept": 64,
+     "refused": 0,
+     "removed": 0
+    }
+   }
+  },
+  "repeated direction marks": {
+   "sentences": 2,
+   "varieties": 2,
+   "top": [
+    [
+     "ajp_Arab",
+     1
+    ],
+    [
+     "ace_Arab",
+     1
+    ]
+   ],
+   "examples": [
+    "ajp_Arab:devtest:73",
+    "ace_Arab:dev:162"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 2,
+     "refused": 0,
+     "removed": 0
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 2,
+     "removed": 0
+    },
+    "source@1": {
+     "kept": 0,
+     "refused": 2,
+     "removed": 0
+    }
+   }
+  },
+  "two spaces in a row": {
+   "sentences": 6136,
+   "varieties": 106,
+   "top": [
+    [
+     "kan_Knda",
+     519
+    ],
+    [
+     "acm_Arab",
+     340
+    ],
+    [
+     "dik_Latn",
+     296
+    ],
+    [
+     "bam_Latn",
+     280
+    ]
+   ],
+   "examples": [
+    "swe_Latn:devtest:2",
+    "swe_Latn:devtest:49",
+    "swe_Latn:devtest:120"
+   ],
+   "presets": {
+    "prose@1": {
+     "kept": 5494,
+     "refused": 91,
+     "removed": 551
+    },
+    "label@1": {
+     "kept": 0,
+     "refused": 5553,
+     "removed": 583
+    },
+    "source@1": {
+     "kept": 6022,
+     "refused": 114,
+     "removed": 0
+    }
+   }
+  }
+ }
+}

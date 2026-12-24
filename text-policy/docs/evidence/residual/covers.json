@@ -1,0 +1,48 @@
+{
+ "size_px": 20,
+ "configurations": [
+  "DejaVuSans",
+  "NotoSans",
+  "NotoSerif",
+  "Arimo",
+  "DejaVuSansMono"
+ ],
+ "covers": [
+  {
+   "preset": "prose@1",
+   "choice": "lrm-beside-space",
+   "cover": "The cat sat on the mat.",
+   "places": 10,
+   "combinations": 1024,
+   "accepted_unchanged": 1024,
+   "distinct_accepted": 1024,
+   "identical_in_all_configurations": 1024,
+   "choice_information_bits": 10.0,
+   "sum_of_places_bits": 10
+  },
+  {
+   "preset": "label@1",
+   "choice": "zwnj",
+   "cover": "U+06A9 U+0627 U+0631 U+0647 U+0627 U+06CC U+0020 U+062F U+0631 U+0633 U+06CC",
+   "places": 5,
+   "combinations": 32,
+   "accepted_unchanged": 32,
+   "distinct_accepted": 32,
+   "identical_in_all_configurations": 8,
+   "choice_information_bits": 3.0,
+   "sum_of_places_bits": 5
+  },
+  {
+   "preset": "source@1",
+   "choice": "zwsp",
+   "cover": "U+1780 U+1798 U+17D2 U+1796 U+17BB U+1787 U+17B6 U+1782 U+17BA U+1787 U+17B6 U+1794 U+17D2 U+179A U+1791 U+17C1 U+179F",
+   "places": 7,
+   "combinations": 128,
+   "accepted_unchanged": 128,
+   "distinct_accepted": 128,
+   "identical_in_all_configurations": 128,
+   "choice_information_bits": 7.0,
+   "sum_of_places_bits": 7
+  }
+ ]
+}

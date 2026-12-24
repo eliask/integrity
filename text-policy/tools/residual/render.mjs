@@ -2,17 +2,18 @@
 // inkshift.mjs: identical, shifted or visible.
 //
 // Usage: node render.mjs SPEC_JSON OUT_JSON
-// SPEC: {"size": px, "pairs": [{"id", "a", "b", "stacks": {"NAME": [fontId, ...]}, "wrap": [em, ...]?}],
-//        "coverage": bool}
+// SPEC: {"size": px, "coverage": bool, "pairs": [{"id", "a", "b", "stacks": {"NAME": [fontId, ...]},
+//        "wrap": [em, ...]?, "white_space": "normal" | "pre"?, "coverage": bool?}]}
 //
 // Without "wrap", each text is drawn on one line of a canvas, as the context sweep drew it: a
 // white canvas as wide as the wider text plus 32 px (at least 72 px), 2.2 times the size tall,
 // black text from x = 16 px on an alphabetic baseline at 68% of the height. With "wrap", each
-// text is laid out in a normal-flow <div> of each given width in em and the screenshot of the
-// <div> is graded, so a different line break shows. A stack lists the pinned font IDs to request
-// in order; Chromium falls back to system fonts after them. With "coverage", the fonts that drew
-// each text, as Chromium reports them for the same text in a <span> with the same stack, are
-// recorded, so a result names the fonts actually used rather than the ones requested.
+// text is laid out in a <div> of each given width in em, in normal flow or with white-space: pre,
+// and the screenshot of the <div> is graded, so a different line break shows. A stack lists the
+// pinned font IDs to request in order; Chromium falls back to system fonts after them. With
+// "coverage", for every pair or for the pairs that ask, the fonts that drew each text are
+// recorded, as Chromium reports them for the same text in a <span> with the same stack, so a
+// result names the fonts actually used rather than the ones requested.
 //
 // Fonts come from target/residual/fonts/, laid out by prepare.py. Run from the repository root
 // at low priority, one run at a time: nice -n 19 node text-policy/tools/residual/render.mjs ...
@@ -60,7 +61,7 @@ try {
   async function coverage(text, stack) {
     const key = JSON.stringify([text, stack]);
     if (coverageCache.has(key)) return coverageCache.get(key);
-    await cdp.evaluate(`(() => { document.body.innerHTML = ""; const s = document.createElement("span"); s.id = "cov"; s.style.fontFamily = ${JSON.stringify(family(stack))}; s.style.fontSize = "${spec.size}px"; s.style.whiteSpace = "pre"; s.textContent = ${JSON.stringify(text)}; document.body.appendChild(s); return true; })()`);
+    await cdp.evaluate(`(async () => { document.body.innerHTML = ""; const s = document.createElement("span"); s.id = "cov"; s.style.fontFamily = ${JSON.stringify(family(stack))}; s.style.fontSize = "${spec.size}px"; s.style.whiteSpace = "pre"; s.textContent = ${JSON.stringify(text)}; document.body.appendChild(s); s.getBoundingClientRect(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`);
     const doc = await cdp.send("DOM.getDocument", { depth: -1 });
     const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "#cov" });
     const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
@@ -92,19 +93,20 @@ try {
     })()`);
   }
 
-  async function shot(text, stack, em) {
-    await cdp.evaluate(`(() => { document.body.innerHTML = ""; const d = document.createElement("div"); d.id = "wrap"; Object.assign(d.style, { fontFamily: ${JSON.stringify(family(stack))}, fontSize: "${spec.size}px", width: "${em}em", padding: "8px", lineHeight: "1.5", color: "#000", background: "#fff", overflowWrap: "normal" }); d.textContent = ${JSON.stringify(text)}; document.body.appendChild(d); return true; })()`);
+  async function shot(text, stack, em, whiteSpace) {
+    await cdp.evaluate(`(() => { document.body.innerHTML = ""; const d = document.createElement("div"); d.id = "wrap"; Object.assign(d.style, { fontFamily: ${JSON.stringify(family(stack))}, fontSize: "${spec.size}px", width: "${em}em", padding: "8px", lineHeight: "1.5", color: "#000", background: "#fff", overflowWrap: "normal", whiteSpace: ${JSON.stringify(whiteSpace)} }); d.textContent = ${JSON.stringify(text)}; document.body.appendChild(d); return true; })()`);
     const r = await cdp.evaluate(`(() => { const b = document.getElementById("wrap").getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })()`);
     return r;
   }
 
   async function wrapPair(p, stack, em) {
-    const ra = await shot(p.a, stack, em);
-    const rb = await shot(p.b, stack, em);
+    const ws = p.white_space ?? "normal";
+    const ra = await shot(p.a, stack, em, ws);
+    const rb = await shot(p.b, stack, em, ws);
     const clip = { x: 0, y: 0, width: Math.ceil(Math.max(ra[2], rb[2])) + 16, height: Math.ceil(Math.max(ra[3], rb[3])) + 16, scale: 1 };
     const pics = [];
     for (const t of [p.a, p.b]) {
-      await shot(t, stack, em);
+      await shot(t, stack, em, ws);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
       pics.push(decodePng(Buffer.from(data, "base64")));
     }
@@ -120,7 +122,7 @@ try {
       } else {
         Object.assign(row, await canvasPair(p, stack));
       }
-      if (spec.coverage) {
+      if (spec.coverage || p.coverage) {
         row.fonts_a = await coverage(p.a, stack);
         row.fonts_b = await coverage(p.b, stack);
       }
