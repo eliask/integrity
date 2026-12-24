@@ -42,8 +42,10 @@ impl ChangedFile {
     }
 }
 
-/// The files `diff` changes, in the order it names them, leaving out files it deletes and files
-/// with no added line, such as a rename without edits or a mode change.
+/// The files `diff` changes, in the order it names them, leaving out files it deletes, files
+/// with no added line, such as a rename without edits or a mode change, and submodules (gitlinks,
+/// mode 160000), whose one changed line names a commit of another repository rather than text in
+/// this one.
 pub(super) fn read(diff: &OsStr) -> Result<Vec<ChangedFile>, CliError> {
     let reader: Box<dyn Read> = if diff == "-" {
         Box::new(io::stdin())
@@ -144,17 +146,18 @@ fn os_path(bytes: Vec<u8>) -> Option<OsString> {
 fn parse(mut reader: impl BufRead) -> Result<Vec<ChangedFile>, Malformed> {
     let mut files: Vec<ChangedFile> = Vec::new();
     let mut current: Option<ChangedFile> = None;
-    // Whether the header of the file being read records a symbolic link, and whether it has
-    // named the file after the change, which may be /dev/null.
+    // Whether the header of the file being read records a symbolic link or a submodule, and
+    // whether it has named the file after the change, which may be /dev/null.
     let mut symlink = false;
+    let mut gitlink = false;
     let mut named = false;
     // The lines left in the hunk being read, before and after the change, and the number of the
     // next line after it.
     let (mut old_left, mut new_left, mut next) = (0u64, 0u64, 0u64);
     let mut buffer = Vec::new();
     let mut number = 0u64;
-    let finish = |files: &mut Vec<ChangedFile>, current: Option<ChangedFile>| {
-        if let Some(file) = current.filter(|file| !file.added.is_empty()) {
+    let finish = |files: &mut Vec<ChangedFile>, current: Option<ChangedFile>, gitlink: bool| {
+        if let Some(file) = current.filter(|file| !file.added.is_empty() && !gitlink) {
             files.push(file);
         }
     };
@@ -207,10 +210,16 @@ fn parse(mut reader: impl BufRead) -> Result<Vec<ChangedFile>, Malformed> {
                 "a combined diff of a merge, which has no single line numbering".to_owned(),
             ));
         }
+        let mode_line = line.starts_with(b"index ")
+            || line.starts_with(b"new file mode ")
+            || line.starts_with(b"new mode ");
         if line.starts_with(b"diff ") {
-            finish(&mut files, current.take());
+            finish(&mut files, current.take(), gitlink);
             symlink = false;
+            gitlink = false;
             named = false;
+        } else if mode_line && line.ends_with(b" 160000") {
+            gitlink = true;
         } else if line.ends_with(b" 120000")
             && (line.starts_with(b"index ")
                 || line.starts_with(b"new file mode ")
@@ -221,7 +230,7 @@ fn parse(mut reader: impl BufRead) -> Result<Vec<ChangedFile>, Malformed> {
                 file.symlink = true;
             }
         } else if let Some(raw) = line.strip_prefix(b"+++ ") {
-            finish(&mut files, current.take());
+            finish(&mut files, current.take(), gitlink);
             named = true;
             // A tab may follow the name, as diff -u writes a date there.
             let raw = raw.split(|&b| b == b'\t').next().unwrap_or(raw);
@@ -262,7 +271,7 @@ fn parse(mut reader: impl BufRead) -> Result<Vec<ChangedFile>, Malformed> {
             "the diff ends inside a hunk, so it may be cut short".to_owned(),
         ));
     }
-    finish(&mut files, current);
+    finish(&mut files, current, gitlink);
     Ok(files)
 }
 
@@ -319,6 +328,23 @@ mod tests {
                 ("t\u{00E9} x".to_owned(), vec![1..2], false),
             ]
         );
+    }
+
+    #[test]
+    fn a_submodule_commit_is_no_changed_file() {
+        // The submodule bump of TypeScript 988210480d4d87b1de176a28974ef4a7292ab4d1, then a
+        // submodule added, then an ordinary file.
+        let diff = "diff --git a/tsc/_submodules/TypeScript b/tsc/_submodules/TypeScript\n\
+                    index 4d4f005c854..5848bc5157b 160000\n\
+                    --- a/tsc/_submodules/TypeScript\n+++ b/tsc/_submodules/TypeScript\n\
+                    @@ -1 +1 @@\n-Subproject commit 4d4f005c8541e0255a9d8791205fdce326e462bc\n\
+                    +Subproject commit 5848bc5157b22ff7f4e3369f4645a514a433b15f\n\
+                    diff --git a/vendor/lib b/vendor/lib\nnew file mode 160000\n\
+                    index 0000000..1234567\n--- /dev/null\n+++ b/vendor/lib\n\
+                    @@ -0,0 +1 @@\n+Subproject commit 1234567890123456789012345678901234567890\n\
+                    diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\
+                    @@ -1 +1 @@\n-x\n+y\n";
+        assert_eq!(lines(diff), [("a.rs".to_owned(), vec![1..2], false)]);
     }
 
     #[test]

@@ -5796,6 +5796,32 @@ diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0
 diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+w\n\
 diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-v\n";
 
+/// A pull request that bumps a submodule changes one line of a gitlink, mode 160000, which names
+/// a commit of another repository; a checkout leaves an empty directory there. --changed-lines
+/// leaves it out and checks the other files, where it used to stop with exit 2 (TypeScript
+/// 988210480d4d87b1de176a28974ef4a7292ab4d1, `tsc/_submodules/TypeScript`).
+#[test]
+fn changed_lines_leave_out_a_submodule_bump() {
+    let diff = "diff --git a/sub b/sub\nindex 4d4f005c854..5848bc5157b 160000\n--- a/sub\n+++ b/sub\n\
+                @@ -1 +1 @@\n-Subproject commit 4d4f005c8541e0255a9d8791205fdce326e462bc\n\
+                +Subproject commit 5848bc5157b22ff7f4e3369f4645a514a433b15f\n\
+                diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\
+                @@ -1 +1 @@\n-x\n+a\u{200B}b\n";
+    let dir = scratch(
+        "changed-lines-submodule",
+        &[("change.diff", diff.as_bytes()), ("a.rs", "a\u{200B}b\n".as_bytes())],
+    );
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "change.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("a.rs:1:2: error[invisibles@1]"), "{}", text(&out));
+    assert!(text(&out).ends_with("checked 1 input: 1 refused\n"), "{}", text(&out));
+}
+
 #[test]
 fn changed_lines_report_and_fail_only_what_the_diff_adds() {
     let dir = scratch(
