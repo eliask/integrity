@@ -67,6 +67,8 @@ Each pair was drawn in headless Chromium on one line of a canvas, black on white
 | U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text | Identical | Identical | Identical | Identical | Identical | the requested font |
 | Two left-to-right marks for one | Identical | Identical | Identical | Identical | Identical | the requested font |
 | U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right | Identical | Shifted 0.03 em | Shifted 0.03 em | Shifted 0.03 em | Identical | Noto Sans Arabic |
+| U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature | Identical | Identical | Identical | Identical | Identical | Noto Sans Arabic |
+| ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request | Identical | Identical | Identical | Identical | Identical | Noto Sans Arabic |
 | U+200B ZERO WIDTH SPACE between Khmer syllables | Identical | Identical | Identical | Identical | Identical | Noto Sans Khmer |
 | U+200B ZERO WIDTH SPACE between Thai words | Identical | Identical | Identical | Identical | Identical | Noto Sans Thai |
 | U+FE00 after a right single quotation mark, a registered variant | Identical | Identical | Identical | Identical | Identical | the requested font |
@@ -87,6 +89,7 @@ Rows that read differently from their neighbours:
 - **A registered variant that no tested font implements draws as its base.** None of the pinned fonts has an entry for U+2019 U+FE00 or the other quotation-mark variants, so those pairs are identical for want of support, not because the sequences select nothing. U+FE0E after a digit asks for the text style, which every font draws anyway.
 - **A font that implements a sequence shows it.** Noto Sans CJK JP draws U+845B U+E0100 as a different glyph from U+845B, so the ideographic variant is visible in every configuration. U+845B U+E0101 draws as the plain character and is identical. [Every probe](evidence/residual/probes.tsv)
 - **The Persian non-joiner depends on the font.** DejaVu Sans and DejaVu Sans Mono have their own Arabic letters and draw the pair identically; the other three configurations fall back to Noto Sans Arabic, which moves the letters after the non-joiner by 0.03 em.
+- **An Arabic joiner that asks for no ligature draws as nothing where the font has no ligature to stop.** A single ZWJ between two joining Arabic letters, and the ZWJ ZWNJ ZWJ it stands for, drew identically to the word without them in all five configurations: none of the pinned fonts joins kaf and teh in a ligature, so the request changes nothing visible. Every preset keeps both, because The Unicode Standard documents them and whether a font has a ligature at a pair cannot be a stable test. No FLORES-200 sentence contains either, but 1,935,066 places in 44,197 sentences stand between an Arabic letter that joins on both sides and one that joins on its right, other than lam before alef, where a writer could put one. [Arabic ligature control](legitimate-invisibles.md#arabic)
 - **Line endings and spaces are drawn preformatted**, with `white-space: pre`, since a canvas line has no line breaks. There a CRLF and a trailing space are identical and a second space is visible; in normal HTML flow the second space is identical too, as the wrapping table shows.
 
 ### Requested fonts and the fonts that drew the text
