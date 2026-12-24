@@ -1608,7 +1608,7 @@ fn policy_cache_cap_and_refusal_record() {
     let refusal = at(value, &["refusal"]);
     assert_eq!(
         refusal.to_canonical_string(),
-        "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}}],\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"bidi-controls@1\"}}],\"total\":1,\"truncated\":false}}"
+        "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"bidi-controls@1\"}}],\"total\":1,\"truncated\":false}}"
     );
     let roles: Vec<&str> = at(frame, &["values"])
         .as_array()
@@ -1883,7 +1883,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     assert_eq!(at(ref_core, &["kind"]).as_str(), Some("refuse"));
     assert_eq!(
         at(ref_core, &["refusal"]).to_canonical_string(),
-        "{\"at\":{\"stage\":\"ingress\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"encoding\"}}],\"violations\":{\"items\":[{\"at\":{\"stage\":\"ingress\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\"reason\":{\"error\":\"invalid_utf8\",\"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
+        "{\"at\":{\"stage\":\"ingress\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"encoding\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":{\"items\":[{\"at\":{\"stage\":\"ingress\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\"reason\":{\"error\":\"invalid_utf8\",\"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
     );
     // A text that does not decode has no characters to inspect.
     assert_eq!(at(frame, &["metadata", "inspection"]), &JcsValue::Null);

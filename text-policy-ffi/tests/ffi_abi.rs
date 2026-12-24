@@ -59,27 +59,35 @@ fn new_builder(edition: &str) -> *mut TpPolicyBuilder {
     builder
 }
 
-/// Build from `builder`: the status, the policy (null unless the status is OK) and the diagnostic.
-fn build_from(builder: *const TpPolicyBuilder) -> (TpStatus, *mut TpPolicy, String) {
-    let mut policy: *mut TpPolicy = ptr::null_mut();
-    let mut err_buf = [0u8; 512];
-    let mut err_len = 999usize;
-    // SAFETY: All pointers and capacities match local stack buffers.
-    let status = unsafe {
-        tp_policy_builder_build(
-            builder,
-            &raw mut policy,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
-        )
-    };
-    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
-    (status, policy, message.into_owned())
+/// Build from `builder`: the status and the policy (null unless the status is OK).
+fn build_from(builder: *const TpPolicyBuilder) -> (TpStatus, *mut TpPolicy) {
+    let mut policy: *mut TpPolicy = ptr::dangling_mut();
+    // SAFETY: `builder` is live and `policy` a local slot.
+    let status = unsafe { tp_policy_builder_build(builder, &raw mut policy) };
+    if status != TP_STATUS_OK {
+        assert!(policy.is_null(), "a failed build leaves no policy");
+    }
+    (status, policy)
+}
+
+/// A diagnostic descriptor over `buf`.
+fn diagnostic_over(buf: &mut [u8]) -> tp_diagnostic_t {
+    tp_diagnostic_t {
+        buf: buf.as_mut_ptr(),
+        cap: buf.len(),
+        ..tp_diagnostic_t::default()
+    }
+}
+
+/// The words a diagnostic holds after a call: its bytes when its status is OK, checked to be the
+/// whole text.
+fn diagnostic_words(diagnostic: &tp_diagnostic_t, buf: &[u8]) -> String {
+    assert_eq!(diagnostic.status, TP_STATUS_OK, "the diagnostic fits");
+    String::from_utf8(buf.get(..diagnostic.len).unwrap_or_default().to_vec()).unwrap_or_default()
 }
 
 /// Build a policy under `edition` from `settings`, each of which the builder must accept.
-fn build_in(edition: &str, settings: &[Set<'_>]) -> (TpStatus, *mut TpPolicy, String) {
+fn build_in(edition: &str, settings: &[Set<'_>]) -> (TpStatus, *mut TpPolicy) {
     let builder = new_builder(edition);
     for &set in settings {
         assert_eq!(apply(builder, set), TP_STATUS_OK);
@@ -100,8 +108,8 @@ fn pinned_of(settings: &[Set<'_>]) -> String {
 }
 
 fn build(settings: &[Set<'_>]) -> *mut TpPolicy {
-    let (status, policy, message) = build_in(EDITION, settings);
-    assert_eq!(status, TP_STATUS_OK, "{message}");
+    let (status, policy) = build_in(EDITION, settings);
+    assert_eq!(status, TP_STATUS_OK);
     assert!(!policy.is_null());
     policy
 }
@@ -118,8 +126,8 @@ fn parse(text: &str) -> (TpStatus, *mut TpPolicy, String, tp_policy_error_t) {
         edition_end: 99,
         ..tp_policy_error_t::default()
     };
-    let mut err_buf = [0u8; 512];
-    let mut err_len = 999usize;
+    let mut words = [0xA5u8; 512];
+    let mut diagnostic = diagnostic_over(&mut words);
     // SAFETY: All pointers and capacities match local stack buffers.
     let status = unsafe {
         tp_policy_parse(
@@ -127,13 +135,11 @@ fn parse(text: &str) -> (TpStatus, *mut TpPolicy, String, tp_policy_error_t) {
             text.len(),
             &raw mut policy,
             &raw mut error,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
+            &raw mut diagnostic,
         )
     };
-    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
-    (status, policy, message.into_owned(), error)
+    let message = diagnostic_words(&diagnostic, &words);
+    (status, policy, message, error)
 }
 
 /// The pinned string of `policy`.
@@ -279,7 +285,6 @@ fn admit_text(policy: *const TpPolicy, text: &str, diagnostic: bool) -> (TpOutco
 
 /// Every feature, keeping up to 16 occurrences of each, 16 characters and 16 distinct scalars.
 const DETAILED: tp_inspection_request_t = tp_inspection_request_t {
-    version: TP_EXPERIMENTAL_ABI_VERSION,
     occurrences: 64,
     occurrences_per_feature: 16,
     characters: 16,
@@ -397,10 +402,11 @@ fn abi_version_and_null_fail_closed_defaults() {
     // ABI 1.1: the major version in the high 16 bits, the minor in the low.
     assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0001, 0x1_0001));
     assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
-    assert_eq!(
-        (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
-        (6, 6)
-    );
+    // Tier 7 is the one table this library lends, and every other tier is `NULL`.
+    assert!(!tp_experimental_api(7).is_null());
+    for other in [0, 6, 8, u32::MAX] {
+        assert!(tp_experimental_api(other).is_null(), "tier {other}");
+    }
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
     let (mut out_ptr, mut out_len): (*const u8, usize) = (ptr::null(), 0);
@@ -573,8 +579,8 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
     for set in PROSE_STRIP {
         assert_eq!(apply(builder, *set), TP_STATUS_OK);
     }
-    let (status, first, message) = build_from(builder);
-    assert_eq!(status, TP_STATUS_OK, "{message}");
+    let (status, first) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK);
     for (set, message) in [
         (
             Set::Preset("prose@9"),
@@ -623,8 +629,8 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
     assert_eq!(apply(builder, Set::Bom(TP_BOM_STRIP)), TP_STATUS_OK);
     assert_eq!(builder_message(builder), "");
     // The refused calls changed nothing, and the builder builds the same policy again.
-    let (status, second, message) = build_from(builder);
-    assert_eq!(status, TP_STATUS_OK, "{message}");
+    let (status, second) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK);
     assert_eq!(pinned(second), pinned(first));
     // SAFETY: Each handle came from this test and is freed once.
     unsafe {
@@ -669,8 +675,8 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
         assert_eq!(builder_message(builder), expected);
     }
     // The refused settings left the builder as it was.
-    let (status, policy, message) = build_from(builder);
-    assert_eq!(status, TP_STATUS_OK, "{message}");
+    let (status, policy) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK);
     assert_eq!(pinned(policy), format!("{}", pinned_of(&[Set::Any])));
     // SAFETY: Each handle came from this test and is freed once.
     unsafe {
@@ -698,23 +704,11 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
     // SAFETY: `builder` is live; null arguments are rejected before any read or write.
     unsafe {
         assert_eq!(
-            tp_policy_builder_build(
-                ptr::null(),
-                &raw mut policy,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut()
-            ),
+            tp_policy_builder_build(ptr::null(), &raw mut policy),
             TP_STATUS_INVALID_ARGUMENT
         );
         assert_eq!(
-            tp_policy_builder_build(
-                builder,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                0,
-                ptr::null_mut()
-            ),
+            tp_policy_builder_build(builder, ptr::null_mut()),
             TP_STATUS_INVALID_ARGUMENT
         );
         tp_policy_builder_free(builder);
@@ -877,6 +871,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
     assert_eq!(
         admission_json(lone),
         "{\"at\":{\"stage\":\"ingress\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"encoding\"}}],\
+         \"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"},\
          \"violations\":{\"items\":[{\"at\":{\"stage\":\"ingress\"},\"location\":{\"kind\":\"exact\",\
          \"span\":[1,2]},\"reason\":{\"error\":\"unpaired_high_surrogate\",\
          \"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
@@ -1007,7 +1002,7 @@ fn limits_and_repair_conflicts_are_violations_of_their_stage() {
     assert_eq!(
         conflict,
         "{\"at\":{\"rule\":\"line-end-whitespace@1\",\"stage\":\"repair\"},\"counts\":[{\"count\":1,\
-         \"subject\":{\"kind\":\"rule\",\"rule\":\"line-end-whitespace@1\"}}],\"violations\":\
+         \"subject\":{\"kind\":\"rule\",\"rule\":\"line-end-whitespace@1\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":\
          {\"items\":[{\"at\":{\"rule\":\"line-end-whitespace@1\",\"stage\":\"repair\"},\"location\":\
          {\"kind\":\"disjoint\",\"spans\":[[0,1],[2,4]]},\"reason\":{\"cause\":\
          \"changes_grapheme_segmentation\",\"kind\":\"repair_conflict\",\"rule\":\
@@ -1070,7 +1065,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
             "{{\"at\":{{\"stage\":\"candidate\"}},\"counts\":[{{\"count\":1,\"subject\":{{\"kind\":\
              \"rule\",\"rule\":\"bidi-controls@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
              \"rule\":\"space-variants@1\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
-             \"text\":\"{text}\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
+             \"text\":\"{text}\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
              \"truncated\":false}}}}",
             nbsp([1, 3]),
             nbsp([4, 6]),
@@ -1248,8 +1243,8 @@ fn policy_strings_parse_build_and_refuse_like_the_vectors() {
 
         let builder = new_builder(&text(entry, "edition"));
         apply_vector(builder, entry);
-        let (status, built, message) = build_from(builder);
-        assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
+        let (status, built) = build_from(builder);
+        assert_eq!(status, TP_STATUS_OK, "{name}");
         assert_eq!(pinned(built), string, "{name}");
 
         // A parsed policy reads back the settings it was built from.
@@ -1361,8 +1356,6 @@ fn policy_strings_parse_build_and_refuse_like_the_vectors() {
                 4,
                 &raw mut policy,
                 ptr::null_mut(),
-                ptr::null_mut(),
-                0,
                 ptr::null_mut()
             ),
             TP_STATUS_INVALID_ARGUMENT
@@ -1373,8 +1366,6 @@ fn policy_strings_parse_build_and_refuse_like_the_vectors() {
                 0,
                 &raw mut policy,
                 ptr::null_mut(),
-                ptr::null_mut(),
-                0,
                 ptr::null_mut()
             ),
             TP_STATUS_POLICY_ERROR
@@ -1456,8 +1447,8 @@ fn vector_settings(entry: &JcsValue) -> String {
 /// diagnostic.
 fn with_edition(policy: *const TpPolicy, edition: &str) -> (TpStatus, *mut TpPolicy, String) {
     let mut out: *mut TpPolicy = ptr::dangling_mut();
-    let mut err_buf = [0u8; 512];
-    let mut err_len = 999usize;
+    let mut words = [0xA5u8; 512];
+    let mut diagnostic = diagnostic_over(&mut words);
     // SAFETY: All pointers and capacities match local values that outlive the call.
     let status = unsafe {
         tp_policy_with_edition(
@@ -1465,13 +1456,11 @@ fn with_edition(policy: *const TpPolicy, edition: &str) -> (TpStatus, *mut TpPol
             edition.as_ptr(),
             edition.len(),
             &raw mut out,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
+            &raw mut diagnostic,
         )
     };
-    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
-    (status, out, message.into_owned())
+    let message = diagnostic_words(&diagnostic, &words);
+    (status, out, message)
 }
 
 #[test]
@@ -2055,11 +2044,8 @@ fn every_listed_edition_builds_a_policy_and_inspects() {
             .and_then(|object| object.get("id"))
             .and_then(JcsValue::as_str)
             .unwrap_or_default();
-        let (status, policy, message) = build_in(id, &[Set::Preset("prose@1"), Set::Any]);
-        assert_eq!(
-            status, TP_STATUS_OK,
-            "{id} is listed but builds no policy: {message}"
-        );
+        let (status, policy) = build_in(id, &[Set::Preset("prose@1"), Set::Any]);
+        assert_eq!(status, TP_STATUS_OK, "{id} is listed but builds no policy");
         // SAFETY: The handle came from `build_in` and is freed once.
         unsafe { tp_policy_free(policy) };
         let (status, inspection) = inspect(
@@ -2169,7 +2155,7 @@ fn an_input_over_its_cap_is_not_read_and_one_at_its_cap_is() {
 
 #[cfg(target_os = "linux")]
 mod sys {
-    use std::ffi::{c_int, c_long, c_void};
+    use std::ffi::{c_int, c_void};
     unsafe extern "C" {
         pub fn mmap(
             addr: *mut c_void,
@@ -2180,16 +2166,11 @@ mod sys {
             offset: i64,
         ) -> *mut c_void;
         pub fn munmap(addr: *mut c_void, len: usize) -> c_int;
-        pub fn mprotect(addr: *mut c_void, len: usize, prot: c_int) -> c_int;
-        pub fn sysconf(name: c_int) -> c_long;
     }
     pub const PROT_NONE: c_int = 0;
-    pub const PROT_READ: c_int = 1;
-    pub const PROT_WRITE: c_int = 2;
     pub const MAP_PRIVATE: c_int = 0x02;
     pub const MAP_ANONYMOUS: c_int = 0x20;
     pub const MAP_NORESERVE: c_int = 0x4000;
-    pub const SC_PAGESIZE: c_int = 30;
 }
 
 /// Address space that faults when any byte of it is touched, and reserves no memory.
@@ -2342,61 +2323,9 @@ fn inspect_raw(
     (status, made)
 }
 
-/// A request of another version is refused with `TP_STATUS_UNSUPPORTED` before the library reads
-/// anything after its version: here the version is the last four bytes of a readable page, and
-/// every later member would lie on a page that faults when read.
-#[cfg(target_os = "linux")]
+/// The tier's request is read and inspects; a null or misaligned one is refused.
 #[test]
-fn a_request_of_another_version_is_refused_before_its_other_members_are_read() {
-    // SAFETY: `sysconf` has no preconditions.
-    let page = usize::try_from(unsafe { sys::sysconf(sys::SC_PAGESIZE) }).unwrap_or(4096);
-    let pages = Unreadable::new(2 * page);
-    // SAFETY: The first page of the mapping becomes writable; the second stays unreadable.
-    assert_eq!(
-        unsafe { sys::mprotect(pages.start, page, sys::PROT_READ | sys::PROT_WRITE) },
-        0
-    );
-    // Aligned for its `uint32_t` version, and on 64-bit targets not for the whole request.
-    let version_only = pages.start.cast::<u8>().wrapping_add(page - 4);
-    for version in [0, TP_EXPERIMENTAL_ABI_VERSION + 1, u32::MAX] {
-        // SAFETY: `version_only` is writable for 4 bytes and aligned for a `u32`.
-        unsafe { version_only.cast::<u32>().write(version) };
-        for encoding in [Some(TP_ENCODING_UTF8), Some(TP_ENCODING_UTF16_LE), None] {
-            assert_eq!(
-                inspect_raw(encoding, b"ab", version_only.cast()),
-                (TP_STATUS_UNSUPPORTED, false),
-                "version {version}, {encoding:?}"
-            );
-        }
-    }
-    // This version's layout needs the request's own alignment, which the library checks before
-    // reading past the version.
-    #[cfg(target_pointer_width = "64")]
-    {
-        // SAFETY: As above.
-        unsafe {
-            version_only
-                .cast::<u32>()
-                .write(TP_EXPERIMENTAL_ABI_VERSION)
-        };
-        assert_eq!(
-            inspect_raw(Some(TP_ENCODING_UTF8), b"ab", version_only.cast()),
-            (TP_STATUS_INVALID_ARGUMENT, false)
-        );
-    }
-    // A whole request of another version, with a rule list that faults when read.
-    let poisoned = tp_inspection_request_t {
-        version: TP_EXPERIMENTAL_ABI_VERSION + 1,
-        every_rule: 0,
-        rules: pages.as_ptr().wrapping_add(page),
-        rules_len: page,
-        ..tp_inspection_request_t::default()
-    };
-    assert_eq!(
-        inspect_raw(Some(TP_ENCODING_UTF8), b"ab", &raw const poisoned),
-        (TP_STATUS_UNSUPPORTED, false)
-    );
-    // This version's request is read and inspects; a null or misaligned one is refused.
+fn a_null_or_misaligned_request_is_refused() {
     let request = tp_inspection_request_t::default();
     assert_eq!(
         inspect_raw(Some(TP_ENCODING_UTF8), b"ab", &raw const request),
@@ -2580,6 +2509,7 @@ fn rust_spelling(c_type: &str, aliases: &[(String, String)]) -> String {
         "uint64_t" => "u64".to_owned(),
         "size_t" => "usize".to_owned(),
         "char" => "c_char".to_owned(),
+        "void" if depth > 0 => "c_void".to_owned(),
         "void" => "()".to_owned(),
         _ => base,
     };
@@ -2649,7 +2579,27 @@ fn c_member(declaration: &str, aliases: &[(String, String)]) -> (String, String)
     (name.to_owned(), rust_spelling(c_type, aliases))
 }
 
-/// What the header declares: its `uint32_t` aliases, structs and functions.
+/// `tp_status_t (*name)(const TpAdmission *admission, size_t *out_count)`, a function-pointer
+/// member of the experimental table, as `(name, [Rust parameter types], Rust return type)`.
+fn c_table_member(declaration: &str, aliases: &[(String, String)]) -> Option<Declared> {
+    let (ret, rest) = declaration.split_once("(*")?;
+    let (name, params) = rest.split_once(")(")?;
+    let params = params
+        .strip_suffix(')')?
+        .split(',')
+        .map(str::trim)
+        .filter(|param| !param.is_empty() && *param != "void")
+        .map(|param| (String::new(), c_member(param, aliases).1))
+        .collect();
+    Some((
+        name.trim().to_owned(),
+        params,
+        rust_spelling(ret.trim(), aliases),
+    ))
+}
+
+/// What the header declares: its `uint32_t` aliases, structs (with the experimental table's
+/// function pointers as functions) and functions.
 fn header_declarations() -> (Vec<(String, String)>, Vec<Declared>, Vec<Declared>) {
     let statements = header_statements(include_str!("../include/text_policy.h"));
     let mut aliases = Vec::new();
@@ -2662,11 +2612,29 @@ fn header_declarations() -> (Vec<(String, String)>, Vec<Declared>, Vec<Declared>
     for statement in &statements {
         if let Some(rest) = statement.strip_prefix("typedef struct ") {
             if let Some((name, body)) = rest.split_once('{') {
-                let members = body.split_once('}').map_or("", |(members, _)| members);
-                let members = members
+                let members = body.rsplit_once('}').map_or("", |(members, _)| members);
+                let members: Vec<&str> = members
                     .split(';')
                     .map(str::trim)
                     .filter(|member| !member.is_empty())
+                    .collect();
+                if members.iter().any(|member| member.contains("(*")) {
+                    // The table: each member is a function, spelled as its Rust field type.
+                    let entries = members
+                        .iter()
+                        .map(|member| {
+                            let (name, params, ret) =
+                                c_table_member(member, &aliases).unwrap_or_default();
+                            let params: Vec<String> =
+                                params.into_iter().map(|(_, ty)| ty).collect();
+                            (name, format!("fn({}) -> {ret}", params.join(", ")))
+                        })
+                        .collect();
+                    structs.push((name.trim().to_owned(), entries, String::new()));
+                    continue;
+                }
+                let members = members
+                    .into_iter()
                     .map(|member| c_member(member, &aliases))
                     .collect();
                 structs.push((name.trim().to_owned(), members, String::new()));
@@ -2721,7 +2689,40 @@ fn rust_declarations() -> (Vec<Declared>, Vec<Declared>) {
         .filter_map(|rest| {
             let (_, rest) = rest.split_once("pub struct ")?;
             let (name, rest) = rest.split_once('{')?;
-            let (body, _) = rest.split_once('}')?;
+            let (body, _) = rest.split_once("\n}")?;
+            if body.contains("extern \"C\" fn(") {
+                // The table: `pub name: unsafe extern "C" fn(T, U) -> R,` for each member.
+                let members = body
+                    .split("pub ")
+                    .skip(1)
+                    .map(|member| {
+                        let (field, ty) = member.split_once(':').unwrap_or_default();
+                        let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let ty = ty.trim_end_matches(',').replace(", )", ")");
+                        let (params, ret) = ty
+                            .strip_prefix("unsafe extern \"C\" fn(")
+                            .and_then(|ty| ty.split_once(')'))
+                            .unwrap_or_default();
+                        let params: Vec<String> = params
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|param| !param.is_empty())
+                            .map(|param| rust_member(&format!(":{param}"), &aliases).1)
+                            .collect();
+                        let ret = ret
+                            .trim()
+                            .strip_prefix("->")
+                            .map_or("()".to_owned(), |ret| {
+                                rust_member(&format!(":{ret}"), &aliases).1
+                            });
+                        (
+                            field.trim().to_owned(),
+                            format!("fn({}) -> {ret}", params.join(", ")),
+                        )
+                    })
+                    .collect();
+                return Some((name.trim().to_owned(), members, String::new()));
+            }
             let members = body
                 .split(',')
                 .map(str::trim)
@@ -2731,10 +2732,13 @@ fn rust_declarations() -> (Vec<Declared>, Vec<Declared>) {
             Some((name.trim().to_owned(), members, String::new()))
         })
         .collect();
+    // Only the stable exports: an experimental function is a table member, which the table's
+    // struct compares.
     let functions = source
-        .split("extern \"C\" fn ")
+        .split("#[unsafe(no_mangle)]\npub ")
         .skip(1)
         .filter_map(|rest| {
+            let (_, rest) = rest.split_once("extern \"C\" fn ")?;
             let (name, rest) = rest.split_once('(')?;
             let (params, rest) = rest.split_once(')')?;
             let (ret, _) = rest.split_once('{')?;
@@ -2781,12 +2785,14 @@ fn the_header_declares_what_the_library_exports() {
             "#define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)"
         )
     );
+    assert!(header.contains("#define TP_VIOLATION_V1_0_SIZE offsetof(tp_violation_t, unit)"));
     let defines = header
         .lines()
         .filter(|line| {
             line.starts_with("#define TP_")
                 && !line.starts_with("#define TP_STR(")
                 && !line.starts_with("#define TP_ABI_VERSION ")
+                && !line.starts_with("#define TP_VIOLATION_V1_0_SIZE ")
                 && !line
                     .split_whitespace()
                     .nth(1)
@@ -2794,7 +2800,13 @@ fn the_header_declares_what_the_library_exports() {
         })
         .count();
     // Each growable struct has its initializer, which sets its size.
-    for name in ["options", "policy_error", "violation", "finding"] {
+    for name in [
+        "options",
+        "policy_error",
+        "violation",
+        "diagnostic",
+        "refusal_info",
+    ] {
         let init = format!(
             "#define TP_{}_INIT {{sizeof(tp_{name}_t), ",
             name.to_ascii_uppercase()
@@ -2830,10 +2842,6 @@ fn the_header_declares_what_the_library_exports() {
         "TP_ABI_VERSION_MINOR".to_owned(),
         u64::from(TP_ABI_VERSION_MINOR)
     )));
-    assert!(defined.contains(&(
-        "TP_EXPERIMENTAL_ABI_VERSION".to_owned(),
-        u64::from(TP_EXPERIMENTAL_ABI_VERSION)
-    )));
 
     let (aliases, mut c_structs, mut c_functions) = header_declarations();
     assert!(aliases.iter().any(|(alias, _)| alias == "tp_status_t"));
@@ -2849,6 +2857,24 @@ fn the_header_declares_what_the_library_exports() {
         c_functions.len(),
         source.matches("#[unsafe(no_mangle)]").count()
     );
+    // Every experimental function is a table member under its name without `tp_`, and nothing
+    // else is: on a native target none is exported.
+    let table = c_structs
+        .iter()
+        .find(|(name, _, _)| name == "tp_experimental_v7_t")
+        .map(|(_, members, _)| members.clone())
+        .unwrap_or_default();
+    let experimental = source
+        .matches("#[cfg_attr(target_arch = \"wasm32\", unsafe(no_mangle))]")
+        .count();
+    assert_eq!(table.len(), experimental);
+    assert_eq!(table.len(), 30);
+    for (member, _) in &table {
+        assert!(
+            source.contains(&format!("    {member}: tp_{member},")),
+            "{member} is the table's tp_{member}"
+        );
+    }
     let borrowed = |name: &str, first: &str| {
         let param = |name: &str, rust_type: &str| (name.to_owned(), rust_type.to_owned());
         (
@@ -2862,17 +2888,9 @@ fn the_header_declares_what_the_library_exports() {
         )
     };
     assert!(c_functions.contains(&borrowed("tp_policy_string", "policy")));
-    let request = c_structs
-        .iter()
-        .find(|(name, _, _)| name == "tp_inspection_request_t");
-    assert_eq!(
-        request.and_then(|(_, members, _)| members.first()),
-        Some(&("version".to_owned(), "u32".to_owned()))
-    );
     assert_eq!(c_structs.len(), source.matches("#[repr(C)]\n").count());
 
-    // The request layout every version shares: the version first.
-    assert_eq!(std::mem::offset_of!(tp_inspection_request_t, version), 0);
+    // The tier's request: four counts and three flags padded to 24 bytes, then the rule list.
     assert_eq!(std::mem::offset_of!(tp_inspection_request_t, rules), 24);
     assert_eq!(
         std::mem::size_of::<tp_inspection_request_t>(),
@@ -3219,7 +3237,7 @@ fn findings_checks_and_explanations_need_no_json() {
         assert!(parse_json(&findings).is_ok(), "{findings}");
         assert!(
             findings.starts_with(
-                "{\"at\":{\"stage\":\"candidate\"},\"checks_not_run\":[\"normalization\",\"limits\"],\"items\":[{\"edited\":null,\"location\":{\"kind\":\"exact\",\"span\":[2,5]},\"name\":\"ZERO WIDTH SPACE\",\"reasons\":[{\"id\":\"invisibles@1\""
+                "{\"at\":{\"stage\":\"candidate\"},\"checks_not_run\":[\"normalization\",\"limits\"],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"items\":[{\"edited\":null,\"location\":{\"kind\":\"exact\",\"span\":[2,5]},\"name\":\"ZERO WIDTH SPACE\",\"reasons\":[{\"id\":\"invisibles@1\""
             ),
             "{findings}"
         );
@@ -3349,8 +3367,8 @@ fn every_scalar_has_a_name_that_tells_lookalikes_apart() {
         Err(TP_STATUS_UNSUPPORTED)
     );
 
-    // A short buffer gets what fits and the whole length.
-    let (mut buf, mut len) = ([0u8; 4], 0usize);
+    // A short buffer is left as it was, with the whole length.
+    let (mut buf, mut len) = ([0xA5u8; 4], 0usize);
     // SAFETY: as in `scalar_name`.
     let status = unsafe {
         tp_scalar_name(
@@ -3362,7 +3380,10 @@ fn every_scalar_has_a_name_that_tells_lookalikes_apart() {
             &raw mut len,
         )
     };
-    assert_eq!((status, &buf, len), (TP_STATUS_OK, b"LATI", 31));
+    assert_eq!(
+        (status, &buf, len),
+        (TP_STATUS_BUFFER_TOO_SMALL, &[0xA5; 4], 31)
+    );
     // SAFETY: a null `out_len` is refused before anything is written.
     let status = unsafe {
         tp_scalar_name(
@@ -3446,9 +3467,9 @@ fn clean_raw(
     options: *const tp_options_t,
 ) -> (TpStatus, *mut TpCleaning, String) {
     let mut cleaning: *mut TpCleaning = ptr::dangling_mut();
-    let mut err_buf = [0u8; 512];
-    let mut err_len = 999usize;
-    let (buf, cap, len) = (err_buf.as_mut_ptr(), err_buf.len(), &raw mut err_len);
+    let mut words = [0xA5u8; 512];
+    let mut diagnostic = diagnostic_over(&mut words);
+    let d = &raw mut diagnostic;
     let (r, rl) = (recipe.as_ptr(), recipe.len());
     // SAFETY: Every pointer is to a local that outlives the call, with its length.
     let status = unsafe {
@@ -3461,9 +3482,7 @@ fn clean_raw(
                 bytes.len(),
                 options,
                 &raw mut cleaning,
-                buf,
-                cap,
-                len,
+                d,
             ),
             (None, Text::Units(units)) => tp_transform_utf16(
                 r,
@@ -3472,9 +3491,7 @@ fn clean_raw(
                 units.len(),
                 options,
                 &raw mut cleaning,
-                buf,
-                cap,
-                len,
+                d,
             ),
             (Some(policy), Text::Bytes(encoding, bytes)) => tp_clean_bytes(
                 policy,
@@ -3485,9 +3502,7 @@ fn clean_raw(
                 bytes.len(),
                 options,
                 &raw mut cleaning,
-                buf,
-                cap,
-                len,
+                d,
             ),
             (Some(policy), Text::Units(units)) => tp_clean_utf16(
                 policy,
@@ -3497,17 +3512,15 @@ fn clean_raw(
                 units.len(),
                 options,
                 &raw mut cleaning,
-                buf,
-                cap,
-                len,
+                d,
             ),
         }
     };
     if status != TP_STATUS_OK {
         assert!(cleaning.is_null());
     }
-    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(cap)).unwrap_or(&[]));
-    (status, cleaning, message.into_owned())
+    let message = diagnostic_words(&diagnostic, &words);
+    (status, cleaning, message)
 }
 
 /// What a cleaning handle gives: its outcome, its proposed text and its JSON. Frees the handle,
@@ -3545,13 +3558,27 @@ fn cleaning_result(
 /// The record of one removal, at `original` in the input's units and `output` in UTF-8 bytes of
 /// the result, by the recipe's operation 0, with the history of a `remove=U+0003` recipe whose
 /// edit is at `before` and `after`, UTF-8 bytes of the texts the operation read and wrote.
-fn etx_record(original: [usize; 2], output: [usize; 2], before: [usize; 2]) -> String {
+fn etx_record(
+    original: [usize; 2],
+    output: [usize; 2],
+    before: [usize; 2],
+    ingress: &str,
+) -> String {
     format!(
         "{{\"changes\":[{{\"may_stand_for_character\":true,\"operations\":[0],\"original\":[{},{}],\"output\":[{},{}],\
          \"precision\":\"exact\",\"removed\":\"\\u0003\",\"replacement\":\"\",\"rules\":[]}}],\
          \"history\":{{\"recipe\":\"{REMOVE_ETX}\",\"steps\":[{{\"edits\":[{{\"after\":[{},{}],\
-         \"before\":[{},{}],\"replacement\":\"\"}}],\"index\":0,\"operation\":\"remove=U+0003\"}}]}}}}",
+         \"before\":[{},{}],\"replacement\":\"\"}}],\"index\":0,\"operation\":\"remove=U+0003\"}}]}},\
+         \"ingress\":{ingress}}}",
         original[0], original[1], output[0], output[1], before[0], before[0], before[0], before[1]
+    )
+}
+
+/// The `ingress` of an input: its encoding name, its offset unit and any consumed signature.
+fn ingress_of(encoding: &str, unit: &str, signature: Option<[usize; 2]>) -> String {
+    let signature = signature.map_or("null".to_owned(), |[start, end]| format!("[{start},{end}]"));
+    format!(
+        "{{\"consumed_signature\":{signature},\"encoding\":\"{encoding}\",\"offset_unit\":\"{unit}\"}}"
     )
 }
 
@@ -3578,7 +3605,10 @@ fn a_cleaning_removes_what_the_recipe_names_and_admits_the_rest() {
     });
     assert_eq!(outcome, TP_CLEANING_COMPLETE);
     assert_eq!(proposed.as_deref(), Some("echo hi && rm -rf foo\n"));
-    assert_eq!(json, etx_record([7, 8], [7, 7], [7, 8]));
+    assert_eq!(
+        json,
+        etx_record([7, 8], [7, 7], [7, 8], &ingress_of("utf-8", "bytes", None))
+    );
     // SAFETY: Freed once, after the cleaning.
     unsafe { tp_policy_free(policy) };
 }
@@ -3592,10 +3622,22 @@ fn change_ranges_count_the_input_as_passed() {
     let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let units: Vec<u16> = text.encode_utf16().collect();
     let options = options_for(1024);
-    for (input, original) in [
-        (Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()), [5, 6]),
-        (Text::Bytes(TP_ENCODING_UTF16_LE, &le), [6, 8]),
-        (Text::Units(&units), [3, 4]),
+    for (input, original, ingress) in [
+        (
+            Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()),
+            [5, 6],
+            ingress_of("utf-8", "bytes", None),
+        ),
+        (
+            Text::Bytes(TP_ENCODING_UTF16_LE, &le),
+            [6, 8],
+            ingress_of("utf-16le", "bytes", None),
+        ),
+        (
+            Text::Units(&units),
+            [3, 4],
+            ingress_of("utf-16", "utf16_units", None),
+        ),
     ] {
         let (status, cleaning, _) = clean_raw(None, REMOVE_ETX.as_bytes(), input, &options);
         assert_eq!(status, TP_STATUS_OK);
@@ -3603,14 +3645,22 @@ fn change_ranges_count_the_input_as_passed() {
             cleaning_result(cleaning, |admission| assert!(admission.is_null()));
         assert_eq!(outcome, TP_CLEANING_COMPLETE);
         assert_eq!(proposed.as_deref(), Some("\u{1F600}ab"));
-        assert_eq!(json, etx_record(original, [5, 5], [5, 6]));
+        assert_eq!(json, etx_record(original, [5, 5], [5, 6], &ingress));
     }
     let policy = build(PROSE_STRIP);
     let with_bom = [b"\xEF\xBB\xBF".as_slice(), b"a\x03b"].concat();
     let le_bom = [b"\xFF\xFE".as_slice(), b"a\0\x03\0b\0"].concat();
-    for (input, original) in [
-        (Text::Bytes(TP_ENCODING_UTF8, &with_bom), [4, 5]),
-        (Text::Bytes(TP_ENCODING_UTF16_LE, &le_bom), [4, 6]),
+    for (input, original, ingress) in [
+        (
+            Text::Bytes(TP_ENCODING_UTF8, &with_bom),
+            [4, 5],
+            ingress_of("utf-8", "bytes", Some([0, 3])),
+        ),
+        (
+            Text::Bytes(TP_ENCODING_UTF16_LE, &le_bom),
+            [4, 6],
+            ingress_of("utf-16le", "bytes", Some([0, 2])),
+        ),
     ] {
         let (status, cleaning, _) = clean_raw(Some(policy), REMOVE_ETX.as_bytes(), input, &options);
         assert_eq!(status, TP_STATUS_OK);
@@ -3618,7 +3668,7 @@ fn change_ranges_count_the_input_as_passed() {
             assert_eq!(accepted(admission).as_deref(), Some(b"ab".as_slice()));
         });
         assert_eq!(proposed.as_deref(), Some("ab"));
-        assert_eq!(json, etx_record(original, [1, 1], [1, 2]));
+        assert_eq!(json, etx_record(original, [1, 1], [1, 2], &ingress));
     }
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
@@ -3755,26 +3805,12 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
     }
 }
 
-/// Describe finding `index` of `admission` from the byte `input` it read: the status and the words.
-fn describe_bytes(
-    admission: *const TpAdmission,
-    index: usize,
-    encoding: TpEncoding,
-    input: &[u8],
-) -> (TpStatus, String) {
+/// Describe finding `index` of `admission` from what the refusal kept: the status and the words.
+fn describe(admission: *const TpAdmission, index: usize) -> (TpStatus, String) {
     let mut needed = 0usize;
-    // SAFETY: `input` outlives the call; a null buffer with capacity 0 measures.
+    // SAFETY: A null buffer with capacity 0 measures.
     let status = unsafe {
-        tp_admission_finding_describe(
-            admission,
-            index,
-            encoding,
-            input.as_ptr(),
-            input.len(),
-            ptr::null_mut(),
-            0,
-            &raw mut needed,
-        )
+        tp_admission_finding_describe(admission, index, ptr::null_mut(), 0, &raw mut needed)
     };
     if status != TP_STATUS_BUFFER_TOO_SMALL {
         assert_eq!(needed, 0, "no length without words");
@@ -3787,9 +3823,6 @@ fn describe_bytes(
         tp_admission_finding_describe(
             admission,
             index,
-            encoding,
-            input.as_ptr(),
-            input.len(),
             words.as_mut_ptr(),
             words.len(),
             &raw mut len,
@@ -3799,21 +3832,37 @@ fn describe_bytes(
     (status, String::from_utf8(words).unwrap_or_default())
 }
 
-/// Every description of a UTF-8 input under `policy`.
+/// How many findings `admission` kept.
+fn finding_count(admission: *const TpAdmission) -> (TpStatus, usize) {
+    let mut count = 99usize;
+    // SAFETY: `count` is a local slot.
+    let status = unsafe { tp_admission_finding_count(admission, &raw mut count) };
+    (status, count)
+}
+
+/// Every description of a refusal of UTF-8 `input` under `policy`, made after the input is
+/// overwritten and freed, so nothing can come from it.
 fn descriptions(policy: *const TpPolicy, input: &str) -> Vec<String> {
-    let (status, admission) = admit_bytes(
-        policy,
-        TP_ENCODING_UTF8,
-        input.as_bytes(),
-        &options_for(4096),
-        false,
-    );
+    let mut held = input.as_bytes().to_vec();
+    let (status, admission) =
+        admit_bytes(policy, TP_ENCODING_UTF8, &held, &options_for(4096), false);
     assert_eq!(status, TP_STATUS_OK);
-    let words = (0..)
-        .map(|index| describe_bytes(admission, index, TP_ENCODING_UTF8, input.as_bytes()))
-        .take_while(|(status, _)| *status == TP_STATUS_OK)
-        .map(|(_, words)| words)
+    held.fill(b'x');
+    drop(held);
+    let (status, count) = finding_count(admission);
+    assert_eq!(status, TP_STATUS_OK);
+    let words = (0..count)
+        .map(|index| {
+            let (status, words) = describe(admission, index);
+            assert_eq!(status, TP_STATUS_OK, "finding {index} of {count}");
+            words
+        })
         .collect();
+    assert_eq!(
+        describe(admission, count).0,
+        TP_STATUS_INVALID_ARGUMENT,
+        "at the count"
+    );
     // SAFETY: Freed once.
     unsafe { tp_admission_free(admission) };
     words
@@ -3825,7 +3874,7 @@ fn found(id: &str) -> &'static str {
 }
 
 #[test]
-fn each_finding_reads_as_words_with_the_text_before_it() {
+fn a_saved_finding_describes_itself_without_its_input() {
     let policy = build(&[
         Set::Preset("label@1"),
         Set::Action("paste-debris@1", TP_ACTION_REJECT),
@@ -3833,24 +3882,123 @@ fn each_finding_reads_as_words_with_the_text_before_it() {
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(40)),
     ]);
     let invisible = found("invisibles@1");
-    assert_eq!(
-        descriptions(policy, "Jo\u{200B}hn"),
-        [format!("{invisible} (U+200B ZERO WIDTH SPACE) after 'Jo'")]
-    );
-    assert_eq!(
-        descriptions(policy, "\u{200B}John"),
-        [format!(
-            "{invisible} (U+200B ZERO WIDTH SPACE) at the start"
-        )]
-    );
+    // The character and its name, from the refusal alone, wherever the character is.
+    for input in ["Jo\u{200B}hn", "\u{200B}John"] {
+        assert_eq!(
+            descriptions(policy, input),
+            [format!("{invisible} (U+200B ZERO WIDTH SPACE)")]
+        );
+    }
     // A length limit gives its numbers in the catalogue's unit.
     assert_eq!(
         descriptions(policy, "ab"),
         [format!("{} (2 graphemes, at least 3)", found("limit:min"))]
     );
+    assert_eq!(descriptions(policy, "a\u{200B}b\u{200B}c").len(), 2);
+    // A malformed input: the phrase alone.
+    let (_, malformed) = admit_bytes(
+        policy,
+        TP_ENCODING_UTF8,
+        b"ab\xFFc",
+        &options_for(64),
+        false,
+    );
+    assert_eq!(finding_count(malformed), (TP_STATUS_OK, 1));
+    assert_eq!(
+        describe(malformed, 0),
+        (
+            TP_STATUS_OK,
+            found("invalid_encoding:invalid_utf8").to_owned()
+        )
+    );
+    assert_eq!(
+        describe(malformed, 1).0,
+        TP_STATUS_INVALID_ARGUMENT,
+        "past the last finding"
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(malformed) };
+    let (_, pass) = admit_bytes(policy, TP_ENCODING_UTF8, b"alice", &options_for(64), false);
+    assert_eq!(describe(pass, 0).0, TP_STATUS_UNSUPPORTED);
+    assert_eq!(finding_count(pass), (TP_STATUS_UNSUPPORTED, 0));
+    // SAFETY: A null count slot is refused before anything is read.
+    unsafe {
+        assert_eq!(
+            tp_admission_finding_count(pass, ptr::null_mut()),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        tp_admission_free(pass);
+        tp_policy_free(policy);
+    }
+}
+
+/// The words of each message of a one-call check of `input` under `policy`.
+fn check_messages(policy: *const TpPolicy, input: Text<'_>) -> Vec<String> {
+    let options = options_for(4096);
+    let json = read_sized_json(|buf, cap, len| {
+        // SAFETY: Every pointer is to a local that outlives the call, with its length.
+        unsafe {
+            match input {
+                Text::Bytes(encoding, bytes) => tp_check_bytes(
+                    policy,
+                    encoding,
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &options,
+                    buf,
+                    cap,
+                    len,
+                ),
+                Text::Units(units) => {
+                    tp_check_utf16(policy, units.as_ptr(), units.len(), &options, buf, cap, len)
+                }
+            }
+        }
+    })
+    .unwrap_or_default();
+    let record = parse_json(&json).unwrap_or(JcsValue::Null);
+    record
+        .as_object()
+        .and_then(|record| record.get("messages"))
+        .and_then(JcsValue::as_array)
+        .map(|messages| {
+            messages
+                .iter()
+                .filter_map(|message| {
+                    message
+                        .as_object()?
+                        .get("text")?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_one_call_check_quotes_the_text_before_each_finding() {
+    let policy = build(&[
+        Set::Preset("label@1"),
+        Set::Action("paste-debris@1", TP_ACTION_REJECT),
+        Set::Pack("latin-text@1"),
+        Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(40)),
+    ]);
+    let invisible = found("invisibles@1");
+    let utf8 = |text: &'static str| Text::Bytes(TP_ENCODING_UTF8, text.as_bytes());
+    assert_eq!(
+        check_messages(policy, utf8("Jo\u{200B}hn")),
+        [format!("{invisible} (U+200B ZERO WIDTH SPACE) after 'Jo'")]
+    );
+    assert_eq!(
+        check_messages(policy, utf8("\u{200B}John")),
+        [format!(
+            "{invisible} (U+200B ZERO WIDTH SPACE) at the start"
+        )]
+    );
     // An earlier invisible character in the quoted text is shown by its code point.
     assert_eq!(
-        descriptions(policy, "a\u{200B}b\u{200B}c").get(1),
+        check_messages(policy, utf8("a\u{200B}b\u{200B}c")).get(1),
         Some(&format!(
             "{invisible} (U+200B ZERO WIDTH SPACE) after 'a<U+200B>b'"
         ))
@@ -3860,99 +4008,39 @@ fn each_finding_reads_as_words_with_the_text_before_it() {
     let flags = "\u{1F1EB}\u{1F1EE}";
     let long = format!("ab{flags}e\u{301}cdefghijkl\u{200B}");
     assert_eq!(
-        descriptions(policy, &long).last().map(String::as_str),
-        Some(
-            format!("{invisible} (U+200B ZERO WIDTH SPACE) after '...{flags}e\u{301}cdefghijkl'")
-                .as_str()
-        )
+        check_messages(policy, Text::Bytes(TP_ENCODING_UTF8, long.as_bytes())).last(),
+        Some(&format!(
+            "{invisible} (U+200B ZERO WIDTH SPACE) after '...{flags}e\u{301}cdefghijkl'"
+        ))
     );
     // A malformed input is quoted up to the first malformed byte.
-    let (_, malformed) = admit_bytes(
-        policy,
-        TP_ENCODING_UTF8,
-        b"ab\xFFc",
-        &options_for(64),
-        false,
-    );
     assert_eq!(
-        describe_bytes(malformed, 0, TP_ENCODING_UTF8, b"ab\xFFc"),
-        (
-            TP_STATUS_OK,
-            format!("{} after 'ab'", found("invalid_encoding:invalid_utf8"))
-        )
+        check_messages(policy, Text::Bytes(TP_ENCODING_UTF8, b"ab\xFFc")),
+        [format!(
+            "{} after 'ab'",
+            found("invalid_encoding:invalid_utf8")
+        )]
     );
-    // The input must be the one admitted: too short, or cut inside a character there.
-    for wrong in [&b"a"[..], b"a\xC3\xA9"] {
-        assert_eq!(
-            describe_bytes(malformed, 0, TP_ENCODING_UTF8, wrong).0,
-            TP_STATUS_INVALID_ARGUMENT
-        );
-    }
-    assert_eq!(
-        describe_bytes(malformed, 1, TP_ENCODING_UTF8, b"ab\xFFc").0,
-        TP_STATUS_INVALID_ARGUMENT,
-        "past the last finding"
-    );
-    // SAFETY: Freed once.
-    unsafe { tp_admission_free(malformed) };
-    let (_, pass) = admit_bytes(policy, TP_ENCODING_UTF8, b"alice", &options_for(64), false);
-    assert_eq!(
-        describe_bytes(pass, 0, TP_ENCODING_UTF8, b"alice").0,
-        TP_STATUS_UNSUPPORTED
-    );
-    // SAFETY: Freed once.
-    unsafe { tp_admission_free(pass) };
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
-}
 
-#[test]
-fn descriptions_quote_utf16_inputs_and_count_lines() {
+    // Native UTF-16 and UTF-16LE bytes, with the line number after the first line.
     let policy = build(&[Set::Preset("prose@1"), Set::Any]);
     let text = "first line\nsecond \u{202E}line";
     let units: Vec<u16> = text.encode_utf16().collect();
-    let (status, admission) = admit_units(policy, &units, &options_for(4096), false);
-    assert_eq!(status, TP_STATUS_OK);
-    let mut words = vec![0u8; 256];
-    let mut len = 0usize;
-    // SAFETY: `units` and `words` outlive the call.
-    let status = unsafe {
-        tp_admission_finding_describe_utf16(
-            admission,
-            0,
-            units.as_ptr(),
-            units.len(),
-            words.as_mut_ptr(),
-            words.len(),
-            &raw mut len,
-        )
-    };
-    assert_eq!(status, TP_STATUS_OK);
-    words.truncate(len);
+    let expected = format!(
+        "{} (U+202E RIGHT-TO-LEFT OVERRIDE) after 'second ' on line 2",
+        found("bidi-controls@1")
+    );
     assert_eq!(
-        String::from_utf8(words).unwrap_or_default(),
-        format!(
-            "{} (U+202E RIGHT-TO-LEFT OVERRIDE) after 'second ' on line 2",
-            found("bidi-controls@1")
-        )
+        check_messages(policy, Text::Units(&units)),
+        std::slice::from_ref(&expected)
     );
-    // SAFETY: Freed once.
-    unsafe { tp_admission_free(admission) };
-    // The same text as UTF-16LE bytes is located in bytes.
     let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-    let (_, admission) = admit_bytes(
-        policy,
-        TP_ENCODING_UTF16_LE,
-        &bytes,
-        &options_for(4096),
-        false,
+    assert_eq!(
+        check_messages(policy, Text::Bytes(TP_ENCODING_UTF16_LE, &bytes)),
+        [expected]
     );
-    let (status, words) = describe_bytes(admission, 0, TP_ENCODING_UTF16_LE, &bytes);
-    assert_eq!(status, TP_STATUS_OK);
-    assert!(words.ends_with("after 'second ' on line 2"), "{words}");
     // SAFETY: Freed once.
-    unsafe {
-        tp_admission_free(admission);
-        tp_policy_free(policy);
-    }
+    unsafe { tp_policy_free(policy) };
 }

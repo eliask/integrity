@@ -20,9 +20,9 @@ Each identifier answers one question, and none substitutes for another: an editi
 | Rule, pack and preset IDs, such as `invisibles@1` | One definition each, which the edition digest does not cover | A changed algorithm, parameter, fixed list or action gets a new ID. |
 | `inspection-experimental-3` | The experimental inspection result: vocabulary, counting units and result shape | Any release can change it, with a new tag. |
 | C ABI version 1.1 (`TP_ABI_VERSION_MAJOR`, `TP_ABI_VERSION_MINOR`) | How to call admission through the C library | The minor version, for an addition; the major version and the library name, for anything else. |
-| Experimental ABI version 6 (`TP_EXPERIMENTAL_ABI_VERSION`) | How to call the experimental findings, inspection and review through the C library | A new request or finding layout or a changed set of experimental calls. |
+| Experimental tier 7 (`tp_experimental_v7_t`, from `tp_experimental_api(7)`) | How to call the experimental findings, inspection, review, cleaning, check and scalar names through the C library | A changed experimental call, request or finding layout: a new tier with its own table. |
 
-A stored policy needs only its `tp1:` string, which names its edition and definitions. Inspection is outside this contract: it is experimental, and its format tag and ABI version change independently of everything above. [Stability tiers](../docs/guarantees.md#stability-tiers) · [C header](../../text-policy-ffi/include/text_policy.h)
+A stored policy needs only its `tp1:` string, which names its edition and definitions. Inspection is outside this contract: it is experimental, and its format tag and tier change independently of everything above. [Stability tiers](../docs/guarantees.md#stability-tiers) · [C header](../../text-policy-ffi/include/text_policy.h)
 
 ## Supported editions
 
@@ -35,7 +35,7 @@ The vectors are part of the specification. Run each one through your implementat
 | Vectors | What they hold |
 | --- | --- |
 | [vectors.json](vectors/vectors.json) | The edition manifest with its canonical bytes and digest, and the policy string vectors: valid strings with their components, invalid strings with their error kinds, short forms with their expansions, and invalid short forms. [Vectors](policy-string-1.md#vectors) gives their members. |
-| [semantic-core-1.json](vectors/semantic-core-1.json) | `core@1` admission across all five input forms, each under a pinned policy: a pass gives its accepted text, counts, ingress and repair records; a refusal its failing stage, every violation in order, the count per subject and, at the candidate or output stage, the refused text. Encoding refusals, several violations at once, declared equivalences and re-entry counterexamples are covered, and so are results that tables older than the edition's get wrong (the ids beginning `edition-`). |
+| [semantic-core-1.json](vectors/semantic-core-1.json) | `core@1` admission across all five input forms, each under a pinned policy: a pass gives its accepted text, counts, ingress and repair records; a refusal its failing stage, ingress, every violation in order, the count per subject and, at the candidate or output stage, the refused text. Encoding refusals, several violations at once, declared equivalences and re-entry counterexamples are covered, and so are results that tables older than the edition's get wrong (the ids beginning `edition-`). |
 
 This implementation gives every semantic vector's result in Rust, and in Python and JavaScript through the C library, and a second verifier, written apart from the engine, replays every ledger. [conformance_vectors.rs](../tests/conformance_vectors.rs)
 

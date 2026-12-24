@@ -22,8 +22,11 @@ struct AdmissionDeleter {
     void operator()(TpAdmission* a) const noexcept { tp_admission_free(a); }
 };
 
+// Tier 7's calls, which this program requires: main refuses to run without them.
+const tp_experimental_v7_t* experimental = nullptr;
+
 struct InspectionDeleter {
-    void operator()(TpInspection* i) const noexcept { tp_inspection_free(i); }
+    void operator()(TpInspection* i) const noexcept { experimental->inspection_free(i); }
 };
 
 using PolicyPtr = std::unique_ptr<TpPolicy, PolicyDeleter>;
@@ -60,16 +63,9 @@ PolicyPtr preset_policy(const std::string& preset) {
     require(tp_policy_builder_preset(builder.get(), bytes(preset), preset.size()) == TP_STATUS_OK, "preset");
     require(tp_policy_builder_repertoire_any(builder.get()) == TP_STATUS_OK, "repertoire any");
     TpPolicy* raw = nullptr;
-    std::vector<uint8_t> err(512);
-    size_t err_len = 0;
-    const tp_status_t st = tp_policy_builder_build(builder.get(), &raw, err.data(), err.size(), &err_len);
+    const tp_status_t st = tp_policy_builder_build(builder.get(), &raw);
     if (st != TP_STATUS_OK) {
-        std::fprintf(
-            stderr,
-            "policy build failed (%u): %.*s\n",
-            static_cast<unsigned>(st),
-            static_cast<int>(err_len),
-            reinterpret_cast<const char*>(err.data()));
+        std::fprintf(stderr, "policy build failed: %s\n", tp_status_name(st));
         std::abort();
     }
     return PolicyPtr(raw);
@@ -107,12 +103,13 @@ std::string admission_json(const TpAdmission* admission) {
 
 int main() {
     require(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "ABI version mismatch");
-    // Negotiate the experimental calls: the layouts and the result format.
+    // Negotiate the experimental calls: the table, then the result format.
     const std::string format = "inspection-experimental-3";
-    require(tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION, "experimental ABI version mismatch");
+    experimental = tp_experimental_v7();
+    require(experimental != nullptr, "experimental tier 7");
     const uint8_t* tag = nullptr;
     size_t tag_len = 0;
-    require(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
+    require(experimental->inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
     require(std::string(reinterpret_cast<const char*>(tag), tag_len) == format, "inspection format mismatch");
 
     const std::string editions = read_json_buf(
@@ -130,7 +127,7 @@ int main() {
     require(pinned.rfind("tp1:u18.0.0-e18.0-cldr49-r1:any:", 0) == 0, "pinned string prefix");
     TpPolicy* parsed_raw = nullptr;
     require(
-        tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, nullptr, 0, nullptr) == TP_STATUS_OK,
+        tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, nullptr) == TP_STATUS_OK,
         "parse pinned string");
     const PolicyPtr parsed(parsed_raw);
     require(policy_string(parsed.get()) == pinned, "pinned string round trip");
@@ -184,21 +181,20 @@ int main() {
     // Inspection locates a zero width space in UTF-16 code units.
     const std::u16string zwsp = {u'a', static_cast<char16_t>(0x200B), u'b'};
     tp_inspection_request_t request{};
-    request.version = TP_EXPERIMENTAL_ABI_VERSION;
     request.every_rule = 1;
     request.packs = 1;
     request.occurrences = 8;
     request.occurrences_per_feature = 8;
     TpInspection* inspection_raw = nullptr;
     require(
-        tp_inspect_utf16(
+        experimental->inspect_utf16(
             bytes(kEdition), kEdition.size(), reinterpret_cast<const uint16_t*>(zwsp.data()), zwsp.size(),
             &request, &options, &inspection_raw) == TP_STATUS_OK,
         "inspect utf16");
     const InspectionPtr inspection(inspection_raw);
-    require(tp_inspection_outcome(inspection.get()) == TP_INSPECTION_COMPLETE, "inspection complete");
+    require(experimental->inspection_outcome(inspection.get()) == TP_INSPECTION_COMPLETE, "inspection complete");
     const std::string counted = read_json_buf([&](uint8_t* buf, size_t cap, size_t* len) {
-        return tp_inspection_json(inspection.get(), buf, cap, len);
+        return experimental->inspection_json(inspection.get(), buf, cap, len);
     });
     require(
         counted.find("{\"feature\":\"rule/invisibles@1\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}")

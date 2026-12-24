@@ -1,0 +1,210 @@
+# Each declaration the header makes, with the ABI version that added it or the experimental tier it
+# belongs to: function parameter and return types, constant values, typedefs and struct member types,
+# as check_abi.py reads them from text_policy.h. A changed line of a stable version is a new major
+# version; a changed experimental line is a new tier. List a new declaration with the next minor
+# version and raise TP_ABI_VERSION_MINOR.
+1.0 constant TP_STATUS_OK 0
+1.0 constant TP_STATUS_INVALID_ARGUMENT 1
+1.0 constant TP_STATUS_POLICY_ERROR 2
+1.0 constant TP_STATUS_ALLOCATION_FAILED 3
+1.0 constant TP_STATUS_BUFFER_TOO_SMALL 4
+1.0 constant TP_STATUS_UNSUPPORTED 5
+1.0 constant TP_STATUS_INTERNAL_ERROR 6
+1.0 constant TP_STATUS_INPUT_TOO_LARGE 7
+1.0 constant TP_STATUS_OUTPUT_CAPACITY 8
+1.0 constant TP_STATUS_STORAGE_CAPACITY 9
+1.0 constant TP_OUTCOME_INVALID 0
+1.0 constant TP_OUTCOME_PASS 1
+1.0 constant TP_OUTCOME_REFUSE 2
+1.0 constant TP_ENCODING_UTF8 1
+1.0 constant TP_ENCODING_UTF16_NATIVE 2
+1.0 constant TP_ENCODING_UTF16_LE 3
+1.0 constant TP_ENCODING_UTF16_BE 4
+1.1 constant TP_OFFSET_UNIT_BYTES 1
+1.1 constant TP_OFFSET_UNIT_UTF16 2
+1.1 constant TP_STAGE_INGRESS 1
+1.1 constant TP_STAGE_REPAIR 2
+1.1 constant TP_STAGE_CANDIDATE 3
+1.1 constant TP_STAGE_OUTPUT 4
+1.0 constant TP_ACTION_PERMIT 1
+1.0 constant TP_ACTION_REJECT 2
+1.0 constant TP_ACTION_REPAIR 3
+1.0 constant TP_UNIT_BYTES 1
+1.0 constant TP_UNIT_SCALARS 2
+1.0 constant TP_UNIT_UTF16 3
+1.0 constant TP_UNIT_GRAPHEMES 4
+1.0 constant TP_BOM_TEXT 1
+1.0 constant TP_BOM_STRIP 2
+1.0 constant TP_POLICY_ERROR_INVALID_SYNTAX 1
+1.0 constant TP_POLICY_ERROR_UNSUPPORTED_VERSION 2
+1.0 constant TP_POLICY_ERROR_UNSUPPORTED_EDITION 3
+1.0 constant TP_POLICY_ERROR_UNKNOWN_ID 4
+1.0 constant TP_POLICY_ERROR_DUPLICATE 5
+1.0 constant TP_POLICY_ERROR_REDUNDANT_SETTING 6
+1.0 constant TP_POLICY_ERROR_NONCANONICAL 7
+1.0 constant TP_POLICY_ERROR_CHECKSUM_MISMATCH 8
+1.0 constant TP_POLICY_ERROR_UNEXPECTED_CHECKSUM 9
+1.0 constant TP_POLICY_ERROR_NO_REPAIR 10
+1.0 constant TP_POLICY_ERROR_CONFLICTING_LIMITS 11
+1.0 constant TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE 12
+1.0 constant TP_POLICY_ERROR_FEATURE_DISABLED 13
+1.0 constant TP_LOCATION_EXACT 1
+1.0 constant TP_LOCATION_DISJOINT 2
+1.0 constant TP_LOCATION_COVERING 3
+1.0 constant TP_LOCATION_WHOLE_FIELD 4
+1.0 constant TP_REASON_RULE 1
+1.0 constant TP_REASON_REPERTOIRE 2
+1.0 constant TP_REASON_REPAIR_CONFLICT 3
+1.0 constant TP_REASON_LIMIT 4
+1.0 constant TP_REASON_INVALID_ENCODING 5
+1.0 constant TP_SCALAR_NONE 4294967295
+1.0 typedef tp_status_t uint32_t
+1.0 typedef tp_outcome_t uint32_t
+1.0 typedef tp_encoding_t uint32_t
+1.1 typedef tp_offset_unit_t uint32_t
+1.1 typedef tp_stage_t uint32_t
+1.0 typedef tp_action_t uint32_t
+1.0 typedef tp_unit_t uint32_t
+1.0 typedef tp_bom_t uint32_t
+1.0 typedef tp_policy_error_kind_t uint32_t
+1.0 member tp_options_t.size uint32_t
+1.0 member tp_options_t.input_bytes uint64_t
+1.0 member tp_options_t.output_bytes uint64_t
+1.0 member tp_options_t.storage_bytes uint64_t
+1.0 member tp_policy_error_t.size uint32_t
+1.0 member tp_policy_error_t.kind tp_policy_error_kind_t
+1.0 member tp_policy_error_t.start uint64_t
+1.0 member tp_policy_error_t.end uint64_t
+1.0 member tp_policy_error_t.edition_start uint64_t
+1.0 member tp_policy_error_t.edition_end uint64_t
+1.0 typedef tp_location_kind_t uint32_t
+1.0 typedef tp_reason_kind_t uint32_t
+1.0 member tp_violation_t.size uint32_t
+1.0 member tp_violation_t.location tp_location_kind_t
+1.0 member tp_violation_t.reason tp_reason_kind_t
+1.0 member tp_violation_t.scalar uint32_t
+1.0 member tp_violation_t.start uint64_t
+1.0 member tp_violation_t.end uint64_t
+1.0 member tp_violation_t.rule const uint8_t*
+1.0 member tp_violation_t.rule_len size_t
+1.0 member tp_violation_t.reason_id const uint8_t*
+1.0 member tp_violation_t.reason_id_len size_t
+1.1 member tp_violation_t.unit tp_unit_t
+1.1 member tp_violation_t.bound uint64_t
+1.1 member tp_violation_t.actual uint64_t
+1.0 member tp_diagnostic_t.size uint32_t
+1.0 member tp_diagnostic_t.status tp_status_t
+1.0 member tp_diagnostic_t.buf uint8_t*
+1.0 member tp_diagnostic_t.cap size_t
+1.0 member tp_diagnostic_t.len size_t
+1.1 member tp_refusal_info_t.size uint32_t
+1.1 member tp_refusal_info_t.stage tp_stage_t
+1.1 member tp_refusal_info_t.kept size_t
+1.1 member tp_refusal_info_t.total uint64_t
+1.1 member tp_refusal_info_t.repair_rule const uint8_t*
+1.1 member tp_refusal_info_t.repair_rule_len size_t
+1.1 member tp_refusal_info_t.encoding tp_encoding_t
+1.1 member tp_refusal_info_t.offset_unit tp_offset_unit_t
+1.0 function tp_abi_version() -> uint32_t
+1.0 function tp_status_name(tp_status_t) -> const char*
+1.0 function tp_policy_error_is_unavailable(tp_policy_error_kind_t) -> uint8_t
+1.0 function tp_editions_json(uint8_t*, size_t, size_t*) -> tp_status_t
+1.0 function tp_options_for_max_input(uint64_t, tp_options_t*) -> tp_status_t
+1.0 function tp_catalogue_json(uint8_t*, size_t, size_t*) -> tp_status_t
+1.0 function tp_explain(const uint8_t*, size_t, const uint8_t**, size_t*, const uint8_t**, size_t*) -> tp_status_t
+1.0 function tp_policy_parse(const uint8_t*, size_t, TpPolicy**, tp_policy_error_t*, tp_diagnostic_t*) -> tp_status_t
+1.0 function tp_policy_free(TpPolicy*) -> void
+1.0 function tp_policy_string(const TpPolicy*, const uint8_t**, size_t*) -> tp_status_t
+1.0 function tp_policy_settings_json(const TpPolicy*, uint8_t*, size_t, size_t*) -> tp_status_t
+1.0 function tp_policy_options_for_input(const TpPolicy*, uint64_t, tp_options_t*) -> tp_status_t
+1.0 function tp_policy_with_edition(const TpPolicy*, const uint8_t*, size_t, TpPolicy**, tp_diagnostic_t*) -> tp_status_t
+1.0 function tp_policy_builder_new(const uint8_t*, size_t, TpPolicyBuilder**) -> tp_status_t
+1.0 function tp_policy_builder_preset(TpPolicyBuilder*, const uint8_t*, size_t) -> tp_status_t
+1.0 function tp_policy_builder_action(TpPolicyBuilder*, const uint8_t*, size_t, tp_action_t) -> tp_status_t
+1.0 function tp_policy_builder_repertoire_any(TpPolicyBuilder*) -> tp_status_t
+1.0 function tp_policy_builder_repertoire_pack(TpPolicyBuilder*, const uint8_t*, size_t) -> tp_status_t
+1.0 function tp_policy_builder_limit(TpPolicyBuilder*, tp_unit_t, uint8_t, uint64_t, uint8_t, uint64_t) -> tp_status_t
+1.0 function tp_policy_builder_bom(TpPolicyBuilder*, tp_bom_t) -> tp_status_t
+1.0 function tp_policy_builder_message(const TpPolicyBuilder*, uint8_t*, size_t, size_t*) -> tp_status_t
+1.0 function tp_policy_builder_build(const TpPolicyBuilder*, TpPolicy**) -> tp_status_t
+1.0 function tp_policy_builder_free(TpPolicyBuilder*) -> void
+1.0 function tp_admit_bytes(const TpPolicy*, tp_encoding_t, const uint8_t*, size_t, const tp_options_t*, uint8_t, TpAdmission**) -> tp_status_t
+1.0 function tp_admit_utf16(const TpPolicy*, const uint16_t*, size_t, const tp_options_t*, uint8_t, TpAdmission**) -> tp_status_t
+1.0 function tp_admission_free(TpAdmission*) -> void
+1.0 function tp_admission_outcome(const TpAdmission*) -> tp_outcome_t
+1.0 function tp_admission_accepted_utf8(const TpAdmission*, const uint8_t**, size_t*) -> tp_status_t
+1.0 function tp_admission_violation(const TpAdmission*, size_t, tp_violation_t*) -> tp_status_t
+1.1 function tp_admission_refusal_info(const TpAdmission*, tp_refusal_info_t*) -> tp_status_t
+1.0 function tp_admission_json(const TpAdmission*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 constant TP_CHECK_REPAIRS 1
+experimental-7 constant TP_CHECK_RULES 2
+experimental-7 constant TP_CHECK_NORMALIZATION 4
+experimental-7 constant TP_CHECK_LIMITS 8
+experimental-7 constant TP_INSPECTION_INVALID 0
+experimental-7 constant TP_INSPECTION_COMPLETE 1
+experimental-7 constant TP_INSPECTION_INVALID_ENCODING 2
+experimental-7 constant TP_MEDIUM_FILE 1
+experimental-7 constant TP_MEDIUM_STRING 2
+experimental-7 constant TP_REVIEW_INVALID 0
+experimental-7 constant TP_REVIEW_CLEAR 1
+experimental-7 constant TP_REVIEW_ATTENTION 2
+experimental-7 constant TP_REVIEW_INVALID_ENCODING 3
+experimental-7 constant TP_CLEANING_INVALID 0
+experimental-7 constant TP_CLEANING_COMPLETE 1
+experimental-7 constant TP_CLEANING_INVALID_ENCODING 2
+experimental-7 typedef tp_checks_t uint32_t
+experimental-7 member tp_finding_t.location tp_location_kind_t
+experimental-7 member tp_finding_t.start uint64_t
+experimental-7 member tp_finding_t.end uint64_t
+experimental-7 member tp_finding_t.scalar uint32_t
+experimental-7 member tp_finding_t.reasons uint32_t
+experimental-7 member tp_finding_t.edited_location tp_location_kind_t
+experimental-7 member tp_finding_t.edited_scalar uint32_t
+experimental-7 member tp_finding_t.edited_start uint64_t
+experimental-7 member tp_finding_t.edited_end uint64_t
+experimental-7 typedef tp_inspection_outcome_t uint32_t
+experimental-7 member tp_inspection_request_t.occurrences uint32_t
+experimental-7 member tp_inspection_request_t.occurrences_per_feature uint32_t
+experimental-7 member tp_inspection_request_t.characters uint32_t
+experimental-7 member tp_inspection_request_t.scalars uint32_t
+experimental-7 member tp_inspection_request_t.every_rule uint8_t
+experimental-7 member tp_inspection_request_t.packs uint8_t
+experimental-7 member tp_inspection_request_t.skip_plain_whitespace uint8_t
+experimental-7 member tp_inspection_request_t.rules const uint8_t*
+experimental-7 member tp_inspection_request_t.rules_len size_t
+experimental-7 typedef tp_medium_t uint32_t
+experimental-7 typedef tp_review_outcome_t uint32_t
+experimental-7 typedef tp_cleaning_outcome_t uint32_t
+experimental-7 member tp_experimental_v7_t.admission_checks_not_run(const TpAdmission*) -> tp_checks_t
+experimental-7 member tp_experimental_v7_t.admission_finding_count(const TpAdmission*, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admission_finding(const TpAdmission*, size_t, tp_finding_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admission_finding_reason(const TpAdmission*, size_t, size_t, tp_violation_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admission_finding_name(const TpAdmission*, size_t, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admission_finding_describe(const TpAdmission*, size_t, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admission_findings_json(const TpAdmission*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.inspection_format(const uint8_t**, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.inspect_bytes(const uint8_t*, size_t, tp_encoding_t, const uint8_t*, size_t, const tp_inspection_request_t*, const tp_options_t*, TpInspection**) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.inspect_utf16(const uint8_t*, size_t, const uint16_t*, size_t, const tp_inspection_request_t*, const tp_options_t*, TpInspection**) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.inspection_outcome(const TpInspection*) -> tp_inspection_outcome_t
+experimental-7 member tp_experimental_v7_t.inspection_json(const TpInspection*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.inspection_free(TpInspection*) -> void
+experimental-7 member tp_experimental_v7_t.review_bytes(const uint8_t*, size_t, tp_encoding_t, const uint8_t*, size_t, tp_medium_t, uint32_t, const tp_options_t*, TpReview**) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.review_utf16(const uint8_t*, size_t, const uint16_t*, size_t, tp_medium_t, uint32_t, const tp_options_t*, TpReview**) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.review_outcome(const TpReview*) -> tp_review_outcome_t
+experimental-7 member tp_experimental_v7_t.review_json(const TpReview*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.review_free(TpReview*) -> void
+experimental-7 member tp_experimental_v7_t.transform_bytes(const uint8_t*, size_t, tp_encoding_t, const uint8_t*, size_t, const tp_options_t*, TpCleaning**, tp_diagnostic_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.transform_utf16(const uint8_t*, size_t, const uint16_t*, size_t, const tp_options_t*, TpCleaning**, tp_diagnostic_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.clean_bytes(const TpPolicy*, const uint8_t*, size_t, tp_encoding_t, const uint8_t*, size_t, const tp_options_t*, TpCleaning**, tp_diagnostic_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.clean_utf16(const TpPolicy*, const uint8_t*, size_t, const uint16_t*, size_t, const tp_options_t*, TpCleaning**, tp_diagnostic_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.cleaning_outcome(const TpCleaning*) -> tp_cleaning_outcome_t
+experimental-7 member tp_experimental_v7_t.cleaning_proposed_utf8(const TpCleaning*, const uint8_t**, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.cleaning_admission(const TpCleaning*) -> const TpAdmission*
+experimental-7 member tp_experimental_v7_t.cleaning_json(const TpCleaning*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.cleaning_free(TpCleaning*) -> void
+experimental-7 member tp_experimental_v7_t.check_bytes(const TpPolicy*, tp_encoding_t, const uint8_t*, size_t, const tp_options_t*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.check_utf16(const TpPolicy*, const uint16_t*, size_t, const tp_options_t*, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.scalar_name(const uint8_t*, size_t, uint32_t, uint8_t*, size_t, size_t*) -> tp_status_t
+1.1 function tp_experimental_api(uint32_t) -> const void*
+1.0 function tp_wasm_alloc(size_t) -> uint8_t*
+1.0 function tp_wasm_dealloc(uint8_t*, size_t) -> void

@@ -71,7 +71,15 @@ fn documented_versions_and_counts_match_their_sources() {
         header_define(&header, "TP_ABI_VERSION_MAJOR"),
         header_define(&header, "TP_ABI_VERSION_MINOR")
     );
-    let experimental = header_define(&header, "TP_EXPERIMENTAL_ABI_VERSION").to_string();
+    // The experimental tier the header's typed helper asks for: `tp_experimental_api(UINT32_C(7))`.
+    let experimental: String = header
+        .split_once("tp_experimental_api(UINT32_C(")
+        .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
+        .unwrap_or_default();
+    assert!(
+        !experimental.is_empty(),
+        "text_policy.h asks tp_experimental_api for no tier"
+    );
     let format = INSPECTION_FORMAT.rsplit('-').next().unwrap();
     let counts = format!(
         "{} rules, {} packs, {} presets",
@@ -96,7 +104,7 @@ fn documented_versions_and_counts_match_their_sources() {
                 }
             }
         };
-        check("experimental ABI ", &experimental);
+        check("experimental tier ", &experimental);
         check("inspection-experimental-", format);
         // Any other ABI version is the stable one.
         let lower = text.to_ascii_lowercase();
@@ -108,7 +116,7 @@ fn documented_versions_and_counts_match_their_sources() {
                     if !number.is_empty() && number != experimental {
                         let line = text[..at].lines().count();
                         wrong.push(format!(
-                            "{name}:{line}: experimental ABI {number}, not {experimental}"
+                            "{name}:{line}: experimental ABI {number}, not tier {experimental}"
                         ));
                     }
                     continue;

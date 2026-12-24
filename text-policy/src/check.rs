@@ -15,7 +15,8 @@ use crate::changes::{self, ChangesError, Precision};
 use crate::describe::DescribeError;
 use crate::transform::{self, Cleaned, Recipe, TransformError};
 use crate::{
-    Admission, Checks, Input, Location, OperationError, Options, Policy, RuleId, catalogue,
+    Admission, Checks, IngressInfo, Input, Location, OperationError, Options, Policy, RuleId,
+    catalogue,
 };
 
 /// What a check gives: the decision, the accepted text, the words for a refusal and the changes
@@ -26,6 +27,7 @@ pub struct Checked<'a> {
     checks_not_run: Checks,
     changes: Vec<CheckChange>,
     cleaned: Option<Cleaned<'a>>,
+    ingress: IngressInfo,
 }
 
 /// One finding of a refusal, for the person who typed the value.
@@ -98,6 +100,12 @@ impl<'a> Checked<'a> {
     pub const fn cleaned(&self) -> Option<&Cleaned<'a>> {
         self.cleaned.as_ref()
     }
+
+    /// The input's encoding, offset unit and any consumed byte-order mark, in whose units every
+    /// message's span counts.
+    pub const fn ingress(&self) -> &IngressInfo {
+        &self.ingress
+    }
 }
 
 /// Why a check gave no result.
@@ -141,10 +149,14 @@ pub fn check<'a>(
 ) -> Result<Checked<'a>, CheckError> {
     let input = input.into();
     let edition = policy.edition();
-    if let Admission::Refuse(refused) = policy
+    let admitted = policy
         .admit(input, options)
-        .map_err(CheckError::Operation)?
-    {
+        .map_err(CheckError::Operation)?;
+    let ingress = match &admitted {
+        Admission::Pass(accepted) => *accepted.ingress(),
+        Admission::Refuse(refused) => *refused.ingress(),
+    };
+    if let Admission::Refuse(refused) = admitted {
         let messages = refused
             .findings(edition)
             .iter()
@@ -169,6 +181,7 @@ pub fn check<'a>(
             checks_not_run: refused.checks_not_run(policy),
             changes: Vec::new(),
             cleaned: None,
+            ingress,
         });
     }
     let empty = Recipe::new(edition, Vec::new())
@@ -201,6 +214,7 @@ pub fn check<'a>(
         checks_not_run: Checks::default(),
         changes,
         cleaned: Some(cleaned),
+        ingress,
     })
 }
 

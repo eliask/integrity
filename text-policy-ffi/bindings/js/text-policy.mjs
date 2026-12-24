@@ -8,12 +8,13 @@
  *
  * `inspect` counts what a text contains under one edition, `review` classifies what in it
  * deserves attention with `review@1`, a refusal's `findings` group its violations by location,
- * its `descriptions` put each finding in words, and `transform` and `policy.clean` run a recipe of
+ * its `descriptions` put each finding in words, `policy.check` gives what a form shows in one
+ * call, `scalarLabels` names characters, and `transform` and `policy.clean` run a recipe of
  * transforms the caller chose. All are experimental: the binding checks that the module
- * implements experimental ABI `EXPERIMENTAL_ABI_VERSION` (and for inspection the format
- * `INSPECTION_FORMAT`); `inspect`, `review`, `transform` and `clean` throw STATUS_UNSUPPORTED
- * otherwise, without calling the module, and a refusal's `findings` and `descriptions` are
- * then null.
+ * implements experimental tier `EXPERIMENTAL_ABI_VERSION` with every call it uses (and for
+ * inspection the format `INSPECTION_FORMAT`); `inspect`, `review`, `check`, `scalarLabels`,
+ * `transform` and `clean` throw STATUS_UNSUPPORTED otherwise, without calling the module, and a
+ * refusal's `findings` and `descriptions` are then null. Admission works either way.
  *
  * `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
  * keyed by IDs that stay when the words change.
@@ -30,8 +31,8 @@
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
 export const ABI_VERSION_MINOR = 1;
-/** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
-export const EXPERIMENTAL_ABI_VERSION = 6;
+/** The experimental tier whose layouts and calls this binding uses: `tp_experimental_api(7)`. */
+export const EXPERIMENTAL_ABI_VERSION = 7;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -94,6 +95,10 @@ export const POLICY_ERROR_FEATURE_DISABLED = 13;
 // The growable structs start with their `uint32_t size`, which the binding sets.
 const OPTIONS_STRUCT_SIZE = 32;
 const POLICY_ERROR_STRUCT_SIZE = 40;
+/** `tp_diagnostic_t` on wasm32: size @0, status @4, buf @8, cap @12, len @16. */
+const DIAGNOSTIC_STRUCT_SIZE = 20;
+/** The room a diagnostic gets first; a longer one is asked for again with room for all of it. */
+const DIAGNOSTIC_CAP = 1024;
 
 /**
  * The C layout of a struct on wasm32, where pointers and `size_t` take 4 bytes: each member at
@@ -112,9 +117,8 @@ function wasm32Layout(members) {
   return { offsets, size: Math.ceil(size / align) * align };
 }
 
-/** `tp_inspection_request_t` of experimental ABI `EXPERIMENTAL_ABI_VERSION`. */
+/** `tp_inspection_request_t` of experimental tier `EXPERIMENTAL_ABI_VERSION`. */
 const INSPECTION_REQUEST = wasm32Layout([
-  ["version", 4],
   ["occurrences", 4],
   ["occurrences_per_feature", 4],
   ["characters", 4],
@@ -125,6 +129,39 @@ const INSPECTION_REQUEST = wasm32Layout([
   ["rules", 4],
   ["rules_len", 4],
 ]);
+
+/**
+ * The experimental calls this binding makes. A WebAssembly module exports them by name exactly
+ * when `tp_experimental_api(7)` is nonzero; the binding uses the tier only when all are there.
+ */
+const EXPERIMENTAL_EXPORTS = [
+  "tp_admission_findings_json",
+  "tp_admission_finding_count",
+  "tp_admission_finding_describe",
+  "tp_inspection_format",
+  "tp_inspect_bytes",
+  "tp_inspect_utf16",
+  "tp_inspection_outcome",
+  "tp_inspection_json",
+  "tp_inspection_free",
+  "tp_review_bytes",
+  "tp_review_utf16",
+  "tp_review_outcome",
+  "tp_review_json",
+  "tp_review_free",
+  "tp_transform_bytes",
+  "tp_transform_utf16",
+  "tp_clean_bytes",
+  "tp_clean_utf16",
+  "tp_cleaning_outcome",
+  "tp_cleaning_proposed_utf8",
+  "tp_cleaning_admission",
+  "tp_cleaning_json",
+  "tp_cleaning_free",
+  "tp_check_bytes",
+  "tp_check_utf16",
+  "tp_scalar_name",
+];
 
 // Builder constants of the C ABI, by the names the policy string uses.
 const ACTIONS = { permit: 1, reject: 2, repair: 3 };
@@ -384,7 +421,7 @@ function keptList(record) {
 /** The longest string, in UTF-16 code units, options from `policy.optionsForText` take. */
 const TEXT_LIMITS = new WeakMap();
 
-/** The most bytes `tp_scalar_name` writes. */
+/** The most bytes `tp_scalar_name` writes: room for any name in one call. */
 const NAME_CAP = 128;
 
 /**
@@ -498,7 +535,7 @@ function admittedSpans(record) {
     }
     spans.push(...(location.spans ?? []));
   };
-  if (record.ingress?.consumed_signature) {
+  if (record.ingress.consumed_signature !== null) {
     spans.push(record.ingress.consumed_signature);
   }
   for (const repair of record.repairs ?? []) {
@@ -510,9 +547,12 @@ function admittedSpans(record) {
   return spans;
 }
 
-/** Every range of a refusal's findings into the admitted text: each location and edited character. */
+/** Every range of a refusal's findings into the admitted text: each location and edited character, a consumed signature. */
 function findingSpans(findings) {
   const spans = [];
+  if (findings.ingress.consumed_signature !== null) {
+    spans.push(findings.ingress.consumed_signature);
+  }
   for (const item of findings.items) {
     for (const location of [item.location, item.edited?.location ?? {}]) {
       if (location.span !== undefined) {
@@ -567,20 +607,20 @@ class WasmRuntime {
           `${ABI_VERSION_MAJOR}.${ABI_VERSION_MINOR} or a later ${ABI_VERSION_MAJOR}.x`,
       );
     }
+    // Whether the module implements the experimental tier this binding uses, with every call it
+    // makes: never call an export that is not there.
+    this.experimental =
+      typeof this.exports.tp_experimental_api === "function" &&
+      this.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION) !== 0 &&
+      EXPERIMENTAL_EXPORTS.every((name) => typeof this.exports[name] === "function");
   }
 
-  /** Whether the module's experimental calls and layouts are the ones this binding uses. */
-  experimentalMatches() {
-    return this.exports.tp_experimental_abi_version() >>> 0 === EXPERIMENTAL_ABI_VERSION;
-  }
-
-  /** Throw STATUS_UNSUPPORTED unless the module's experimental calls are the ones this binding uses. */
+  /** Throw STATUS_UNSUPPORTED unless the module implements the experimental tier this binding uses. */
   checkExperimental() {
-    const version = this.exports.tp_experimental_abi_version() >>> 0;
-    if (version !== EXPERIMENTAL_ABI_VERSION) {
+    if (!this.experimental) {
       throw new TextPolicyError(
         STATUS_UNSUPPORTED,
-        `the module implements experimental ABI ${version}; this binding uses ${EXPERIMENTAL_ABI_VERSION}`,
+        `the module does not implement experimental tier ${EXPERIMENTAL_ABI_VERSION}, which this binding uses`,
       );
     }
   }
@@ -753,6 +793,41 @@ class WasmRuntime {
     });
   }
 
+  /**
+   * Run `callFn(diagnostic)`, a call that takes a `tp_diagnostic_t *` last, and return its status
+   * with the words the diagnostic got, "" for none. A failure whose words did not fit runs once
+   * more with room for all of them; the calls that take a diagnostic are pure.
+   */
+  withDiagnostic(callFn) {
+    let cap = DIAGNOSTIC_CAP;
+    for (let attempt = 0; ; attempt += 1) {
+      const result = this.withAlloc(DIAGNOSTIC_STRUCT_SIZE + cap, (diagnostic) => {
+        const buf = diagnostic + DIAGNOSTIC_STRUCT_SIZE;
+        const dv = this.view();
+        dv.setUint32(diagnostic, DIAGNOSTIC_STRUCT_SIZE, true);
+        dv.setUint32(diagnostic + 4, STATUS_OK, true);
+        dv.setUint32(diagnostic + 8, buf, true);
+        dv.setUint32(diagnostic + 12, cap, true);
+        dv.setUint32(diagnostic + 16, 0, true);
+        const status = callFn(diagnostic) >>> 0;
+        const view = this.view();
+        const wordsStatus = view.getUint32(diagnostic + 4, true);
+        const len = view.getUint32(diagnostic + 16, true);
+        if (wordsStatus === STATUS_OK) {
+          return { status, words: lossyUtf8Decoder.decode(new Uint8Array(this.memory.buffer, buf, len)) };
+        }
+        if (wordsStatus === STATUS_BUFFER_TOO_SMALL && status !== STATUS_OK && attempt === 0) {
+          return { needed: len };
+        }
+        return { status, words: "" };
+      });
+      if (result.needed === undefined) {
+        return result;
+      }
+      cap = result.needed;
+    }
+  }
+
   editions() {
     return this.readJson(
       (bufPtr, cap, outLenPtr) => this.exports.tp_editions_json(bufPtr, cap, outLenPtr),
@@ -853,29 +928,32 @@ class WasmRuntime {
     if (typeof text !== "string") {
       throw new TypeError(`the text must be a string, got ${describe(text)}`);
     }
-    return this.withId(edition, "edition", (edPtr, edLen) =>
-      this.withAlloc(NAME_CAP + 4, (buf) => {
-        const labels = [];
-        for (const ch of text) {
-          const scalar = ch.codePointAt(0);
-          const code = `U+${scalar.toString(16).toUpperCase().padStart(4, "0")}`;
-          if (scalar >= 0xd800 && scalar <= 0xdfff) {
-            labels.push(code);
-            continue;
-          }
-          const status = this.exports.tp_scalar_name(edPtr, edLen, scalar, buf, NAME_CAP, buf + NAME_CAP) >>> 0;
-          if (status === STATUS_UNSUPPORTED) {
-            throw this.editionError(status, edition);
-          }
-          checkStatus(status, "tp_scalar_name");
-          const name = utf8Decoder.decode(
-            new Uint8Array(this.memory.buffer, buf, this.view().getUint32(buf + NAME_CAP, true)),
-          );
-          labels.push(name === code ? code : `${code} ${name}`);
+    return this.withId(edition, "edition", (edPtr, edLen) => {
+      const labels = [];
+      for (const ch of text) {
+        const scalar = ch.codePointAt(0);
+        const code = `U+${scalar.toString(16).toUpperCase().padStart(4, "0")}`;
+        if (scalar >= 0xd800 && scalar <= 0xdfff) {
+          labels.push(code);
+          continue;
         }
-        return labels;
-      }),
-    );
+        const name = utf8Decoder.decode(
+          this.readSizedBytes(
+            (buf, cap, outLen) => {
+              const status = this.exports.tp_scalar_name(edPtr, edLen, scalar, buf, cap, outLen) >>> 0;
+              if (status === STATUS_UNSUPPORTED) {
+                throw this.editionError(status, edition);
+              }
+              return status;
+            },
+            "tp_scalar_name",
+            NAME_CAP,
+          ),
+        );
+        labels.push(name === code ? code : `${code} ${name}`);
+      }
+      return labels;
+    });
   }
 
   /** Run `fn(ptr, len)` with the UTF-8 bytes of the ID `id` in WASM memory. */
@@ -900,8 +978,7 @@ class WasmRuntime {
       const { ptr, len } = this.copyBytesToWasm(bytes);
       try {
         return this.#makePolicy(
-          (outPolicy, errBuf, errCap, errLen) =>
-            this.exports.tp_policy_parse(ptr, len, outPolicy, errorPtr, errBuf, errCap, errLen),
+          (outPolicy, diagnostic) => this.exports.tp_policy_parse(ptr, len, outPolicy, errorPtr, diagnostic),
           "tp_policy_parse",
           errorPtr,
           bytes,
@@ -977,10 +1054,9 @@ class WasmRuntime {
         check(status, "tp_policy_builder_limit", `${unit} bounds`);
       }
       check(this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")), "tp_policy_builder_bom", "");
-      return this.#makePolicy(
-        (outPolicy, errBuf, errCap, errLen) =>
-          this.exports.tp_policy_builder_build(builder, outPolicy, errBuf, errCap, errLen),
-        "tp_policy_builder_build",
+      return new WasmPolicy(
+        this,
+        this.makeHandle((slot) => this.exports.tp_policy_builder_build(builder, slot), "tp_policy_builder_build"),
       );
     } finally {
       this.exports.tp_policy_builder_free(builder);
@@ -988,40 +1064,33 @@ class WasmRuntime {
   }
 
   /**
-   * Run a call that makes a policy, throwing its diagnostic on a policy error. For the refused
-   * pin `pinned`, the error has the kind, the span and the edition the call wrote at `errorPtr`.
+   * Run `callFn(outPolicy, diagnostic)`, a call that makes a policy, throwing its diagnostic on a
+   * policy error. For the refused pin `pinned`, the error has the kind, the span and the edition
+   * the call wrote at `errorPtr`.
    */
   #makePolicy(callFn, context, errorPtr = 0, pinned = null) {
-    return this.withAlloc(8, (slotsPtr) => {
-      const outPolicyPtr = slotsPtr;
-      const errLenPtr = slotsPtr + 4;
-      const errCap = 4096;
-      return this.withAlloc(errCap, (errBufPtr) => {
-        const status = callFn(outPolicyPtr, errBufPtr, errCap, errLenPtr) >>> 0;
-        const dv = this.view();
-        const policyHandle = dv.getUint32(outPolicyPtr, true);
-        const errLen = dv.getUint32(errLenPtr, true);
-        if ((status === STATUS_POLICY_ERROR || status === STATUS_UNSUPPORTED) && errLen > 0) {
-          const shown = Math.min(errLen, errCap);
-          const msg = lossyUtf8Decoder.decode(new Uint8Array(this.memory.buffer, errBufPtr, shown));
-          if (errorPtr === 0 || status !== STATUS_POLICY_ERROR) {
-            throw new TextPolicyError(status, msg);
-          }
-          const at = (offset) => Number(dv.getBigUint64(errorPtr + offset, true));
-          const kind = dv.getUint32(errorPtr + 4, true);
-          const named = lossyUtf8Decoder.decode(pinned.subarray(at(24), at(32)));
-          throw new TextPolicyError(STATUS_POLICY_ERROR, msg, kind, [at(8), at(16)], {
-            unavailable: this.exports.tp_policy_error_is_unavailable(kind) === 1,
-            requestedEdition: named === "" ? null : named,
-            installedEditions: named === "" ? null : this.editions().map((entry) => entry.id),
-          });
+    return this.withAlloc(4, (outPolicyPtr) => {
+      const { status, words } = this.withDiagnostic((diagnostic) => callFn(outPolicyPtr, diagnostic));
+      const dv = this.view();
+      if ((status === STATUS_POLICY_ERROR || status === STATUS_UNSUPPORTED) && words !== "") {
+        if (errorPtr === 0 || status !== STATUS_POLICY_ERROR) {
+          throw new TextPolicyError(status, words);
         }
-        checkStatus(status, context);
-        if (policyHandle === 0) {
-          throw new TextPolicyError(STATUS_INTERNAL_ERROR, `${context} returned NULL`);
-        }
-        return new WasmPolicy(this, policyHandle);
-      });
+        const at = (offset) => Number(dv.getBigUint64(errorPtr + offset, true));
+        const kind = dv.getUint32(errorPtr + 4, true);
+        const named = lossyUtf8Decoder.decode(pinned.subarray(at(24), at(32)));
+        throw new TextPolicyError(STATUS_POLICY_ERROR, words, kind, [at(8), at(16)], {
+          unavailable: this.exports.tp_policy_error_is_unavailable(kind) === 1,
+          requestedEdition: named === "" ? null : named,
+          installedEditions: named === "" ? null : this.editions().map((entry) => entry.id),
+        });
+      }
+      checkStatus(status, context);
+      const policyHandle = dv.getUint32(outPolicyPtr, true);
+      if (policyHandle === 0) {
+        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `${context} returned NULL`);
+      }
+      return new WasmPolicy(this, policyHandle);
     });
   }
 
@@ -1029,8 +1098,7 @@ class WasmRuntime {
     try {
       return this.withId(edition, "edition", (ptr, len) =>
         this.#makePolicy(
-          (outPolicy, errBuf, errCap, errLen) =>
-            this.exports.tp_policy_with_edition(policyPtr, ptr, len, outPolicy, errBuf, errCap, errLen),
+          (outPolicy, diagnostic) => this.exports.tp_policy_with_edition(policyPtr, ptr, len, outPolicy, diagnostic),
           "tp_policy_with_edition",
         ),
       );
@@ -1076,9 +1144,8 @@ class WasmRuntime {
     input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
     const keep = diagnostic ? 1 : 0;
-    // The input stays in memory until a refusal's findings are described, which quotes it.
-    return this.withInput(input, units, (inPtr, len) => {
-      const handle = this.withOptions(options, (optionsPtr) =>
+    const handle = this.withInput(input, units, (inPtr, len) =>
+      this.withOptions(options, (optionsPtr) =>
         this.makeHandle((slot) => {
           const status = units
             ? this.exports.tp_admit_utf16(policyPtr, inPtr, len, optionsPtr, keep, slot)
@@ -1086,35 +1153,28 @@ class WasmRuntime {
           checkCapacity(status >>> 0, options);
           return status;
         }, "tp_admit"),
-      );
-      try {
-        return this.readAdmission(handle, null, (index, buf, cap, outLen) =>
-          units
-            ? this.exports.tp_admission_finding_describe_utf16(handle, index, inPtr, len, buf, cap, outLen)
-            : this.exports.tp_admission_finding_describe(handle, index, enc, inPtr, len, buf, cap, outLen),
-        );
-      } finally {
-        this.exports.tp_admission_free(handle);
-      }
-    });
+      ),
+    );
+    try {
+      return this.readAdmission(handle, null);
+    } finally {
+      this.exports.tp_admission_free(handle);
+    }
   }
 
   /**
    * The result the admission `handle` holds. With `admitted`, the UTF-8 bytes of the text it
    * admitted, its ranges into that text, which the module counts in those bytes, become UTF-16
-   * code units of the string they decode to. `describe(index, buf, cap, outLen)` writes finding
-   * `index` in words, quoting the admitted input.
+   * code units of the string they decode to, and its `ingress` says so.
    */
-  readAdmission(handle, admitted, describe) {
+  readAdmission(handle, admitted) {
     const record = this.readJson(
       (buf, cap, outLen) => this.exports.tp_admission_json(handle, buf, cap, outLen),
       "tp_admission_json",
     );
     if (admitted !== null) {
       inUtf16Units(admittedSpans(record), admitted);
-      if (record.ingress) {
-        record.ingress.offset_unit = "utf16_units";
-      }
+      record.ingress.offset_unit = "utf16_units";
     }
     const code = this.exports.tp_admission_outcome(handle) >>> 0;
     const outcome = ADMISSION_OUTCOMES[code];
@@ -1127,26 +1187,16 @@ class WasmRuntime {
       return { outcome, text: utf8Decoder.decode(accepted), ...record };
     }
     if (outcome === OUTCOME_REFUSE) {
-      const findings = this.experimentalMatches()
+      const findings = this.experimental
         ? this.readJson(
             (buf, cap, outLen) => this.exports.tp_admission_findings_json(handle, buf, cap, outLen),
             "tp_admission_findings_json",
           )
         : null;
-      const descriptions =
-        findings === null
-          ? null
-          : findings.items.map((_, index) =>
-              utf8Decoder.decode(
-                this.readSizedBytes(
-                  (buf, cap, outLen) => describe(index, buf, cap, outLen),
-                  "tp_admission_finding_describe",
-                  256,
-                ),
-              ),
-            );
+      const descriptions = findings === null ? null : this.describeFindings(handle);
       if (findings !== null && admitted !== null) {
         inUtf16Units(findingSpans(findings), admitted);
+        findings.ingress.offset_unit = "utf16_units";
       }
       return {
         outcome,
@@ -1160,9 +1210,26 @@ class WasmRuntime {
     throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${code}`);
   }
 
+  /** Each finding of the refusal `handle` in the words its admission alone gives, in order. */
+  describeFindings(handle) {
+    const count = this.withAlloc(4, (outCount) => {
+      checkStatus(this.exports.tp_admission_finding_count(handle, outCount) >>> 0, "tp_admission_finding_count");
+      return this.view().getUint32(outCount, true);
+    });
+    return Array.from({ length: count }, (_, index) =>
+      utf8Decoder.decode(
+        this.readSizedBytes(
+          (buf, cap, outLen) => this.exports.tp_admission_finding_describe(handle, index, buf, cap, outLen),
+          "tp_admission_finding_describe",
+          256,
+        ),
+      ),
+    );
+  }
+
   /**
    * Run `recipe` over `input` and, with `policyPtr` nonzero, admit the proposed text under that
-   * policy: `{ outcome: "complete", proposed, changes, history }`, with `admission` for a
+   * policy: `{ outcome: "complete", proposed, changes, history, ingress }`, with `admission` for a
    * cleaning, or `{ outcome: "invalid_encoding", error, location }`.
    */
   runRecipe(policyPtr, recipe, input, options, args, context) {
@@ -1172,41 +1239,35 @@ class WasmRuntime {
     const { encoding } = args;
     input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
-    const errCap = 1024;
     const handle = this.withOptions(options, (optionsPtr) =>
       this.withId(recipe, "the recipe", (recipePtr, recipeLen) =>
         this.withInput(input, units, (inPtr, len) =>
-          this.withAlloc(errCap + 4, (errPtr) =>
-            this.makeHandle((slot) => {
-              const tail = [optionsPtr, slot, errPtr + 4, errCap, errPtr];
-              let status;
+          this.makeHandle((slot) => {
+            const { status, words } = this.withDiagnostic((diagnostic) => {
+              const tail = [optionsPtr, slot, diagnostic];
               if (policyPtr === 0) {
-                status = units
+                return units
                   ? this.exports.tp_transform_utf16(recipePtr, recipeLen, inPtr, len, ...tail)
                   : this.exports.tp_transform_bytes(recipePtr, recipeLen, enc, inPtr, len, ...tail);
-              } else {
-                status = units
-                  ? this.exports.tp_clean_utf16(policyPtr, recipePtr, recipeLen, inPtr, len, ...tail)
-                  : this.exports.tp_clean_bytes(policyPtr, recipePtr, recipeLen, enc, inPtr, len, ...tail);
               }
-              status >>>= 0;
-              const named = recipe.split(":", 3);
-              if (
-                status === STATUS_UNSUPPORTED &&
-                named.length === 3 &&
-                !this.editions().some((entry) => entry.id === named[1])
-              ) {
-                throw this.editionError(status, named[1]);
-              }
-              const errLen = this.view().getUint32(errPtr, true);
-              if (errLen > 0) {
-                const shown = new Uint8Array(this.memory.buffer, errPtr + 4, Math.min(errLen, errCap));
-                throw new TextPolicyError(status, lossyUtf8Decoder.decode(shown));
-              }
-              checkCapacity(status, options);
-              return status;
-            }, policyPtr === 0 ? "tp_transform" : "tp_clean"),
-          ),
+              return units
+                ? this.exports.tp_clean_utf16(policyPtr, recipePtr, recipeLen, inPtr, len, ...tail)
+                : this.exports.tp_clean_bytes(policyPtr, recipePtr, recipeLen, enc, inPtr, len, ...tail);
+            });
+            const named = recipe.split(":", 3);
+            if (
+              status === STATUS_UNSUPPORTED &&
+              named.length === 3 &&
+              !this.editions().some((entry) => entry.id === named[1])
+            ) {
+              throw this.editionError(status, named[1]);
+            }
+            if (status !== STATUS_OK && words !== "") {
+              throw new TextPolicyError(status, words);
+            }
+            checkCapacity(status, options);
+            return status;
+          }, policyPtr === 0 ? "tp_transform" : "tp_clean"),
         ),
       ),
     );
@@ -1227,36 +1288,22 @@ class WasmRuntime {
         (outPtr, outLen) => this.exports.tp_cleaning_proposed_utf8(handle, outPtr, outLen),
         "tp_cleaning_proposed_utf8",
       );
-      const { changes, history } = record;
+      const { changes, history, ingress } = record;
       if (policyPtr === 0) {
         inUtf16Units(
           changes.map((change) => change.output),
           proposed,
         );
-        return { outcome, proposed: utf8Decoder.decode(proposed), changes, history };
+        return { outcome, proposed: utf8Decoder.decode(proposed), changes, history, ingress };
       }
-      const admitted = this.exports.tp_cleaning_admission(handle) >>> 0;
-      const admission = this.withInput(proposed, false, (proposedPtr, proposedLen) =>
-        this.readAdmission(admitted, proposed, (index, buf, cap, outLen) =>
-          this.exports.tp_admission_finding_describe(
-            admitted,
-            index,
-            ENCODING_UTF8,
-            proposedPtr,
-            proposedLen,
-            buf,
-            cap,
-            outLen,
-          ),
-        ),
-      );
+      const admission = this.readAdmission(this.exports.tp_cleaning_admission(handle) >>> 0, proposed);
       if (changes !== null) {
         inUtf16Units(
           changes.map((change) => change.output),
           utf8Encoder.encode(admission.text),
         );
       }
-      return { outcome, proposed: utf8Decoder.decode(proposed), admission, changes, history };
+      return { outcome, proposed: utf8Decoder.decode(proposed), admission, changes, history, ingress };
     } finally {
       this.exports.tp_cleaning_free(handle);
     }
@@ -1292,7 +1339,6 @@ class WasmRuntime {
       this.withId((rules ?? []).join(","), "rules", (rulesPtr, rulesLen) => {
         new Uint8Array(this.memory.buffer, requestPtr, size).fill(0);
         const dv = this.view();
-        dv.setUint32(requestPtr + offsets.version, EXPERIMENTAL_ABI_VERSION, true);
         for (const [name, count] of Object.entries(counts)) {
           dv.setUint32(requestPtr + offsets[name], count, true);
         }
@@ -1460,9 +1506,13 @@ class WasmPolicy {
    * units for "utf-16".
    * Repair `surviving` is a range of UTF-16 code units of the accepted `text` whatever the
    * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: "pass", text, counts, ingress,
-   * repairs }`, or a refusal, `{ outcome: "refuse", at, counts, violations, diagnostic }`,
-   * with `violations` an array that has `total` and `truncated`, where `diagnostic` is the refused text at the failing
-   * stage when `diagnostic: true` asked for it, else null; it is never accepted text. Only these
+   * repairs }`, or a refusal, `{ outcome: "refuse", at, counts, ingress, violations, diagnostic,
+   * findings, descriptions }`, with `violations` an array that has `total` and `truncated`, where
+   * `diagnostic` is the refused text at the failing stage when `diagnostic: true` asked for it,
+   * else null; it is never accepted text. `ingress` names the input's form and the unit its
+   * ranges count. Experimental, null without the tier: `findings` groups the violations by
+   * location, and `descriptions` puts each in words from the refusal alone, such as "contains an
+   * invisible character (U+200B ZERO WIDTH SPACE)"; `check` adds the text before each. Only these
    * two carry a decision: on any thrown error, withhold the text. An input longer than its cap
    * throws STATUS_INPUT_TOO_LARGE before it is copied; a call that needs more output or storage
    * than its cap throws STATUS_OUTPUT_CAPACITY or STATUS_STORAGE_CAPACITY.
@@ -1474,15 +1524,16 @@ class WasmPolicy {
   /**
    * Experimental: admit `input` and give what a form shows, in one call:
    * `check(input, options, { encoding })` returns `{ accepted, text, messages, checks_not_run,
-   * changes }`. `accepted` is true for a pass, and `text` is then the accepted text, the only text
-   * to store, else null. `messages` gives each finding of a refusal as `{ id, next_step, span,
-   * text }`: the reason's catalogue ID, its next step, its range in the input's units (null for the
-   * whole field) and the words a refusal's `descriptions` gives; it is empty for a pass.
-   * `checks_not_run` lists the checks a refusal never reached. `changes`
-   * lists what a pass changed, as `clean` with an empty recipe gives it, and is empty for a
-   * refusal. It gives exactly what `admit`, `descriptions` and that cleaning give one at a time.
-   * The input, the encoding and the caps throw as in `admit`; a module whose experimental version
-   * is not this binding's throws STATUS_UNSUPPORTED.
+   * changes, ingress }`. `accepted` is true for a pass, and `text` is then the accepted text, the
+   * only text to store, else null. `messages` gives each finding of a refusal as `{ id, next_step,
+   * span, text }`: the reason's catalogue ID, its next step, its range in the input's units (null
+   * for the whole field) and the words a refusal's `descriptions` gives followed by the text before
+   * the finding on its line, as in "contains an invisible character (U+200B ZERO WIDTH SPACE)
+   * after 'Jo'"; it is empty for a pass. `checks_not_run` lists the checks a refusal never
+   * reached. `changes` lists what a pass changed, as `clean` with an empty recipe gives it, and is
+   * empty for a refusal. `ingress` names the input's form and units as `admit`'s does. The input,
+   * the encoding and the caps throw as in `admit`; a module without the experimental tier this
+   * binding uses throws STATUS_UNSUPPORTED.
    */
   check(input, options, args = {}) {
     return this.#rt.check(this.#requirePtr(), input, options, args);
@@ -1492,12 +1543,12 @@ class WasmPolicy {
    * Experimental: run `recipe`, a recipe's text form such as
    * "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003", over `input`, then admit the
    * whole proposed text under this policy: `clean(recipe, input, options, { encoding })`.
-   * Returns `{ outcome: "complete", proposed, admission, changes, history }`, where
+   * Returns `{ outcome: "complete", proposed, admission, changes, history, ingress }`, where
    * `admission` is a pass or refusal as `admit` gives them, with ranges in UTF-16 code units of
    * `proposed`. Only a pass's `text` is accepted text; show `proposed` only labelled as proposed.
    * `changes` lists what changed from the input to the accepted text, null when the policy refused
-   * the proposed text: each `original` range counts the input as `admit` does, each `output` code
-   * units of the accepted text. `history` gives each operation's edits in UTF-8 bytes. A
+   * the proposed text: each `original` range counts the input as `admit` does, as `ingress` names
+   * it, each `output` code units of the accepted text. `history` gives each operation's edits in UTF-8 bytes. A
    * malformed input gives `{ outcome: "invalid_encoding", error, location }`: no recipe
    * ran. Throws STATUS_POLICY_ERROR for a recipe that does not parse, STATUS_UNSUPPORTED for a
    * recipe edition the module does not install (with `requestedEdition` and `installedEditions`)
@@ -1692,7 +1743,7 @@ export async function loadTextPolicy(wasmSource) {
      * way to show a change whose removed and replacement texts look alike. A scalar without a
      * name gets a label such as `PRIVATE USE`, and a lone surrogate, or any scalar in a module
      * without names, only its `U+XXXX`. Experimental. Throws STATUS_UNSUPPORTED for an edition the
-     * module does not install, or a module whose experimental version is not this binding's.
+     * module does not install, or a module without the experimental tier this binding uses.
      */
     scalarLabels(edition, text) {
       return rt.scalarLabels(edition, text);
@@ -1710,7 +1761,7 @@ export async function loadTextPolicy(wasmSource) {
      * `{ outcome: "complete", characters, counts, features, format, ingress,
      * occurrences, scalars, scripts }`, with `scalars` null unless asked for, or `{ outcome:
      * "invalid_encoding", error, format, location }` for a malformed input. Locations
-     * count as in `admit`. Throws STATUS_UNSUPPORTED when the module's inspection ABI or format
+     * count as in `admit`. Throws STATUS_UNSUPPORTED when the module lacks the experimental tier or its inspection format
      * is not the one this binding reads (before calling its inspection), for an edition it does
      * not install or a rule ID it does not know; the caps throw as in `admit`.
      */
@@ -1737,7 +1788,7 @@ export async function loadTextPolicy(wasmSource) {
     /**
      * Experimental: run `recipe`, a recipe's text form, over `input` with no policy:
      * `transform(recipe, input, options, { encoding })`. Returns `{ outcome: "complete",
-     * proposed, changes, history }`, as `policy.clean` without `admission`; `proposed` is no
+     * proposed, changes, history, ingress }`, as `policy.clean` without `admission`; `proposed` is no
      * accepted text, so admit it, or use `policy.clean`, before storing it. Each change's
      * `output` counts code units of `proposed`. A malformed input gives `{ outcome:
      * "invalid_encoding", error, location }`. Throws as `policy.clean` does.

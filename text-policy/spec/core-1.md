@@ -166,7 +166,7 @@ Every range into text the caller holds counts in that text's native unit: input 
 | JavaScript `Uint8Array` as UTF-8, UTF-16LE or UTF-16BE | bytes of the input | string | UTF-16 code units |
 | JavaScript `Uint8Array` as native UTF-16 | UTF-16 code units | string | UTF-16 code units |
 
-Compare results across bindings after converting ranges to one coordinate system: the same evaluation gives the same records up to units, so a Python and a Rust caller see different numbers for the same range. A pass's record JSON names the input's unit in `ingress.offset_unit`; a refusal's record has none, and its ranges count in the unit of the input as passed.
+Compare results across bindings after converting ranges to one coordinate system: the same evaluation gives the same records up to units, so a Python and a Rust caller see different numbers for the same range. Every record names the input's form in `ingress`: its `encoding`, the `offset_unit` its original ranges count in, and the `consumed_signature`, so a stored pass or refusal reads alone. Every range is half-open, `[start,end)`, though JSON writes it as the array `[start,end]`.
 
 ## Coordinate ceiling
 

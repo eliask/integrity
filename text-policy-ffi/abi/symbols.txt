@@ -1,41 +1,21 @@
-# The symbols libtext_policy_ffi exports, each with the ABI version that added it, or
-# "experimental" for the calls TP_EXPERIMENTAL_ABI_VERSION covers. check_abi.py compares this
-# list with the built library: a removed stable symbol fails, and so does an export not listed.
-# List a new stable symbol with the next minor version and raise TP_ABI_VERSION_MINOR.
+# Each function libtext_policy_ffi exports, with the ABI version that added it, and each member of the
+# experimental table, which a native library never exports by name, with its tier. check_abi.py
+# compares this list with the built library and the header: a removed stable function fails, and so
+# does an export or a table member not listed. List a new stable function with the next minor
+# version and raise TP_ABI_VERSION_MINOR.
 tp_abi_version 1.0
 tp_admission_accepted_utf8 1.0
-tp_admission_checks_not_run experimental
-tp_admission_finding experimental
-tp_admission_finding_describe experimental
-tp_admission_finding_describe_utf16 experimental
-tp_admission_finding_name experimental
-tp_admission_finding_reason experimental
-tp_admission_findings_json experimental
 tp_admission_free 1.0
 tp_admission_json 1.0
 tp_admission_outcome 1.0
+tp_admission_refusal_info 1.1
 tp_admission_violation 1.0
 tp_admit_bytes 1.0
 tp_admit_utf16 1.0
 tp_catalogue_json 1.0
-tp_check_bytes experimental
-tp_check_utf16 experimental
-tp_clean_bytes experimental
-tp_clean_utf16 experimental
-tp_cleaning_admission experimental
-tp_cleaning_free experimental
-tp_cleaning_json experimental
-tp_cleaning_outcome experimental
-tp_cleaning_proposed_utf8 experimental
 tp_editions_json 1.0
-tp_experimental_abi_version experimental
+tp_experimental_api 1.1
 tp_explain 1.0
-tp_inspect_bytes experimental
-tp_inspect_utf16 experimental
-tp_inspection_format experimental
-tp_inspection_free experimental
-tp_inspection_json experimental
-tp_inspection_outcome experimental
 tp_options_for_max_input 1.0
 tp_policy_builder_action 1.0
 tp_policy_builder_bom 1.0
@@ -54,14 +34,36 @@ tp_policy_parse 1.0
 tp_policy_settings_json 1.0
 tp_policy_string 1.0
 tp_policy_with_edition 1.0
-tp_review_bytes experimental
-tp_review_free experimental
-tp_review_json experimental
-tp_review_outcome experimental
-tp_review_utf16 experimental
-tp_scalar_name experimental
 tp_status_name 1.0
-tp_transform_bytes experimental
-tp_transform_utf16 experimental
 tp_wasm_alloc 1.0
 tp_wasm_dealloc 1.0
+tp_experimental_v7_t.admission_checks_not_run experimental-7
+tp_experimental_v7_t.admission_finding_count experimental-7
+tp_experimental_v7_t.admission_finding experimental-7
+tp_experimental_v7_t.admission_finding_reason experimental-7
+tp_experimental_v7_t.admission_finding_name experimental-7
+tp_experimental_v7_t.admission_finding_describe experimental-7
+tp_experimental_v7_t.admission_findings_json experimental-7
+tp_experimental_v7_t.inspection_format experimental-7
+tp_experimental_v7_t.inspect_bytes experimental-7
+tp_experimental_v7_t.inspect_utf16 experimental-7
+tp_experimental_v7_t.inspection_outcome experimental-7
+tp_experimental_v7_t.inspection_json experimental-7
+tp_experimental_v7_t.inspection_free experimental-7
+tp_experimental_v7_t.review_bytes experimental-7
+tp_experimental_v7_t.review_utf16 experimental-7
+tp_experimental_v7_t.review_outcome experimental-7
+tp_experimental_v7_t.review_json experimental-7
+tp_experimental_v7_t.review_free experimental-7
+tp_experimental_v7_t.transform_bytes experimental-7
+tp_experimental_v7_t.transform_utf16 experimental-7
+tp_experimental_v7_t.clean_bytes experimental-7
+tp_experimental_v7_t.clean_utf16 experimental-7
+tp_experimental_v7_t.cleaning_outcome experimental-7
+tp_experimental_v7_t.cleaning_proposed_utf8 experimental-7
+tp_experimental_v7_t.cleaning_admission experimental-7
+tp_experimental_v7_t.cleaning_json experimental-7
+tp_experimental_v7_t.cleaning_free experimental-7
+tp_experimental_v7_t.check_bytes experimental-7
+tp_experimental_v7_t.check_utf16 experimental-7
+tp_experimental_v7_t.scalar_name experimental-7

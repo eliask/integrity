@@ -28,7 +28,11 @@ links and runs by its own name.
 
 Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
 example for that language (text-policy-ffi/README.md) against it and requires the output the
-guide shows; the JavaScript proof also parses a policy string the Python package wrote. The guide's
+guide shows; the JavaScript proof also parses a policy string the Python package wrote. The C proof
+also requires that the shared library and the programs linked with each library need only the C
+runtime the guide names, and runs text-policy-ffi/tests/check_c.py against the packaged library:
+the contract, eager binding against later compatible stand-ins, and the guide's example under the
+sanitizers with and without experimental tier 7. The guide's
 install commands must name the files built here. The version comes from text-policy-ffi's
 Cargo.toml. The builds use the gate's offline Cargo cache, so prepare it first
 (text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs strip, readelf,
@@ -77,7 +81,12 @@ WHEEL_TARGETS = {
     "aarch64-apple-darwin": ("libtext_policy_ffi.dylib", "macosx_11_0_arm64"),
     "x86_64-pc-windows-msvc": ("text_policy_ffi.dll", "win_amd64"),
 }
-TOOLS = ["cargo", "strip", "readelf", "gcc", "g++", "node", "npm", "uv", "git"]
+TOOLS = ["cargo", "strip", "readelf", "nm", "gcc", "g++", "node", "npm", "uv", "git"]
+# What the packaged shared library needs at run time on x86_64 Linux with glibc, exactly as the FFI
+# guide's Dependencies says, and what a program linked with either library may need besides: the
+# C runtime alone.
+SHARED_NEEDS = {"libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"}
+C_RUNTIME = SHARED_NEEDS | {"libm.so.6"}
 # The guide's Python example names the one edition the default build installs.
 EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
 SOURCE_URL = "https://github.com/eliask/integrity"
@@ -438,8 +447,16 @@ def package_docs() -> Path:
 # Proofs ------------------------------------------------------------------------------------
 
 
+def needed(path: Path) -> set[str]:
+    """The shared libraries `path` names in DT_NEEDED."""
+    return set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", run(["readelf", "-d", str(path)])))
+
+
 def prove_c(c: Path) -> None:
     program, output = example("c")
+    library = c / f"lib/{SONAME}"
+    if needed(library) != SHARED_NEEDS:
+        sys.exit(f"{library.name} needs {sorted(needed(library))}, the guide says {sorted(SHARED_NEEDS)}")
     with tempfile.TemporaryDirectory(prefix="c-", dir=WORK) as scratch:
         work = Path(scratch)
         shutil.copyfile(c / "example.c", work / "example.c")
@@ -450,12 +467,17 @@ def prove_c(c: Path) -> None:
         if f"Shared library: [{SONAME}]" not in run(["readelf", "-d", "shared"], cwd=work):
             sys.exit(f"the C example linked against the package does not need {SONAME}")
         print(f"ok: the C example needs the packaged library as {SONAME}", flush=True)
+        if not needed(work / "shared") <= C_RUNTIME | {SONAME} or not needed(work / "static") <= C_RUNTIME:
+            sys.exit(f"the C example needs {sorted(needed(work / 'shared') | needed(work / 'static'))}")
+        print(f"ok: the library needs only {sorted(SHARED_NEEDS)}, and so does the C example with either library",
+              flush=True)
         expect_output("C example, shared library", run(["./shared"], cwd=work, env=clean_env()), output)
         expect_output("C example, static library", run(["./static"], cwd=work, env=clean_env()), output)
         run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c++", f"-I{c / 'include'}",
              str(c / "include/text_policy.h")], cwd=work)
     if (c / "example.c").read_text(encoding="utf-8") != program:
         sys.exit("example.c is not the README's C program")
+    print(run([sys.executable, "-I", str(FFI / "tests/check_c.py"), str(library)]), end="", flush=True)
 
 
 CHECK_PY = """

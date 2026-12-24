@@ -1489,6 +1489,8 @@ fn json_refusal(
         out.write_str(",\"diagnostic\":")?;
         records::diagnostic(out, style, kept)?;
     }
+    out.write_str(",\"ingress\":")?;
+    records::ingress(out, refused.ingress())?;
     out.write_str(",\"violations\":")?;
     let truncated = u64::try_from(violations.len()).map_or(true, |len| len < refused.total());
     records::detail(out, violations, refused.total(), truncated, |out, item| {

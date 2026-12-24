@@ -270,6 +270,9 @@ fi
         -Wl,-rpath,"$PWD/target/debug" -o "$cpp_smoke_bin"
     "$cpp_smoke_bin"
 )
+# The C contract from C: the text writers, refusal enumeration, eager binding against stand-ins for
+# later compatible libraries, and the guide's C example under the sanitizers.
+"${run_python[@]}" text-policy-ffi/tests/check_c.py target/debug/libtext_policy_ffi.so
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="

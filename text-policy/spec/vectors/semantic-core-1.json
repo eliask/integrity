@@ -561,6 +561,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -611,6 +616,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -660,6 +670,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16",
+            "offset_unit": "utf16_units"
+          },
           "violations": {
             "items": [
               {
@@ -709,6 +724,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16",
+            "offset_unit": "utf16_units"
+          },
           "violations": {
             "items": [
               {
@@ -761,6 +781,14 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": [
+              0,
+              2
+            ],
+            "encoding": "utf-16le",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -813,6 +841,14 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": [
+              0,
+              2
+            ],
+            "encoding": "utf-16be",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -863,6 +899,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-16be",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -913,6 +954,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -963,6 +1009,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -1740,6 +1791,11 @@
             },
             "text": "\u0003a\u202e"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -1834,6 +1890,11 @@
             },
             "text": "\u202ea\udb40\udc61"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -1924,6 +1985,11 @@
             },
             "text": "\u202ea\ud83d\ude00"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2007,6 +2073,11 @@
             },
             "text": "\ta\r\n"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2069,6 +2140,11 @@
               "stage": "candidate"
             },
             "text": "a\u03b1b \u0430"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2147,6 +2223,11 @@
             },
             "text": "p\u0430ypal"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2202,6 +2283,11 @@
               "stage": "candidate"
             },
             "text": "\u212a"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2259,6 +2345,11 @@
               "stage": "output"
             },
             "text": "\u0915\u094d\u0301\u200d"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2323,6 +2414,11 @@
             },
             "text": "\u0915\u094d\u0334\u200d"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2381,6 +2477,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2441,6 +2542,11 @@
               "stage": "candidate"
             },
             "text": "x\u202e\u2066"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2538,6 +2644,11 @@
             },
             "text": "\u200ba\r"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2627,6 +2738,11 @@
               "stage": "candidate"
             },
             "text": "\ue000a\ud835\udc00"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2718,6 +2834,11 @@
             },
             "text": "\ufdd0a\ue000"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2802,6 +2923,11 @@
             },
             "text": "p\u0430ypal"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -2864,6 +2990,11 @@
               "stage": "candidate"
             },
             "text": "\u0301a"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -2947,6 +3078,11 @@
               "stage": "candidate"
             },
             "text": "a  b\nc"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -3064,6 +3200,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -3247,6 +3388,11 @@
             },
             "text": "hand\u00adbook"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -3315,6 +3461,11 @@
               "stage": "candidate"
             },
             "text": "\u0e01\u00ad\u200b\u0e02"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -3634,6 +3785,11 @@
             },
             "text": "a  b"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -3712,6 +3868,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -3772,6 +3933,11 @@
               "stage": "candidate"
             },
             "text": "a\u202e"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -3844,6 +4010,11 @@
               "stage": "output"
             },
             "text": "ab\n"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -3936,6 +4107,11 @@
               "stage": "output"
             },
             "text": "e\u0301a"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4043,6 +4219,11 @@
             },
             "text": "a"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4118,6 +4299,11 @@
               "stage": "output"
             },
             "text": "a"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4195,6 +4381,11 @@
             },
             "text": "ab\nc"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4270,6 +4461,11 @@
               "stage": "output"
             },
             "text": "ab\n"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4347,6 +4543,11 @@
             },
             "text": "ab\n"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4423,6 +4624,11 @@
             },
             "text": "ab\n"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4491,6 +4697,11 @@
             },
             "text": "\ud83d\ude00"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4543,6 +4754,11 @@
               "stage": "output"
             },
             "text": "\u00e9"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4597,6 +4813,11 @@
             },
             "text": "\ud83d\ude00"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4649,6 +4870,11 @@
               "stage": "output"
             },
             "text": "e\u0301"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4703,6 +4929,11 @@
             },
             "text": "ab"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -4755,6 +4986,11 @@
               "stage": "output"
             },
             "text": "ab"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -4952,6 +5188,11 @@
             },
             "text": "A\ufe00"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -5111,6 +5352,11 @@
               "stage": "candidate"
             },
             "text": "\u0b53"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -5281,6 +5527,11 @@
             },
             "text": "\u200f// note\nx = 1\n"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -5396,6 +5647,11 @@
             },
             "text": "x\udb40\udc01\udb40\udc6a\udb40\udc61"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -5479,6 +5735,11 @@
             },
             "text": "a\u2800b"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -5537,6 +5798,11 @@
               "stage": "candidate"
             },
             "text": "See \ufffc here"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -5597,6 +5863,11 @@
             },
             "text": "\u5c71\u7530\u3000\uff21"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -5655,6 +5926,11 @@
               "stage": "candidate"
             },
             "text": "a\tb\r\nc\rd\u001b"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -5774,6 +6050,11 @@
               "stage": "candidate"
             },
             "text": "/* \u202e } if (admin) */"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -5905,6 +6186,11 @@
               "stage": "candidate"
             },
             "text": "a\u00adb\u200fc\u2028d\u2800e\ufffcf\ufffeg\rh"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -6182,6 +6468,11 @@
             },
             "text": "\u1ecd\u0301"
           },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
@@ -6236,6 +6527,11 @@
               "stage": "candidate"
             },
             "text": "a\u0645\u064e"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
           },
           "violations": {
             "items": [
@@ -6614,6 +6910,11 @@
               }
             }
           ],
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
           "violations": {
             "items": [
               {
