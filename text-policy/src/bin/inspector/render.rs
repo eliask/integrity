@@ -2950,6 +2950,10 @@ pub(super) fn measure(
                 if text(args) {
                     out.write_str(" | input ")?;
                     human_counts(out, inspection.counts())?;
+                    // measure checks the encoding alone, which a reader may take for more.
+                    out.write_str(
+                        " (the units a --limit counts; measure checks nothing but the encoding)",
+                    )?;
                     human_edition(out, args, edition)?;
                     out.write_char('\n')?;
                 }
