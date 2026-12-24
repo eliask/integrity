@@ -7,7 +7,7 @@
  * - a refusal is enumerated by its count, a missing initializer is an error and never the end of
  *   the list, and 120 violations keep 64 with a total of 120;
  * - the refusal information names each stage as the record's `at` does, and the input's units;
- * - a struct of the 1.0 size is written within that size, one byte less is refused;
+ * - a struct one byte below its first published size is refused and left unwritten;
  * - an empty accepted text is read by its length.
  *
  * Built and run by check_c.py, with and without AddressSanitizer.
@@ -378,21 +378,18 @@ int main(void) {
         tp_policy_free(short_field);
     }
 
-    /* The 1.0 prefix of a violation: written within it, guard bytes untouched; one less refused. */
+    /* A struct one byte below its first published size, which is this header's: refused, and
+       nothing past its size field written. */
     {
         union {
             tp_violation_t violation;
             uint8_t bytes[sizeof(tp_violation_t)];
         } u;
         memset(&u, SENTINEL, sizeof u);
-        u.violation.size = (uint32_t)TP_VIOLATION_V1_0_SIZE;
-        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_OK, "a 1.0 struct is read");
-        check(u.violation.size == TP_VIOLATION_V1_0_SIZE && u.violation.reason == TP_REASON_RULE,
-              "a 1.0 struct gets the 1.0 members");
-        check(all_sentinel(u.bytes, TP_VIOLATION_V1_0_SIZE, sizeof u), "nothing written past the 1.0 size");
-        u.violation.size = (uint32_t)TP_VIOLATION_V1_0_SIZE - 1;
-        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_INVALID_ARGUMENT,
-              "one byte below the 1.0 size is refused");
+        u.violation.size = (uint32_t)sizeof u.violation - 1;
+        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_INVALID_ARGUMENT
+                  && all_sentinel(u.bytes, sizeof u.violation.size, sizeof u),
+              "one byte below the first published size is refused, unwritten");
         tp_violation_t current = TP_VIOLATION_INIT;
         check(tp_admission_violation(refused, 0, &current) == TP_STATUS_OK && current.size == sizeof current,
               "the current size");

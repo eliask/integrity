@@ -52,7 +52,7 @@ use records::Style;
 pub const TP_ABI_VERSION_MAJOR: u32 = 1;
 /// The stable admission ABI's minor version: a later minor only adds symbols, constants, struct
 /// members at the end and record members.
-pub const TP_ABI_VERSION_MINOR: u32 = 1;
+pub const TP_ABI_VERSION_MINOR: u32 = 0;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
@@ -234,8 +234,8 @@ impl Default for tp_policy_error_t {
 }
 
 /// One violation of a refusal: where it is, why, the rule it names, the catalogue ID of its
-/// reason and the character it matched. Since 1.1, a limit's `TP_UNIT_` constant, its bound and
-/// the repaired text's length in that unit, 0 for every other reason.
+/// reason and the character it matched, and a limit's `TP_UNIT_` constant, its bound and the
+/// repaired text's length in that unit, 0 for every other reason.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_violation_t {
@@ -368,15 +368,17 @@ const fn size_u32<T>() -> u32 {
     size_of::<T>() as u32
 }
 
-/// The size of each growable struct in ABI 1.0, the smallest `size` a caller can give.
+/// The size of each growable struct in ABI 1.0, the first publication: the smallest `size` a
+/// caller can give. A member a later minor version adds leaves these as they are.
 const OPTIONS_SIZE_1_0: usize = 32;
 const POLICY_ERROR_SIZE_1_0: usize = 40;
-const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>();
+/// Its members to `reason_id_len`, then a limit's unit, padded to 8 bytes, its bound and actual
+/// length: 88 bytes on LP64, 72 on WebAssembly.
+const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>() + 24;
 const DIAGNOSTIC_SIZE_1_0: usize = 8 + 3 * size_of::<usize>();
-/// `tp_violation_t` since 1.1: a limit's unit, padded to 8 bytes, its bound and actual length.
-const VIOLATION_SIZE_1_1: usize = VIOLATION_SIZE_1_0 + 24;
-/// `tp_refusal_info_t`, added in 1.1: 48 bytes on LP64, 40 on WebAssembly.
-const REFUSAL_INFO_SIZE_1_1: usize = size_of::<tp_refusal_info_t>();
+/// 48 bytes on LP64, 40 on WebAssembly.
+const REFUSAL_INFO_SIZE_1_0: usize =
+    24 + 3 * size_of::<usize>() + if size_of::<usize>() == 4 { 4 } else { 0 };
 
 /// An inspection request, exact for the tier whose table takes it: a tier that changes it is a
 /// new tier, so it carries no version or size of its own.
@@ -521,12 +523,9 @@ const _: () = {
     assert_send_sync::<tp_experimental_v7_t>();
     assert!(size_of::<tp_options_t>() == OPTIONS_SIZE_1_0);
     assert!(size_of::<tp_policy_error_t>() == POLICY_ERROR_SIZE_1_0);
-    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_1);
+    assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_0);
     assert!(size_of::<tp_diagnostic_t>() == DIAGNOSTIC_SIZE_1_0);
-    #[cfg(target_pointer_width = "64")]
-    assert!(REFUSAL_INFO_SIZE_1_1 == 48);
-    // The 1.0 prefix of `tp_violation_t`, which `TP_VIOLATION_V1_0_SIZE` publishes.
-    assert!(std::mem::offset_of!(tp_violation_t, unit) == VIOLATION_SIZE_1_0);
+    assert!(size_of::<tp_refusal_info_t>() == REFUSAL_INFO_SIZE_1_0);
 };
 
 #[repr(align(8))]
@@ -2142,7 +2141,7 @@ pub unsafe extern "C" fn tp_admission_refusal_info(
         if let Err(status) = unsafe {
             write_sized(
                 out_info,
-                REFUSAL_INFO_SIZE_1_1,
+                REFUSAL_INFO_SIZE_1_0,
                 &tp_refusal_info_t::default(),
             )
         } {
@@ -2185,7 +2184,7 @@ pub unsafe extern "C" fn tp_admission_refusal_info(
             ..tp_refusal_info_t::default()
         };
         // SAFETY: `out_info` is writable, and its size was checked above.
-        match unsafe { write_sized(out_info, REFUSAL_INFO_SIZE_1_1, &info) } {
+        match unsafe { write_sized(out_info, REFUSAL_INFO_SIZE_1_0, &info) } {
             Ok(()) => TP_STATUS_OK,
             Err(status) => status,
         }

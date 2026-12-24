@@ -93,7 +93,7 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
-    check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
+    check(TP_ABI_VERSION == (1u << 16), "abi version 1.0");
     /* Negotiate the experimental calls before any of them: the table, then, for inspection, the
        result format below. */
     check(tp_experimental_api(6) == NULL && tp_experimental_api(8) == NULL, "only tier 7");
@@ -313,7 +313,7 @@ int main(void) {
     free(refusal);
     tp_admission_free(refused);
 
-    /* A length limit gives its unit, bound and actual length without JSON (ABI 1.1). */
+    /* A length limit gives its unit, bound and actual length without JSON. */
     TpPolicyBuilder *limited_builder = NULL;
     TpPolicy *limited = NULL;
     check(tp_policy_builder_new(TP_STR(edition), &limited_builder) == TP_STATUS_OK, "limited builder");

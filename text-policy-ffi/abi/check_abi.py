@@ -233,7 +233,7 @@ class Observed:
     declared: dict[str, str]  # the header's declaration lines: "stable" or the tier
     functions: dict[str, str]  # the header's functions: "stable" or the tier
     members: list[str]  # the experimental table's members, "TABLE.member"
-    layout: dict[str, tuple[int, int]]  # layout.c's output, keyed "STRUCT.MEMBER", "STRUCT sizeof" or "STRUCT first"
+    layout: dict[str, tuple[int, int]]  # layout.c's output, keyed "STRUCT.MEMBER" or "STRUCT sizeof"
 
 
 def compare(tables: Tables, observed: Observed, header: Version) -> list[str]:
@@ -311,11 +311,7 @@ def compare(tables: Tables, observed: Observed, header: Version) -> list[str]:
                     f"{key} ({since}) is at offset {offset}, inside the {earlier[-1]} bytes {struct} had before: "
                     "a minor version adds members only at the end"
                 )
-        # The header's published minimum, such as TP_VIOLATION_V1_0_SIZE, is the first size.
-        first = observed.layout.get(f"{struct} first")
-        if first is not None and first[1] != history[0][1]:
-            errors.append(f"{struct}'s first published size is {history[0][1]}, the header gives {first[1]}")
-    for key in sorted(set(expected) | {key for key in observed.layout if not key.endswith(" first")}):
+    for key in sorted(set(expected) | set(observed.layout)):
         if key not in observed.layout:
             errors.append(f"{key} is gone from the header: a removal is a new major version")
         elif key not in expected:
@@ -346,7 +342,7 @@ def observed_layout(scratch: Path) -> dict[str, tuple[int, int]]:
     observed = {}
     for line in run([str(program)]).splitlines():
         fields = line.split()
-        key = f"{fields[0]} {fields[1]}" if fields[1] in ("sizeof", "first") else fields[0]
+        key = f"{fields[0]} {fields[1]}" if fields[1] == "sizeof" else fields[0]
         observed[key] = (int(fields[-2]), int(fields[-1]))
     return observed
 
@@ -441,8 +437,6 @@ def self_test() -> None:
     check(compare(inserted, replace(grown_observed, layout={**grown_observed.layout, "tp_options_t.later": (4, 4)}), following),
           "only at the end", "a member inserted before the end")
     check(compare(tables, replace(observed, layout={**layout, "tp_options_t sizeof": (0, 40)}), current), "tp_options_t sizeof", "a member the program does not print")
-    check(compare(tables, replace(observed, layout={**layout, "tp_violation_t first": (0, 63)}), current),
-          "tp_violation_t's first published size is 64", "a changed minimum prefix")
     print(f"check_abi.py self-test passed: {cases} cases")
 
 

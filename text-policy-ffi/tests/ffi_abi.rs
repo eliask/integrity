@@ -399,9 +399,9 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    // ABI 1.1: the major version in the high 16 bits, the minor in the low.
-    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0001, 0x1_0001));
-    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
+    // ABI 1.0: the major version in the high 16 bits, the minor in the low.
+    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0000, 0x1_0000));
+    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 0));
     // Tier 7 is the one table this library lends, and every other tier is `NULL`.
     assert!(!tp_experimental_api(7).is_null());
     for other in [0, 6, 8, u32::MAX] {
@@ -1631,33 +1631,21 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
             (TP_LOCATION_WHOLE_FIELD, TP_REASON_LIMIT, 0, 0)
         );
         assert!(violation.rule.is_null());
-        // Since 1.1 the limit's numbers come without JSON: 2 graphemes, at least 3.
+        // The limit's numbers come without JSON: 2 graphemes, at least 3.
         assert_eq!(
             (violation.unit, violation.bound, violation.actual),
             (TP_UNIT_GRAPHEMES, 3, 2)
         );
-        // A caller built against 1.0 has a shorter struct, and the library writes nothing past
-        // its size.
-        #[repr(C, align(8))]
-        struct Caller10 {
-            violation: [u8; 64],
-            after: [u8; 24],
-        }
-        let mut caller = Caller10 {
-            violation: [0; 64],
-            after: [0xAB; 24],
+        // A struct one byte short of the first published size is refused, unwritten.
+        let mut short_struct = tp_violation_t {
+            size: u32::try_from(std::mem::size_of::<tp_violation_t>() - 1).unwrap_or(0),
+            ..tp_violation_t::default()
         };
-        caller.violation[..4].copy_from_slice(&64u32.to_ne_bytes());
         assert_eq!(
-            tp_admission_violation(short, 0, (&raw mut caller).cast::<tp_violation_t>()),
-            TP_STATUS_OK
+            tp_admission_violation(short, 0, &raw mut short_struct),
+            TP_STATUS_INVALID_ARGUMENT
         );
-        assert_eq!(caller.after, [0xAB; 24]);
-        assert_eq!(
-            caller.violation[8..12],
-            TP_REASON_LIMIT.to_ne_bytes(),
-            "the 1.0 members are written"
-        );
+        assert_eq!(short_struct.reason, 0);
         tp_admission_free(short);
     }
     // Every other reason leaves the limit members 0.
@@ -2785,14 +2773,12 @@ fn the_header_declares_what_the_library_exports() {
             "#define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)"
         )
     );
-    assert!(header.contains("#define TP_VIOLATION_V1_0_SIZE offsetof(tp_violation_t, unit)"));
     let defines = header
         .lines()
         .filter(|line| {
             line.starts_with("#define TP_")
                 && !line.starts_with("#define TP_STR(")
                 && !line.starts_with("#define TP_ABI_VERSION ")
-                && !line.starts_with("#define TP_VIOLATION_V1_0_SIZE ")
                 && !line
                     .split_whitespace()
                     .nth(1)
@@ -3089,7 +3075,7 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
 }
 
 /// A growable struct is read and written within the `size` its caller set: one from an older or
-/// broken caller below the 1.0 size is refused, a newer caller's longer one works, and a nonzero
+/// broken caller below the first published size is refused, a newer caller's longer one works, and a nonzero
 /// member past what this library knows is refused because the library cannot honor it.
 #[test]
 fn growable_structs_are_read_and_written_within_their_size() {

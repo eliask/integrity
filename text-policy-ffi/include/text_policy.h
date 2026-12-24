@@ -21,7 +21,7 @@ extern "C" {
  * Two interfaces with separate versions:
  *
  * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
- *   (1.1): parse or build a pinned policy, admit a text under it, and read the
+ *   (1.0): parse or build a pinned policy, admit a text under it, and read the
  *   accepted text, the refusal or the repair ledger. A minor release only adds:
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
@@ -42,10 +42,13 @@ extern "C" {
  *     const tp_experimental_v7_t *x = tp_experimental_v7();  // NULL: no tier 7
  *
  * The library must have the same major version and a minor version at least
- * the one the caller needs. This header needs 1.1, for
- * `tp_admission_refusal_info()`, `tp_experimental_api()` and the limit members
- * of `tp_violation_t`; a program that uses none of them can pass minor 0, but
- * links only against a library that exports what it calls. Without a tier,
+ * the one the caller needs, this header's. The check protects struct members:
+ * a program built for an earlier minor version runs on a later library, and
+ * one built for a later minor version refuses an earlier library before it
+ * reads a member that library does not write. It cannot protect functions: a
+ * program that calls a function added in 1.N needs a library of at least 1.N
+ * to load at all, since the dynamic loader refuses a library without that
+ * function before the program runs. Without a tier,
  * present a refusal from the stable violations, and decline review or cleaning
  * as unavailable: never treat a missing experimental call as admission or skip
  * a check the program requires.
@@ -99,8 +102,7 @@ extern "C" {
  * with `TP_STATUS_UNSUPPORTED`, since it cannot honor it. A struct the library
  * writes keeps the caller's values past what the library knows. A `size` below
  * the struct's first published size is `TP_STATUS_INVALID_ARGUMENT`, so a
- * zeroed struct is refused. `tp_violation_t`'s 1.0 size is
- * `TP_VIOLATION_V1_0_SIZE`. Structs have the natural C layout of the target:
+ * zeroed struct is refused. Structs have the natural C layout of the target:
  * use `sizeof` and `offsetof`, never a packed copy, and never store anything in
  * their padding, which a later member can never occupy either: a member added
  * later starts after the previous published size. Experimental structs
@@ -252,11 +254,11 @@ extern "C" {
  * grow memory. A WebAssembly module also exports the experimental calls by
  * their `tp_` names, for JavaScript; it exports them exactly when
  * `tp_experimental_api(7)` is not `NULL`. On WebAssembly `size_t` and pointers
- * are 4 bytes, so `TP_VIOLATION_V1_0_SIZE` is 48 there and 64 on LP64.
+ * are 4 bytes, so struct sizes differ from LP64: use `sizeof`.
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
-#define TP_ABI_VERSION_MINOR UINT32_C(1)
+#define TP_ABI_VERSION_MINOR UINT32_C(0)
 /* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
 #define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
 /* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
@@ -291,14 +293,14 @@ typedef uint32_t tp_encoding_t;
 #define TP_ENCODING_UTF16_LE UINT32_C(3)
 #define TP_ENCODING_UTF16_BE UINT32_C(4)
 
-/* The unit a refusal's input locations count, in `tp_refusal_info_t` (since 1.1). */
+/* The unit a refusal's input locations count, in `tp_refusal_info_t`. */
 typedef uint32_t tp_offset_unit_t;
 /* Bytes of the input as passed, any consumed byte-order mark included. */
 #define TP_OFFSET_UNIT_BYTES UINT32_C(1)
 /* Native UTF-16 code units, for `tp_admit_utf16()`. */
 #define TP_OFFSET_UNIT_UTF16 UINT32_C(2)
 
-/* The stage a refusal failed at, in the order admission runs them (since 1.1). */
+/* The stage a refusal failed at, in the order admission runs them. */
 typedef uint32_t tp_stage_t;
 /* Strict decoding of the input. */
 #define TP_STAGE_INGRESS UINT32_C(1)
@@ -428,16 +430,11 @@ typedef uint32_t tp_reason_kind_t;
  * IDs are borrowed from the library. Report a violation by its `reason_id`,
  * which every violation has; `rule` is absent for some reasons.
  *
- * Since 1.1, a `TP_REASON_LIMIT` violation also gives the limit's `unit` (a
- * `TP_UNIT_` constant), the policy's `bound` and the `actual` length of the
- * repaired text in that unit, so "at most 80, found 81" needs no JSON; the
- * three are 0 for every other reason. Whether the bound is a maximum or a
- * minimum is in `reason_id`: `limit:max` or `limit:min`. A 1.0 library leaves
- * these members as the caller set them, so check `tp_abi_version()` first. The
- * record's JSON has the rest.
- *
- * A program built against the 1.0 header passes `size` 64 on LP64 (48 on
- * WebAssembly), `TP_VIOLATION_V1_0_SIZE`, and gets the members before `unit`.
+ * A `TP_REASON_LIMIT` violation also gives the limit's `unit` (a `TP_UNIT_`
+ * constant), the policy's `bound` and the `actual` length of the repaired text
+ * in that unit, so "at most 80, found 81" needs no JSON; the three are 0 for
+ * every other reason. Whether the bound is a maximum or a minimum is in
+ * `reason_id`: `limit:max` or `limit:min`. The record's JSON has the rest.
  */
 typedef struct tp_violation_t {
     uint32_t size;
@@ -450,14 +447,11 @@ typedef struct tp_violation_t {
     size_t rule_len;
     const uint8_t *reason_id;
     size_t reason_id_len;
-    /* Since 1.1. */
     tp_unit_t unit;
     uint64_t bound;
     uint64_t actual;
 } tp_violation_t;
 #define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0, 0, 0, 0}
-/* The size of `tp_violation_t` in ABI 1.0, the smallest `size` a library takes. */
-#define TP_VIOLATION_V1_0_SIZE offsetof(tp_violation_t, unit)
 
 /*
  * An optional diagnostic: set `buf` and `cap` to a buffer you own after
@@ -481,8 +475,8 @@ typedef struct tp_diagnostic_t {
 #define TP_DIAGNOSTIC_INIT {sizeof(tp_diagnostic_t), 0, NULL, 0, 0}
 
 /*
- * What a refusal is, without JSON, as `tp_admission_refusal_info()` writes it
- * (since 1.1): `kept`, how many violations `tp_admission_violation()` reads,
+ * What a refusal is, without JSON, as `tp_admission_refusal_info()` writes it:
+ * `kept`, how many violations `tp_admission_violation()` reads,
  * from 0 to `kept - 1`; `total`, how many there are in all, so `total > kept`
  * says the list was cut (a refusal keeps its first 64); the `stage` that
  * failed, with the repair pass's rule ID for `TP_STAGE_REPAIR` (`NULL` and 0
@@ -834,7 +828,7 @@ tp_status_t tp_admission_accepted_utf8(
  * initialized with `TP_VIOLATION_INIT`, so a caller can show where and why
  * without reading JSON. Check each call's status. Returns
  * `TP_STATUS_INVALID_ARGUMENT` for a `NULL` argument, a struct `size` below
- * `TP_VIOLATION_V1_0_SIZE` or an `index` at or past `kept`, and
+ * its first published size or an `index` at or past `kept`, and
  * `TP_STATUS_UNSUPPORTED` for a pass.
  */
 tp_status_t tp_admission_violation(
@@ -844,7 +838,7 @@ tp_status_t tp_admission_violation(
 );
 
 /*
- * Since 1.1: write what the refusal is to `*out_info`, initialized with
+ * Write what the refusal is to `*out_info`, initialized with
  * `TP_REFUSAL_INFO_INIT`: how many violations it keeps and has, the stage that
  * failed and the units its locations count in. Enumerate a refusal this way:
  *
@@ -858,7 +852,7 @@ tp_status_t tp_admission_violation(
  *     if (info.total > info.kept) say_more_were_found();
  *
  * Returns `TP_STATUS_UNSUPPORTED` for a pass and `TP_STATUS_INVALID_ARGUMENT`
- * for a `NULL` argument or a struct `size` below its 1.1 size.
+ * for a `NULL` argument or a struct `size` below its first published size.
  */
 tp_status_t tp_admission_refusal_info(
     const TpAdmission *admission,
@@ -1332,8 +1326,8 @@ typedef struct tp_experimental_v7_t {
  * Return the experimental function table of `requested_version` when this
  * library implements exactly that tier, or `NULL`. The table is complete,
  * immutable, needs no release and stays valid until the library is unloaded.
- * This function itself is stable: every library of major version 1 from 1.1
- * on exports it, even one with no experimental tier. Call it through the typed
+ * This function itself is stable: every library of major version 1 exports
+ * it, even one with no experimental tier. Call it through the typed
  * helper of the tier you use, such as `tp_experimental_v7()`.
  */
 const void *tp_experimental_api(uint32_t requested_version);

@@ -14,7 +14,7 @@ tp_policy_error_t.start 8 8 1.0
 tp_policy_error_t.end 16 8 1.0
 tp_policy_error_t.edition_start 24 8 1.0
 tp_policy_error_t.edition_end 32 8 1.0
-tp_violation_t sizeof 0 64 1.0
+tp_violation_t sizeof 0 88 1.0
 tp_violation_t.size 0 4 1.0
 tp_violation_t.location 4 4 1.0
 tp_violation_t.reason 8 4 1.0
@@ -25,22 +25,21 @@ tp_violation_t.rule 32 8 1.0
 tp_violation_t.rule_len 40 8 1.0
 tp_violation_t.reason_id 48 8 1.0
 tp_violation_t.reason_id_len 56 8 1.0
-tp_violation_t sizeof 0 88 1.1
-tp_violation_t.unit 64 4 1.1
-tp_violation_t.bound 72 8 1.1
-tp_violation_t.actual 80 8 1.1
+tp_violation_t.unit 64 4 1.0
+tp_violation_t.bound 72 8 1.0
+tp_violation_t.actual 80 8 1.0
 tp_diagnostic_t sizeof 0 32 1.0
 tp_diagnostic_t.size 0 4 1.0
 tp_diagnostic_t.status 4 4 1.0
 tp_diagnostic_t.buf 8 8 1.0
 tp_diagnostic_t.cap 16 8 1.0
 tp_diagnostic_t.len 24 8 1.0
-tp_refusal_info_t sizeof 0 48 1.1
-tp_refusal_info_t.size 0 4 1.1
-tp_refusal_info_t.stage 4 4 1.1
-tp_refusal_info_t.kept 8 8 1.1
-tp_refusal_info_t.total 16 8 1.1
-tp_refusal_info_t.repair_rule 24 8 1.1
-tp_refusal_info_t.repair_rule_len 32 8 1.1
-tp_refusal_info_t.encoding 40 4 1.1
-tp_refusal_info_t.offset_unit 44 4 1.1
+tp_refusal_info_t sizeof 0 48 1.0
+tp_refusal_info_t.size 0 4 1.0
+tp_refusal_info_t.stage 4 4 1.0
+tp_refusal_info_t.kept 8 8 1.0
+tp_refusal_info_t.total 16 8 1.0
+tp_refusal_info_t.repair_rule 24 8 1.0
+tp_refusal_info_t.repair_rule_len 32 8 1.0
+tp_refusal_info_t.encoding 40 4 1.0
+tp_refusal_info_t.offset_unit 44 4 1.0

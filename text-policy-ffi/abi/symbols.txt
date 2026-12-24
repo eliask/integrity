@@ -8,13 +8,13 @@ tp_admission_accepted_utf8 1.0
 tp_admission_free 1.0
 tp_admission_json 1.0
 tp_admission_outcome 1.0
-tp_admission_refusal_info 1.1
+tp_admission_refusal_info 1.0
 tp_admission_violation 1.0
 tp_admit_bytes 1.0
 tp_admit_utf16 1.0
 tp_catalogue_json 1.0
 tp_editions_json 1.0
-tp_experimental_api 1.1
+tp_experimental_api 1.0
 tp_explain 1.0
 tp_options_for_max_input 1.0
 tp_policy_builder_action 1.0
