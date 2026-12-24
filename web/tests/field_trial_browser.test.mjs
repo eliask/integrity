@@ -69,7 +69,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
 
     // W2: a direction mark has a readable chip and a one-line explanation.
     await type("abc‏def");
-    await chipsShow(["RLMRight-to-left mark"]);
+    await chipsShow(["RLMU+200F RIGHT-TO-LEFT MARK"]);
     // The default prose@1 leaves direction marks to direction-marks@1, which it does not select.
     assert.equal(await read('[data-role="result-summary"]'), "No characters were removed or rewritten.");
 
@@ -139,7 +139,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     await type("​a".repeat(300));
     await cdp.waitFor("() => /shown/.test(document.querySelector('[data-role=\"marked-list\"]')?.textContent ?? '')", "the cut marker list");
     assert.equal(await read(".itd-marked-summary-count"), "64 of 300 special characters marked:");
-    assert.match(await read('[data-role="marked-list"]'), /Zero-width space ×64 shown/);
+    assert.match(await read('[data-role="marked-list"]'), /U\+200B ZERO WIDTH SPACE ×64 shown/);
 
     // W7: joined Arabic-script letters stay in one piece up to a chip, and the row reads right to left.
     await open();

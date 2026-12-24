@@ -13,6 +13,7 @@ import {
   describeMultiScalarCluster,
   describeScalarForDisplay,
   findOddLetters,
+  characterLabel,
   formatCodePointHex,
   formatExampleSnippet,
   formatListPlain,
@@ -681,6 +682,7 @@ function buildMarkerDetails({
   nativeEnd,
   sourceMap,
   anatomyItems,
+  characterNames,
 }) {
   const rawOverlapping = findOverlappingItems(anatomyItems, nativeStart, nativeEnd);
   const firstIdx =
@@ -749,7 +751,8 @@ function buildMarkerDetails({
           nativeEnd,
           isInvisible: Boolean(special),
           glyphOrToken: special?.token ?? rawSlice,
-          plainName: special?.shortName ?? "Marked character",
+          // Outside the anatomy window, the inspection's name: the one the engine gives everywhere.
+          plainName: characterLabel(firstCp, characterNames?.get(firstCp) ?? null),
           gloss: special?.gloss ?? null,
           unicodeName: null,
         },
@@ -877,6 +880,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
   const { vm, refusal, characters } = deriveReportCompleteness(state);
+  // The engine's name of each marked character, from the inspection, for a marker the anatomy
+  // window does not reach.
+  const characterNames = new Map(characters.items.map((c) => [c.scalar, c.name]));
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
   const foldedRanges = sourceMap.foldedClusters ?? [];
@@ -1172,6 +1178,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeEnd: seed.nativeEnd,
       sourceMap,
       anatomyItems,
+      characterNames,
     });
     const info = details.primaryInfo;
     const matchingRuleTitles = seed.matchingRuleIds.map(
@@ -1683,8 +1690,8 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     } else {
       summary =
         m.beforeContext && m.afterContext
-          ? `Removed a ${m.label.toLowerCase()} between "${m.beforeContext}" and "${m.afterContext}".`
-          : `Removed a ${m.label.toLowerCase()}.`;
+          ? `Removed ${m.label} between "${m.beforeContext}" and "${m.afterContext}".`
+          : `Removed ${m.label}.`;
     }
   } else {
     summary = `Applied ${repairCount} policy ${repairCount === 1 ? "repair" : "repairs"}.`;

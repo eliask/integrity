@@ -131,6 +131,19 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await cdp.waitFor(`() => document.activeElement?.dataset.role === 'text-input'`, "the editor has the focus");
     assert.equal(await cdp.evaluate("location.hash"), "", "the skip link leaves the page link alone");
 
+    // One name per character, the engine's, code first: each marked chip names its character as
+    // the review card does, and so does the refusal that cites the marker.
+    await type("let a = 1;\u001b[2J\tdone \u0003 x\u200By \u202Ez");
+    await cdp.waitFor(`() => document.querySelectorAll('.itd-marked-item-btn').length === 5`, "the five chips");
+    const chipLabels = await cdp.evaluate(`Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.lastChild.textContent)`);
+    const reviewNames = await readAll('[data-role="review-warning"] .itd-review-what');
+    for (const label of chipLabels) assert.match(label, /^U\+[0-9A-F]{4,6} [A-Z]/, label);
+    for (const name of reviewNames) assert.ok(chipLabels.includes(name), `${name} is a chip label: ${JSON.stringify(chipLabels)}`);
+    assert.ok(chipLabels.includes("U+001B ESCAPE") && reviewNames.includes("U+001B ESCAPE"));
+    await click('[data-role="field-btn"][data-field-id="source@1"]');
+    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted'`, "the source refusal");
+    assert.match(await read('[data-role="result-summary"]'), /^U\+001B ESCAPE is refused by /);
+
     // G-1b: every refusal card names what a match found in the engine's words, the odd letter
     // of a mixed-script word included, never the record's kind label.
     await click('[data-role="field-btn"][data-field-id="label@1"]');

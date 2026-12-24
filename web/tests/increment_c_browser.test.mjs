@@ -509,7 +509,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const arxivPaste = "eq (7): x_i = y_i \u0003 + 1\nrm -rf /tmp/demo";
     await dispatchRealPaste(arxivPaste, true);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Control characters') && document.querySelector('[data-role=\"marked-list\"]').textContent.includes('End of text (Ctrl+C)')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Control characters') && document.querySelector('[data-role=\"marked-list\"]').textContent.includes('U+0003 END OF TEXT')",
       "arXiv U+0003 paste refusal",
     );
     const arxivCheck = await cdp.evaluate(`(() => ({
@@ -697,7 +697,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     // UTF-16LE BOM file
     await uploadFileBytes("bom16.txt", [0xff, 0xfe, 0x68, 0x00, 0x69, 0x00]);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"source-badge\"]').textContent.includes('UTF-16LE') && document.querySelector('[data-role=\"marked-list\"]').textContent.includes('Byte-order mark')",
+      "() => document.querySelector('[data-role=\"source-badge\"]').textContent.includes('UTF-16LE') && document.querySelector('[data-role=\"marked-list\"]').textContent.includes('U+FEFF ZERO WIDTH NO-BREAK SPACE')",
       "UTF-16LE BOM file",
     );
 
