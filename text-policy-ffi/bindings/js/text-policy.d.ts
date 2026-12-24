@@ -4,7 +4,7 @@
 
 export declare const ABI_VERSION_MAJOR: 1;
 export declare const ABI_VERSION_MINOR: 1;
-export declare const EXPERIMENTAL_ABI_VERSION: 6;
+export declare const EXPERIMENTAL_ABI_VERSION: 7;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -264,10 +264,11 @@ export interface Finding {
   reasons: FindingReason[];
   scalar: number | null;
 }
-/** Experimental: a refusal's kept violations, one finding per location (`items`), and the checks of the policy the refusal left unrun (`checks_not_run`: `"repairs"`, `"rules"`, `"normalization"`, `"limits"`). `total` and `truncated` are the refusal's violations. */
+/** Experimental: a refusal's kept violations, one finding per location (`items`), and the checks of the policy the refusal left unrun (`checks_not_run`: `"repairs"`, `"rules"`, `"normalization"`, `"limits"`). `ingress` is the refusal's, naming the unit of every range. `total` and `truncated` are the refusal's violations. */
 export interface Findings {
   at: Stage;
   checks_not_run: string[];
+  ingress: Ingress;
   items: Finding[];
   total: number;
   truncated: boolean;
@@ -283,7 +284,7 @@ export interface Change {
   replacement: string;
   rules: string[];
 }
-/** Experimental: one finding of a refusal from `Policy.check`, for the person who typed the value: `text`, its words completing a sentence whose subject is the field; `next_step`, the catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering range), or None for the whole field. */
+/** Experimental: one finding of a refusal from `Policy.check`, for the person who typed the value: `text`, its words completing a sentence whose subject is the field, followed by the text before it on its line (`Refused.descriptions` gives the words alone); `next_step`, the catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering range), or None for the whole field. */
 export interface CheckMessage {
   id: string;
   next_step: string;
@@ -400,22 +401,24 @@ export interface Pass {
 }
 
 /**
- * A refusal: the stage that failed, the count of each subject and the first violations, and,
- * experimental, the violations grouped by location with the checks left unrun (`findings`, null
- * when the module's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`), and each finding in words
- * for the person who typed the text (`descriptions`, null with `findings`).
+ * A refusal: the stage that failed, the count of each subject, the input's form and units and the
+ * first violations, and, experimental, the violations grouped by location with the checks left
+ * unrun (`findings`, null when the module lacks experimental tier `EXPERIMENTAL_ABI_VERSION`), and
+ * each finding in words for the person who typed the text (`descriptions`, null with `findings`).
  */
 export interface Refusal {
   outcome: typeof OUTCOME_REFUSE;
   at: Stage;
   counts: SubjectCount[];
+  ingress: Ingress;
   violations: KeptList<Violation>;
   diagnostic: Diagnostic | null;
   findings: Findings | null;
   /**
-   * One per item of `findings`, in order: words that complete a sentence whose subject is the
-   * field, as in `` `Your display name ${description}.` ``, such as "contains an invisible character
-   * (U+200B ZERO WIDTH SPACE) after 'Jo'".
+   * One per item of `findings`, in order: words from the refusal alone that complete a sentence
+   * whose subject is the field, as in `` `Your display name ${description}.` ``, such as "contains
+   * an invisible character (U+200B ZERO WIDTH SPACE)". `policy.check`, which has the input, adds
+   * the text before each finding.
    */
   descriptions: string[] | null;
 }
@@ -445,20 +448,23 @@ export interface InvalidEncoding {
 
 /**
  * Experimental: what a recipe made of a text. `proposed` is no accepted text; `changes` lists
- * what changed from the input to it, and `history` what each operation changed.
+ * what changed from the input to it, and `history` what each operation changed. `ingress` names
+ * the input's form and the unit each change's `original` counts.
  */
 export interface Transformed {
   outcome: typeof CLEANING_COMPLETE;
   proposed: string;
   changes: Change[];
   history: TransformHistory;
+  ingress: Ingress;
 }
 
 /**
  * Experimental: what a form shows for a value, from `policy.check`. `text` is the accepted text of
- * a pass and null for a refusal; `messages` gives a refusal's findings, each with its words, next
- * step, reason ID and span in UTF-16 code units of a string; `checks_not_run` the checks a refusal
- * never reached; and `changes` what a pass changed, as an empty-recipe cleaning gives it.
+ * a pass and null for a refusal; `messages` gives a refusal's findings, each with its words (a
+ * description followed by the text before the finding), next step, reason ID and span in UTF-16
+ * code units of a string; `checks_not_run` the checks a refusal never reached; `changes` what a
+ * pass changed, as an empty-recipe cleaning gives it; and `ingress` the input's form and units.
  */
 export interface Checked {
   accepted: boolean;
@@ -466,12 +472,14 @@ export interface Checked {
   messages: CheckMessage[];
   checks_not_run: string[];
   changes: Change[];
+  ingress: Ingress;
 }
 
 /**
  * Experimental: what a recipe made of a text and the policy's admission of all of it. Only a
- * pass's `text` is accepted text; the admission's ranges count code units of `proposed`.
- * `changes` runs from the input to the accepted text, and is null for a refusal.
+ * pass's `text` is accepted text; the admission's ranges count code units of `proposed`, as its
+ * `ingress` says. `changes` runs from the input to the accepted text, and is null for a refusal;
+ * `ingress` names the input's form and the unit each change's `original` counts.
  */
 export interface Cleaned {
   outcome: typeof CLEANING_COMPLETE;
@@ -479,6 +487,7 @@ export interface Cleaned {
   admission: Admission;
   changes: Change[] | null;
   history: TransformHistory;
+  ingress: Ingress;
 }
 
 /** Experimental: an input malformed in its encoding, so no recipe ran. */

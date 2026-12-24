@@ -6,6 +6,7 @@ import array
 import ast
 import ctypes
 import dataclasses
+import hashlib
 import inspect
 import json
 import mmap
@@ -87,7 +88,7 @@ def accepted_record(result: tp.Accepted) -> dict[str, object]:
 
 
 def refusal_record(result: tp.Refused) -> dict[str, object]:
-    record: dict[str, object] = {"at": result.at, "counts": result.counts}
+    record: dict[str, object] = {"at": result.at, "counts": result.counts, "ingress": result.ingress}
     if result.diagnostic is not None:
         record["diagnostic"] = result.diagnostic
     record["violations"] = dataclasses.asdict(result.violations)
@@ -116,34 +117,57 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 1, 6, "inspection-experimental-3"),
+            (1, 1, 7, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
         self.assertEqual(tp.Options().size, 32)
         self.assertEqual(ctypes.sizeof(tp._tp_policy_error_t), 40)
         pointer = ctypes.sizeof(ctypes.c_void_p)
-        request = tp._tp_inspection_request_t
-        self.assertEqual(ctypes.sizeof(request), 24 + 2 * pointer)
+
+        def offsets(struct: type[ctypes.Structure]) -> list[tuple[str, int]]:
+            return [(name, getattr(struct, name).offset) for name, *_ in struct._fields_]
+
+        # LP64: 0, 4, 8, 16, 24 and 32 bytes; wasm32: 0, 4, 8, 12, 16 and 20.
+        diagnostic = tp._tp_diagnostic_t
+        self.assertEqual(ctypes.sizeof(diagnostic), 8 + 3 * pointer)
         self.assertEqual(
-            [(name, getattr(request, name).offset) for name, _ in request._fields_],
+            offsets(diagnostic), [("size", 0), ("status", 4), ("buf", 8), ("cap", 8 + pointer), ("len", 8 + 2 * pointer)]
+        )
+        # The experimental request has no size or version: its layout is exact for the tier.
+        request = tp._tp_inspection_request_t
+        rules = -(-19 // pointer) * pointer
+        self.assertEqual(ctypes.sizeof(request), rules + 2 * pointer)
+        self.assertEqual(
+            offsets(request),
             [
-                ("version", 0),
-                ("occurrences", 4),
-                ("occurrences_per_feature", 8),
-                ("characters", 12),
-                ("scalars", 16),
-                ("every_rule", 20),
-                ("packs", 21),
-                ("skip_plain_whitespace", 22),
-                ("rules", 24),
-                ("rules_len", 24 + pointer),
+                ("occurrences", 0),
+                ("occurrences_per_feature", 4),
+                ("characters", 8),
+                ("scalars", 12),
+                ("every_rule", 16),
+                ("packs", 17),
+                ("skip_plain_whitespace", 18),
+                ("rules", rules),
+                ("rules_len", rules + pointer),
             ],
         )
+        # The table's members are the header's, in its order: a function pointer each.
+        header = (REPO_ROOT / "text-policy-ffi/include/text_policy.h").read_text(encoding="utf-8")
+        table = header[header.index("typedef struct tp_experimental_v7_t {") : header.index("} tp_experimental_v7_t;")]
+        members = re.findall(r"\(\*(\w+)\)\(", table)
+        self.assertEqual([name for name, _ in tp._tp_experimental_v7_t._fields_], members)
+        self.assertEqual(ctypes.sizeof(tp._tp_experimental_v7_t), len(members) * pointer)
         lib = tp._get_library()
         self.assertEqual(lib.tp_abi_version(), tp.ABI_VERSION_MAJOR << 16 | tp.ABI_VERSION_MINOR)
-        self.assertEqual(lib.tp_experimental_abi_version(), tp.EXPERIMENTAL_ABI_VERSION)
-        format_tag = tp._read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format")
+        self.assertIsNotNone(lib.tp_experimental_api(tp.EXPERIMENTAL_ABI_VERSION))
+        self.assertIsNone(lib.tp_experimental_api(tp.EXPERIMENTAL_ABI_VERSION - 1))
+        self.assertIsNotNone(lib.experimental)
+        # A native library exports no experimental call by name: only the table reaches them.
+        for name in members:
+            with self.subTest(name), self.assertRaises(AttributeError):
+                getattr(lib, f"tp_{name}")
+        format_tag = tp._read_borrowed_bytes(lib.experimental.inspection_format, "tp_inspection_format")
         self.assertEqual(format_tag.decode("ascii"), tp.INSPECTION_FORMAT)
 
         zero = tp.Options()
@@ -238,18 +262,25 @@ class TestTextPolicyBindings(unittest.TestCase):
             )
             # The candidate check failed, so normalization and the length limits never ran.
             self.assertEqual(refused.findings["checks_not_run"], ["normalization", "limits"])
+            self.assertEqual(refused.findings["ingress"], refused.ingress)
             explanation, next_step = tp.explain(finding["reasons"][0]["id"]) or ("", "")
             self.assertTrue(explanation and next_step.startswith("Remove"))
-            # The finding in words, from the catalogue's phrases, quoting the text before it.
-            self.assertEqual(refused.descriptions, [f"{_found('invisibles@1')} (U+200B ZERO WIDTH SPACE) after 'Al'"])
+            # The finding in words, from the catalogue's phrases and the refusal alone: no text
+            # around it, which only the check, holding the input, quotes.
+            invisible = f"{_found('invisibles@1')} (U+200B ZERO WIDTH SPACE)"
+            self.assertEqual(refused.descriptions, [invisible])
+            checked = policy.check("Al\u200bice", policy.options_for_text(40))
+            self.assertEqual([message["text"] for message in checked.messages], [f"{invisible} after 'Al'"])
             short = policy.admit("ab", policy.options_for_text(40))
             assert isinstance(short, tp.Refused)
             self.assertEqual(short.descriptions, [f"{_found('limit:min')} (2 graphemes, at least 3)"])
-            # Bytes are quoted in their own encoding, and a later line says which line.
+            # The check quotes bytes in their own encoding, and a later line says which line.
             text = "one\ntwo \u200b".encode("utf-16-le")
             in_bytes = policy.admit(text, policy.options_for_input(80), encoding="utf-16le")
             assert isinstance(in_bytes, tp.Refused) and in_bytes.descriptions is not None
-            self.assertTrue(in_bytes.descriptions[-1].endswith("after 'two ' on line 2"), in_bytes.descriptions)
+            self.assertEqual(in_bytes.descriptions[-1], invisible)
+            checked = policy.check(text, policy.options_for_input(80), encoding="utf-16le")
+            self.assertEqual(checked.messages[-1]["text"], f"{invisible} after 'two ' on line 2")
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as prose:
             # A grapheme conflict names the character whose removal causes it, in code points.
             refused = prose.admit("\U0001F600e\u200b\u0301", prose.options_for_text(40))
@@ -264,6 +295,59 @@ class TestTextPolicyBindings(unittest.TestCase):
         catalogue = tp.catalogue()
         self.assertEqual([check["id"] for check in catalogue["checks"]], ["repairs", "rules", "normalization", "limits"])
         self.assertTrue(all(rule["next_step"] for rule in catalogue["rules"]))
+
+    def test_a_refusal_names_its_input_form_and_units_as_a_pass_does(self) -> None:
+        options = tp.Options.for_max_input(1024)
+        native = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+        # U+1F600 before a right-to-left override: one code point, four UTF-8 bytes, two units.
+        refused_text, passed_text = "\U0001f600\u202e", "\U0001f600"
+        forms: list[tuple[Callable[[str], str | bytes], str | None, dict[str, object], list[int]]] = [
+            (lambda t: t, None, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"}, [1, 2]),
+            (
+                lambda t: t.encode("utf-8"),
+                None,
+                {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"},
+                [4, 7],
+            ),
+            (
+                lambda t: b"\xff\xfe" + t.encode("utf-16-le"),
+                "utf-16le",
+                {"consumed_signature": [0, 2], "encoding": "utf-16le", "offset_unit": "bytes"},
+                [6, 8],
+            ),
+            (
+                lambda t: t.encode(native),
+                "utf-16",
+                {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "utf16_units"},
+                [2, 3],
+            ),
+        ]
+        with tp.Policy.build(**NO_RULES, actions={"bidi-controls@1": "reject"}, bom="strip") as policy:
+            for encode, encoding, ingress, span in forms:
+                data = encode(refused_text)
+                with self.subTest(data=ascii(data)):
+                    refused = policy.admit(data, options, encoding=encoding)
+                    assert isinstance(refused, tp.Refused) and refused.findings is not None
+                    self.assertEqual(refused.ingress, ingress)
+                    self.assertEqual(refused.findings["ingress"], ingress)
+                    self.assertEqual(refused.violations[0]["location"]["span"], span)
+                    self.assertEqual(policy.check(data, options, encoding=encoding).ingress, ingress)
+                    # A pass of the same form names it alike.
+                    passed = policy.admit(encode(passed_text), options, encoding=encoding)
+                    self.assertEqual((passed.outcome, passed.ingress), (tp.OUTCOME_PASS, ingress))
+
+    def test_a_long_diagnostic_arrives_whole(self) -> None:
+        # An unknown pack ID of 1500 letters under an intact checksum: the words name it, longer
+        # than the first buffer the binding offers.
+        pack = "x" * 1500 + "-text@1"
+        body = f"tp1:{EDITION_ID}:{pack}"
+        pinned = f"{body}:{hashlib.sha256(body.encode('ascii')).hexdigest()[:16]}"
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.Policy.parse(pinned)
+        start = len(f"tp1:{EDITION_ID}:")
+        self.assertEqual((ctx.exception.kind, ctx.exception.span), (tp.PolicyErrorKind.UNKNOWN_ID, (start, start + len(pack))))
+        self.assertEqual(str(ctx.exception), f"unknown preset, rule or pack ID: {pack} (bytes {start}..{start + len(pack)})")
+        self.assertGreater(len(str(ctx.exception)), tp._diagnosed.__defaults__[0])  # type: ignore[index]
 
     def test_too_large_to_check_names_the_resource_its_maximum_and_the_size(self) -> None:
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"scalars": {"max": 4000}}) as policy:
@@ -943,7 +1027,9 @@ class TestTextPolicyBindings(unittest.TestCase):
                     self.assertEqual(accepted_record(native), want, vid)
                 else:
                     self.assertIsInstance(native, tp.Refused, vid)
-                    self.assertEqual(refusal_record(native), relocated(exp["refusal"], index), vid)
+                    want = relocated(exp["refusal"], index)
+                    want["ingress"].update(encoding="utf-16", offset_unit="code_points")
+                    self.assertEqual(refusal_record(native), want, vid)
 
         for pair in doc["equivalence_pairs"]:
             with self.subTest(pair=pair["id"]), tp.Policy.parse(pair["policy"]) as policy:
@@ -1019,22 +1105,28 @@ class TestReference(unittest.TestCase):
             return int(value)
 
         abi = f"{define('TP_ABI_VERSION_MAJOR')}.{define('TP_ABI_VERSION_MINOR')}"
-        experimental = str(define("TP_EXPERIMENTAL_ABI_VERSION"))
+        # The tier is the one the header's typed helper asks `tp_experimental_api` for.
+        (experimental,) = re.findall(r"tp_experimental_api\(UINT32_C\((\d+)\)\)", header)
         readme = README.read_text(encoding="utf-8")
         mjs = (BINDINGS_DIR.parent / "js/text-policy.mjs").read_text(encoding="utf-8")
         dts = (BINDINGS_DIR.parent / "js/text-policy.d.ts").read_text(encoding="utf-8")
         stated = {
             "README, opening": (readme, r"the stable interface, ABI (\d+\.\d+)", abi),
             "README, What stays fixed": (readme, r"a major and a minor version, now (\d+\.\d+)", abi),
-            "README, experimental": (readme, r"`TP_EXPERIMENTAL_ABI_VERSION` \((\d+)\)", experimental),
             "header comment, admission": (header, r"`TP_ABI_VERSION_MINOR`\n \*   \((\d+\.\d+)\)", abi),
-            "header comment, experimental": (header, r"`TP_EXPERIMENTAL_ABI_VERSION`, (\d+),", experimental),
             "text-policy.mjs": (mjs, r"export const EXPERIMENTAL_ABI_VERSION = (\d+);", experimental),
             "text-policy.d.ts": (dts, r"export declare const EXPERIMENTAL_ABI_VERSION: (\d+);", experimental),
         }
         for place, (text, pattern, want) in stated.items():
             with self.subTest(place):
                 self.assertEqual(re.findall(pattern, text), [want])
+        # The header names the current tier and the README no other, and neither names the
+        # version call and constant the table replaced.
+        self.assertEqual(set(re.findall(r"[Ee]xperimental tier (\d+)", header)), {experimental})
+        for place, text in (("header", header), ("README", readme)):
+            with self.subTest(place):
+                self.assertLessEqual(set(re.findall(r"[Ee]xperimental tier (\d+)", text)), {experimental})
+                self.assertEqual(re.findall(r"tp_experimental_abi_version|TP_EXPERIMENTAL_ABI_VERSION", text), [])
         self.assertEqual((f"{tp.ABI_VERSION_MAJOR}.{tp.ABI_VERSION_MINOR}", str(tp.EXPERIMENTAL_ABI_VERSION)), (abi, experimental))
         for text, kind in ((mjs, "export const"), (dts, "export declare const")):
             major = re.findall(rf"{kind} ABI_VERSION_MAJOR(?:: | = )(\d+);", text)
@@ -1214,18 +1306,18 @@ class TestRecordTypes(unittest.TestCase):
                 add(*python_record(cleaned.admission))
         add(*python_record(tp.transform(REMOVE_ETX, "\U0001F600\u0003", options)))
         add(*python_record(tp.transform(REMOVE_ETX, b"a\xff", options)))
-        lib, out = tp._get_library(), tp._TpCleaningPtr()
+        x, out = tp._get_library().experimental, tp._TpCleaningPtr()
         for data in (b"a\x03", b"a\xff"):
             buf, length = tp._bytes_arg(data)
             recipe, recipe_len = tp._bytes_arg(REMOVE_ETX.encode())
-            status = lib.tp_transform_bytes(
-                recipe, recipe_len, tp.ENCODING_UTF8, buf, length, ctypes.byref(options), ctypes.byref(out), None, 0, None
+            status = x.transform_bytes(
+                recipe, recipe_len, tp.ENCODING_UTF8, buf, length, ctypes.byref(options), ctypes.byref(out), None
             )
             self.assertEqual(status, tp.STATUS_OK)
             try:
-                c = tp._read_json(lambda b, cap, n: lib.tp_cleaning_json(out, b, cap, n), "tp_cleaning_json")
+                c = tp._read_json(lambda b, cap, n: x.cleaning_json(out, b, cap, n), "tp_cleaning_json")
             finally:
-                lib.tp_cleaning_free(out)
+                x.cleaning_free(out)
             add("cleaning" if "history" in c else "malformed_input", c)
         self.assertEqual({entry["shape"] for entry in entries}, set(record_types.SHAPES))
         self.assertEqual(record_types.check_records(entries), [])
@@ -1341,11 +1433,13 @@ class TestCleaning(unittest.TestCase):
         assert cleaned.admission.findings is not None
         self.assertEqual(cleaned.admission.findings["items"][0]["location"]["span"], [2, 3])
         self.assertEqual(cleaned.proposed[2:3], "\u0007")
-        # Its descriptions quote the proposed text.
-        self.assertEqual(
-            cleaned.admission.descriptions,
-            [f"{_found('controls-except-lf@1')} (U+0007 BELL) after '\U0001F600b'"],
-        )
+        # Its descriptions come from the refusal alone.
+        self.assertEqual(cleaned.admission.descriptions, [f"{_found('controls-except-lf@1')} (U+0007 BELL)"])
+        # The changes count code points of the str passed, the admission code points of the
+        # proposed text it read as UTF-8, and each ingress says so.
+        self.assertEqual(cleaned.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"})
+        utf8_in_code_points = {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "code_points"}
+        self.assertEqual((cleaned.admission.ingress, cleaned.admission.findings["ingress"]), (utf8_in_code_points,) * 2)
 
     def test_recipe_errors_unavailable_editions_and_malformed_input_are_told_apart(self) -> None:
         options = tp.Options.for_max_input(64)
@@ -1404,23 +1498,26 @@ def _lending(data: bytes) -> object:
 
 
 class _WithoutExperimental:
-    """The real library as a later release could ship it: another experimental version, without
-    any of this binding's experimental calls."""
-
-    EXPERIMENTAL = {
-        line.split()[0]
-        for line in (BINDINGS_DIR.parents[1] / "abi/symbols.txt").read_text(encoding="utf-8").splitlines()
-        if line.endswith(" experimental") and not line.startswith("tp_experimental_abi_version ")
-    }
+    """The real library as a build without experimental tier 7 could ship it: `tp_experimental_api`
+    gives no table."""
 
     def __init__(self, lib: ctypes.CDLL) -> None:
         self._lib = lib
-        self.tp_experimental_abi_version = lambda: tp.EXPERIMENTAL_ABI_VERSION + 1
+        self.tp_experimental_api = lambda version: None
 
     def __getattr__(self, name: str) -> object:
-        if name in self.EXPERIMENTAL:
-            raise AttributeError(f"undefined symbol: {name}")
         return getattr(self._lib, name)
+
+
+class _Table:
+    """The real experimental table with the given members replaced."""
+
+    def __init__(self, table: object, **members: object) -> None:
+        self._table = table
+        vars(self).update(members)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._table, name)
 
 
 # Field-trial texts: hidden characters, direction marks, decomposed accents, emoji, lookalikes,
@@ -1456,7 +1553,8 @@ def check_policies() -> list[tp.Policy]:
 
 
 class TestCheck(unittest.TestCase):
-    """`Policy.check` gives exactly what admit, descriptions and an empty-recipe cleaning give."""
+    """`Policy.check` gives what admit and an empty-recipe cleaning give, with each refusal
+    description followed by the text before its finding."""
 
     def test_a_check_gives_what_the_three_steps_give(self) -> None:
         options = tp.Options.for_max_input(4096)
@@ -1473,12 +1571,17 @@ class TestCheck(unittest.TestCase):
                                 assert isinstance(cleaned, tp.Cleaned)
                                 expected = tp.Checked(
                                     accepted=True, text=admitted.text, messages=[], checks_not_run=[],
-                                    changes=cleaned.changes or [],
+                                    changes=cleaned.changes or [], ingress=admitted.ingress,
                                 )
                             else:
                                 assert admitted.findings is not None and admitted.descriptions is not None
                                 messages: list[tp.CheckMessage] = []
-                                for item, words in zip(admitted.findings["items"], admitted.descriptions, strict=True):
+                                contextual = [message["text"] for message in checked.messages]
+                                for item, words, said in zip(
+                                    admitted.findings["items"], admitted.descriptions, contextual, strict=True
+                                ):
+                                    # The context follows the context-free words, when there is any.
+                                    self.assertTrue(said == words or said.startswith(f"{words} "), (said, words))
                                     reason_id = item["reasons"][0]["id"]
                                     explained = tp.explain(reason_id)
                                     assert explained is not None
@@ -1488,10 +1591,11 @@ class TestCheck(unittest.TestCase):
                                         else [location["spans"][0][0], location["spans"][-1][1]] if location["kind"] == "disjoint"
                                         else location["span"]
                                     )
-                                    messages.append({"id": reason_id, "next_step": explained[1], "span": span, "text": words})
+                                    messages.append({"id": reason_id, "next_step": explained[1], "span": span, "text": said})
                                 expected = tp.Checked(
                                     accepted=False, text=None, messages=messages,
                                     checks_not_run=admitted.findings["checks_not_run"], changes=[],
+                                    ingress=admitted.ingress,
                                 )
                             self.assertEqual(checked, expected)
 
@@ -1508,13 +1612,32 @@ class TestCompatibility(unittest.TestCase):
     """The binding refuses a library it was not written for before it makes a call it cannot
     make safely."""
 
-    def test_a_library_without_this_bindings_experimental_calls_still_admits(self) -> None:
-        self.assertIn("tp_admission_finding_describe", _WithoutExperimental.EXPERIMENTAL)
+    def test_a_library_without_the_experimental_tier_still_admits_and_refuses(self) -> None:
         lib = tp._configure_library(_WithoutExperimental(tp._get_library()))  # type: ignore[arg-type]
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as built, mock.patch.object(built, "_lib", lib):
-            refused = built.admit("a\u0007", tp.Options.for_max_input(64))
+        self.assertIsNone(lib.experimental)
+        options = tp.Options.for_max_input(64)
+        with mock.patch.object(tp, "_get_library", return_value=lib), tp.Policy.build(
+            edition=EDITION_ID, preset="prose@1"
+        ) as policy:
+            self.assertEqual(policy.admit("a", options).text, "a")
+            refused = policy.admit("a\u0007", options)
             assert isinstance(refused, tp.Refused)
             self.assertEqual((refused.violations.total, refused.findings, refused.descriptions), (1, None, None))
+            self.assertEqual(refused.ingress["offset_unit"], "code_points")
+            # Every experimental call raises without a table to call through.
+            for name, call in (
+                ("inspect", lambda: tp.inspect(EDITION_ID, "a", options)),
+                ("transform", lambda: tp.transform(REMOVE_ETX, "a", options)),
+                ("clean", lambda: policy.clean(REMOVE_ETX, b"a", options)),
+                ("check", lambda: policy.check("a", options)),
+                ("scalar_labels", lambda: tp.scalar_labels(EDITION_ID, "a")),
+            ):
+                with self.subTest(name), self.assertRaises(tp.TextPolicyError) as ctx:
+                    call()
+                self.assertEqual(
+                    (ctx.exception.status, str(ctx.exception)),
+                    (tp.STATUS_UNSUPPORTED, "the library has no experimental tier 7, which this binding uses"),
+                )
 
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
         # Another major version, older or newer, the ABI numbers before major and minor, or an earlier
@@ -1535,41 +1658,30 @@ class TestCompatibility(unittest.TestCase):
             self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
         self.assertNotIn(stand_in.resolve(), tp._LIB_CACHE)
 
-    def test_inspection_of_another_version_or_format_is_refused_before_the_library_inspects(self) -> None:
+    def test_inspection_of_another_format_is_refused_before_the_library_inspects(self) -> None:
         lib = tp._get_library()
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
-        cases = [
-            ({"tp_experimental_abi_version": lambda: 7}, "the library implements experimental ABI 7; this binding uses 6"),
-            (
-                {"tp_inspection_format": _lending(b"inspection-experimental-4")},
-                "the library writes inspection format 'inspection-experimental-4'; "
-                "this binding reads 'inspection-experimental-3'",
-            ),
-        ]
-        for patches, message in cases:
-            with mock.patch.multiple(lib, tp_inspect_bytes=never, tp_inspect_utf16=never, **patches):
-                for data in ("a", b"a"):
-                    with self.subTest(message, data=data), self.assertRaises(tp.TextPolicyError) as ctx:
-                        tp.inspect(EDITION_ID, data, options, occurrences=1)
-                    self.assertEqual((ctx.exception.status, str(ctx.exception)), (tp.STATUS_UNSUPPORTED, message))
-                # Admission does not depend on inspection.
-                with tp.Policy.build(**NO_RULES) as policy:
-                    self.assertEqual(policy.admit("a", options).text, "a")
+        table = _Table(
+            lib.experimental, inspection_format=_lending(b"inspection-experimental-4"), inspect_bytes=never, inspect_utf16=never
+        )
+        with mock.patch.object(lib, "experimental", table):
+            for data in ("a", b"a"):
+                with self.subTest(data=data), self.assertRaises(tp.TextPolicyError) as ctx:
+                    tp.inspect(EDITION_ID, data, options, occurrences=1)
+                self.assertEqual(
+                    (ctx.exception.status, str(ctx.exception)),
+                    (
+                        tp.STATUS_UNSUPPORTED,
+                        "the library writes inspection format 'inspection-experimental-4'; "
+                        "this binding reads 'inspection-experimental-3'",
+                    ),
+                )
+            # Admission does not depend on inspection.
+            with tp.Policy.build(**NO_RULES) as policy:
+                self.assertEqual(policy.admit("a", options).text, "a")
         never.assert_not_called()
         self.assertEqual(tp.inspect(EDITION_ID, "a", options).format, tp.INSPECTION_FORMAT)
-
-    def test_cleaning_of_another_experimental_version_is_refused_before_the_library_cleans(self) -> None:
-        lib = tp._get_library()
-        options = tp.Options.for_max_input(64)
-        never = mock.Mock(side_effect=AssertionError("the library was asked to clean"))
-        calls = {name: never for name in ("tp_transform_bytes", "tp_transform_utf16", "tp_clean_bytes", "tp_clean_utf16")}
-        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 7, **calls), tp.Policy.build(**NO_RULES) as policy:
-            for clean in (lambda: tp.transform(REMOVE_ETX, "a", options), lambda: policy.clean(REMOVE_ETX, b"a", options)):
-                with self.assertRaises(tp.TextPolicyError) as ctx:
-                    clean()
-                self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
-        never.assert_not_called()
 
 
 class TestCaps(unittest.TestCase):

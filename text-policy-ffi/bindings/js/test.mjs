@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,8 +77,8 @@ function acceptedRecord({ counts, ingress, repairs }) {
   return { counts, ingress, repairs };
 }
 
-function refusalRecord({ at, counts, diagnostic, violations }) {
-  const record = asRecord({ at, counts, violations });
+function refusalRecord({ at, counts, diagnostic, ingress, violations }) {
+  const record = asRecord({ at, counts, ingress, violations });
   return diagnostic === null ? record : { ...record, diagnostic };
 }
 
@@ -86,14 +87,15 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 1, 6, "inspection-experimental-3"],
+    [1, 1, 7, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
   );
   assert.equal(tp.wasm.exports.tp_abi_version(), (ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR);
-  assert.equal(tp.wasm.exports.tp_experimental_abi_version(), EXPERIMENTAL_ABI_VERSION);
+  assert.notEqual(tp.wasm.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION), 0);
+  assert.equal(tp.wasm.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION - 1), 0);
 
   // With no argument the binding loads text_policy_ffi.wasm beside itself, where a package puts
   // it; this source directory has none.
@@ -101,7 +103,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 6);
+  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 7);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -1017,7 +1019,9 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
         assert.deepEqual(acceptedRecord(native), want, id);
       } else {
         assert.equal(native.outcome, OUTCOME_REFUSE, id);
-        assert.deepEqual(refusalRecord(native), relocated(expected.refusal, inputs), id);
+        const want = relocated(expected.refusal, inputs);
+        want.ingress = { ...want.ingress, encoding: "utf-16", offset_unit: "utf16_units" };
+        assert.deepEqual(refusalRecord(native), want, id);
       }
     } finally {
       policy.dispose();
@@ -1183,25 +1187,30 @@ function stubModule(functions, data) {
 const i32 = (value) => [0x41, ...leb(value)];
 const UNREACHABLE = [0x00];
 
+/** The functions the real module exports, which a stub module exports too. */
+const MODULE_FUNCTIONS = WebAssembly.Module.exports(new WebAssembly.Module(await readFile(WASM_URL)))
+  .filter((entry) => entry.kind === "function")
+  .map((entry) => entry.name);
+
 /**
- * A module of ABI `abi` whose inspection reports `inspectionAbi` and the format `tag`, and whose
- * inspection entry points trap when called.
+ * A module of ABI `abi` that exports every function the real module does, each trapping when
+ * called, except that `tp_experimental_api(7)` is nonzero only when `experimental` and the
+ * inspection format is `tag`.
  */
-function stubLibrary(abi, inspectionAbi, tag) {
+function stubLibrary(abi, experimental, tag) {
   const bytes = new TextEncoder().encode(tag);
   // local.get 0; i32.const 1024; i32.store; local.get 1; i32.const len; i32.store; i32.const 0
   const lend = [0x20, 0, ...i32(1024), 0x36, 2, 0, 0x20, 1, ...i32(bytes.length), 0x36, 2, 0, ...i32(0)];
+  // (local.get 0 == 7) * 1024: a table pointer for tier 7 alone.
+  const table = [0x20, 0, ...i32(EXPERIMENTAL_ABI_VERSION), 0x46, ...i32(1024), 0x6c];
   return stubModule(
     {
+      ...Object.fromEntries(MODULE_FUNCTIONS.map((name) => [name, [0, UNREACHABLE]])),
       tp_abi_version: [0, i32(abi)],
-      tp_experimental_abi_version: [0, i32(inspectionAbi)],
+      tp_experimental_api: [1, experimental ? table : i32(0)],
       tp_inspection_format: [2, lend],
       tp_wasm_alloc: [1, i32(2048)],
       tp_wasm_dealloc: [2, i32(0)],
-      tp_inspect_bytes: [8, UNREACHABLE],
-      tp_inspect_utf16: [7, UNREACHABLE],
-      tp_review_bytes: [9, UNREACHABLE],
-      tp_review_utf16: [8, UNREACHABLE],
     },
     bytes,
   );
@@ -1209,41 +1218,42 @@ function stubLibrary(abi, inspectionAbi, tag) {
 
 const unsupported = (message) => (err) =>
   err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED && err.message === message;
+const NO_TIER = `the module does not implement experimental tier ${EXPERIMENTAL_ABI_VERSION}, which this binding uses`;
 
 test("a module of another ABI is refused when it loads", async () => {
   // Another major version, older or newer, the ABI numbers before major and minor, or an earlier
   // minor version.
   for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"], [0x1_0000, "1.0"]]) {
     await assert.rejects(
-      loadTextPolicy(stubLibrary(abi, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT)),
+      loadTextPolicy(stubLibrary(abi, true, INSPECTION_FORMAT)),
       unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.1 or a later 1.x`),
     );
   }
   // A later minor version of the same major loads.
-  await loadTextPolicy(stubLibrary(0x1_0007, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
+  await loadTextPolicy(stubLibrary(0x1_0007, true, INSPECTION_FORMAT));
 });
 
-test("inspection of another version or format is refused before the module inspects", async () => {
+test("inspection without the tier or of another format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
-  for (const [inspectionAbi, tag, message] of [
-    [7, INSPECTION_FORMAT, "the module implements experimental ABI 7; this binding uses 6"],
+  for (const [experimental, tag, message] of [
+    [false, INSPECTION_FORMAT, NO_TIER],
     [
-      EXPERIMENTAL_ABI_VERSION,
+      true,
       "inspection-experimental-4",
       'the module writes inspection format "inspection-experimental-4"; this binding reads "inspection-experimental-3"',
     ],
   ]) {
-    const stub = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, inspectionAbi, tag));
+    const stub = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, experimental, tag));
     for (const input of ["a", new Uint8Array([0x61])]) {
       assert.throws(() => stub.inspect(EDITION_ID, input, caps), unsupported(message));
       assert.throws(() => stub.review(EDITION_ID, input, caps), unsupported(message));
-      if (inspectionAbi !== EXPERIMENTAL_ABI_VERSION) {
+      if (!experimental) {
         assert.throws(() => stub.transform(REMOVE_ETX, input, caps), unsupported(message));
       }
     }
   }
   // A compatible stub gets as far as its inspection entry point, which traps.
-  const compatible = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT));
+  const compatible = await loadTextPolicy(stubLibrary((ABI_VERSION_MAJOR << 16) | ABI_VERSION_MINOR, true, INSPECTION_FORMAT));
   assert.throws(() => compatible.inspect(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   assert.throws(() => compatible.review(EDITION_ID, "a", caps), WebAssembly.RuntimeError);
   // The real module reports what the binding reads, and every result carries the format.
@@ -1450,6 +1460,7 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
                   accepted: true,
                   changes: policy.clean(`tx-experimental-1:${EDITION_ID}:`, input, options).changes,
                   checks_not_run: [],
+                  ingress: admitted.ingress,
                   messages: [],
                   text: admitted.text,
                 }
@@ -1457,10 +1468,22 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
                   accepted: false,
                   changes: [],
                   checks_not_run: admitted.findings.checks_not_run,
+                  ingress: admitted.ingress,
                   messages: messages(admitted),
                   text: null,
                 };
-          assert.deepEqual(policy.check(input, options), expected, JSON.stringify(text));
+          // A check's words start with the description and add what needs the input, such as the
+          // text before the finding, which a description, from the refusal alone, leaves out.
+          const checked = policy.check(input, options);
+          checked.messages.forEach((message, i) => {
+            const description = expected.messages[i]?.text;
+            assert.ok(
+              typeof description === "string" && message.text.startsWith(description),
+              `${JSON.stringify(message.text)} for ${JSON.stringify(description)}`,
+            );
+            message.text = description;
+          });
+          assert.deepEqual(checked, expected, JSON.stringify(text));
         }
       }
     });
@@ -1658,26 +1681,29 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     const { explanation, nextStep } = tp.explain(second.reasons[0].id);
     assert.ok(explanation.length > 0 && nextStep.startsWith("Remove"));
     assert.equal(tp.explain("cr@2"), null);
-    // Each finding in words, from the catalogue's phrases, quoting the text before it.
+    // Each finding in words, from the catalogue's phrases and what the refusal kept alone.
     const { rules, reasons } = tp.catalogue();
     const found = (id) => [...rules, ...reasons].find((entry) => entry.id === id).found;
     assert.deepEqual(refused.descriptions, [
+      `${found("repertoire:outside_repertoire")} (U+1F600 GRINNING FACE)`,
+      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE)`,
+    ]);
+    // A check, which has the input, quotes the text before each finding.
+    const texts = (input) => username.check(input, username.optionsForText(40)).messages.map((message) => message.text);
+    assert.deepEqual(texts("A\u{1F600}\u{200B}ice"), [
       `${found("repertoire:outside_repertoire")} (U+1F600 GRINNING FACE) after 'A'`,
       `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'A\u{1F600}'`,
     ]);
     // The quoted text is cut between graphemes, never inside an emoji's two UTF-16 units.
-    const emoji = username.admit(`a${"\u{1F600}".repeat(5)}b\u{200B}`, username.optionsForText(40));
     assert.equal(
-      emoji.descriptions.at(-1),
+      texts(`a${"\u{1F600}".repeat(5)}b\u{200B}`).at(-1),
       `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'a${"\u{1F600}".repeat(5)}b'`,
     );
     const short = username.admit("ab", username.optionsForText(40));
     assert.deepEqual(short.descriptions, [`${found("limit:min")} (2 graphemes, at least 3)`]);
-    // A cleaning's refusal quotes its proposed text.
+    // A cleaning's refusal describes itself as any refusal does.
     const cleaned = username.clean(REMOVE_ETX, "\u0003Jo\u{200B}hn", username.optionsForText(40));
-    assert.deepEqual(cleaned.admission.descriptions, [
-      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'Jo'`,
-    ]);
+    assert.deepEqual(cleaned.admission.descriptions, [`${found("invisibles@1")} (U+200B ZERO WIDTH SPACE)`]);
   } finally {
     username.dispose();
   }
@@ -1798,4 +1824,130 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
   );
   assert.throws(() => tp.transform(42, "a", options), TypeError);
   assert.throws(() => tp.transform(REMOVE_ETX, "abc", tp.Options.forMaxInput(4)), tooLarge);
+});
+
+test("a refusal names its input's form and units, as a pass does", () => {
+  const options = tp.Options.forMaxInput(1024);
+  withPolicy({ ...PROSE_STRIP, actions: { "bidi-controls@1": "reject" } }, (policy) => {
+    const text = "\u{FEFF}a\u{202E}b";
+    const units = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
+    for (const [input, encoding, ingress, span] of [
+      // A string is located in its code units, and its leading U+FEFF is text.
+      [text, undefined, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" }, [2, 3]],
+      [new TextEncoder().encode(text), undefined, { consumed_signature: [0, 3], encoding: "utf-8", offset_unit: "bytes" }, [4, 7]],
+      [
+        new Uint8Array([0xff, 0xfe, 0x61, 0x00, 0x2e, 0x20, 0x62, 0x00]),
+        "utf-16le",
+        { consumed_signature: [0, 2], encoding: "utf-16le", offset_unit: "bytes" },
+        [4, 6],
+      ],
+      [u16ArrayToNativeBytes(units), "utf-16", { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" }, [2, 3]],
+    ]) {
+      const refused = policy.admit(input, options, { encoding });
+      assert.equal(refused.outcome, OUTCOME_REFUSE);
+      assert.deepEqual([refused.ingress, refused.violations[0].location.span], [ingress, span], ingress.encoding);
+      assert.deepEqual(refused.findings.ingress, ingress, ingress.encoding);
+      assert.deepEqual(policy.check(input, options, { encoding }).ingress, ingress, ingress.encoding);
+    }
+
+    // A cleaning's admission is located in UTF-16 code units of the proposed text, and says so;
+    // the cleaning's own `ingress` names the input it was given.
+    const cleaned = policy.clean(REMOVE_ETX, "\u{1F600}\u0003\u{202E}", options);
+    const proposedIngress = { consumed_signature: null, encoding: "utf-8", offset_unit: "utf16_units" };
+    assert.deepEqual(cleaned.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
+    assert.equal(cleaned.admission.outcome, OUTCOME_REFUSE);
+    assert.deepEqual([cleaned.admission.ingress, cleaned.admission.findings.ingress], [proposedIngress, proposedIngress]);
+    assert.deepEqual(cleaned.admission.findings.items[0].location.span, [2, 3]);
+    assert.equal(cleaned.proposed.slice(2, 3), "\u{202E}");
+    assert.deepEqual(tp.transform(REMOVE_ETX, new Uint8Array([0x61, 0x03]), options).ingress, {
+      consumed_signature: null,
+      encoding: "utf-8",
+      offset_unit: "bytes",
+    });
+  });
+});
+
+/**
+ * The bound API of the real module with its exports changed by `change`, which gets a copy of
+ * them and returns the exports the binding sees.
+ */
+async function loadWithExports(change) {
+  const compiled = new WebAssembly.Module(await readFile(WASM_URL));
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async (...args) => ({ exports: change({ ...(await instantiate(...args)).exports }) });
+  try {
+    return await loadTextPolicy(compiled);
+  } finally {
+    WebAssembly.instantiate = instantiate;
+  }
+}
+
+test("without the experimental tier, admission works and the experimental calls throw without calling the module", async () => {
+  const experimental = (name) =>
+    /^tp_(admission_finding|admission_checks|inspect|review|transform|clean|check_|scalar_name)/.test(name);
+  // Every experimental export left in place throws if the binding calls it.
+  const trapped = (exports) => {
+    for (const name of Object.keys(exports).filter(experimental)) {
+      exports[name] = () => {
+        throw new Error(`the binding called ${name}`);
+      };
+    }
+    return exports;
+  };
+  const variants = {
+    // The tier is absent: tp_experimental_api(7) is NULL and no experimental name is exported.
+    "no tier": (exports) => {
+      for (const name of Object.keys(exports).filter(experimental)) {
+        delete exports[name];
+      }
+      return { ...exports, tp_experimental_api: () => 0 };
+    },
+    // The module claims the tier but lacks a call the binding makes.
+    "a call missing": (exports) => {
+      delete exports.tp_admission_finding_describe;
+      return trapped(exports);
+    },
+  };
+  const caps = tp.Options.forMaxInput(1024);
+  for (const [variant, change] of Object.entries(variants)) {
+    const lacking = await loadWithExports(change);
+    const policy = lacking.Policy.build({ ...NO_RULES, actions: { "bidi-controls@1": "reject" } });
+    try {
+      const passed = policy.admit("Alice", caps);
+      assert.deepEqual([passed.outcome, passed.text], [OUTCOME_PASS, "Alice"], variant);
+      const refused = policy.admit("a\u{202E}b", caps);
+      assert.equal(refused.outcome, OUTCOME_REFUSE, variant);
+      assert.deepEqual(refused.violations[0].location, { kind: "exact", span: [1, 2] }, variant);
+      assert.deepEqual(refused.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" }, variant);
+      assert.deepEqual([refused.findings, refused.descriptions], [null, null], variant);
+      for (const call of [
+        () => lacking.inspect(EDITION_ID, "a", caps),
+        () => lacking.review(EDITION_ID, "a", caps),
+        () => lacking.transform(REMOVE_ETX, "a", caps),
+        () => lacking.scalarLabels(EDITION_ID, "a"),
+        () => policy.clean(REMOVE_ETX, "a", caps),
+        () => policy.check("a", caps),
+      ]) {
+        assert.throws(call, unsupported(NO_TIER), `${variant}: ${call}`);
+      }
+    } finally {
+      policy.dispose();
+    }
+  }
+});
+
+test("a long parse diagnostic arrives whole", () => {
+  // A pin with a valid checksum, the first 16 hex digits of the SHA-256 of what precedes it,
+  // naming a rule this module does not know: the diagnostic quotes the ID.
+  const id = `${"x".repeat(3000)}@1`;
+  const body = `tp1:${EDITION_ID}:any:${id}=reject`;
+  const pinned = `${body}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
+  const start = body.indexOf(id);
+  assert.throws(
+    () => tp.Policy.parse(pinned),
+    (err) =>
+      err.status === STATUS_POLICY_ERROR &&
+      err.kindName === "POLICY_ERROR_UNKNOWN_ID" &&
+      err.message === `unknown preset, rule or pack ID: ${id} (bytes ${start}..${start + id.length})`,
+  );
 });
