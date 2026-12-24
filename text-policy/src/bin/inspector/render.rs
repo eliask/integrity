@@ -1509,6 +1509,8 @@ pub(super) struct Hint {
     /// Each control inside a line the command replaces with a space instead of deleting it, and
     /// where it is in the input.
     pub(super) in_line: Vec<(char, Range<usize>)>,
+    /// Each ligature the policy refuses, which the command spells as letters.
+    pub(super) ligatures: Vec<char>,
     /// What the policy would still refuse after the command, place counts by subject; empty when
     /// it would accept, `None` when the command could not be tried within the caps.
     pub(super) remains: Option<Vec<String>>,
@@ -2400,6 +2402,14 @@ fn hint_lines(
             "  U+{cp:04X} {} at {line}:{column} is inside a line, where it may have stood for a \
              character, such as ] in text from a PDF: the command writes a space there; for ], \
              write --replace U+{cp:04X}=U+005D",
+            names::name(edition, *c)
+        )?;
+    }
+    for c in &hint.ligatures {
+        writeln!(
+            out,
+            "  the policy refuses U+{:04X} {}, so the command spells it as letters",
+            u32::from(*c),
             names::name(edition, *c)
         )?;
     }

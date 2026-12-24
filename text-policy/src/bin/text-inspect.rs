@@ -2528,6 +2528,7 @@ fn suggest(
         command: change_list::shell_line(&words),
         check_only,
         in_line: suggestion.in_line,
+        ligatures: suggestion.ligatures,
         remains,
     })
 }

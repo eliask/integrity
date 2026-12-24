@@ -171,8 +171,8 @@ fn inside_a_line(text: &[(usize, char)], offset: usize) -> bool {
     inside(before) && inside(after) && (visible(before) || visible(after))
 }
 
-/// The Latin ligatures NFKC spells as letters, with their letters: a search for `flow` misses
-/// U+FB02 `ow`. Compatibility decompositions never change, under Unicode's stability policy.
+/// The Latin ligatures NFKC spells as letters, with their letters, for a hint whose policy
+/// refuses one. Compatibility decompositions never change, under Unicode's stability policy.
 const LIGATURES: [(char, &str); 7] = [
     ('\u{FB00}', "U+0066+U+0066"),
     ('\u{FB01}', "U+0066+U+0069"),
@@ -196,13 +196,15 @@ pub(super) struct Suggestion {
     /// Each control inside a line, which the operations replace with a space instead of deleting,
     /// with its place in the input.
     pub(super) in_line: Vec<(char, Range<usize>)>,
+    /// Each ligature the policy refuses, which the operations spell as letters.
+    pub(super) ligatures: Vec<char>,
 }
 
 /// What `refused` suggests for `text`, the input's characters, or `None` when nothing it names
 /// has an operation. A control inside a line is replaced with a space, never deleted, since it
 /// may have stood for a character; a tab or BELL, which separated cells, becomes a space, and a
-/// Word line break (VT) or NEL a line feed. Ligatures in the text are spelled out when anything
-/// else is suggested, so the cleaned text reads as letters.
+/// Word line break (VT) or NEL a line feed. A ligature the policy refuses is spelled as letters;
+/// the hint fixes what the policy refuses and nothing more.
 pub(super) fn suggested_operations(
     refused: &Refused,
     text: &[(usize, char)],
@@ -213,6 +215,15 @@ pub(super) fn suggested_operations(
     let (mut separators, mut collapse, mut fold, mut nfkc, mut breaks) =
         (Vec::new(), false, false, false, false);
     for violation in refused.violations() {
+        // A refused ligature, by a rule or the repertoire, is spelled as letters.
+        if let Some(scalar) = violation.reason().kind().and_then(MatchKind::scalar)
+            && LIGATURES.iter().any(|&(ligature, _)| ligature == scalar)
+        {
+            if !suggestion.ligatures.contains(&scalar) {
+                suggestion.ligatures.push(scalar);
+            }
+            continue;
+        }
         let Reason::Rule { id, kind } = violation.reason() else {
             continue;
         };
@@ -301,19 +312,21 @@ pub(super) fn suggested_operations(
         args.extend(["--replace".to_owned(), "U+000A=SPACE".to_owned()]);
         collapse = true;
     }
+    // NFKC spells ligatures itself.
+    if nfkc {
+        suggestion.ligatures.clear();
+    }
+    suggestion.ligatures.sort_unstable();
+    for (ligature, letters) in LIGATURES {
+        if suggestion.ligatures.contains(&ligature) {
+            args.extend([
+                "--replace".to_owned(),
+                format!("U+{:04X}={letters}", u32::from(ligature)),
+            ]);
+        }
+    }
     if args.is_empty() && !suggestion.strip_signature && !fold && !nfkc && !collapse {
         return None;
-    }
-    // NFKC spells ligatures itself.
-    if !nfkc {
-        for (ligature, letters) in LIGATURES {
-            if text.iter().any(|&(_, c)| c == ligature) {
-                args.extend([
-                    "--replace".to_owned(),
-                    format!("U+{:04X}={letters}", u32::from(ligature)),
-                ]);
-            }
-        }
     }
     for (wanted, flag) in [
         (fold, "--fold-width"),

@@ -5321,24 +5321,28 @@ fn hint_faults(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Vec<String
     if previewed.contains("may have stood for a character") {
         fault(format!("deletes a control inside a line: {previewed}"));
     }
-    // A cleaned text reads as letters, not ligatures.
-    let mut written = words.clone();
-    let at = usize::from(written.first() == Some(&"clean"));
-    written.insert(at, "--write");
-    let accepted = run(&written);
-    if accepted.status.code() == Some(0)
-        && String::from_utf8_lossy(&accepted.stdout)
-            .contains(|c| ('\u{FB00}'..='\u{FB06}').contains(&c))
-    {
-        fault("the accepted text keeps a ligature".to_owned());
+    // A hint fixes what the policy refuses and nothing more: it spells a ligature out only when
+    // the policy refuses it, and says so.
+    for pair in words.windows(2).filter(|pair| pair[0] == "--replace") {
+        let ligature = pair[1]
+            .strip_prefix("U+FB0")
+            .and_then(|rest| rest.chars().next())
+            .filter(|digit| ('0'..='6').contains(digit));
+        if let Some(digit) = ligature
+            && !report.contains(&format!("  the policy refuses U+FB0{digit}"))
+        {
+            fault(format!(
+                "replaces a ligature the policy does not refuse: {command}"
+            ));
+        }
     }
     faults
 }
 
 /// Every hint a refusal prints, run exactly as printed over the report fixtures, the samples
 /// the field testers reported and every battery case, gives acceptance or names what remains,
-/// never deletes a control that may have stood for a character, and leaves no ligature in the
-/// accepted text.
+/// never deletes a control that may have stood for a character, and changes nothing the policy
+/// does not refuse: a ligature is spelled out only where the policy refuses it.
 #[test]
 fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
     let fixtures = std::path::Path::new(FIXTURES);
@@ -5377,6 +5381,19 @@ fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
         &["--policy", "label.policy", "-"],
         &label_pdf,
     ));
+    // A repertoire that refuses a ligature: the hint spells it out and says why.
+    let cyrillic: &[&str] = &["--policy", "label@1", "--allow", "cyrillic-text@1", "-"];
+    let input = "\u{0434}\u{FB02}\u{0434}\u{3}x".as_bytes();
+    faults.extend(hint_faults(&hints, cyrillic, input));
+    let refused = text(&pipe(cyrillic, input)).to_owned();
+    assert!(
+        refused.contains("--replace U+FB02=U+0066+U+006C")
+            && refused.contains(
+                "  the policy refuses U+FB02 LATIN SMALL LIGATURE FL, so the command spells it as \
+                 letters\n"
+            ),
+        "{refused}"
+    );
     let cases = Json::parse(include_bytes!("../tools/battery/cases.json"));
     let mut inputs: Vec<Vec<u8>> = Vec::new();
     for set in ["samples", "names", "japanese"] {
