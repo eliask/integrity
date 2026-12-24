@@ -151,6 +151,7 @@ enum RuleIdInner {
     BlankSubstitutesV1,
     MixedScriptWordsV1,
     LatinLigaturesV1,
+    WordJoinersV1,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -188,6 +189,7 @@ impl RuleId {
     pub const BLANK_SUBSTITUTES_V1: Self = Self(RuleIdInner::BlankSubstitutesV1);
     pub const MIXED_SCRIPT_WORDS_V1: Self = Self(RuleIdInner::MixedScriptWordsV1);
     pub const LATIN_LIGATURES_V1: Self = Self(RuleIdInner::LatinLigaturesV1);
+    pub const WORD_JOINERS_V1: Self = Self(RuleIdInner::WordJoinersV1);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
@@ -221,6 +223,7 @@ impl RuleId {
         Self::BLANK_SUBSTITUTES_V1,
         Self::MIXED_SCRIPT_WORDS_V1,
         Self::LATIN_LIGATURES_V1,
+        Self::WORD_JOINERS_V1,
     ];
 
     pub const fn as_str(&self) -> &'static str {
@@ -325,7 +328,7 @@ impl RuleId {
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
                 matcher_priority: 14,
-                repair_priority: Some(10),
+                repair_priority: Some(11),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
@@ -355,13 +358,13 @@ impl RuleId {
             RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
                 id: "space-variants@1",
                 matcher_priority: 19,
-                repair_priority: Some(5),
+                repair_priority: Some(6),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
                 id: "hyphen-variants@1",
                 matcher_priority: 20,
-                repair_priority: Some(6),
+                repair_priority: Some(7),
                 impact: Some(RepairImpact::Layout),
             },
             RuleIdInner::NonstandardSeparatorsV1 => &RuleDescriptor {
@@ -373,13 +376,13 @@ impl RuleId {
             RuleIdInner::LineEndWhitespaceV1 => &RuleDescriptor {
                 id: "line-end-whitespace@1",
                 matcher_priority: 22,
-                repair_priority: Some(7),
+                repair_priority: Some(8),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
                 id: "outer-whitespace@1",
                 matcher_priority: 23,
-                repair_priority: Some(8),
+                repair_priority: Some(9),
                 impact: Some(RepairImpact::DiscardedWhitespace),
             },
             RuleIdInner::RepeatedSpacesV1 => &RuleDescriptor {
@@ -421,8 +424,14 @@ impl RuleId {
             RuleIdInner::LatinLigaturesV1 => &RuleDescriptor {
                 id: "latin-ligatures@1",
                 matcher_priority: 31,
-                repair_priority: Some(9),
+                repair_priority: Some(10),
                 impact: Some(RepairImpact::Spelling),
+            },
+            RuleIdInner::WordJoinersV1 => &RuleDescriptor {
+                id: "word-joiners@1",
+                matcher_priority: 32,
+                repair_priority: Some(5),
+                impact: Some(RepairImpact::Layout),
             },
         }
     }
@@ -495,7 +504,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 30 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 31 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

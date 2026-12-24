@@ -5415,7 +5415,7 @@
     },
     {
       "id": "direction-marks-label-name-final-repair",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:a6dfb9b14df2a491",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
       "input": {
         "kind": "str",
         "text": "\u05d3\u05d5\u05d3\u200f"
@@ -5458,7 +5458,7 @@
     },
     {
       "id": "direction-marks-label-inside-repair",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:a6dfb9b14df2a491",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
       "input": {
         "kind": "str",
         "text": "\u0635\u0648\u0631\u0629 photo.png\u200fx.exe"
@@ -5501,7 +5501,7 @@
     },
     {
       "id": "direction-marks-source-leading-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject:6a0c6c9686b9c318",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
       "input": {
         "kind": "str",
         "text": "\u200f// note\nx = 1\n"
@@ -5992,7 +5992,7 @@
     },
     {
       "id": "source-keeps-the-literal-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject:6a0c6c9686b9c318",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
       "input": {
         "kind": "str",
         "text": "fn f() {\r\n\tlet s = \"\u05e9\";  \r\n}\n"
@@ -6018,7 +6018,7 @@
     },
     {
       "id": "source-refuses-trojan-source",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject:6a0c6c9686b9c318",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
       "input": {
         "kind": "str",
         "text": "/* \u202e } if (admin) */"
@@ -6119,7 +6119,7 @@
     },
     {
       "id": "source-refuses-hidden-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject:6a0c6c9686b9c318",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
       "input": {
         "kind": "str",
         "text": "a\u00adb\u200fc\u2028d\u2800e\ufffcf\ufffeg\rh"

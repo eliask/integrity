@@ -172,6 +172,10 @@ impl InvisibleExemption {
             Self::RegisteredVariation => 3,
             Self::EmojiSequence => 4,
             Self::JoiningFormZwj => 5,
+            Self::JamoSeparator => 6,
+            Self::ReorderingCgj => 7,
+            Self::MetegJoiner => 8,
+            Self::ArabicLigatureControl => 9,
         }
     }
 }

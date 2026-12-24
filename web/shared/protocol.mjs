@@ -80,6 +80,8 @@ const VALID_MATCH_KINDS = Object.freeze([
   "blank_field",
   "ideographic_space_context",
   "mixed_script_word",
+  "repeated_word_break",
+  "mark_after_joiner",
 ]);
 const VALID_CONFLICT_CAUSES = Object.freeze(["still_matches", "changes_grapheme_segmentation"]);
 const VALID_ENCODING_ERRORS = Object.freeze([

@@ -1,7 +1,17 @@
-# Check the text an agent job will read before the agent runs. An issue, comment or pull
-# request body can carry instructions a reviewer cannot see, in tag characters or invisible
-# characters; source@1 refuses them, with direction controls and terminal controls. The agent
-# job needs: text-gate, so it starts only when every text passed.
+# Check the text an agent job will read before the agent runs, and give the agent exactly the
+# checked text. An issue, comment or pull request body can carry instructions a reviewer cannot
+# see, in tag characters or invisible characters; source@1 refuses them, with direction controls
+# and terminal controls.
+#
+# The gate is a pass on the exact value the agent consumes:
+# - text-gate writes each text to a file, checks those files and, only when every check passed,
+#   uploads them. The agent job needs: text-gate and reads the uploaded files, never the event
+#   or the API again, since an edit after the check would reach the agent unchecked.
+# - Every file is checked whole, so no --changed-lines, which reports only the lines a diff
+#   adds, and no --skip-binary, which skips a file with a NUL byte: both can exit 0 on text the
+#   policy refuses.
+# - Text the agent fetches later, such as a file it opens or a tool's result, needs its own
+#   check before the agent reads it.
 #
 # The texts reach the shell through env and are written to files with printf. Never put
 # ${{ github.event.* }} inside run: the shell would read the text as commands.
@@ -34,16 +44,30 @@ jobs:
           BODY: ${{ github.event.issue.body || github.event.pull_request.body }}
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          cd "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/agent-input"
+          cd "$RUNNER_TEMP/agent-input"
           printf '%s' "$TITLE" > title.txt
           printf '%s' "$BODY" > body.txt
           printf '%s' "$COMMENT" > comment.txt
-          # For right-to-left languages, which put direction marks between words, add
-          # --permit direction-marks@1.
           text-inspect --policy source@1 --format github title.txt body.txt comment.txt
+      # Runs only when the check passed. source@1 changes nothing, so these files are the
+      # checked values byte for byte.
+      - name: Hand the checked text to the agent job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agent-input
+          path: ${{ runner.temp }}/agent-input
+          if-no-files-found: error
+          retention-days: 1
 
   agent:
     needs: text-gate
     runs-on: ubuntu-24.04
     steps:
-      - run: echo "Run the agent here. It starts only when text-gate passed."
+      - name: Receive the checked text
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agent-input
+          path: ${{ runner.temp }}/agent-input
+      - name: Run the agent on the checked text
+        run: echo "Run the agent here on the files in $RUNNER_TEMP/agent-input, and on nothing it fetches unchecked."

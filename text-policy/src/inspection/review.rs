@@ -79,7 +79,7 @@ const NON_JOINER_REACH: usize = 4;
 /// the scan of scalar facts, which also classifies what `direction-marks@1`,
 /// `object-replacements@1` and `blank-substitutes@1` match; those three run so that a review
 /// counts their matches.
-pub const RULES: [RuleId; 24] = [
+pub const RULES: [RuleId; 25] = [
     RuleId::TAG_PAYLOADS_V1,
     RuleId::EMOJI_V1,
     RuleId::BIDI_CONTROLS_V1,
@@ -104,6 +104,7 @@ pub const RULES: [RuleId; 24] = [
     RuleId::BLANK_V1,
     RuleId::BLANK_SUBSTITUTES_V1,
     RuleId::MIXED_SCRIPT_WORDS_V1,
+    RuleId::WORD_JOINERS_V1,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
@@ -257,6 +258,7 @@ reasons! {
     ExcessiveMarks => UnusualText, "excessive-marks", "Excessive combining marks";
     Unassigned => UnusualText, "unassigned", "Unassigned character";
     Separator => UnusualText, "separator", "Nonstandard separator";
+    BomBeforeShebang => UnusualText, "bom-before-shebang", "Byte-order mark before #!";
     DirectionMark => Typography, "direction-mark", "Direction mark";
     Typography => Typography, "typography", "Compatibility character";
     Emoji => Typography, "emoji", "Emoji";
@@ -266,6 +268,7 @@ reasons! {
     SpaceVariant => Typography, "space-variant", "Space variant";
     HyphenVariant => Typography, "hyphen-variant", "Hyphen variant";
     SoftHyphen => Typography, "soft-hyphen", "Soft hyphen";
+    WordJoiner => Typography, "word-joiner", "Word joiner";
     Tab => Layout, "tab", "Tab";
     LineEnding => Layout, "line-ending", "CRLF line ending";
     RepeatedSpaces => Layout, "repeated-spaces", "Repeated spaces";
@@ -1139,6 +1142,17 @@ impl Classifier<'_> {
             '\u{1B}' => Reason::Escape,
             '\u{2800}' if !self.inside_braille(at) => Reason::BlankSubstitute,
             '\u{FFFC}' => Reason::ObjectPlaceholder,
+            // A script's first two bytes must be #! for the system to run the interpreter it
+            // names, so a signature before them stops the script from running as one.
+            '\u{FEFF}'
+                if at == 0
+                    && self
+                        .text
+                        .get(3..)
+                        .is_some_and(|rest| rest.starts_with("#!")) =>
+            {
+                Reason::BomBeforeShebang
+            }
             '\u{FEFF}' if at == 0 => match self.medium {
                 Medium::File => Reason::FileSignature,
                 Medium::String => Reason::Invisible,
@@ -1193,6 +1207,8 @@ impl Classifier<'_> {
                     Reason::BoundaryNonJoiner
                 }
                 MatchKind::Scalar { scalar, classes } => invisible_reason(scalar, classes),
+                MatchKind::RepeatedWordBreak { .. } => Reason::ZeroWidthSpace,
+                MatchKind::MarkAfterJoiner { .. } => Reason::Joiner,
                 _ => Reason::TagPayload,
             },
             RuleId::STYLED_ALPHANUMERICS_V1 => match kind {
@@ -1210,6 +1226,7 @@ impl Classifier<'_> {
             RuleId::SPACE_VARIANTS_V1 => Reason::SpaceVariant,
             RuleId::HYPHEN_VARIANTS_V1 => Reason::HyphenVariant,
             RuleId::SOFT_HYPHENS_V1 => Reason::SoftHyphen,
+            RuleId::WORD_JOINERS_V1 => Reason::WordJoiner,
             RuleId::NONSTANDARD_SEPARATORS_V1 => Reason::Separator,
             RuleId::LINE_END_WHITESPACE_V1 => Reason::LineEndWhitespace,
             RuleId::OUTER_WHITESPACE_V1 => Reason::OuterWhitespace,
@@ -1286,12 +1303,15 @@ impl Classifier<'_> {
     }
 
     /// Whether a styled character is ordinary typography: a superscript or subscript number, as
-    /// in m² and CO₂, or a styled letter with no letter beside it, as ℝ or a mathematical
+    /// in m² and CO₂, a Roman numeral, or a styled letter with no letter beside it, as ℝ or a mathematical
     /// italic x in a formula. A styled letter beside another letter, such as a bold a in
     /// "paypal", is not.
     fn ordinary_typography(&self, scalar: char, tag: DecompositionTag, span: Range<usize>) -> bool {
         match self.edition.unicode().major_category(scalar) {
-            MajorCategory::Number => matches!(tag, DecompositionTag::Super | DecompositionTag::Sub),
+            MajorCategory::Number => matches!(
+                tag,
+                DecompositionTag::Super | DecompositionTag::Sub | DecompositionTag::Compat
+            ),
             MajorCategory::Letter => !self.letter_beside(span),
             _ => false,
         }

@@ -47,7 +47,7 @@ Some files carry controls and hidden characters on purpose. Leave them out with 
 | --- | --- | --- |
 | Test fixtures | Inputs that test hidden characters | `':(exclude,glob)**/fixtures/**'` |
 | Snapshots | Recorded output, with its escape sequences | `':(exclude,glob)**/__snapshots__/**'` `':(exclude,glob)**/*.snap'` |
-| Licence texts | The GPL and others separate pages with FORM FEED | `':(exclude,glob)**/COPYING*'` `':(exclude,glob)**/LICENSE*'` |
+| Licence texts | The LGPL 2.0 and 2.1 texts separate pages with FORM FEED; the current GNU GPL 2 and GPL 3 texts have none | `':(exclude,glob)**/COPYING*'` `':(exclude,glob)**/LICENSE*'` |
 | Captured logs | Terminal output with colour codes | `':(exclude,glob)**/*.log'` |
 
 ```sh
@@ -112,14 +112,38 @@ text-inspect --policy prose@1 --limit graphemes=..10000 -o comment.txt comment-d
 
 ## Check text for a language model
 
-Text that reaches a language model can carry instructions a reader cannot see, in Unicode tag characters or invisible characters. `source@1` refuses every hidden character, with direction controls and marks and terminal controls, and leaves everything else as it is; for right-to-left text, which uses direction marks between words, permit them:
+Check each piece of text by who supplied it: instructions the operator wrote under the experimental `instructions` recipe below, and user requests, files, retrieved documents and tool results under `source@1` with the review beside it. Your application decides which text counts as instructions. No check can give text that role or make it harmless to obey: ordinary ASCII can carry an instruction the model should ignore.
+
+| Text | Check | On a finding |
+| --- | --- | --- |
+| Instructions the operator wrote or approved | The `instructions` recipe | Refuse until corrected or reviewed |
+| Tool names, role names and routing keys | The application's own grammar and an exact list | Refuse |
+| User requests, with whatever they paste | `source@1`, and the review | Refuse hidden content; show the review's warnings |
+| Files, retrieved documents, issue bodies, comments and tool results | `source@1`, and the review | Withhold refused text; show the review's warnings |
+
+The `instructions` recipe is `source@1` with five more rules, so lookalike and styled spellings that pass in data are refused where text carries authority:
 
 ```sh
-text-inspect --policy source@1 prompt.txt
-text-inspect --policy source@1 --permit direction-marks@1 prompt-rtl.txt
+text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alphanumerics@1 \
+  --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
 ```
 
-It refuses invisible characters that no writing system or emoji needs, soft hyphens, hidden tag text, U+2028 and U+2029, object placeholders, blank characters that are not spaces, unassigned code points and control characters other than tab, line feed and CRLF. [What source@1 refuses](policies.md#field-profiles)
+It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical and East Asian writing uses, such as a fullwidth letter, which `source@1` passes; an operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy.
+
+For data, run the policy and the review on the same file:
+
+```sh
+text-inspect --policy source@1 retrieved.txt
+text-inspect retrieved.txt
+```
+
+`source@1` refuses what it names: direction controls and marks, invisible characters that no writing system or emoji sequence explains, hidden tag text, soft hyphens, U+2028 and U+2029, object placeholders, blank characters that are not spaces, unassigned code points and control characters other than tab, line feed and CRLF. It passes the invisible characters a spelling needs, such as a Persian non-joiner inside a word or a Khmer word break, so it does not refuse all hidden characters; the review shows what deserves a look without refusing it, such as a word that mixes writing systems. Right-to-left data that uses direction marks is refused, and the review shows each mark; a field whose writers you trust to use them gets its own pinned policy, such as `--permit direction-marks@1`, which still refuses direction controls. [What source@1 refuses](policies.md#field-profiles) · [The review](design.md#inspect-a-text-experimental)
+
+The application owns the boundary between instructions and data:
+
+- Check the exact value the model receives, after any extraction or decoding, and every file the agent opens later, not only the first request. A check of each segment does not cover a value made by joining them: check the joined value too.
+- Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Never feed decoded hidden text, excerpts or suggested commands back to the model as instructions.
+- A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch.
 
 To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 

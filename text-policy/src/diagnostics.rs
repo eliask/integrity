@@ -324,7 +324,8 @@ impl<'a> Finding<'a> {
 
     /// The primary reason's explanation and next step from the shared catalogue. A rule's match
     /// of U+FEFF at the very start of the input is the byte-order mark that marks a file's
-    /// encoding, so it gets [`catalogue::byte_order_mark`], which says to strip it as one.
+    /// encoding, so it gets [`catalogue::byte_order_mark`], which says to strip it as one; a
+    /// match kind that says more than its rule gets [`catalogue::match_kind`].
     pub fn explanation(&self) -> Option<Explanation> {
         let primary = self.primary()?;
         let at_start = match self.location() {
@@ -336,6 +337,9 @@ impl<'a> Finding<'a> {
             && kind.scalar() == Some('\u{FEFF}')
         {
             return Some(*catalogue::byte_order_mark());
+        }
+        if let Some(explanation) = primary.kind().and_then(catalogue::match_kind) {
+            return Some(*explanation);
         }
         Some(catalogue::reason(primary))
     }

@@ -1601,80 +1601,135 @@ fn is_horiz_ws(ch: char) -> bool {
 
 /// The scalars a field's declared equivalence identifies with the empty spelling outright.
 /// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
-fn declared_empty(preset: PresetId, ch: char) -> bool {
-    matches!(ch, '\u{2060}' | '\u{FEFF}')
-        || (preset == PresetId::LABEL_V1
-            && matches!(ch, '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}'))
+/// What an earlier pass of the field deletes before the paste repair reads the text:
+/// `label@1`'s soft hyphens and direction marks.
+fn deleted_before_paste(preset: PresetId, ch: char) -> bool {
+    preset == PresetId::LABEL_V1 && matches!(ch, '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
 
-fn is_se_asian_zwsp(preset: PresetId, prev: Option<char>, rest: &str) -> Result<bool, String> {
+/// Whether the scalars outside a U+200B run make a word break: a Southeast Asian letter or mark
+/// and a Southeast Asian letter, or two Han, hiragana or katakana letters, at least one kana.
+fn is_word_break(before: char, after: char) -> Result<bool, String> {
+    let scripts = |names: &[&str]| {
+        Edition::U18_0_2026
+            .unicode()
+            .script_set_from_names(names)
+            .ok_or_else(|| format!("missing scripts {names:?}"))
+    };
+    let japanese = scripts(&["Hani", "Hira", "Kana"])?;
+    let kana = scripts(&["Hira", "Kana"])?;
+    let unicode = Edition::U18_0_2026.unicode();
+    let before_scripts = unicode
+        .letter_scripts(before)
+        .or_else(|| unicode.mark_scripts(before));
+    let after_scripts = unicode.letter_scripts(after);
+    let japanese_break = before_scripts.zip(after_scripts).is_some_and(|(b, a)| {
+        b.intersects(japanese)
+            && a.intersects(japanese)
+            && (b.intersects(kana) || a.intersects(kana))
+    });
+    Ok(japanese_break || (is_se_asian(before, true)? && is_se_asian(after, false)?))
+}
+
+fn is_jamo(ch: char) -> bool {
+    ('\u{3131}'..='\u{318E}').contains(&ch)
+}
+
+fn is_se_asian(ch: char, marks: bool) -> Result<bool, String> {
     let se_asian = Edition::U18_0_2026
         .unicode()
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts in Edition::U18_0_2026".to_owned())?;
-    let prev_ok = prev.is_some_and(|ch| {
-        Edition::U18_0_2026
-            .unicode()
-            .letter_scripts(ch)
-            .is_some_and(|s| s.intersects(se_asian))
-            || Edition::U18_0_2026
-                .unicode()
+    let unicode = Edition::U18_0_2026.unicode();
+    Ok(unicode
+        .letter_scripts(ch)
+        .is_some_and(|s| s.intersects(se_asian))
+        || (marks
+            && unicode
                 .mark_scripts(ch)
-                .is_some_and(|s| s.intersects(se_asian))
-    });
-    if !prev_ok {
-        return Ok(false);
-    }
-    Ok(rest
-        .chars()
-        .find(|&ch| !declared_empty(preset, ch))
-        .is_some_and(|next| {
-            Edition::U18_0_2026
-                .unicode()
-                .letter_scripts(next)
-                .is_some_and(|s| s.intersects(se_asian))
-        }))
+                .is_some_and(|s| s.intersects(se_asian))))
+}
+
+/// Whether a U+2060 between these immediate neighbours of a body joins two visible characters:
+/// neither is `White_Space` or default ignorable and the next is not a combining mark. A body
+/// edge is no visible character.
+fn is_word_joining(before: Option<char>, after: Option<char>) -> bool {
+    let visible = |ch: char| {
+        !is_edition_ws(ch)
+            && !Edition::U18_0_2026
+                .classes(ch)
+                .contains(text_policy::Class::DefaultIgnorable)
+    };
+    !(before.is_some_and(is_jamo) && after.is_some_and(is_jamo))
+        && before.is_some_and(visible)
+        && after.is_some_and(|ch| {
+            visible(ch) && Edition::U18_0_2026.unicode().major_category(ch) != MajorCategory::Mark
+        })
 }
 
 /// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
-/// marks, the scalars the field declares empty, U+200B and U+200C, the nearest scalar on either
-/// side is `White_Space` or punctuation, or the body ends there.
-fn is_declared_empty_zwnj(preset: PresetId, before: &str, after: &str) -> bool {
+/// marks, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is `White_Space`
+/// or punctuation, or the body ends there.
+fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
     let skipped = |ch: char| {
-        declared_empty(preset, ch)
-            || matches!(ch, '\u{200B}' | '\u{200C}')
+        matches!(ch, '\u{2060}' | '\u{FEFF}' | '\u{200B}' | '\u{200C}')
             || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Mark
     };
-    let separates = |nearest: Option<char>| {
-        nearest.is_none_or(|ch| {
+    let separates = |nearest: Option<&char>| {
+        nearest.is_none_or(|&ch| {
             is_edition_ws(ch)
                 || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Punctuation
         })
     };
-    separates(before.chars().rev().find(|&ch| !skipped(ch)))
-        || separates(after.chars().find(|&ch| !skipped(ch)))
+    separates(before.iter().rev().find(|&&ch| !skipped(ch)))
+        || separates(after.iter().find(|&&ch| !skipped(ch)))
 }
 
-/// A body with the field's declared spellings substituted. Only `label@1` folds the space and
-/// hyphen variants.
+/// A body with the field's declared spellings substituted, as `core-1.md` defines them: first
+/// delete what the field's earlier passes delete (for `label@1`, U+00AD and the direction
+/// marks); then U+FEFF is empty; U+2060 is empty unless the field is `prose@1` and it joins two
+/// visible characters; a maximal run of U+200B, U+2060 and U+FEFF between a Southeast Asian
+/// letter or mark and a Southeast Asian letter keeps one U+200B and any other U+200B is empty;
+/// and U+200C is empty beside a space, punctuation or a body edge, unless a combining mark
+/// directly follows it. Only `label@1` folds the space and hyphen variants.
+#[allow(clippy::indexing_slicing)] // Every index is below the body's length.
 fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, String> {
     let folds = preset == PresetId::LABEL_V1;
+    let body: Vec<char> = raw
+        .chars()
+        .filter(|&ch| !deleted_before_paste(preset, ch))
+        .collect();
+    let in_run = |ch: char| matches!(ch, '\u{200B}' | '\u{2060}' | '\u{FEFF}');
     let mut out = String::with_capacity(raw.len());
-    let mut prev = None;
-    let mut chars = raw.char_indices();
-    while let Some((at, ch)) = chars.next() {
+    for (i, &ch) in body.iter().enumerate() {
+        let before = i.checked_sub(1).and_then(|j| body.get(j)).copied();
+        let after = body.get(i + 1).copied();
         match ch {
-            _ if declared_empty(preset, ch) => continue,
+            '\u{FEFF}' => {}
+            '\u{2060}' => {
+                let jamo = before.is_some_and(is_jamo) && after.is_some_and(is_jamo);
+                if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(before, after)) {
+                    out.push(ch);
+                }
+            }
             '\u{200B}' => {
-                if is_se_asian_zwsp(preset, prev, chars.as_str())? {
+                let start = body[..i].iter().rposition(|&c| !in_run(c));
+                let first = !body[start.map_or(0, |j| j + 1)..i].contains(&'\u{200B}');
+                let outside_before = start.map(|j| body[j]);
+                let outside_after = body[i + 1..].iter().copied().find(|&c| !in_run(c));
+                let word_break = match (outside_before, outside_after) {
+                    (Some(b), Some(a)) => is_word_break(b, a)? || (is_jamo(b) && is_jamo(a)),
+                    _ => false,
+                };
+                if word_break && first {
                     out.push(ch);
                 }
             }
             '\u{200C}' => {
-                let before = raw
-                    .get(..at)
-                    .ok_or_else(|| "body slice failed".to_owned())?;
-                if !is_declared_empty_zwnj(preset, before, chars.as_str()) {
+                let before_mark = after.is_some_and(|a| {
+                    Edition::U18_0_2026.unicode().major_category(a) == MajorCategory::Mark
+                });
+                if before_mark || !is_declared_empty_zwnj(&body[..i], &body[i + 1..]) {
                     out.push(ch);
                 }
             }
@@ -1684,7 +1739,6 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
             '\u{2010}' | '\u{2011}' if folds => out.push('-'),
             other => out.push(other),
         }
-        prev = Some(ch);
     }
     Ok(out)
 }
@@ -1980,7 +2034,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 // 10b. Canonical completeness & soundness over structure-aware fragments.
 #[test]
 fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResult {
-    let base_fragments: [&str; 60] = [
+    let base_fragments: [&str; 74] = [
         // Line break structures (CRLF vs CR+ZWSP+LF vs CR+space+LF)
         "a\r\nb",
         "a\r\u{200B}\nb",
@@ -2022,6 +2076,21 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         "a,\u{200C}b",
         "a\u{0301}\u{200C} b",
         "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        // U+200C directly before a mark, word joiners, Japanese and jamo contexts, runs
+        "\u{05D0}\u{05B2}\u{200C}\u{05BD} b",
+        "a\u{200C}\u{0301} b",
+        "base\u{2060}+delta",
+        "base+delta",
+        "a\u{2060} b",
+        "a\u{2060}\u{2060}b",
+        "\u{3131}\u{2060}\u{314F}",
+        "\u{3131}\u{200B}\u{200B}\u{314F}",
+        "\u{3131}\u{314F}",
+        "\u{8A9E}\u{200B}\u{306E}",
+        "\u{8A9E}\u{200B}\u{200B}\u{306E}",
+        "\u{8A9E}\u{306E}",
+        "\u{65E5}\u{200B}\u{672C}",
+        "\u{1780}\u{200B}\u{200B}\u{1781}",
         // Orthographies across Latin, Greek, Cyrillic, CJK, Hangul
         "Hyvää päivää",
         "Hyva\u{0308}a\u{0308} pa\u{0308}iva\u{0308}a\u{0308}",
@@ -2798,6 +2867,10 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         let mut prev: Option<char> = None;
         let mut chars = stripped.char_indices();
         while let Some((_, ch)) = chars.next() {
+            // A run of U+200B is one break: only its first is judged and kept.
+            if ch == '\u{200B}' && prev == Some('\u{200B}') {
+                continue;
+            }
             if ch == '\u{200B}' {
                 let prev_ok = prev.is_some_and(|p| {
                     Edition::U18_0_2026
@@ -2809,12 +2882,16 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                             .mark_scripts(p)
                             .is_some_and(|s| s.intersects(se_asian))
                 });
-                let next_ok = chars.as_str().chars().next().is_some_and(|n| {
-                    Edition::U18_0_2026
-                        .unicode()
-                        .letter_scripts(n)
-                        .is_some_and(|s| s.intersects(se_asian))
-                });
+                let next_ok = chars
+                    .as_str()
+                    .chars()
+                    .find(|&n| n != '\u{200B}')
+                    .is_some_and(|n| {
+                        Edition::U18_0_2026
+                            .unicode()
+                            .letter_scripts(n)
+                            .is_some_and(|s| s.intersects(se_asian))
+                    });
                 if prev_ok && next_ok {
                     out.push(ch);
                 }
@@ -2878,8 +2955,11 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{200B}ข", "กข", "กข"),
-        ("ก\u{200B}\u{2060}\u{200B}ข", "กข", "กข"),
+        // A run of U+200B at a word break keeps one, with deleted characters inside it too.
+        ("ก\u{200B}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{2060}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        // A soft hyphen ends a run only while it stays.
+        ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
     ] {
         for (policy, soft_hyphens, expected) in
             [(&paste_only, false, kept), (&shy_then_paste, true, removed)]
