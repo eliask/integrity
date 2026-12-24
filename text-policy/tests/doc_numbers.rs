@@ -75,7 +75,8 @@ fn documented_versions_and_counts_match_their_sources() {
     let experimental: String = header
         .split_once("tp_experimental_api(UINT32_C(")
         .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
-        .expect("text_policy.h asks tp_experimental_api for a tier");
+        .unwrap_or_default();
+    assert!(!experimental.is_empty(), "text_policy.h asks tp_experimental_api for no tier");
     let format = INSPECTION_FORMAT.rsplit('-').next().unwrap();
     let counts = format!(
         "{} rules, {} packs, {} presets",
