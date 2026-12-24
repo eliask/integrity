@@ -1689,7 +1689,7 @@ fn usage_errors_name_the_real_problem() {
                 "any:invisibles@1=reject:tag-payloads@1=reject",
                 file,
             ][..],
-            "a short form is PRESET:REPERTOIRE:SETTINGS in that order",
+            "settings are joined by commas, not colons, but a colon joins two at byte 23",
         ),
         (
             &[
@@ -6314,4 +6314,24 @@ fn a_build_that_cannot_check_a_replacement_refuses_it() {
     assert!(String::from_utf8_lossy(&overwrite.stderr).contains("cannot see a file's other names"));
     assert_eq!(std::fs::read(dir.join("out.txt")).unwrap(), b"old\n");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn short_form_errors_say_what_to_write() {
+    let error = |policy: &str| {
+        let out = pipe(&["--policy-string", policy, "-"], b"ok");
+        assert_eq!(out.status.code(), Some(2), "{policy}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert!(
+        error("prose@1:latin-text@1:greek-text@1")
+            .contains("is a second repertoire section; join packs with +")
+    );
+    assert!(error("prose@1:any:cr@1=repair")
+        .contains("the start already has that action, and a short form names a setting only where it changes the start"));
+    assert!(
+        error("any:invisibles@1=reject:emoji@1=reject").contains(
+            "settings are joined by commas, not colons, but a colon joins two at byte 23"
+        )
+    );
 }

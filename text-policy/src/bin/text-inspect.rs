@@ -1056,6 +1056,35 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 at(token)
             )
         }
+        // Settings joined by colons, as `any:a@1=reject:b@1=reject`: the colon before the second.
+        _ if !text.starts_with(b"tp") && settings_colon(text).is_some() => {
+            let at = settings_colon(text).unwrap_or_default();
+            format!(
+                "invalid {what}: settings are joined by commas, not colons, but a colon joins two \
+                 at byte {at}; write prose@1:any:emoji@1=reject,bidi-controls@1=reject"
+            )
+        }
+        // A second repertoire section, as `prose@1:latin-text@1:greek-text@1`.
+        PolicyStringErrorKind::InvalidSyntax { expected }
+            if expected.contains("KEY=VALUE")
+                && std::str::from_utf8(token).is_ok_and(|id| id.parse::<PackId>().is_ok()) =>
+        {
+            format!(
+                "invalid {what}: {} {} is a second repertoire section; join packs with +, as \
+                 latin-text@1+greek-text@1",
+                String::from_utf8_lossy(token),
+                at(token)
+            )
+        }
+        // A setting the base already has, as `prose@1:any:cr@1=repair`.
+        kind @ PolicyStringErrorKind::RedundantSetting if !text.starts_with(b"tp") => {
+            format!(
+                "invalid {what}: {kind} {}: the start already has that action, and a short form \
+                 names a setting only where it changes the start (the options, such as \
+                 --repair, may repeat it)",
+                at(token)
+            )
+        }
         // Sections out of order, or settings joined by colons as `any:a@1=reject:b@1=reject`.
         kind @ PolicyStringErrorKind::InvalidSyntax { .. }
             if !text.starts_with(b"tp")
@@ -1076,6 +1105,23 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
         kind => format!("invalid {what}: {kind} {}", at(token)),
     };
     CliError::policy(message)
+}
+
+/// The byte of the colon that joins two settings in a short form, such as the second colon of
+/// `any:a@1=reject:b@1=reject`, if any.
+fn settings_colon(text: &[u8]) -> Option<usize> {
+    let mut at: usize = 0;
+    let mut settings = 0;
+    for segment in text.split(|&b| b == b':') {
+        if segment.contains(&b'=') {
+            settings += 1;
+            if settings == 2 {
+                return at.checked_sub(1);
+            }
+        }
+        at += segment.len() + 1;
+    }
+    None
 }
 
 /// The policy line of a policy file and its line number. The file holds one pinned `tp1:`
