@@ -1,8 +1,8 @@
-//! The match-kind table in `spec/core-1.md` ("Match kinds") says which kind of match each rule
-//! reports. This test makes the engine and the table agree: each witness input is refused under
-//! one rule or repertoire and must report exactly the kinds written for it, the table must name
-//! exactly those rule and kind pairs, and every rule of this build must appear in the table, so a
-//! new rule cannot ship without a row.
+//! The match-kind list in `spec/core-1.md` ("Match kinds") says which kind of match each rule
+//! reports. This test makes the engine and the list agree: each witness input is refused under
+//! one rule or repertoire and must report exactly the kinds written for it, the list must name
+//! exactly those rule and kind pairs, and every rule of this build must appear in the list, so a
+//! new rule cannot ship without an entry.
 #![cfg(all(
     feature = "edition-u18",
     feature = "scalar-names",
@@ -202,7 +202,7 @@ fn kinds_reported(policy: &str, text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The `(producer, kind)` pairs the spec's table states. A producer is a rule ID without its
+/// The `(producer, kind)` pairs the spec's list states. A producer is a rule ID without its
 /// `@1`, or `repertoire`.
 fn documented_pairs() -> BTreeSet<(String, String)> {
     let section = SPEC
@@ -211,13 +211,15 @@ fn documented_pairs() -> BTreeSet<(String, String)> {
         .expect("the Match kinds section");
     let section = section.split("\n#").next().unwrap();
     let mut pairs = BTreeSet::new();
-    for row in section
-        .lines()
-        .filter(|line| line.starts_with("| `") && !line.starts_with("| `kind`"))
-    {
-        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        let kind = cells[1].trim_matches('`');
-        let produced_by = cells[3];
+    let mut kind = "";
+    for line in section.lines() {
+        if let Some(rest) = line.strip_prefix("- **`") {
+            kind = rest.split_once("`**").expect("a kind entry").0;
+            continue;
+        }
+        let Some(produced_by) = line.strip_prefix("  - **Produced by.** ") else {
+            continue;
+        };
         let mut producers: Vec<String> = produced_by
             .split('`')
             .skip(1)
@@ -268,12 +270,12 @@ fn the_table_names_exactly_the_pairs_the_witnesses_show() {
     assert_eq!(
         documented.difference(&shown).collect::<Vec<_>>(),
         Vec::<&(String, String)>::new(),
-        "the table claims pairs no witness shows"
+        "the list claims pairs no witness shows"
     );
     assert_eq!(
         shown.difference(&documented).collect::<Vec<_>>(),
         Vec::<&(String, String)>::new(),
-        "the witnesses show pairs the table lacks"
+        "the witnesses show pairs the list lacks"
     );
 }
 
@@ -290,6 +292,6 @@ fn every_rule_of_this_build_has_a_row() {
         .collect();
     assert!(
         missing.is_empty(),
-        "rules the Match kinds table leaves out: {missing:?}"
+        "rules the Match kinds list leaves out: {missing:?}"
     );
 }
