@@ -187,7 +187,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     await cleaned("Still refused", "see http://p\u0430ypal.com now");
     c = await card();
     assert.deepEqual(c.reasons, [
-      "Mixed-script words: contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'see http://p'",
+      "Mixed-script words: contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'see http://p'",
     ]);
     assert.equal(c.changes.length, 1);
     assert.equal(c.changes[0].text, "Removed U+0003 END OF TEXT");

@@ -975,7 +975,7 @@ function describeWhere(location, sourceMap) {
 /**
  * The engine's words for each violation of a refusal, from its `described` findings: each
  * violation with `words`, the library's description of the finding at its location, such as
- * "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a
+ * "contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a
  * Latin word) after 'Hi p'", or null when the engine gave none for that place.
  */
 export function withEngineWords(violations, described) {
@@ -995,7 +995,7 @@ const namedByKind = (violation) =>
  * One violation in a line: what refuses it, what it found and where, such as
  * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
  * kind is said in the engine's words, which say where: "Mixed-script words: contains a word that
- * mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'".
+ * mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Hi p'".
  */
 export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
   const line = presentReason(violation, catalogueRules);
