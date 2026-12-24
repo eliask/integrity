@@ -1999,7 +1999,7 @@ found = "contains a carriage return without a line feed"
 [[review_reasons]]
 id = "control"
 explanation = "An invisible control character. Pasted into a terminal or another program, it can act as a key such as Ctrl+C."
-next_step = "Remove the control character before pasting or storing the text."
+next_step = "Inside a line it may have stood for a character, such as ] in text copied from a PDF or a space between table cells: put that character in its place. Otherwise, remove it before pasting or storing the text."
 noun = "a control character"
 found = "contains a control character"
 
