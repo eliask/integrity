@@ -89,8 +89,8 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/repeated-spaces@1` | 0 | 0 |  |
 | `rule/detached-marks@1` | 2,589 | 335 | Mn 2,090, Mc 477, Me 13, Sk 5 |
 | `rule/excessive-marks@1` | 0 | 0 |  |
-| `rule/blank@1` | 37 | 17 | Zs 17, Cc 6, Cf 6, Lo 4 |
-| `rule/blank-substitutes@1` | 1 | 1 | So 1 |
+| `rule/blank@1` | 4,203 | 26 | Cn 3,769, Mn 263, Cf 138, Zs 17 |
+| `rule/blank-substitutes@1` | 4 | 3 | Lo 2, So 2 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
@@ -164,7 +164,7 @@ A relation compares the predicate's population with the rule's population above.
 | `repertoire/*` | 4 populations | repertoire |  | [pack-spellings](#mechanisms) | Each singleton population is every scalar the pack refuses on its own; marked spellings are sequences. |
 | `prop/gc/L*` | 5 populations | unrestricted |  |  | Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly. Scope: repertoire:any. |
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
-| `rule/blank-substitutes@1` | 1 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
+| `rule/blank-substitutes@1` | 4 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
 | `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
 
