@@ -9,7 +9,7 @@ a shared library built for TARGET, tagged as WHEEL_TARGETS says; release.yml che
 
 Packages, each directory with a SHA256SUMS of its files:
 
-- c/: the header, the shared and the static library, the licenses and example.c;
+- c/: the header, the shared library, the licenses and example.c;
 - python/: a wheel holding the binding, its py.typed marker and the shared library, tagged for
   this machine only (linux_MACHINE), which uv installs for the proof and PyPI refuses;
 - js/: the JavaScript package, with its type declarations, as a directory and as the .tgz npm
@@ -26,6 +26,14 @@ TP_ABI_VERSION_MAJOR, which this script links in, so a program linked against th
 loads a library of another major version. A plain `cargo build` gives a library without one, which
 links and runs by its own name.
 
+The shared library in c/ and in the local wheel is the release build when the cargo-zigbuild that
+packaging/wheel-tools.txt pins is on PATH: linked against glibc 2.17, as the manylinux2014 wheel's
+is. Install the pinned tools in a virtual environment and put its bin/ first on PATH for that. The
+script then checks that the library needs no newer glibc than the FFI guide's Dependencies states.
+Without the tool it builds with this machine's toolchain, which links this machine's glibc, and says
+so: it prints the glibc the library needs, and the packaged README's Dependencies opens with a note
+that the package is a local build with that higher minimum.
+
 Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
 example for that language (text-policy-ffi/README.md) against it and requires the output the
 guide shows; the JavaScript proof also parses a policy string the Python package wrote. The C proof
@@ -35,7 +43,7 @@ the contract, eager binding against later compatible stand-ins, and the guide's 
 sanitizers with and without experimental tier 7. The guide's
 install commands must name the files built here. The version comes from text-policy-ffi's
 Cargo.toml. The builds use the gate's offline Cargo cache, so prepare it first
-(text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs strip, readelf,
+(text-policy/tools/README.md#prepare-the-offline-gate); the packaging also needs readelf, nm,
 gcc, g++, node and npm.
 """
 
@@ -81,12 +89,16 @@ WHEEL_TARGETS = {
     "aarch64-apple-darwin": ("libtext_policy_ffi.dylib", "macosx_11_0_arm64"),
     "x86_64-pc-windows-msvc": ("text_policy_ffi.dll", "win_amd64"),
 }
-TOOLS = ["cargo", "strip", "readelf", "nm", "gcc", "g++", "node", "npm", "uv", "git"]
-# What the packaged shared library needs at run time on x86_64 Linux with glibc, exactly as the FFI
-# guide's Dependencies says, and what a program linked with either library may need besides: the
-# C runtime alone.
-SHARED_NEEDS = {"libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"}
-C_RUNTIME = SHARED_NEEDS | {"libm.so.6"}
+TOOLS = ["cargo", "readelf", "nm", "gcc", "g++", "node", "npm", "uv", "git"]
+# What the release library needs at run time on x86_64 Linux, exactly as the FFI guide's
+# Dependencies says: glibc alone. A local build may also need the GCC runtime, and a program linked
+# with the library the C runtime besides; nothing else.
+RELEASE_NEEDS = {"libc.so.6", "libpthread.so.0", "libdl.so.2", "ld-linux-x86-64.so.2"}
+C_RUNTIME = RELEASE_NEEDS | {"libgcc_s.so.1", "libm.so.6"}
+# The release library's glibc, from the manylinux tag of the wheel built around it, and the tool
+# that links it, pinned in WHEEL_TOOLS.
+GLIBC_FLOOR = ".".join(re.findall(r"manylinux_(\d+)_(\d+)_", WHEEL_TARGETS["x86_64-unknown-linux-gnu"][1])[0])
+WHEEL_TOOLS = ROOT / "packaging/wheel-tools.txt"
 # The guide's Python example names the one edition the default build installs.
 EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
 SOURCE_URL = "https://github.com/eliask/integrity"
@@ -135,9 +147,11 @@ def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = No
     return done.stdout
 
 
-def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str, ...] = ()) -> None:
+def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str, ...] = (),
+          program: str = "cargo") -> None:
     """Cargo as scripts/gate.sh runs it: offline, from the gate's cache. `rustc_args` go to the
-    final crate's rustc, as `cargo rustc -- ARGS` passes them."""
+    final crate's rustc, as `cargo rustc -- ARGS` passes them. `program` is cargo or a wrapper that
+    takes its arguments, such as cargo-zigbuild, whose caches and zig's stay under target/."""
     env = dict(os.environ)
     env.update(
         CARGO_HOME=str(CARGO_HOME),
@@ -145,9 +159,11 @@ def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str,
         TMPDIR=str(ROOT / "target/gate/tmp"),
         CARGO_NET_OFFLINE="true",
         RUSTUP_AUTO_INSTALL="0",
+        XDG_CACHE_HOME=str(ROOT / "target/gate/cache"),
+        ZIG_GLOBAL_CACHE_DIR=str(ROOT / "target/gate/cache/zig"),
     )
     Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
-    run(["cargo", *args, "--locked", "--offline", *(["--", *rustc_args] if rustc_args else [])], env=env)
+    run([program, *args, "--locked", "--offline", *(["--", *rustc_args] if rustc_args else [])], env=env)
 
 
 def clean_env() -> dict[str, str]:
@@ -246,16 +262,6 @@ def sha256sums(directory: Path) -> None:
     write(directory / "SHA256SUMS", "\n".join(lines) + "\n")
 
 
-def stripped(library: Path) -> bytes:
-    """`library` without debug sections; its exported symbols stay. The release profile strips the
-    shared library already; a static library keeps the standard library's debug sections."""
-    with tempfile.TemporaryDirectory(dir=WORK) as scratch:
-        copy = Path(scratch) / library.name
-        shutil.copyfile(library, copy)
-        run(["strip", "--strip-debug", str(copy)])
-        return copy.read_bytes()
-
-
 def read_leb128(data: bytes, pos: int) -> tuple[int, int]:
     value = shift = 0
     while True:
@@ -281,22 +287,76 @@ def strip_custom_sections(data: bytes) -> bytes:
     return bytes(out)
 
 
-def package_c(shared: Path, static: Path, commit: str) -> Path:
+def glibc_needed(library: Path) -> tuple[int, ...]:
+    """The newest glibc symbol version `library` needs."""
+    found = re.findall(r"\bName: GLIBC_(\d+(?:\.\d+)+)", run(["readelf", "--version-info", "-W", str(library)]))
+    if not found:
+        sys.exit(f"{library.name} needs no glibc symbol version: not a glibc build")
+    return max(tuple(int(part) for part in version.split(".")) for version in found)
+
+
+def dotted(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+def stated_glibc() -> tuple[int, ...]:
+    """The minimum glibc the FFI guide's Dependencies states, which must be the release build's."""
+    section = README.read_text(encoding="utf-8").partition("### Dependencies\n")[2].partition("\n## ")[0]
+    stated = set(re.findall(r"\bglibc (\d+\.\d+)\b", section))
+    if stated != {GLIBC_FLOOR}:
+        sys.exit(f"the FFI guide's Dependencies states glibc {sorted(stated)}, not the release build's {GLIBC_FLOOR}")
+    return tuple(int(part) for part in GLIBC_FLOOR.split("."))
+
+
+def local_build_note(glibc: tuple[int, ...], needs: set[str]) -> str:
+    """What the packaged README says first under Dependencies when the library is a local build."""
+    return (
+        f"> **Local build.** This package's library was built with this machine's toolchain, not as the release "
+        f"builds it: it needs glibc {dotted(glibc)} or newer and {', '.join(sorted(needs))}, so it loads only where "
+        f"those are installed, and what this section says below holds for the release library alone.\n\n"
+    )
+
+
+def package_c(shared: Path, release_build: bool, commit: str) -> tuple[Path, str | None]:
+    """The C package around `shared`, and the check that it needs no newer glibc than the README
+    says: the release build must not, and a local build says what it needs in its README. Returns
+    the package and, for a local build, what to tell the person who built it."""
     c = RELEASE / "c"
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     # The library under its SONAME, the major-version name programs load, and the name the
     # linker takes as a link to it.
     write(c / f"lib/{SONAME}", shared.read_bytes(), 0o755)
-    if f"Library soname: [{SONAME}]" not in run(["readelf", "-d", str(c / f"lib/{SONAME}")]):
+    library = c / f"lib/{SONAME}"
+    if f"Library soname: [{SONAME}]" not in run(["readelf", "-d", str(library)]):
         sys.exit(f"the packaged library's SONAME is not {SONAME}")
     (c / "lib/libtext_policy_ffi.so").symlink_to(SONAME)
-    write(c / "lib/libtext_policy_ffi.a", stripped(static))
+    readme = released_readme(commit)
+    glibc, floor, needs = glibc_needed(library), stated_glibc(), needed(library)
+    local = None
+    if release_build:
+        if glibc > floor:
+            sys.exit(f"the release library needs glibc {dotted(glibc)}, newer than the {dotted(floor)} the README states")
+        if needs != RELEASE_NEEDS:
+            sys.exit(f"the release library needs {sorted(needs)}, the README states {sorted(RELEASE_NEEDS)}")
+        print(f"ok: the release library needs glibc {dotted(glibc)}, within the {dotted(floor)} the README states, "
+              f"and only {sorted(needs)}", flush=True)
+    else:
+        if not needs <= C_RUNTIME:
+            sys.exit(f"the local library needs {sorted(needs)}, more than the C runtime {sorted(C_RUNTIME)}")
+        heading = "### Dependencies\n\n"
+        if readme.count(heading) != 1:
+            sys.exit("the FFI guide needs one Dependencies section for the local build's note")
+        readme = readme.replace(heading, heading + local_build_note(glibc, needs))
+        local = (f"c/ is a local build: its library needs glibc {dotted(glibc)} and {', '.join(sorted(needs))}, "
+                 f"not the release library's glibc {dotted(floor)}, and its README says so. For the release "
+                 f"library, put the tools {WHEEL_TOOLS.relative_to(ROOT)} pins first on PATH.")
+        print(f"LOCAL BUILD: {local}", flush=True)
     write(c / "example.c", example("c")[0])
-    write(c / "README.md", released_readme(commit))
+    write(c / "README.md", readme)
     for name, path in LICENSES.items():
         write(c / name, path.read_bytes())
     sha256sums(c)
-    return c
+    return c, local
 
 
 def record_hash(data: bytes) -> str:
@@ -455,24 +515,19 @@ def needed(path: Path) -> set[str]:
 def prove_c(c: Path) -> None:
     program, output = example("c")
     library = c / f"lib/{SONAME}"
-    if needed(library) != SHARED_NEEDS:
-        sys.exit(f"{library.name} needs {sorted(needed(library))}, the guide says {sorted(SHARED_NEEDS)}")
     with tempfile.TemporaryDirectory(prefix="c-", dir=WORK) as scratch:
         work = Path(scratch)
         shutil.copyfile(c / "example.c", work / "example.c")
         flags = ["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{c / 'include'}", "example.c"]
         run([*flags, str(c / "lib/libtext_policy_ffi.so"), f"-Wl,-rpath,{c / 'lib'}", "-o", "shared"], cwd=work)
-        run([*flags, str(c / "lib/libtext_policy_ffi.a"), "-lpthread", "-ldl", "-lm", "-o", "static"], cwd=work)
         # The program needs the library by its SONAME, never by the linker's name for it.
         if f"Shared library: [{SONAME}]" not in run(["readelf", "-d", "shared"], cwd=work):
             sys.exit(f"the C example linked against the package does not need {SONAME}")
         print(f"ok: the C example needs the packaged library as {SONAME}", flush=True)
-        if not needed(work / "shared") <= C_RUNTIME | {SONAME} or not needed(work / "static") <= C_RUNTIME:
-            sys.exit(f"the C example needs {sorted(needed(work / 'shared') | needed(work / 'static'))}")
-        print(f"ok: the library needs only {sorted(SHARED_NEEDS)}, and so does the C example with either library",
-              flush=True)
-        expect_output("C example, shared library", run(["./shared"], cwd=work, env=clean_env()), output)
-        expect_output("C example, static library", run(["./static"], cwd=work, env=clean_env()), output)
+        if not needed(work / "shared") <= C_RUNTIME | {SONAME}:
+            sys.exit(f"the C example needs {sorted(needed(work / 'shared'))}")
+        print(f"ok: the C example needs only the C runtime and {SONAME}", flush=True)
+        expect_output("C example", run(["./shared"], cwd=work, env=clean_env()), output)
         run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c++", f"-I{c / 'include'}",
              str(c / "include/text_policy.h")], cwd=work)
     if (c / "example.c").read_text(encoding="utf-8") != program:
@@ -562,6 +617,33 @@ def guide_edition() -> str:
     return found[0]
 
 
+def zigbuild() -> bool:
+    """Whether the cargo-zigbuild WHEEL_TOOLS pins is on PATH, to build the release library."""
+    pinned = re.findall(r"^cargo-zigbuild==(\S+)", WHEEL_TOOLS.read_text(encoding="utf-8"), re.M)
+    if len(pinned) != 1:
+        sys.exit(f"{WHEEL_TOOLS.relative_to(ROOT)} must pin cargo-zigbuild once")
+    found = shutil.which("cargo-zigbuild")
+    version = run([found, "--version"]).split()[-1] if found else None
+    if version != pinned[0]:
+        print(f"cargo-zigbuild {pinned[0]} is not on PATH ({version or 'none'} is): building the C library with "
+              "this machine's toolchain", flush=True)
+        return False
+    return True
+
+
+def build_shared(release_build: bool) -> Path:
+    """The shared library with the packaged SONAME: the release build for glibc GLIBC_FLOOR through
+    cargo-zigbuild, as release.yml builds the manylinux wheel's, or a local build."""
+    link = ("-C", f"link-arg=-Wl,-soname,{SONAME}")
+    build = ("rustc", "-p", "text-policy-ffi", "--release", "--lib", "--crate-type", "cdylib")
+    if not release_build:
+        cargo(*build, rustc_args=link)
+        return ROOT / "target/release/libtext_policy_ffi.so"
+    target = f"{platform.machine()}-unknown-linux-gnu"
+    cargo(*build, "--target", f"{target}.{GLIBC_FLOOR}", rustc_args=link, program="cargo-zigbuild")
+    return ROOT / "target" / target / "release/libtext_policy_ffi.so"
+
+
 def check_prerequisites() -> None:
     if platform.system() != "Linux":
         sys.exit("The packages are built for Linux: the shared library and the wheel tag name it.")
@@ -604,16 +686,15 @@ def main() -> None:
     check_prerequisites()
     commit = built_commit()
     edition = guide_edition()
-    cargo("rustc", "-p", "text-policy-ffi", "--release", "--lib", "--crate-type", "cdylib,staticlib",
-          rustc_args=("-C", f"link-arg=-Wl,-soname,{SONAME}"))
+    release_build = zigbuild()
+    shared = build_shared(release_build)
     cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
     shutil.rmtree(RELEASE, ignore_errors=True)
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
     WORK.mkdir(parents=True)
-    release = ROOT / "target/release"
-    c = package_c(release / "libtext_policy_ffi.so", release / "libtext_policy_ffi.a", commit)
-    wheel = package_python(release / "libtext_policy_ffi.so", f"linux_{platform.machine()}", commit, RELEASE / "python")
+    c, local = package_c(shared, release_build, commit)
+    wheel = package_python(shared, f"linux_{platform.machine()}", commit, RELEASE / "python")
     sha256sums(RELEASE / "python")
     tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", commit)
     package_docs()
@@ -625,6 +706,8 @@ def main() -> None:
     for path in sorted(RELEASE.iterdir()):
         size = sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
         print(f"{path.relative_to(ROOT)}: {size:,} bytes")
+    if local:
+        print(f"LOCAL BUILD: {local}")
 
 
 if __name__ == "__main__":

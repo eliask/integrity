@@ -2,7 +2,7 @@
 
 Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later releases only add to; a refusal's findings grouped by location, inspection, review, cleaning and the one-call check are experimental tier 7, which a later release can replace while admission keeps working. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
-The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. All run offline and need no other package; the Python wheel and the C shared library need only the system's C runtime ([Dependencies](#dependencies)).
+The release has one package per language: `c/` (the header and the shared library), a Python wheel, and a JavaScript package with its WebAssembly module. All run offline and need no other package; the Python wheel and the C library need only the system's C library ([Dependencies](#dependencies)).
 
 ## Quick start
 
@@ -532,9 +532,11 @@ Four identities answer four questions, and none stands in for another: the ABI v
 
 ### Dependencies
 
-Ship the shared library. The package's `libtext_policy_ffi.so.1`, built for x86_64 Linux with glibc, needs only `libgcc_s.so.1`, `libc.so.6` and the dynamic loader, which every glibc system has, and exports only `tp_` functions. The Python wheel bundles the same library.
+Ship the shared library, `libtext_policy_ffi.so.1`, with your program. The package's copy is built for x86_64 Linux against glibc 2.17, as the manylinux2014 Python wheel's is, so it loads on RHEL 7 and 8, Amazon Linux 2, Ubuntu 18.04 and newer, and Debian 10 and newer. It needs only `libc.so.6`, `libpthread.so.0`, `libdl.so.2` and the dynamic loader, all part of glibc, and exports only `tp_` functions. The Python wheel bundles the same library.
 
-The static archive `libtext_policy_ffi.a` also holds the Rust standard library and compiler support objects with their global symbols, such as `rust_eh_personality`. Link it only into a program with no other Rust static library, with `-lpthread -ldl -lm`, as the final link; with several Rust components, link the shared library or build one combined Rust library. A program linked with the archive still needs `libgcc_s.so.1` and the C library: static linking does not make it self-contained. Other targets are built by the release workflow but not checked here.
+There is no static library: it would carry the Rust runtime's global symbols, which collide with another Rust library's and can replace the program's own math functions.
+
+The release workflow also builds the library for the other wheels: musl Linux (Alpine 3.13 and newer), macOS 10.12 and newer on Intel and 11 and newer on Apple silicon, and Windows 10 and newer on x64, with the C runtime linked in. No C package holds those yet.
 
 ## Size the caps
 
@@ -974,7 +976,7 @@ cargo build -p text-policy-ffi --release --locked
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked
 ```
 
-The first gives `target/release/libtext_policy_ffi.so` and `.a`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Later builds can add `--offline`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data.
+The first gives `target/release/libtext_policy_ffi.so`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Later builds can add `--offline`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data.
 
 ### Use a build without packages
 
@@ -986,7 +988,7 @@ Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [
 
 ### Build the packages
 
-To build the release packages, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It builds offline from the gate's Cargo cache, so [prepare the offline gate](../text-policy/tools/README.md#prepare-the-offline-gate) first. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown, the C example also under the sanitizers with and without tier 7. [package-release.py](../scripts/package-release.py)
+To build the release packages, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It builds offline from the gate's Cargo cache, so [prepare the offline gate](../text-policy/tools/README.md#prepare-the-offline-gate) first. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown, the C example also under the sanitizers with and without tier 7. With the tools [wheel-tools.txt](../packaging/wheel-tools.txt) pins installed in a virtual environment whose `bin/` comes first on `PATH`, the C library is the release build, linked against glibc 2.17; without them it is a local build that needs this machine's glibc, which the script prints and the packaged README's Dependencies says. [package-release.py](../scripts/package-release.py)
 
 To try the bindings in a browser, serve the repository root (for example `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html`.
 

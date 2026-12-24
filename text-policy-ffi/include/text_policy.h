@@ -57,14 +57,11 @@ extern "C" {
  * version, so two majors can be installed side by side and a program never
  * loads one it was not built for. On Linux the package's file is
  * `libtext_policy_ffi.so.1`, its SONAME, with `libtext_policy_ffi.so` a link
- * to it for the linker. It is the recommended artifact. The static archive
- * also holds the Rust standard library and compiler support objects with
- * global symbols, so link it only into a program with no other Rust static
- * library; with several Rust components, link the shared library. A plain
- * `cargo build` library has no SONAME and loads by its own name,
- * `libtext_policy_ffi.so`. The plan for macOS is `libtext_policy_ffi.1.dylib`
- * with that install name, and for Windows `text_policy_ffi-1.dll` with its
- * import library.
+ * to it for the linker. There is no static library, whose Rust runtime
+ * symbols could collide with a program's own. A plain `cargo build` library
+ * has no SONAME and loads by its own name, `libtext_policy_ffi.so`. The plan
+ * for macOS is `libtext_policy_ffi.1.dylib` with that install name, and for
+ * Windows `text_policy_ffi-1.dll` with its import library.
  *
  * Writing text: every call that writes text into a buffer you own, a JSON
  * record, a name, a description, a builder's message or a diagnostic, takes
