@@ -105,7 +105,7 @@ test("the odd letter of a mixed-script word is marked with no policy", async () 
 test("the size of a text names its unit", async () => {
   const session = await open();
   const vm = await session.setTypedText("a\u{1F468}‍\u{1F469}b");
-  assert.equal(vm.review.detail, "3 characters (grapheme clusters), 1 line");
+  assert.equal(vm.review.detail, "3 characters, counted as a reader sees them (grapheme clusters), 1 line");
 });
 
 test("hidden tag text is labelled as text not to follow", async () => {

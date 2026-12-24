@@ -43,8 +43,16 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         extras.extend(packs.iter().map(|pack| pack.as_str().to_owned()));
     }
     extras.extend(length_words(policy));
+    // Length limits change a preset as other modifiers do. The compact label, which the debugger
+    // shows beside the limits, keeps the preset's name.
     if let Some(preset) = policy.preset() {
-        return with_parts(preset.as_str(), if full { &extras } else { &[] });
+        let limited = full && !length_words(policy).is_empty();
+        let name = if limited {
+            format!("{}, modified", preset.as_str())
+        } else {
+            preset.as_str().to_owned()
+        };
+        return with_parts(&name, if full { &extras } else { &[] });
     }
     let rules = policy.rules().count();
     let nearest = PresetId::ALL

@@ -32,7 +32,7 @@ import {
   violationSpan,
 } from "./present.mjs";
 import { buildCleaningView, DEFAULT_CLEANING_STEPS } from "./cleaning.mjs";
-import { buildReviewView } from "./review.mjs";
+import { acceptedHeading, buildReviewView, nothingLeft, warningsLeft } from "./review.mjs";
 import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
 
 /** The engine's label for a policy that checks only that the text decodes. */
@@ -141,6 +141,7 @@ export function createInitialState(initial = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     // The cleaning steps the reader chose, which stay as the text and policy change; the engine's
     // cleaning of the current text with them, null until it arrives; and `cleanSeq`, bumped by
     // each change of steps so an older cleaning never shows.
@@ -280,6 +281,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     clean: null,
     cleanCopied: false,
     selectedViolation: 0,
@@ -333,6 +335,7 @@ export function reduce(state, action) {
         evaluationVm: action.evaluationVm,
         anatomyFrame: action.anatomyFrame ?? null,
         acceptedText: action.acceptedText ?? null,
+        acceptedReview: action.acceptedReview ?? null,
         selectedViolation: 0,
         errorMessage: null,
       });
@@ -350,6 +353,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
@@ -362,6 +366,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not open this input.",
       });
 
@@ -427,6 +432,7 @@ export function reduce(state, action) {
         policyLinkError: null,
         evaluationVm: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: null,
       });
 
@@ -480,6 +486,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         selectedMarkerId: null,
         errorMessage: null,
       });
@@ -1651,7 +1658,9 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
 
     return named({
       kind: "refuse",
-      heading: "Refused",
+      // The verdict is on the text as pasted; the cleaning card below judges a cleaned copy.
+      heading: "Refused as pasted",
+      gloss: "A field with this policy would not store the text as pasted. Clean a copy, below, checks a cleaned version.",
       summary: refExplain.headline,
       orderNote: refExplain.orderNote,
       nextStep: refusalNextStep(selected.reason, state.catalogueRules, state.catalogueReasons),
@@ -1698,10 +1707,13 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     ? buildChangedLineDiffPreview(sourceMap, repairs, acceptedText)
     : { beforeSegments: Object.freeze([]), afterPreview: acceptedText };
   const beforeSegments = Object.freeze(diffPreview.beforeSegments);
-  const heading =
-    repairCount === 0
-      ? "Accepted unchanged"
-      : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`;
+  // The review of the text the field would store, so an acceptance never reads as all clear
+  // beside a warning.
+  const left = warningsLeft(state.acceptedReview);
+  const heading = acceptedHeading(
+    repairCount === 0 ? "Accepted unchanged" : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`,
+    left,
+  );
 
   // Accepted text has no rule matches to list, so only the character markers can fall short.
   const passIncompleteNotice = obsNotice;
@@ -1710,6 +1722,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     kind: "pass",
     // A repair changes what is stored, so it is shown as a change, never as plain acceptance.
     repaired: changed,
+    clear: nothingLeft(left),
     heading,
     summary,
     orderNote: null,
@@ -2213,8 +2226,8 @@ export function deriveFirstScreenViewModel(state) {
     utf16End: curLine.displayEnd,
     label:
       sourceMap.lines.length > 1
-        ? `Line ${curLine.lineNumber} (logical order)`
-        : "Logical order",
+        ? `Line ${curLine.lineNumber} (logical order, as stored)`
+        : "Logical order (as stored)",
     segments: buildLogicalLineSegments(sourceMap, curLine, lineMarkers),
   });
 

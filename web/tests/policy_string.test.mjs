@@ -226,7 +226,7 @@ test("with no field policy the page answers with the review and names no policy"
   // Choosing a field adds its verdict, named by its policy, below the review.
   vm = await session.selectFieldProfile("label@1");
   assert.equal(vm.review.outcome, "attention");
-  assert.equal(vm.decision.heading, "Refused");
+  assert.equal(vm.decision.heading, "Refused as pasted");
   assert.equal(vm.decision.policyName, "Single-line label");
   assert.equal(vm.policyPanel.fieldActive, true);
 
@@ -243,5 +243,5 @@ test("with no field policy the page answers with the review and names no policy"
   vm = await session.setRuleAction("bidi-controls@1", "reject");
   assert.equal(vm.policyPanel.applied.label, "Selected checks (1 rule)");
   assert.equal(vm.decision.policyName, "Selected checks (1 rule)");
-  assert.equal(vm.decision.heading, "Accepted unchanged");
+  assert.equal(vm.decision.heading, "Accepted unchanged; the review still warns: 1");
 });

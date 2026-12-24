@@ -57,12 +57,15 @@ export function createDecisionView(container, callbacks = {}) {
         return;
       }
 
-      // Green only for text a chosen policy accepts unchanged; a repair is shown as a change.
+      // Green only for text a chosen policy accepts unchanged and the review leaves clear; a
+      // repair is shown as a change, and a warning left keeps the pill neutral.
       const pillClass =
         dec.kind === "pass"
-          ? dec.repaired
-            ? "itd-verdict-pill is-repaired"
-            : "itd-verdict-pill is-pass"
+          ? !dec.clear
+            ? "itd-verdict-pill is-neutral"
+            : dec.repaired
+              ? "itd-verdict-pill is-repaired"
+              : "itd-verdict-pill is-pass"
           : dec.kind === "refuse" || dec.kind === "error"
             ? "itd-verdict-pill is-refuse"
             : "itd-verdict-pill is-checking";
@@ -97,6 +100,7 @@ export function createDecisionView(container, callbacks = {}) {
 
       const children = [
         el("div", { className: "itd-result-header" }, ...headerItems),
+        dec.gloss ? el("p", { className: "itd-result-note", "data-role": "verdict-gloss", textContent: dec.gloss }) : null,
         el("p", {
           className: "itd-result-summary",
           "data-role": "result-summary",
@@ -198,7 +202,7 @@ export function createDecisionView(container, callbacks = {}) {
             { className: "itd-diff-grid" },
             el("span", { className: "itd-diff-label", textContent: "Before" }),
             beforeNode,
-            el("span", { className: "itd-diff-label", textContent: "Stored text" }),
+            el("span", { className: "itd-diff-label", textContent: "Text after repairs" }),
             el(
               "div",
               { className: "itd-diff-after-row" },
@@ -216,7 +220,7 @@ export function createDecisionView(container, callbacks = {}) {
         );
       }
 
-      root.replaceChildren(...children);
+      root.replaceChildren(...children.filter(Boolean));
     },
 
     destroy() {

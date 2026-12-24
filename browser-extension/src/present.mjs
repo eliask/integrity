@@ -223,12 +223,10 @@ function displaysAs(text, location) {
 
 /**
  * Excerpts of the first places of an item, each with its places marked. Places close together
- * share one excerpt, so the same text is not drawn twice. Returns the excerpts and how many
- * places they draw.
+ * share one excerpt, so the same text is not drawn twice.
  */
 function joinedExcerpts(text, locations) {
   const excerpts = [];
-  let drawn = 0;
   let i = 0;
   while (i < locations.length && excerpts.length < EXCERPTS_SHOWN) {
     const first = locations[i];
@@ -245,9 +243,8 @@ function joinedExcerpts(text, locations) {
       i += 1;
     }
     excerpts.push(excerpt(text, first.span[0], end, marked));
-    drawn += marked.length;
   }
-  return { excerpts, drawn };
+  return excerpts;
 }
 
 /**
@@ -261,13 +258,14 @@ function describeItem(reason, locations, text, explanations) {
   const view = {
     reason: reason.reason,
     title: reason.label,
+    // The full scan's count, and how many places the review lists: the samples count only those.
     count: reason.locations,
+    listed: locations.length,
     level,
     explanation: words?.explanation ?? null,
     nextStep: level === "loud" ? (words?.nextStep ?? null) : null,
     samples: samplesOf(reason.reason, locations, text),
     excerpts: [],
-    drawnPlaces: 0,
   };
   if (reason.reason === "mixed-script-word") {
     view.words = locations
@@ -288,7 +286,6 @@ function describeItem(reason, locations, text, explanations) {
         })),
       }));
     view.samples = [];
-    view.drawnPlaces = view.words.length;
     return view;
   }
   if (reason.reason === "tag-payload") {
@@ -297,7 +294,6 @@ function describeItem(reason, locations, text, explanations) {
       .slice(0, EXCERPTS_SHOWN)
       .map((location) => ({ ...location.tags, segments: excerpt(text, location.span[0], location.span[1]) }));
     view.samples = [];
-    view.drawnPlaces = view.tags.length;
     return view;
   }
   if (reason.reason === "variation-selectors") {
@@ -305,7 +301,6 @@ function describeItem(reason, locations, text, explanations) {
       .filter((location) => location.possible_bytes !== null)
       .slice(0, EXCERPTS_SHOWN)
       .map((location) => ({ ...location.possible_bytes, segments: excerpt(text, location.span[0], location.span[1]) }));
-    view.drawnPlaces = view.bytes.length;
     return view;
   }
   if (reason.reason === "direction-override") {
@@ -314,9 +309,7 @@ function describeItem(reason, locations, text, explanations) {
   if (view.level === "loud") {
     // The kept places in text order, as the excerpts read.
     const ordered = [...locations].sort((a, b) => a.span[0] - b.span[0]);
-    const { excerpts, drawn } = joinedExcerpts(text, ordered);
-    view.excerpts = excerpts;
-    view.drawnPlaces = drawn;
+    view.excerpts = joinedExcerpts(text, ordered);
   }
   return view;
 }
@@ -360,11 +353,18 @@ function loudLine(view) {
   return `${view.title}${count}: ${characterLabel(sample)}`;
 }
 
-/** A described item for the headline: "U+00A0 NO-BREAK SPACE ×3" for one named kind, else "Emoji (2)". */
+/**
+ * A described item for the headline: "U+00A0 NO-BREAK SPACE ×3" for one named kind, else
+ * "Emoji (2)". The full count goes with the character only when the review lists every place;
+ * otherwise an unlisted place may be another character of the kind, so the character is an
+ * example: "Space variant (100), such as U+00A0 NO-BREAK SPACE".
+ */
 function quietLine(view) {
   const [sample] = view.samples;
   if (view.samples.length === 1 && sample.name && view.reason !== "emoji") {
-    return `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`;
+    return view.listed === view.count
+      ? `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`
+      : `${itemName(view)}, such as ${characterLabel(sample)}`;
   }
   return itemName(view);
 }
@@ -394,10 +394,10 @@ function scriptLine(result, text) {
 }
 
 /**
- * The reader's view of one checked text: { headline, loud, writing, items, shown, incomplete }.
+ * The reader's view of one checked text: { headline, loud, writing, items, incomplete }.
  * The headline is one line; everything else is detail. Items follow the review's rank: warnings
- * first. `shown` says how many warning places the popup draws of how many there are, when that is
- * fewer. A check that could not finish says why and is never quiet.
+ * first, each with its exact count of places, so the popup needs no count of the places it draws.
+ * A check that could not finish says why and is never quiet.
  */
 export function presentInspection(result, text) {
   if (result.status !== "complete") {
@@ -407,7 +407,6 @@ export function presentInspection(result, text) {
       incomplete: describeIncomplete(result),
       writing: null,
       items: [],
-      shown: null,
       characters: null,
     };
   }
@@ -432,7 +431,6 @@ export function presentInspection(result, text) {
       : loud
         ? loudLine(loudItems[0])
         : ["No warnings", writing, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(quietLine)].join(" · ");
-  const drawn = loudItems.reduce((sum, item) => sum + item.drawnPlaces, 0);
   return {
     headline,
     loud,
@@ -441,7 +439,6 @@ export function presentInspection(result, text) {
     characters: review.counts.graphemes,
     writing,
     items,
-    shown: loud && drawn < review.warnings ? `${drawn.toLocaleString("en")} of ${plural(review.warnings, "warning location")} shown` : null,
   };
 }
 

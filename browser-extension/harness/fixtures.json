@@ -13,7 +13,7 @@
   {"page": "thai.html", "clipboard": "selection", "loud": false, "headline": "No warnings · Thai text"},
   {"page": "arabic.html", "clipboard": "selection", "loud": false, "headline": "No warnings · Arabic text"},
   {"page": "over-long.html", "clipboard": "selection", "loud": true, "headline": "Could not finish checking this text"},
-  {"page": "budget.html", "clipboard": "selection", "loud": true, "headline": "Hidden spacing (40,000): U+200B ZERO WIDTH SPACE", "popup": ["3 of 40,000 warning locations shown"], "note": "40,000 zero-width spaces, each its own place"},
+  {"page": "budget.html", "clipboard": "selection", "loud": true, "headline": "Hidden spacing (40,000): U+200B ZERO WIDTH SPACE", "popup": ["Hidden spacing (40,000)"], "note": "40,000 zero-width spaces, each its own place"},
   {"page": "textarea.html", "clipboard": "selection", "loud": true, "headline": "Hidden spacing (2): U+200B ZERO WIDTH SPACE"},
   {"page": "input.html", "clipboard": "selection", "loud": false, "headline": "No warnings · Latin text"},
   {"page": "password.html", "clipboard": "unchanged", "loud": false, "headline": null},

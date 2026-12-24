@@ -98,7 +98,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1 (latin-text@1, at most 2 scalars)"
+        "prose@1, modified (latin-text@1, at most 2 scalars)"
     );
     assert_eq!(report.field("outcome").text(), "refuse");
     assert_eq!(
@@ -139,10 +139,9 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "<stdin>: Writing systems only (latin-text@1): refused: 1 violation \
-             (repertoire@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-             <stdin>:1:2: warning[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
-             repertoire\n"
+            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n\
+             <stdin>:1:2: error[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
+             repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system\n"
         ),
         "{}",
         text(&human)
@@ -483,20 +482,25 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     let human = pipe(&["--repair", "non-nfc@1"], input);
     assert_eq!(
         text(&human),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 5 bytes, \
-         4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n<stdin>:1:4: change[non-nfc@1]: \
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
          replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
 
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, "Café".as_bytes());
+    // Standard output carries the accepted bytes, so the change lines -o prints go to standard
+    // error, unless --quiet.
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
-    assert!(
-        stderr
-            == "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | wrote 5 bytes to standard output\n",
-        "{stderr}"
+    assert_eq!(
+        stderr,
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
+         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 \
+         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
+    let quiet = pipe(&["--repair", "non-nfc@1", "--write", "--quiet"], input);
+    assert_eq!(quiet.stdout, "Café".as_bytes());
+    assert!(quiet.stderr.is_empty());
 }
 
 #[test]
@@ -652,14 +656,14 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["--reject", "controls@1"][..],
             &b"a\x01"[..],
             "refuse",
-            "<stdin>: Selected checks (rejects controls@1): refused: 1 violation",
+            "<stdin>: Selected checks (rejects controls@1): refused: 1 place\n",
         ),
         // A policy refuses malformed input at ingress: still a refusal.
         (
             &["--reject", "controls@1"][..],
             b"a\xFF",
             "refuse",
-            "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 violation (encoding 1)",
+            "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 place\n",
         ),
         (
             &["compare", a, b][..],
@@ -768,11 +772,7 @@ fn reports_name_the_operation_and_the_label_once() {
         }
     }
     let human = pipe(&["--policy", "label@1"], b"Hello");
-    assert_eq!(
-        text(&human),
-        "<stdin>: label@1: requirements met | output 5 bytes, 5 scalars, 5 UTF-16 units, 5 grapheme \
-         clusters | edition u18.0.0-e18.0-cldr49-r1\n"
-    );
+    assert_eq!(text(&human), "<stdin>: label@1: requirements met\n");
 }
 
 #[test]
@@ -802,20 +802,20 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(review.field("medium").text(), "file");
     assert_eq!(review.field("counts").field("scalars").num(), 6);
     assert_eq!(review.field("warnings").num(), 2);
-    // Ranked by class and severity: the override before the escape that precedes it.
+    // In position order, whatever their rank: the escape before the override that follows it.
     let items = review.field("locations").field("items").list();
     let reasons: Vec<&str> = items.iter().map(|l| l.field("reason").text()).collect();
-    assert_eq!(reasons, ["direction-override", "escape"]);
-    assert_eq!(items[0].field("span").span(), 5..8);
-    assert_eq!(items[1].field("span").span(), 4..5);
-    assert_eq!(items[1].field("line").num(), 2);
+    assert_eq!(reasons, ["escape", "direction-override"]);
+    assert_eq!(items[0].field("span").span(), 4..5);
+    assert_eq!(items[0].field("line").num(), 2);
+    assert_eq!(items[1].field("span").span(), 5..8);
 
     let human = pipe(&[], bytes);
     assert_eq!(
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
-         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
-         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n"
+         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
+         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
@@ -1250,13 +1250,12 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     let stdout = text(&cut);
     assert!(
         stdout.starts_with(
-            "<stdin>: Selected checks (rejects controls@1): refused: 5 \
-             violations (controls@1 5) | edition"
+            "<stdin>: Selected checks (rejects controls@1): refused: 5 places | edition"
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("<stdin>:1:1: warning[controls@1]: U+0001 START OF HEADING\n"),
+        stdout.contains("<stdin>:1:1: error[controls@1]: U+0001 START OF HEADING\n"),
         "{stdout}"
     );
     assert!(
@@ -1387,7 +1386,7 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("  1 further violation not listed\n"),
+        text(&output).contains("  1 further place not listed; raise --findings to list more\n"),
         "{}",
         text(&output)
     );
@@ -1410,10 +1409,11 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
     assert_eq!(locations.field("items").list().len(), 1);
     assert_eq!(locations.field("total").num(), 2);
     assert_eq!(locations.field("truncated"), &Json::Bool(true));
-    // The human report says how many warning locations it showed.
+    // The human report says how many warning locations it left out, and why.
     let human = pipe(&["--findings", "1", "--detail"], b"\x01\x02");
     assert!(
-        text(&human).contains("  1 of 2 warning locations shown\n"),
+        text(&human)
+            .contains("  1 further warning location not listed; raise --findings to list more\n"),
         "{}",
         text(&human)
     );
@@ -2065,7 +2065,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"abc",
     );
     assert!(
-        text(&output).contains("1 violation (graphemes: 3, maximum 2) | "),
+        text(&output).contains(": refused: 1 place (graphemes: 3, maximum 2)\n"),
         "{}",
         text(&output)
     );
@@ -2074,16 +2074,39 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"ab",
     );
     assert!(
-        text(&output).contains("2 violations (scalars: 2, maximum 1; utf16: 2, maximum 1) | "),
+        text(&output)
+            .contains(": refused: 2 places (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
         "{}",
         text(&output)
     );
 
-    // The pass headline counts the output; inspect and anatomy count the input.
+    // A pass gives the output's length in each unit a limit bounds, and with --detail in every
+    // unit; inspect and anatomy count the input.
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes,"));
+    assert_eq!(
+        text(&output),
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+    );
+    let output = pipe(
+        &[
+            "--repair",
+            "non-nfc@1",
+            "--limit",
+            "graphemes=..64",
+            "--limit",
+            "bytes=1..",
+            "-",
+        ],
+        "e\u{0301}".as_bytes(),
+    );
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1, at most 64 graphemes, at least 1 byte): accepted with 1 repair (the output differs) | 2 bytes | 1 of 64 graphemes\n"), "{}", text(&output));
+    let output = pipe(
+        &["--repair", "non-nfc@1", "--detail", "-"],
+        "e\u{0301}".as_bytes(),
+    );
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster | edition "));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 LATIN SMALL LETTER E at 1:1)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -2100,7 +2123,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     );
     assert!(
         text(&output)
-            .contains("\n  36 further violations not listed (a refusal keeps its first 64)\n"),
+            .contains("\n  36 further rule matches not listed (a refusal keeps its first 64)\n"),
         "{}",
         text(&output)
     );
@@ -2115,7 +2138,10 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         ],
         many.as_bytes(),
     );
-    assert!(text(&output).contains("\n  90 further violations not listed\n"));
+    assert!(text(&output).contains(
+        "\n  54 further places not listed; raise --findings to list more\n  36 further rule \
+         matches not listed (a refusal keeps its first 64)\n"
+    ));
 
     // anatomy explains its columns, and marks a range that starts inside a scalar.
     let output = pipe(
@@ -2790,7 +2816,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(
         text(&human),
-        "explain: PASS | Selected checks (repairs non-nfc@1) | u18.0.0-e18.0-cldr49-r1\n\
+        "explain: PASS | Selected checks (repairs non-nfc@1)\n\
          \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
@@ -2859,8 +2885,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(
         text(&ref_out),
         "explain: REFUSE (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
-         controls@1) \
-         | u18.0.0-e18.0-cldr49-r1\n\
+         controls@1)\n\
          \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
          \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
@@ -3156,10 +3181,11 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("explain: REFUSE"), "{stdout}");
     assert!(
-        stdout.lines().next().unwrap().ends_with(
-            "| label@1 (at most 3 graphemes) | u18.0.0-e18.0-cldr49-r1 \
-                 | strips a byte-order mark"
-        ),
+        stdout
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("| label@1, modified (at most 3 graphemes) | strips a byte-order mark"),
         "{stdout}"
     );
     assert!(output.stderr.is_empty());
@@ -3188,7 +3214,8 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 2 bytes to standard output\n"
+         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 \
+         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let printed = command()
         .args([
@@ -3349,11 +3376,9 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "ok.rs: source@1: requirements met | output 13 bytes, 13 scalars, 13 UTF-16 units, 13 \
-         grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs: source@1: refused: 2 violations (bidi-controls@1 1; \
-         invisibles@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-         bidi.rs:1:10: warning[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
+        "ok.rs: source@1: requirements met\n\
+         bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+         bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
          checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
@@ -3454,7 +3479,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output).contains("src/lib.rs:1:2: warning[invisibles@1]: U+200B ZERO WIDTH SPACE\n"),
+        text(&output).contains("src/lib.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n"),
         "{}",
         text(&output)
     );
@@ -3506,7 +3531,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1%2C invisibles@1::U+202E \
+        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
          ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
          checked 3 inputs: 1 refuse, 1 pass, 1 error\n"
@@ -3564,7 +3589,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert!(
         out.ends_with(
-            "::warning file=many.rs,title=text-inspect::936 further violations not listed (a \
+            "::warning file=many.rs,title=text-inspect::936 further rule matches not listed (a \
              refusal keeps its first 64)\n"
         ),
         "{out}"
@@ -3601,7 +3626,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert_eq!(
         out,
-        "::error file=new.rs,line=1,col=2,title=bidi-controls@1%2C invisibles@1::U+202E \
+        "::error file=new.rs,line=1,col=2,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n"
     );
     let (code, out) = run(&["compare", "old.rs", "new.rs"]);
@@ -3870,7 +3895,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     let report = text(&detail);
     assert!(
         report.contains(&format!(
-            "<stdin>:1:301: warning[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
+            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
             "a".repeat(60),
             "b".repeat(60)
         )),
@@ -4205,8 +4230,8 @@ fn reports_group_what_repeats_and_list_every_limit() {
     );
     assert!(
         text(&limits).ends_with(
-            "<stdin>: warning[limit]: scalars: 10, maximum 5\n\
-             <stdin>: warning[limit]: graphemes: 10, maximum 2\n"
+            "<stdin>: error[limit]: scalars: 10, maximum 5\n\
+             <stdin>: error[limit]: graphemes: 10, maximum 2\n"
         ),
         "{}",
         text(&limits)
@@ -4219,10 +4244,12 @@ fn reports_group_what_repeats_and_list_every_limit() {
     assert_eq!(
         lines,
         [
-            "<stdin>:1:5: warning[repertoire@1]: 4 Cyrillic characters outside the selected \
-             repertoire, the first U+041F CYRILLIC CAPITAL LETTER PE",
-            "<stdin>:1:9: warning[repertoire@1]: 2 Greek characters outside the selected \
-             repertoire, the first U+03B1 GREEK SMALL LETTER ALPHA",
+            "<stdin>:1:5: error[repertoire@1]: 4 Cyrillic characters outside the selected \
+             repertoire, the first U+041F CYRILLIC CAPITAL LETTER PE; --allow cyrillic-text@1 \
+             adds Cyrillic, or accept any writing system",
+            "<stdin>:1:9: error[repertoire@1]: 2 Greek characters outside the selected \
+             repertoire, the first U+03B1 GREEK SMALL LETTER ALPHA; --allow greek-text@1 adds \
+             Greek, or accept any writing system",
         ]
     );
     let ordered = pipe(
@@ -4395,7 +4422,7 @@ fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped
     let report = text(&conflict);
     assert!(
         report.contains(concat!(
-            "<stdin>:1:2: warning[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character",
+            "<stdin>:1:2: error[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character",
             " automatically would join or split the letters around it, which would change what was written.\n"
         )),
         "{report}"
@@ -4411,7 +4438,7 @@ fn a_refusal_names_the_character_a_repair_would_remove_and_the_checks_it_skipped
         "Al\u{202E}ice and more".as_bytes(),
     );
     assert!(
-        text(&early).contains("; length limits not checked |"),
+        text(&early).contains("; length limits not checked\n"),
         "{}",
         text(&early)
     );
@@ -4554,6 +4581,7 @@ mod hostile {
             &[
                 ("ok.txt", b"ok\n"),
                 ("nonl.txt", b"ok"),
+                ("repair.txt", b"a\xc2\xa0b  \n"),
                 ("plain.txt", CONTENT),
                 ("bad.txt", &[CONTENT, b"\xff\xfe tail\n"].concat()),
                 ("list", &list),
@@ -4644,6 +4672,77 @@ mod hostile {
                 name.clone(),
             ],
             vec![os(&[b"--input-bytes"]), os(&[b"4"]), name.clone()],
+            // A file the policy accepts unchanged, one it repairs, one it refuses and one that
+            // fails its file check, under caps that cut or stop the report.
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"10"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"200"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--findings"]),
+                os(&[b"0"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"60"]),
+                os(&[b"ok.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"300"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--findings"]),
+                os(&[b"0"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"--report-bytes"]),
+                os(&[b"120"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![os(&[b"--findings"]), os(&[b"0"]), os(&[b"repair.txt"])],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"100"]),
+                os(&[b"nonl.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"clean"]),
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"nonl.txt"]),
+            ],
             vec![
                 os(&[b"--policy"]),
                 os(&[b"prose@1"]),
@@ -4874,11 +4973,47 @@ mod hostile {
                     }
                 }
             }
-            // The same check exits alike in every format. A report cap counts the bytes of the
-            // report in its own format, so a cap near a report's size can stop one format alone.
-            if group[0].args.iter().any(|arg| arg == "--report-bytes") {
-                continue;
+            // No headline reads as a pass when its input fails: a single input's text report,
+            // where the JSON report of the same run has a nonzero exit.
+            let failed = group.iter().any(|one| {
+                one.args.get(1).is_some_and(|f| f == "json")
+                    && one
+                        .output
+                        .stdout
+                        .split(|&b| b == b'\n')
+                        .filter(|l| !l.is_empty())
+                        .count()
+                        == 1
+                    && std::panic::catch_unwind(|| Json::parse(&one.output.stdout)).is_ok_and(
+                        |doc| {
+                            doc.get("results").is_none()
+                                && doc.get("exit").is_some_and(|exit| exit.num() != 0)
+                        },
+                    )
+            });
+            if failed {
+                for one in group
+                    .iter()
+                    .filter(|one| one.args.get(1).is_some_and(|f| f == "text"))
+                {
+                    let head = String::from_utf8_lossy(&one.output.stdout);
+                    let head = head.lines().next().unwrap_or_default();
+                    for word in [
+                        "requirements met",
+                        "no inspection warnings",
+                        "accepted",
+                        "nothing to flag",
+                        "identical bytes",
+                    ] {
+                        if head.contains(word) {
+                            faults
+                                .push(format!("{:?}: fails, yet says {word:?}: {head}", one.args));
+                        }
+                    }
+                }
             }
+            // The same check exits alike in every format, report caps included: the mandatory
+            // part of a report must fit in every format.
             let codes: Vec<(String, Option<i32>)> = group
                 .iter()
                 .map(|one| {
@@ -4898,4 +5033,532 @@ mod hostile {
         let _ = std::fs::remove_dir_all(dir);
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
+}
+
+/// The text a Rust string literal body spells, as the catalogue writes its witnesses:
+/// `\u{XXXX}`, `\n`, `\r`, `\t`, `\'`, `\"` and `\\`.
+fn unescape_witness(shown: &str) -> String {
+    let mut out = String::new();
+    let mut chars = shown.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('0') => out.push('\0'),
+            Some(c @ ('"' | '\\' | '\'')) => out.push(c),
+            Some('u') => {
+                let rest = chars.as_str();
+                let (hex, after) = rest[1..].split_once('}').unwrap();
+                out.push(char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap());
+                chars = after.chars();
+            }
+            other => panic!("unknown escape {other:?} in {shown:?}"),
+        }
+    }
+    out
+}
+
+/// Each rule of the catalogue with its witness, the input that gives exactly one violation when
+/// the rule alone is rejected, and the repertoire's under `latin-text@1`.
+fn witnesses() -> Vec<(Vec<String>, String)> {
+    let catalogue = include_str!("../catalogue.toml");
+    let mut cases = Vec::new();
+    let mut id: Option<&str> = None;
+    for line in catalogue.lines() {
+        if line.starts_with("[[") || line.starts_with('[') {
+            id = None;
+        }
+        if let Some(value) = line.strip_prefix("id = \"") {
+            id = Some(value.trim_end_matches('"'));
+        }
+        let (Some(rule), Some(witness)) = (id, line.strip_prefix("witness = '")) else {
+            continue;
+        };
+        let witness = unescape_witness(witness.trim_end_matches('\''));
+        let args = if rule == "repertoire@1" {
+            vec!["--allow".to_owned(), "latin-text@1".to_owned()]
+        } else {
+            vec!["--reject".to_owned(), rule.to_owned()]
+        };
+        cases.push((args, witness));
+    }
+    assert!(cases.len() > 25, "found {} witnesses", cases.len());
+    cases
+}
+
+/// Every line of a refusal names what it found: a place by its characters, as `U+XXXX`, or its
+/// malformed bytes, and a measure of the whole text, a length limit or the final line ending, by
+/// what it measured. The same holds for GitHub annotations.
+#[test]
+fn every_violation_line_names_its_characters_or_its_measure() {
+    let mut cases: Vec<(Vec<String>, Vec<u8>)> = witnesses()
+        .into_iter()
+        .map(|(args, input)| (args, input.into_bytes()))
+        .collect();
+    for (args, input) in [
+        (&["--limit", "graphemes=..2"][..], &b"abc"[..]),
+        (&["--limit", "bytes=5.."][..], b"ab"),
+        (&["--policy", "prose@1", "--final-newline=one"][..], b"abc"),
+        (&["--reject", "controls@1"][..], b"a\xFF"),
+    ] {
+        cases.push((
+            args.iter().map(ToString::to_string).collect(),
+            input.to_vec(),
+        ));
+    }
+    let mut faults = Vec::new();
+    for (args, input) in &cases {
+        for format in ["text", "github"] {
+            let mut all: Vec<&str> = args.iter().map(String::as_str).collect();
+            all.extend(["--format", format, "-"]);
+            let output = pipe(&all, input);
+            let report = text(&output);
+            let lines: Vec<&str> = report
+                .lines()
+                .filter(|line| {
+                    line.contains(": error[")
+                        || line.contains("warning[final-newline]")
+                        || line.starts_with("::")
+                })
+                .filter(|line| !line.contains("title=text-inspect"))
+                .collect();
+            if output.status.code() == Some(1) && lines.is_empty() {
+                faults.push(format!(
+                    "{args:?} {format}: no violation line in {report:?}"
+                ));
+            }
+            for line in lines {
+                let measure = [
+                    "graphemes:",
+                    "bytes:",
+                    "scalars:",
+                    "utf16:",
+                    "line ending",
+                    "newline",
+                ]
+                .iter()
+                .any(|name| line.contains(name));
+                // Malformed input has bytes, not characters: `\xFF`.
+                if !line.contains("U+") && !line.contains("\\x") && !measure {
+                    faults.push(format!("{args:?} {format}: {line}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A change line names a transform by the flag the user typed, and a policy repair by its rule.
+#[test]
+fn a_change_line_repeats_the_transform_as_typed() {
+    let output = pipe(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace=U+0003=U+005D",
+            "--remove",
+            "controls-except-tab-line-endings",
+            "--ascii-punctuation",
+            "-",
+        ],
+        "[1\u{3}, \u{2013} \u{7} x\r\n".as_bytes(),
+    );
+    let report = text(&output);
+    for line in [
+        "<stdin>:1:3: change[--replace U+0003=U+005D]: replaced U+0003 END OF TEXT with U+005D \
+         RIGHT SQUARE BRACKET\n",
+        "<stdin>:1:6: change[--ascii-punctuation]: replaced U+2013 EN DASH with U+002D \
+         HYPHEN-MINUS\n",
+        "<stdin>:1:8: change[--remove controls-except-tab-line-endings]: removed U+0007 BELL\n",
+        "<stdin>:1:11: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n",
+    ] {
+        assert!(report.contains(line), "{line}in\n{report}");
+    }
+}
+
+/// Run `script` in `sh` with `$0` the inspector, in `dir`.
+#[cfg(unix)]
+fn shell(dir: &std::path::Path, script: &str) -> Output {
+    std::process::Command::new("sh")
+        .current_dir(dir)
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_text-inspect"))
+        .output()
+        .unwrap()
+}
+
+/// Standard output redirected onto an input is refused before anything is read, since the shell
+/// has already emptied the file, for every operation; a closed standard output is an error
+/// whenever there is something to write, and nothing says it was written.
+#[cfg(unix)]
+#[test]
+fn output_onto_an_input_or_a_closed_output_is_an_error() {
+    let dir = scratch("stdout", &[]);
+    for script in [
+        r#""$0" --policy prose@1 --write t.txt > t.txt"#,
+        r#""$0" clean --policy prose@1 --write t.txt > t.txt"#,
+        r#""$0" t.txt other.txt > t.txt"#,
+        r#""$0" --policy prose@1 --write - < t.txt > t.txt"#,
+        r#""$0" explain --policy prose@1 t.txt > t.txt"#,
+        r#""$0" compare other.txt t.txt > t.txt"#,
+    ] {
+        std::fs::write(dir.join("t.txt"), "hello\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "x\n").unwrap();
+        let output = shell(&dir, script);
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("standard output writes to "),
+            "{script}: {stderr}"
+        );
+        assert!(!stderr.contains("wrote"), "{script}: {stderr}");
+    }
+    std::fs::write(dir.join("u.txt"), "abc\n").unwrap();
+    for script in [
+        r#"exec "$0" --policy prose@1 --write u.txt >&-"#,
+        r#"exec "$0" --policy prose@1 u.txt >&-"#,
+        r#"exec "$0" --format json u.txt >&-"#,
+    ] {
+        let output = shell(&dir, script);
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("standard output is closed"),
+            "{script}: {stderr}"
+        );
+        assert!(!stderr.contains("wrote"), "{script}: {stderr}");
+    }
+    // Nothing to write: the exit status alone answers.
+    let quiet = shell(&dir, r#"exec "$0" -q --policy prose@1 u.txt >&-"#);
+    assert_eq!(quiet.status.code(), Some(0));
+    // An output a shell opened on /dev/null is written to, as asked.
+    let null = shell(
+        &dir,
+        r#"exec "$0" --policy prose@1 --write u.txt > /dev/null"#,
+    );
+    assert_eq!(null.status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The bytes of a battery case: `text` as U+XXXX scalars, or `bytes` as hex pairs.
+fn battery_bytes(case: &Json) -> Vec<u8> {
+    if let Some(hex) = case.get("bytes") {
+        return hex
+            .text()
+            .split_whitespace()
+            .map(|pair| u8::from_str_radix(pair, 16).unwrap())
+            .collect();
+    }
+    case.field("text")
+        .text()
+        .split_whitespace()
+        .map(|cp| char::from_u32(u32::from_str_radix(&cp[2..], 16).unwrap()).unwrap())
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// What running one refusal's printed hint, exactly as printed, did wrong, if anything.
+fn hint_faults(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Vec<String> {
+    let run = |args: &[&str]| {
+        let mut child = command()
+            .current_dir(dir)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input);
+        child.wait_with_output().unwrap()
+    };
+    let first = run(args);
+    let report = String::from_utf8_lossy(&first.stdout).into_owned();
+    let Some(command) = report.lines().find_map(|line| {
+        line.strip_prefix("  to preview a cleaning: ").or_else(|| {
+            line.strip_prefix(
+                "  to check it with the byte-order mark read as the file's signature: ",
+            )
+        })
+    }) else {
+        return Vec::new();
+    };
+    let mut faults = Vec::new();
+    let mut fault = |what: String| faults.push(format!("{args:?} {input:?}: {what}"));
+    assert!(!command.contains(['\'', '"', '$']), "{command}");
+    let words: Vec<&str> = command.split(' ').skip(1).collect();
+    let preview = run(&words);
+    let previewed = String::from_utf8_lossy(&preview.stdout).into_owned();
+    let remains = report.lines().find_map(|line| {
+        line.strip_prefix("  the cleaning cannot fix everything; the policy would still refuse ")
+    });
+    match (preview.status.code(), remains) {
+        (Some(0), None) => {}
+        (Some(0), Some(remains)) => {
+            fault(format!("accepted, yet the hint says it leaves {remains}"))
+        }
+        (Some(1), Some(remains)) => {
+            for subject in remains.split(", ") {
+                let id = subject.split(" (").next().unwrap();
+                if !previewed.contains(id) {
+                    fault(format!(
+                        "the hint names {id}, which the run does not: {previewed}"
+                    ));
+                }
+            }
+        }
+        (code, _) => fault(format!(
+            "exit {code:?} and no word of what remains: {previewed}"
+        )),
+    }
+    // A hint never deletes a control that may have stood for a character.
+    if previewed.contains("may have stood for a character") {
+        fault(format!("deletes a control inside a line: {previewed}"));
+    }
+    // A hint fixes what the policy refuses and nothing more: it spells a ligature out only when
+    // the policy refuses it, and says so.
+    for pair in words.windows(2).filter(|pair| pair[0] == "--replace") {
+        let ligature = pair[1]
+            .strip_prefix("U+FB0")
+            .and_then(|rest| rest.chars().next())
+            .filter(|digit| ('0'..='6').contains(digit));
+        if let Some(digit) = ligature
+            && !report.contains(&format!("  the policy refuses U+FB0{digit}"))
+        {
+            fault(format!(
+                "replaces a ligature the policy does not refuse: {command}"
+            ));
+        }
+    }
+    faults
+}
+
+/// Every hint a refusal prints, run exactly as printed over the report fixtures, the samples
+/// the field testers reported and every battery case, gives acceptance or names what remains,
+/// never deletes a control that may have stood for a character, and changes nothing the policy
+/// does not refuse: a ligature is spelled out only where the policy refuses it.
+#[test]
+fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
+    let fixtures = std::path::Path::new(FIXTURES);
+    let hints = fixtures.join("hints");
+    let mut faults = Vec::new();
+    let presets: [&[&str]; 5] = [
+        &["--policy", "prose@1"],
+        &["--policy", "label@1"],
+        &["--policy", "source@1"],
+        &["--policy", "label@1", "--allow", "latin-text@1"],
+        &["--policy", "source@1", "--permit", "direction-marks@1"],
+    ];
+    let mut files: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    for dir in [fixtures, hints.as_path()] {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if path.is_file()
+                && !name.ends_with(".json")
+                && !name.ends_with(".stdout")
+                && !name.ends_with(".policy")
+            {
+                files.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    for (path, bytes) in &files {
+        for preset in presets {
+            faults.extend(hint_faults(path.parent().unwrap(), preset, bytes));
+        }
+    }
+    // The cleanup tester's label policy, as a policy file the hint repeats.
+    let label_pdf = std::fs::read(hints.join("label-pdf.txt")).unwrap();
+    faults.extend(hint_faults(
+        &hints,
+        &["--policy", "label.policy", "-"],
+        &label_pdf,
+    ));
+    // A repertoire that refuses a ligature: the hint spells it out and says why.
+    let cyrillic: &[&str] = &["--policy", "label@1", "--allow", "cyrillic-text@1", "-"];
+    let input = "\u{0434}\u{FB02}\u{0434}\u{3}x".as_bytes();
+    faults.extend(hint_faults(&hints, cyrillic, input));
+    let refused = text(&pipe(cyrillic, input)).to_owned();
+    assert!(
+        refused.contains("--replace U+FB02=U+0066+U+006C")
+            && refused.contains(
+                "  the policy refuses U+FB02 LATIN SMALL LIGATURE FL, so the command spells it as \
+                 letters\n"
+            ),
+        "{refused}"
+    );
+    let cases = Json::parse(include_bytes!("../tools/battery/cases.json"));
+    let mut inputs: Vec<Vec<u8>> = Vec::new();
+    for set in ["samples", "names", "japanese"] {
+        inputs.extend(cases.field(set).list().iter().map(battery_bytes));
+    }
+    let chunks: Vec<&[Vec<u8>]> = inputs.chunks(inputs.len().div_ceil(8)).collect();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut found = Vec::new();
+                    for input in chunk {
+                        for preset in presets {
+                            let args: Vec<&str> = preset.iter().copied().chain(["-"]).collect();
+                            found.extend(hint_faults(fixtures, &args, input));
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        for handle in handles {
+            faults.extend(handle.join().unwrap());
+        }
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A leading U+FEFF under a policy that refuses it gets one next step, the same in the hint and
+/// in `what to do`: read it as the file's signature, with a command that then accepts the file.
+#[test]
+fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
+    let input = b"\xEF\xBB\xBFName,Score\r\nAda,10\r\n";
+    let output = pipe(&["--policy", "source@1", "-"], input);
+    assert_eq!(
+        text(&output),
+        "<stdin>: source@1: refused: 1 place\n\
+         <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
+         to check it with the byte-order mark read as the file's signature: text-inspect \
+         --policy source@1 --bom strip-encoded-signature -\n"
+    );
+    let detail = text(&pipe(&["--policy", "source@1", "--detail", "-"], input)).to_owned();
+    assert!(
+        detail.contains("what to do: Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does"),
+        "{detail}"
+    );
+    let accepted = pipe(
+        &[
+            "--policy",
+            "source@1",
+            "--bom",
+            "strip-encoded-signature",
+            "-",
+        ],
+        input,
+    );
+    assert_eq!(accepted.status.code(), Some(0));
+    // With another refusal, the signature and the cleaning come in one command.
+    let both = pipe(
+        &["--policy", "source@1", "-"],
+        b"\xEF\xBB\xBFa\xE2\x80\x8Bb\n",
+    );
+    assert!(
+        text(&both).contains(
+            "  to preview a cleaning: text-inspect clean --policy source@1 --bom \
+             strip-encoded-signature --remove unexpected-invisibles -\n"
+        ),
+        "{}",
+        text(&both)
+    );
+}
+
+/// Text that looks like UTF-16 read as UTF-8 says so, as the next step a refusal gives; an empty
+/// accepted value says how to require one; inspect --detail says how text after a direction
+/// override displays, escaped, and what to do.
+#[test]
+fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
+    let le = pipe(&["-"], b"a\0b\0c\0\n\0");
+    assert!(
+        text(&le).contains(
+            "  looks like UTF-16LE without a byte-order mark; check it with --encoding utf16le\n"
+        ),
+        "{}",
+        text(&le)
+    );
+    let be = text(&pipe(&["--policy", "prose@1", "-"], b"\0a\0b\0c\0\n")).to_owned();
+    assert!(
+        be.ends_with(
+            "  looks like UTF-16BE without a byte-order mark; check it with --encoding utf16be\n"
+        ),
+        "{be}"
+    );
+    assert!(!be.contains("to preview a cleaning"), "{be}");
+
+    let empty = pipe(&["--policy", "label@1", "-"], b"   ");
+    assert_eq!(empty.status.code(), Some(0));
+    assert!(
+        text(&empty).ends_with(
+            "  the accepted text is empty; add --limit graphemes=1.. to require a value\n"
+        ),
+        "{}",
+        text(&empty)
+    );
+    let required = pipe(
+        &["--policy", "label@1", "--limit", "graphemes=1..", "-"],
+        b"   ",
+    );
+    assert_eq!(required.status.code(), Some(1));
+
+    let detail = pipe(&["--detail", "-"], "invoice\u{202E}fdp.exe\n".as_bytes());
+    assert!(
+        text(&detail).contains(
+            "    invoice\\u{202E}fdp.exe\n           ^\n    stored as \"fdp.exe\", displays as \
+             \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
+             stored.\n"
+        ),
+        "{}",
+        text(&detail)
+    );
+}
+
+/// A near miss of a rule, pack or action names the one meant; length limits label a preset
+/// modified; anatomy lists a cluster only where it holds several scalars, unless --detail.
+#[test]
+fn near_misses_get_a_suggestion_and_labels_and_anatomy_say_only_what_adds() {
+    for (args, wanted) in [
+        (
+            &["--reject", "mixed-script@1"][..],
+            "did you mean mixed-script-words@1?",
+        ),
+        (&["--allow", "latin@1"][..], "did you mean latin-text@1?"),
+        (
+            &["--policy-string", "label@1:any:emoji@1=rejet"][..],
+            "did you mean reject?",
+        ),
+    ] {
+        let stderr = usage_error(&[args, &["-"]].concat());
+        assert!(stderr.contains(wanted), "{args:?}: {stderr}");
+    }
+    let limited = pipe(&["--policy", "label@1", "--limit", "utf16=..4", "-"], b"ab");
+    assert!(
+        text(&limited).starts_with("<stdin>: label@1, modified (at most 4 UTF-16 units): "),
+        "{}",
+        text(&limited)
+    );
+    let anatomy = text(&pipe(&["anatomy", "-"], "e\u{0301}x".as_bytes())).to_owned();
+    let clusters: Vec<&str> = anatomy
+        .lines()
+        .filter(|line| line.contains("grapheme #"))
+        .collect();
+    assert_eq!(
+        clusters,
+        ["  grapheme #0  [0..3) u16[0..2)  scalars 0..2  \"e\\u{0301}\""]
+    );
+    let every = text(&pipe(
+        &["anatomy", "--detail", "-"],
+        "e\u{0301}x".as_bytes(),
+    ))
+    .to_owned();
+    assert_eq!(
+        every
+            .lines()
+            .filter(|line| line.contains("grapheme #"))
+            .count(),
+        2
+    );
 }

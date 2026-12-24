@@ -91,7 +91,7 @@ test("the first screen inspects with review@1 and selects no field policy", asyn
 
     // Choosing a field adds its verdict, named by the policy, below the inspection.
     await cdp.evaluate(`document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').click()`);
-    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused'`, "the label verdict");
+    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted'`, "the label verdict");
     assert.equal(await read('[data-role="decision-policy"]'), "Single-line label:");
     assert.match(await cdp.evaluate("location.hash"), /^#tp1:/);
     const order = await cdp.evaluate(`document.querySelector('[data-part="review"]').compareDocumentPosition(document.querySelector('[data-part="decision"]'))`);
@@ -102,7 +102,8 @@ test("the first screen inspects with review@1 and selects no field policy", asyn
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'No field policy selected'`, "no field again");
     await cdp.waitFor("() => location.hash === ''", "the link names no policy");
 
-    // A text with more warning locations than rows: exact counts, and how many are shown.
+    // A text with more warning locations than rows: exact counts on the rows, which say where
+    // each kind is first, and no "shown" footer, since the rows count every location.
     await type(`a\tb${"​".repeat(150)}x‮y`);
     await cdp.waitFor(
       `() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Review recommended: 151 warning locations'`,
@@ -110,7 +111,11 @@ test("the first screen inspects with review@1 and selects no field policy", asyn
     );
     assert.deepEqual(await readAll('[data-role="review-warning"] .itd-review-label'), ["Direction override", "Hidden spacing"]);
     assert.deepEqual(await readAll('[data-role="review-count"]'), ["1", "150"]);
-    assert.equal(await read('[data-role="review-shown"]'), "2 of 151 warning locations shown");
+    assert.deepEqual(
+      await readAll('[data-role="review-warning"] .itd-review-where'),
+      ["line 1, column 155", "first at line 1, column 4"],
+    );
+    assert.equal(await read('[data-role="review-shown"]'), null);
     assert.equal(await read('[data-role="review-described"]'), "Layout: Tab 1");
 
     // A direction mark at a name's edge only describes; between letters it warns.

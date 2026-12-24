@@ -109,7 +109,7 @@ test("a late result for the previous text is not shown for the new text", async 
     const vm = await typed;
     await started;
 
-    assert.equal(vm.decision.heading, "Refused");
+    assert.equal(vm.decision.heading, "Refused as pasted");
     assert.deepEqual(seen.mismatches, []);
     const after = seen.slice(from);
     assert.ok(after.length > 0);
@@ -150,7 +150,7 @@ test("a late result under the previous policy is not shown after a policy edit",
     assert.notEqual(session.getState().policy.pinned, refusePolicy);
     assert.deepEqual(seen.mismatches, []);
     for (const { heading } of seen.slice(from)) {
-      assert.notEqual(heading, "Refused", "the refusing policy's result is not shown");
+      assert.notEqual(heading, "Refused as pasted", "the refusing policy's result is not shown");
     }
   } finally {
     session.dispose();
@@ -185,7 +185,7 @@ test("a late reply from a replaced worker is not shown", async () => {
     workers.held[1].deliver();
     const vm = await typed;
 
-    assert.equal(vm.decision.heading, "Refused");
+    assert.equal(vm.decision.heading, "Refused as pasted");
     assert.deepEqual(seen.mismatches, []);
     for (const { heading } of seen.slice(from)) {
       assert.notEqual(heading, "Accepted with 1 repair", "the replaced worker's result is not shown");

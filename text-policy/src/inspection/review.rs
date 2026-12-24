@@ -740,6 +740,21 @@ impl Review {
         &self.locations
     }
 
+    /// This review with the locations it kept in position order, by where each starts and ends,
+    /// for a reader going through the text from the top. Every count is unchanged.
+    #[must_use]
+    pub fn in_position_order(&self) -> Self {
+        let mut kept = self.locations.items().to_vec();
+        kept.sort_by_key(|location| {
+            let range = location.location();
+            (range.start, range.end)
+        });
+        Self {
+            locations: Detail::new(kept, self.locations.total()),
+            ..self.clone()
+        }
+    }
+
     /// This review keeping only its first `limit` locations, for a report that must fit a
     /// smaller space. Every count is unchanged.
     #[must_use]
@@ -1350,7 +1365,12 @@ impl Classifier<'_> {
                 .then(|| possible_bytes(extent))
                 .transpose()?;
             let word = (loc.reason == Reason::MixedScriptWord)
-                .then(|| self.word_letters(range.start, extent, map))
+                .then(|| {
+                    let start = range.start;
+                    word_letters(self.edition, extent, |letter| {
+                        locate(map, start + letter.start..start + letter.end)
+                    })
+                })
                 .transpose()?;
             locations.push(ReviewLocation {
                 reason: loc.reason,
@@ -1367,79 +1387,77 @@ impl Classifier<'_> {
         }
         Ok(locations)
     }
+}
 
-    /// For a mixed-script word, the script most of its letters can belong to, and the letters
-    /// that cannot. Characters with no script of their own, such as many accents, belong
-    /// anywhere.
-    fn word_letters(
-        &self,
-        start: usize,
-        word: &str,
-        map: &IngressMap,
-    ) -> Result<WordLetters, Exhaustion> {
-        let unicode = self.edition.unicode();
-        let own_scripts = |scalar: char| {
-            unicode
-                .script_extensions(scalar)
-                .filter(|scripts| !no_script_of_its_own(*scripts))
-        };
-        if word.len() > WORD_PROBE_BYTES {
-            return Ok(WordLetters {
-                majority: None,
-                odd: Detail::new(Vec::new(), 0),
-            });
-        }
-        // At most 256 bytes, so at most 256 tallied scripts.
-        let mut tally: Vec<(RawScript, u32)> = Vec::new();
-        for scalar in word.chars() {
-            for script in own_scripts(scalar)
-                .iter()
-                .flat_map(|scripts| scripts.iter())
-            {
-                match tally.iter_mut().find(|(known, _)| *known == script) {
-                    Some((_, count)) => *count += 1,
-                    None => {
-                        tally
-                            .try_reserve(1)
-                            .map_err(|_| Exhaustion::AllocationFailed)?;
-                        tally.push((script, 1));
-                    }
+/// For a mixed-script word, the script most of its letters can belong to, and the letters that
+/// cannot. Characters with no script of their own, such as many accents, belong anywhere.
+/// `locate` gives where a letter, as a UTF-8 range of `word`, is in the input.
+pub(crate) fn word_letters(
+    edition: Edition,
+    word: &str,
+    locate: impl Fn(Range<usize>) -> Result<Span, Exhaustion>,
+) -> Result<WordLetters, Exhaustion> {
+    let unicode = edition.unicode();
+    let own_scripts = |scalar: char| {
+        unicode
+            .script_extensions(scalar)
+            .filter(|scripts| !no_script_of_its_own(*scripts))
+    };
+    if word.len() > WORD_PROBE_BYTES {
+        return Ok(WordLetters {
+            majority: None,
+            odd: Detail::new(Vec::new(), 0),
+        });
+    }
+    // At most 256 bytes, so at most 256 tallied scripts.
+    let mut tally: Vec<(RawScript, u32)> = Vec::new();
+    for scalar in word.chars() {
+        for script in own_scripts(scalar)
+            .iter()
+            .flat_map(|scripts| scripts.iter())
+        {
+            match tally.iter_mut().find(|(known, _)| *known == script) {
+                Some((_, count)) => *count += 1,
+                None => {
+                    tally
+                        .try_reserve(1)
+                        .map_err(|_| Exhaustion::AllocationFailed)?;
+                    tally.push((script, 1));
                 }
             }
         }
-        let mut majority: Option<(RawScript, u32)> = None;
-        for &(script, count) in &tally {
-            if majority.is_none_or(|(_, most)| count > most) {
-                majority = Some((script, count));
-            }
-        }
-        let majority = majority.map(|(script, _)| script);
-        let mut odd = Vec::new();
-        let mut total = 0u64;
-        for (offset, scalar) in word.char_indices() {
-            let Some(scripts) = own_scripts(scalar) else {
-                continue;
-            };
-            if majority.is_some_and(|script| scripts.contains(script)) {
-                continue;
-            }
-            total += 1;
-            if odd.len() < ODD_LETTERS_KEPT {
-                odd.try_reserve(1)
-                    .map_err(|_| Exhaustion::AllocationFailed)?;
-                let at = start + offset;
-                odd.push(OddLetter {
-                    scalar,
-                    location: locate(map, at..at + scalar.len_utf8())?,
-                    scripts,
-                });
-            }
-        }
-        Ok(WordLetters {
-            majority,
-            odd: Detail::new(odd, total),
-        })
     }
+    let mut majority: Option<(RawScript, u32)> = None;
+    for &(script, count) in &tally {
+        if majority.is_none_or(|(_, most)| count > most) {
+            majority = Some((script, count));
+        }
+    }
+    let majority = majority.map(|(script, _)| script);
+    let mut odd = Vec::new();
+    let mut total = 0u64;
+    for (offset, scalar) in word.char_indices() {
+        let Some(scripts) = own_scripts(scalar) else {
+            continue;
+        };
+        if majority.is_some_and(|script| scripts.contains(script)) {
+            continue;
+        }
+        total += 1;
+        if odd.len() < ODD_LETTERS_KEPT {
+            odd.try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            odd.push(OddLetter {
+                scalar,
+                location: locate(offset..offset + scalar.len_utf8())?,
+                scripts,
+            });
+        }
+    }
+    Ok(WordLetters {
+        majority,
+        odd: Detail::new(odd, total),
+    })
 }
 
 /// Whether the matches of `rule` cover a word, a whitespace run or the whole text, so that even

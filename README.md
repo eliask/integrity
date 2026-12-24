@@ -26,7 +26,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
     Layout: Outer whitespace (1, first U+000A LINE FEED (LF) at 3:5)
   ```
 
-  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. The `Layout` line describes without warning: here the blank line at the end of the file. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. Reports count in scalars, grapheme clusters and editions of Unicode data, which the guide defines in a line each. [Terms](text-policy/docs/inspector.md#terms) To get a copy without it, preview the change and then write it to a new file:
+  Line 2, column 1 of the demo file is U+0003, the character from the incident, which a terminal reads as Ctrl+C. The `Layout` line describes without warning: here the blank line at the end of the file. Exit status 1 means something deserves attention; a file with nothing unusual says `no inspection warnings` and exits 0. To get a copy without it, preview the change and then write it to a new file:
 
   ```sh
   target/release/text-inspect clean --policy prose@1 --remove U+0003 paste/try/demo.txt
