@@ -6230,16 +6230,6 @@ fn messages_name_what_they_mean_in_one_form() {
         "{}",
         text(&clear)
     );
-    // A mixed-script word takes the article its script's name needs.
-    let arabic = run(
-        &["--policy", "label@1", "-"],
-        "\u{0628}\u{0627}a\u{0628}".as_bytes(),
-    );
-    assert!(
-        text(&arabic).contains(" in an Arabic word"),
-        "{}",
-        text(&arabic)
-    );
     // facts names the file it read.
     let facts = run(&["facts", "ok.txt"], b"");
     assert!(String::from_utf8_lossy(&facts.stdout).contains("\"path\":\"ok.txt\""));
@@ -6336,4 +6326,77 @@ fn short_form_errors_say_what_to_write() {
             "settings are joined by commas, not colons, but a colon joins two at byte 23"
         )
     );
+}
+
+/// The CLI names a character as `describe()` does: for each catalogue witness, the label in
+/// `describe()`'s parentheses, `U+0430 CYRILLIC SMALL LETTER A` or a mixed-script word's odd
+/// letter, starts a refusal line's message, so the CLI, the bindings and the debugger give one
+/// phrase for one finding.
+#[test]
+fn refusal_lines_name_characters_as_describe_does() {
+    use text_policy::{
+        Action, Admission, Edition, Input, Options, PackId, PackSet, PolicyBuilder, Repertoire,
+        RuleId,
+    };
+    let edition = Edition::newest().unwrap();
+    let mut compared = 0;
+    let mut faults = Vec::new();
+    for (args, witness) in witnesses() {
+        let mut builder = PolicyBuilder::new(edition);
+        builder = match args[0].as_str() {
+            "--allow" => builder.repertoire(Repertoire::packs(PackSet::single(
+                args[1].parse::<PackId>().unwrap(),
+            ))),
+            _ => builder.action(args[1].parse::<RuleId>().unwrap(), Action::Reject),
+        };
+        let policy = builder.build().unwrap();
+        let Admission::Refuse(refused) = policy
+            .admit(Input::str(&witness), &Options::for_max_input(4096))
+            .unwrap()
+        else {
+            continue;
+        };
+        let mut all: Vec<&str> = args.iter().map(String::as_str).collect();
+        all.push("-");
+        let output = pipe(&all, witness.as_bytes());
+        let messages: Vec<&str> = text(&output)
+            .lines()
+            .filter_map(|line| line.split_once("]: ").map(|(_, message)| message))
+            .collect();
+        for found in refused.findings(edition).iter() {
+            let words = found.describe(edition, Input::str(&witness)).unwrap();
+            // The label is the parenthesised part after what was found, which may hold its own
+            // parentheses, as `(Cyrillic)`.
+            let Some(start) = words.find(" (") else {
+                continue;
+            };
+            let mut depth = 0;
+            let mut end = None;
+            for (at, c) in words[start + 1..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(start + 1 + at);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let label = &words[start + 2..end.unwrap()];
+            if !label.starts_with("U+") {
+                continue;
+            }
+            compared += 1;
+            if !messages.iter().any(|message| message.starts_with(label)) {
+                faults.push(format!(
+                    "{args:?} {witness:?}: describe says {label:?}; the CLI says {messages:?}"
+                ));
+            }
+        }
+    }
+    assert!(compared >= 15, "compared {compared}");
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

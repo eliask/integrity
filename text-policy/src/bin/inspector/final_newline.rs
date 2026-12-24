@@ -78,9 +78,8 @@ impl Finding {
                 super::render::s(count)
             ),
             Kind::Unusual(scalar) => format!(
-                "the last line ends with U+{:04X} {}, not LF or CRLF",
-                u32::from(scalar),
-                super::names::name(edition, scalar)
+                "the last line ends with {}, not LF or CRLF",
+                text_policy::describe::scalar_label(edition, scalar)
             ),
         }
     }

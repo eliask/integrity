@@ -22,6 +22,8 @@ use text_policy::{
 };
 
 use super::changed_lines::ChangedFile;
+use text_policy::describe::{odd_letter_label, scalar_label};
+
 use super::diagnostic::{self, Locator, Position};
 use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
@@ -29,7 +31,7 @@ use super::policy_label::{Detail, policy_label as shared_label};
 use super::records::{self, Style};
 use super::shown::{self as shown_mod, Shown};
 use super::terminal::Check;
-use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, change_list, names};
+use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, change_list};
 
 /// The label a policy check names its policy by: everything it checks, since the headline is
 /// the only place the inspector describes the policy.
@@ -899,8 +901,7 @@ impl fmt::Display for MatchText {
             });
         }
         if let Some(scalar) = kind.scalar() {
-            let cp = u32::from(scalar);
-            write!(out, "U+{cp:04X} {}", names::name(edition, scalar))?;
+            write!(out, "{}", scalar_label(edition, scalar))?;
             if let MatchKind::StyledCompatibility { tag, .. } = kind {
                 write!(out, " ({})", tag.name())?;
             }
@@ -1584,12 +1585,7 @@ fn json_places(
             let words = found
                 .explanation()
                 .unwrap_or_else(|| catalogue::reason(primary.reason()));
-            message = format!(
-                "U+{:04X} {}: {}",
-                u32::from(scalar),
-                names::name(edition, scalar),
-                words.explanation
-            );
+            message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
         }
         out.write_str(",\"message\":")?;
         records::string(out, &message, true)?;
@@ -2006,9 +2002,9 @@ impl Naming<'_> {
         let kind = reason.kind();
         if kind == Some(MatchKind::MixedScriptWord)
             && let Ok(Some(letters)) = found.word_letters(edition, self.text)
-            && let Some(odd) = letters.odd().items().first()
+            && let Some(label) = odd_letter_label(edition, &letters)
         {
-            return odd_letter_words(edition, odd.scalar(), odd.scripts(), letters.majority());
+            return label.to_string();
         }
         if kind == Some(MatchKind::TagPayload) {
             return tag_words(edition, &chars, !self.annotation);
@@ -2060,46 +2056,14 @@ impl Naming<'_> {
 pub(super) fn sequence_words(edition: Edition, chars: &[char]) -> String {
     match chars {
         [] => String::new(),
-        [c] => format!("U+{:04X} {}", u32::from(*c), names::name(edition, *c)),
+        [c] => scalar_label(edition, *c).to_string(),
         _ if chars.len() <= 4 => chars
             .iter()
             .map(|c| format!("U+{:04X}", u32::from(*c)))
             .collect::<Vec<_>>()
             .join(" "),
-        [first, rest @ ..] => format!(
-            "U+{:04X} {} and {} more",
-            u32::from(*first),
-            names::name(edition, *first),
-            rest.len()
-        ),
+        [first, rest @ ..] => format!("{} and {} more", scalar_label(edition, *first), rest.len()),
     }
-}
-
-/// `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`: a mixed-script word's odd
-/// letter, its scripts and the script of the word.
-fn odd_letter_words(
-    edition: Edition,
-    scalar: char,
-    scripts: bounded_unicode::ScriptExtensions,
-    majority: Option<bounded_unicode::RawScript>,
-) -> String {
-    let scripts: Vec<&str> = scripts.iter().map(|script| script.name()).collect();
-    let mut words = format!(
-        "U+{:04X} {} ({})",
-        u32::from(scalar),
-        names::name(edition, scalar),
-        scripts.join(", ")
-    );
-    if let Some(majority) = majority {
-        let _ = write!(words, " in {} word", article(majority.name()));
-    }
-    words
-}
-
-/// `a Latin` or `an Arabic`: a script's name after the article it takes.
-fn article(name: &str) -> String {
-    let vowel = name.starts_with(['A', 'E', 'I', 'O', 'U']);
-    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 /// The most hidden tag text a line quotes.
@@ -2304,12 +2268,7 @@ fn grouped_violations(
             .unwrap_or_else(|| catalogue::reason(primary.reason()));
         if let Some((scalar, at)) = found.edited() {
             range = location_range(&at);
-            message = format!(
-                "U+{:04X} {}: {}",
-                u32::from(scalar),
-                names::name(edition, scalar),
-                words.explanation
-            );
+            message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
         }
         let mut ids: Vec<String> = Vec::new();
         for member in &members {
@@ -2834,21 +2793,20 @@ fn hint_lines(
     writeln!(out, "  {what}: {}", hint.command)?;
     for (c, range) in &hint.in_line {
         let Position { line, column } = locator.at(range.start);
-        let cp = u32::from(*c);
         writeln!(
             out,
-            "  U+{cp:04X} {} at {line}:{column} is inside a line, where it may have stood for a \
-             character, such as ] in text from a PDF: the command writes a space there; for ], \
-             write --replace U+{cp:04X}=U+005D",
-            names::name(edition, *c)
+            "  {} at {line}:{column} is inside a line, where it may have stood for a character, \
+             such as ] in text from a PDF: the command writes a space there; for ], write \
+             --replace U+{:04X}=U+005D",
+            scalar_label(edition, *c),
+            u32::from(*c)
         )?;
     }
     for c in &hint.ligatures {
         writeln!(
             out,
-            "  the policy refuses U+{:04X} {}, so the command spells it as letters",
-            u32::from(*c),
-            names::name(edition, *c)
+            "  the policy refuses {}, so the command spells it as letters",
+            scalar_label(edition, *c)
         )?;
     }
     match &hint.remains {
@@ -3166,19 +3124,15 @@ pub(super) fn review(
                             let c = scalars.items().first().copied()?;
                             // A sequence not in NFC is named whole, with its NFC form, since its
                             // first character alone is usually an ordinary letter.
-                            let (what, after) = if reason == ReviewReason::NotNfc
-                                && !scalars.is_truncated()
-                            {
-                                (
-                                    sequence_words(edition, scalars.items()),
-                                    nfc_form(edition, scalars.items()),
-                                )
-                            } else {
-                                (
-                                    format!("U+{:04X} {}", u32::from(c), names::name(edition, c)),
-                                    String::new(),
-                                )
-                            };
+                            let (what, after) =
+                                if reason == ReviewReason::NotNfc && !scalars.is_truncated() {
+                                    (
+                                        sequence_words(edition, scalars.items()),
+                                        nfc_form(edition, scalars.items()),
+                                    )
+                                } else {
+                                    (scalar_label(edition, c).to_string(), String::new())
+                                };
                             Some((what, location.line(), location.column(), after))
                         });
                     match first {
@@ -3274,12 +3228,7 @@ fn review_rows(
                 }
                 for (i, c) in others.iter().take(OTHER_CHARACTERS).enumerate() {
                     message.push_str(if i == 0 { ", also " } else { ", " });
-                    write!(
-                        message,
-                        "U+{:04X} {}",
-                        u32::from(*c),
-                        names::name(edition, *c)
-                    )?;
+                    write!(message, "{}", scalar_label(edition, *c))?;
                 }
                 if others.len() > OTHER_CHARACTERS {
                     write!(
@@ -3436,33 +3385,18 @@ fn location_sample(
         }
         return Ok(());
     }
-    if let Some(word) = location.word()
-        && let Some(odd) = word.odd().items().first()
+    if let Some(label) = location
+        .word()
+        .and_then(|word| odd_letter_label(edition, word))
     {
-        let scripts: Vec<&str> = odd.scripts().iter().map(|script| script.name()).collect();
-        write!(
-            out,
-            "U+{:04X} {} ({})",
-            u32::from(odd.scalar()),
-            names::name(edition, odd.scalar()),
-            scripts.join(", ")
-        )?;
-        if let Some(majority) = word.majority() {
-            write!(out, " in {} word", article(majority.name()))?;
-        }
-        return Ok(());
+        return write!(out, "{label}");
     }
     let scalars = location.scalars();
     if location.reason() == ReviewReason::NotNfc && !scalars.is_truncated() {
         return out.write_str(&nfc_words(edition, scalars.items()));
     }
     if let Some(&first) = scalars.items().first() {
-        write!(
-            out,
-            "U+{:04X} {}",
-            u32::from(first),
-            names::name(edition, first)
-        )?;
+        write!(out, "{}", scalar_label(edition, first))?;
         if scalars.total() > 1 {
             write!(out, " and {} more", scalars.total() - 1)?;
         }

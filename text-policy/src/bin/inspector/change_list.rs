@@ -8,7 +8,7 @@ use text_policy::changes::{Change, Changes};
 use text_policy::transform::{Operation, Selector};
 use text_policy::{Edition, Location, MatchKind, Reason, Refused, RuleId};
 
-use super::{InputEncoding, names};
+use super::InputEncoding;
 
 /// The longest stretch of escaped text a change line quotes before it shortens it.
 const QUOTE_BYTES: usize = 60;
@@ -26,7 +26,7 @@ pub(super) fn describe(edition: Edition, removed: &str, added: &str) -> String {
             }
         }
         let named = |&(c, count): &(char, usize)| {
-            let name = format!("U+{:04X} {}", u32::from(c), names::name(edition, c));
+            let name = text_policy::describe::scalar_label(edition, c).to_string();
             if count == 1 {
                 name
             } else {
