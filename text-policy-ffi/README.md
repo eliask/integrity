@@ -536,7 +536,7 @@ Ship the shared library, `libtext_policy_ffi.so.1`, with your program. The packa
 
 There is no static library: it would carry the Rust runtime's global symbols, which collide with another Rust library's and can replace the program's own math functions.
 
-The release workflow also builds the library for the other wheels: musl Linux (Alpine 3.13 and newer), macOS 10.12 and newer on Intel and 11 and newer on Apple silicon, and Windows 10 and newer on x64, with the C runtime linked in. No C package holds those yet.
+The release workflow also builds the library for the other wheels: musl Linux (Alpine 3.13 and newer), macOS 10.12 and newer on Intel and 11 and newer on Apple silicon, and Windows 10 and newer on x64, where the C runtime is linked in. No C package holds those yet.
 
 ## Size the caps
 

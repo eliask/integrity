@@ -310,10 +310,11 @@ def stated_glibc() -> tuple[int, ...]:
 
 def local_build_note(glibc: tuple[int, ...], needs: set[str]) -> str:
     """What the packaged README says first under Dependencies when the library is a local build."""
+    extra = "".join(f" and `{name}`" for name in sorted(needs - RELEASE_NEEDS))
     return (
-        f"> **Local build.** This package's library was built with this machine's toolchain, not as the release "
-        f"builds it: it needs glibc {dotted(glibc)} or newer and {', '.join(sorted(needs))}, so it loads only where "
-        f"those are installed, and what this section says below holds for the release library alone.\n\n"
+        f"> **Local build.** This package was built with this machine's toolchain, not as a release: its library "
+        f"needs glibc {dotted(glibc)} or newer{extra}, so it does not load on every system named below. The rest of "
+        f"this section describes the release library.\n\n"
     )
 
 
@@ -347,9 +348,9 @@ def package_c(shared: Path, release_build: bool, commit: str) -> tuple[Path, str
         if readme.count(heading) != 1:
             sys.exit("the FFI guide needs one Dependencies section for the local build's note")
         readme = readme.replace(heading, heading + local_build_note(glibc, needs))
-        local = (f"c/ is a local build: its library needs glibc {dotted(glibc)} and {', '.join(sorted(needs))}, "
-                 f"not the release library's glibc {dotted(floor)}, and its README says so. For the release "
-                 f"library, put the tools {WHEEL_TOOLS.relative_to(ROOT)} pins first on PATH.")
+        local = (f"the C library needs glibc {dotted(glibc)} and {', '.join(sorted(needs))}, not the release "
+                 f"library's glibc {dotted(floor)}, and the packaged README says so. For the release library, put "
+                 f"the tools {WHEEL_TOOLS.relative_to(ROOT)} pins first on PATH.")
         print(f"LOCAL BUILD: {local}", flush=True)
     write(c / "example.c", example("c")[0])
     write(c / "README.md", readme)
