@@ -163,7 +163,10 @@ fn class_5_is_described_only() {
     let bracket = string("a\u{2060}\u{2009}\u{2060}b");
     assert_eq!(bracket.outcome(), Outcome::Clear);
     assert_eq!(
-        bracket.reason_counts().filter(|&(_, n)| n > 0).collect::<Vec<_>>(),
+        bracket
+            .reason_counts()
+            .filter(|&(_, n)| n > 0)
+            .collect::<Vec<_>>(),
         [(SpaceVariant, 1), (WordJoiner, 2)]
     );
     assert!(reasons(&string("a\u{2060}\u{2009}b")).contains(&Joiner));
@@ -1049,7 +1052,8 @@ fn a_cyrillic_letter_in_a_latin_file_name_is_found_by_the_review() {
         source.admit(Input::str(text), &OPTIONS),
         Ok(Admission::Pass(_))
     ));
-    let strict = Policy::parse_or_expand("source@1:any:mixed-script-words@1=reject", edition).unwrap();
+    let strict =
+        Policy::parse_or_expand("source@1:any:mixed-script-words@1=reject", edition).unwrap();
     assert!(matches!(
         strict.admit(Input::str(text), &OPTIONS),
         Ok(Admission::Refuse(_))

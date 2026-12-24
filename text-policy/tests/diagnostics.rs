@@ -8,9 +8,9 @@
 )]
 
 use text_policy::{
-    Action, Admission, BomMode, Check, Edition, Input, LimitBounds, Location, OperationError, Options,
-    PackId, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit,
-    catalogue,
+    Action, Admission, BomMode, Check, Edition, Input, LimitBounds, Location, OperationError,
+    Options, PackId, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource,
+    RuleId, Unit, catalogue,
 };
 
 fn edition() -> Edition {

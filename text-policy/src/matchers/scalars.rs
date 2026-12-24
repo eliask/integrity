@@ -4,6 +4,17 @@ use super::context::is_direction_mark;
 use super::{Emit, Event};
 use crate::{Class, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
+/// Whether `source-controls@1` passes the control `scalar` between `before` and `after`: a tab,
+/// a line feed, a CR that starts a CRLF, or a form feed that is the whole of its line.
+fn source_control_passes(scalar: char, before: &str, after: &str) -> bool {
+    match scalar {
+        '\t' | '\n' => true,
+        '\r' => after.starts_with('\n'),
+        '\u{000C}' => page_break_line(before, after),
+        _ => false,
+    }
+}
+
 /// Whether a U+000C between `before` and `after` is the whole of its line: the start of the text
 /// or a line feed (alone or ending a CRLF) before it, and a line feed, a CRLF or the end of the
 /// text after it. Spaces, another form feed or a lone carriage return beside it do not qualify.
@@ -46,10 +57,11 @@ pub(super) fn scalar_rule(
             // page break GNU-style sources and licence texts put between sections.
             RuleId::SOURCE_CONTROLS_V1
                 if classes.contains(Class::Control)
-                    && !matches!(scalar, '\t' | '\n')
-                    && !(scalar == '\r' && chars.as_str().starts_with('\n'))
-                    && !(scalar == '\u{000C}'
-                        && page_break_line(text.get(..at).unwrap_or(""), chars.as_str())) =>
+                    && !source_control_passes(
+                        scalar,
+                        text.get(..at).unwrap_or(""),
+                        chars.as_str(),
+                    ) =>
             {
                 Event::complete(span, kind)
             }

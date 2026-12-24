@@ -5809,7 +5809,10 @@ fn changed_lines_leave_out_a_submodule_bump() {
                 @@ -1 +1 @@\n-x\n+a\u{200B}b\n";
     let dir = scratch(
         "changed-lines-submodule",
-        &[("change.diff", diff.as_bytes()), ("a.rs", "a\u{200B}b\n".as_bytes())],
+        &[
+            ("change.diff", diff.as_bytes()),
+            ("a.rs", "a\u{200B}b\n".as_bytes()),
+        ],
     );
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     let out = command()
@@ -5818,8 +5821,16 @@ fn changed_lines_leave_out_a_submodule_bump() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("a.rs:1:2: error[invisibles@1]"), "{}", text(&out));
-    assert!(text(&out).ends_with("checked 1 input: 1 refused\n"), "{}", text(&out));
+    assert!(
+        text(&out).contains("a.rs:1:2: error[invisibles@1]"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).ends_with("checked 1 input: 1 refused\n"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[test]

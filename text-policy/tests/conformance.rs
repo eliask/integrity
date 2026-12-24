@@ -323,9 +323,14 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             "<square>" => DecompositionTag::Square,
             // The Roman numerals and the enclosed and punctuated letters and digits.
             "<compat>"
-                if [0x2160..=0x217F, 0x2474..=0x24B5, 0x1F100..=0x1F10A, 0x1F110..=0x1F12A]
-                    .iter()
-                    .any(|range| range.contains(&cp)) =>
+                if [
+                    0x2160..=0x217F,
+                    0x2474..=0x24B5,
+                    0x1F100..=0x1F10A,
+                    0x1F110..=0x1F12A,
+                ]
+                .iter()
+                .any(|range| range.contains(&cp)) =>
             {
                 DecompositionTag::Compat
             }

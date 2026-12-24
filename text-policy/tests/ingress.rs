@@ -313,7 +313,7 @@ fn a_signature_before_a_shebang_stays_text() {
         panic!("a signature before #! passed source@1");
     };
     assert_eq!(
-        refused.violations()[0].reason(),
+        refused.violations().first().unwrap().reason(),
         &Reason::Rule {
             id: RuleId::INVISIBLES_V1,
             kind: text_policy::MatchKind::Scalar {

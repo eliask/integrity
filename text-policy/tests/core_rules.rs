@@ -2509,7 +2509,13 @@ fn source_controls_pass_a_form_feed_alone_on_its_line() {
     // Two form feeds on one line are both refused; so is a form feed before a lone CR.
     assert_eq!(refuse(&profile, "\n\u{000C}\u{000C}\n").total(), 2);
     assert_eq!(refuse(&profile, "\n\u{000C}\rb").total(), 2);
-    for input in ["", "a\n\u{000C}\nb", " \u{000C}", "\u{000C}\u{000C}", "a\r\u{000C}\r\n"] {
+    for input in [
+        "",
+        "a\n\u{000C}\nb",
+        " \u{000C}",
+        "\u{000C}\u{000C}",
+        "a\r\u{000C}\r\n",
+    ] {
         assert_eq!(
             independent_rule_matches(RuleId::SOURCE_CONTROLS_V1, input),
             inspected_matches(RuleId::SOURCE_CONTROLS_V1, input),
@@ -3509,7 +3515,10 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
         "{}",
         explanation.next_step
     );
-    assert_eq!(witnesses(&refuse(&label, "a\u{200F}b")), ["direction-marks@1 E[1,4)"]);
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{200F}b")),
+        ["direction-marks@1 E[1,4)"]
+    );
     let chosen = label
         .into_builder()
         .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
@@ -3718,19 +3727,36 @@ fn detached_marks_pass_over_format_extenders() {
 #[test]
 fn prepended_concatenation_marks_are_visible_signs() {
     let marks = [
-        '\u{0600}', '\u{0601}', '\u{0602}', '\u{0603}', '\u{0604}', '\u{0605}', '\u{06DD}',
-        '\u{070F}', '\u{0890}', '\u{0891}', '\u{08E2}', '\u{110BD}', '\u{110CD}',
+        '\u{0600}',
+        '\u{0601}',
+        '\u{0602}',
+        '\u{0603}',
+        '\u{0604}',
+        '\u{0605}',
+        '\u{06DD}',
+        '\u{070F}',
+        '\u{0890}',
+        '\u{0891}',
+        '\u{08E2}',
+        '\u{110BD}',
+        '\u{110CD}',
     ];
     let invisibles = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
     for mark in marks {
-        assert!(Edition::U18_0_2026.classes(mark).contains(Class::Format), "{mark:?}");
+        assert!(
+            Edition::U18_0_2026.classes(mark).contains(Class::Format),
+            "{mark:?}"
+        );
         for text in [
             mark.to_string(),
             format!("{mark}\u{0661}\u{0662}\u{0663}"),
             format!("a {mark} b"),
         ] {
             assert!(passes(&invisibles, text.as_str()), "{text:?}");
-            assert!(inspected_matches(RuleId::INVISIBLES_V1, &text).is_empty(), "{text:?}");
+            assert!(
+                inspected_matches(RuleId::INVISIBLES_V1, &text).is_empty(),
+                "{text:?}"
+            );
         }
     }
     // Every preset keeps them, alone and in context: an Arabic year sign before digits, a Syriac
