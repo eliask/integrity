@@ -1,0 +1,1051 @@
+{
+ "browser": "HeadlessChrome/153.0.8010.12",
+ "size_px": 48,
+ "pure_displacements_by_shift_em": {
+  "0.0208": {
+   "pairs": 3,
+   "same": 15,
+   "differs": 0,
+   "cant_tell": 1
+  },
+  "0.0417": {
+   "pairs": 1,
+   "same": 2,
+   "differs": 0,
+   "cant_tell": 0
+  },
+  "0.0625": {
+   "pairs": 1,
+   "same": 10,
+   "differs": 0,
+   "cant_tell": 1
+  },
+  "0.0833": {
+   "pairs": 5,
+   "same": 10,
+   "differs": 5,
+   "cant_tell": 0
+  },
+  "0.1042": {
+   "pairs": 1,
+   "same": 1,
+   "differs": 1,
+   "cant_tell": 0
+  },
+  "0.1667": {
+   "pairs": 2,
+   "same": 5,
+   "differs": 3,
+   "cant_tell": 2
+  },
+  "0.1875": {
+   "pairs": 1,
+   "same": 1,
+   "differs": 1,
+   "cant_tell": 0
+  },
+  "0.2500": {
+   "pairs": 3,
+   "same": 4,
+   "differs": 14,
+   "cant_tell": 0
+  },
+  "0.7292": {
+   "pairs": 1,
+   "same": 0,
+   "differs": 3,
+   "cant_tell": 0
+  },
+  "0.7500": {
+   "pairs": 1,
+   "same": 4,
+   "differs": 11,
+   "cant_tell": 0
+  },
+  "0.7708": {
+   "pairs": 1,
+   "same": 0,
+   "differs": 2,
+   "cant_tell": 0
+  }
+ },
+ "smallest_residual_of_a_changed_shape": 0.4304,
+ "largest_residual_of_a_pure_displacement": 0,
+ "pairs": [
+  {
+   "pair": "DESTR-02-cell4928881",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 824,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.25,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-03-cell9887915",
+   "source": "context sweep",
+   "font": "NotoSansCJKjp",
+   "pixels_differing": 309,
+   "grade": "shifted",
+   "reason": "",
+   "max_shift_em": 0.0208,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-06-cell15053649",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 634,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.25,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-07-cell24576104",
+   "source": "context sweep",
+   "font": "NotoSansCJKjp",
+   "pixels_differing": 144,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.7708,
+   "max_residual": 0,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-08-cell6472568",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 40,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.0833,
+   "max_residual": 0,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-11-cell10415152",
+   "source": "context sweep",
+   "font": "NotoSansCJKjp",
+   "pixels_differing": 523,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.1667,
+   "max_residual": 0,
+   "votes": {
+    "same": 3,
+    "differs": 3,
+    "cant_tell": 2
+   }
+  },
+  {
+   "pair": "DESTR-14-cell10282959",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 310,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.1875,
+   "max_residual": 0,
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-17-cell5957550",
+   "source": "context sweep",
+   "font": "NotoSansHebrew",
+   "pixels_differing": 104,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.7292,
+   "max_residual": 0,
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-21-cell811266",
+   "source": "context sweep",
+   "font": "NotoSansBengali",
+   "pixels_differing": 292,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.0466,
+   "max_residual": 0.4304,
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-22-cell10331258",
+   "source": "context sweep",
+   "font": "NotoSansMalayalam",
+   "pixels_differing": 100,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.25,
+   "max_residual": 0,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-23-cell8985504",
+   "source": "context sweep",
+   "font": "NotoSansBengali",
+   "pixels_differing": 179,
+   "grade": "shifted",
+   "reason": "",
+   "max_shift_em": 0.0208,
+   "max_residual": 0,
+   "votes": {
+    "same": 11,
+    "differs": 0,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "DESTR-27-cell6233204",
+   "source": "context sweep",
+   "font": "NotoSansKaithi",
+   "pixels_differing": 392,
+   "grade": "shifted",
+   "reason": "",
+   "max_shift_em": 0.0625,
+   "max_residual": 0,
+   "votes": {
+    "same": 10,
+    "differs": 0,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "DESTR-29-cell9535371",
+   "source": "context sweep",
+   "font": "NotoSerifTibetan",
+   "pixels_differing": 460,
+   "grade": "shifted",
+   "reason": "",
+   "max_shift_em": 0.0417,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-01-cell18759673",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 550,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.0833,
+   "max_residual": 0,
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-07-cell9527033",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 623,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.0833,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-08-cell18759660",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 922,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.0833,
+   "max_residual": 0,
+   "votes": {
+    "same": 7,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-11-cell24208417",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 222,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.75,
+   "max_residual": 0,
+   "votes": {
+    "same": 4,
+    "differs": 11,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-15-cell12931008",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 798,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.5446,
+   "max_residual": 0.712,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-16-cell12150852",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 293,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.1565,
+   "max_residual": 0.8886,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-18-cell12929844",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 661,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-22-cell11730274",
+   "source": "context sweep",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 1110,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-25-cell11654753",
+   "source": "context sweep",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 130,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-06-cell32716387",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 2810,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 11,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-08-cell9161282",
+   "source": "context sweep",
+   "font": "NotoSans",
+   "pixels_differing": 262,
+   "grade": "shifted",
+   "reason": "",
+   "max_shift_em": 0.0208,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-17-cell32699365",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 2695,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.23,
+   "max_residual": 0.999,
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-20-cell32702622",
+   "source": "context sweep",
+   "font": "NotoSansArabic",
+   "pixels_differing": 161,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.1667,
+   "max_residual": 0,
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-24-cell4917212",
+   "source": "context sweep",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 731,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.1042,
+   "max_residual": 0,
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E1",
+   "source": "audit case",
+   "font": "NotoColorEmoji",
+   "pixels_differing": 4655,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 19,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E3",
+   "source": "audit case",
+   "font": "NotoColorEmoji",
+   "pixels_differing": 4168,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E5",
+   "source": "audit case",
+   "font": "NotoColorEmoji",
+   "pixels_differing": 1867,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.2105,
+   "max_residual": 0.5101,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I11",
+   "source": "audit case",
+   "font": "NotoSansBengali",
+   "pixels_differing": 911,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I12",
+   "source": "audit case",
+   "font": "NotoSansBengali",
+   "pixels_differing": 1228,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I13",
+   "source": "audit case",
+   "font": "NotoSansGurmukhi",
+   "pixels_differing": 1952,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 9,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I15",
+   "source": "audit case",
+   "font": "NotoSansOriya",
+   "pixels_differing": 613,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.0561,
+   "max_residual": 0.5275,
+   "votes": {
+    "same": 0,
+    "differs": 10,
+    "cant_tell": 2
+   }
+  },
+  {
+   "pair": "audit case I18",
+   "source": "audit case",
+   "font": "NotoSansTamil",
+   "pixels_differing": 1489,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I19",
+   "source": "audit case",
+   "font": "NotoSansTelugu",
+   "pixels_differing": 919,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.2593,
+   "max_residual": 0.6815,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I20",
+   "source": "audit case",
+   "font": "NotoSansTelugu",
+   "pixels_differing": 1359,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.612,
+   "max_residual": 0.6994,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I22",
+   "source": "audit case",
+   "font": "NotoSansKannada",
+   "pixels_differing": 962,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.5408,
+   "max_residual": 0.6834,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I23",
+   "source": "audit case",
+   "font": "NotoSansMalayalam",
+   "pixels_differing": 1541,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I28",
+   "source": "audit case",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 3948,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 18,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I29",
+   "source": "audit case",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 891,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.1448,
+   "max_residual": 0.6795,
+   "votes": {
+    "same": 0,
+    "differs": 9,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I3",
+   "source": "audit case",
+   "font": "NotoSansDevanagari",
+   "pixels_differing": 285,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I31",
+   "source": "audit case",
+   "font": "NotoSansSinhala",
+   "pixels_differing": 927,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 6,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I4",
+   "source": "audit case",
+   "font": "NotoSansDevanagari",
+   "pixels_differing": 850,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.1265,
+   "max_residual": 0.6308,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I4n",
+   "source": "audit case",
+   "font": "NotoSansDevanagari",
+   "pixels_differing": 850,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.1265,
+   "max_residual": 0.6308,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I5",
+   "source": "audit case",
+   "font": "NotoSansDevanagari",
+   "pixels_differing": 1197,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I6",
+   "source": "audit case",
+   "font": "NotoSansDevanagari",
+   "pixels_differing": 777,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.1785,
+   "max_residual": 0.775,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I7",
+   "source": "audit case",
+   "font": "NotoSansBengali",
+   "pixels_differing": 1299,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M4",
+   "source": "audit case",
+   "font": "NotoSansMongolian",
+   "pixels_differing": 1032,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M5",
+   "source": "audit case",
+   "font": "NotoSansMongolian",
+   "pixels_differing": 305,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.0978,
+   "max_residual": 0.6931,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M7",
+   "source": "audit case",
+   "font": "NotoSansMongolian",
+   "pixels_differing": 589,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.381,
+   "max_residual": 0.8867,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P1",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 1821,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P11",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 562,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.3073,
+   "max_residual": 0.5102,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P17",
+   "source": "audit case",
+   "font": "NotoSansHebrew",
+   "pixels_differing": 2446,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.4155,
+   "max_residual": 0.8437,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P18",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 1848,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.7643,
+   "max_residual": 0.8833,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P18n",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 976,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.0648,
+   "max_residual": 0.6716,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P3",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 964,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 5,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "audit case P8",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 419,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.0498,
+   "max_residual": 0.5741,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P9",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 637,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case R2",
+   "source": "audit case",
+   "font": "NotoSansTifinagh",
+   "pixels_differing": 638,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case S6",
+   "source": "audit case",
+   "font": "NotoSansKhmer",
+   "pixels_differing": 313,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.8366,
+   "max_residual": 0.8282,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case W8",
+   "source": "audit case",
+   "font": "NotoSans",
+   "pixels_differing": 270,
+   "grade": "visible",
+   "reason": "displaced beyond the threshold",
+   "max_shift_em": 0.0833,
+   "max_residual": 0,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X13",
+   "source": "audit case",
+   "font": "NotoSans",
+   "pixels_differing": 1954,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 0.2109,
+   "max_residual": 0.5199,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X17",
+   "source": "audit case",
+   "font": "NotoSansBengali",
+   "pixels_differing": 1634,
+   "grade": "visible",
+   "reason": "ink added or removed",
+   "max_shift_em": null,
+   "max_residual": null,
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X19",
+   "source": "audit case",
+   "font": "NotoSansArabic",
+   "pixels_differing": 643,
+   "grade": "visible",
+   "reason": "a glyph changed shape",
+   "max_shift_em": 1.2371,
+   "max_residual": 0.7639,
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  }
+ ]
+}

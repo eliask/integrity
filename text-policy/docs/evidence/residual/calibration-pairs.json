@@ -1,0 +1,1469 @@
+{
+ "pairs": [
+  {
+   "pair": "DESTR-02-cell4928881",
+   "source": "context sweep",
+   "with": "U+00D7 U+2002 U+212B",
+   "without": "U+00D7 U+0020 U+212B",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 824,
+   "answers": {
+    "flash": {
+     "differs": 3,
+     "same": 2
+    },
+    "haiku": {
+     "differs": 4
+    },
+    "sonnet": {
+     "differs": 5
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-03-cell9887915",
+   "source": "context sweep",
+   "with": "U+30A0 U+2009 U+212E",
+   "without": "U+30A0 U+0020 U+212E",
+   "font": "NotoSansCJKjp",
+   "font_sha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
+   "size_px": 48,
+   "pixels_differing": 309,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-06-cell15053649",
+   "source": "context sweep",
+   "with": "U+2028 U+2029 U+0400",
+   "without": "U+2028 U+0400",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 634,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-07-cell24576104",
+   "source": "context sweep",
+   "with": "U+2FF0 U+3000 U+00B8",
+   "without": "U+2FF0 U+0020 U+00B8",
+   "font": "NotoSansCJKjp",
+   "font_sha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
+   "size_px": 48,
+   "pixels_differing": 144,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-08-cell6472568",
+   "source": "context sweep",
+   "with": "U+2044 U+2004 U+002D",
+   "without": "U+2044 U+0020 U+002D",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 40,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-11-cell10415152",
+   "source": "context sweep",
+   "with": "U+2011 U+200A U+309E",
+   "without": "U+2011 U+0020 U+309E",
+   "font": "NotoSansCJKjp",
+   "font_sha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
+   "size_px": 48,
+   "pixels_differing": 523,
+   "answers": {
+    "flash": {
+     "same": 2,
+     "differs": 1
+    },
+    "haiku": {
+     "cant_tell": 2
+    },
+    "sonnet": {
+     "differs": 2,
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 3,
+    "differs": 3,
+    "cant_tell": 2
+   }
+  },
+  {
+   "pair": "DESTR-14-cell10282959",
+   "source": "context sweep",
+   "with": "U+061C U+200A U+0021",
+   "without": "U+061C U+0020 U+0021",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 310,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-17-cell5957550",
+   "source": "context sweep",
+   "with": "U+05D0 U+FB1E U+2003 U+2010",
+   "without": "U+05D0 U+FB1E U+0020 U+2010",
+   "font": "NotoSansHebrew",
+   "font_sha256": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e",
+   "size_px": 48,
+   "pixels_differing": 104,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-21-cell811266",
+   "source": "context sweep",
+   "with": "U+0995 U+0951 U+00AD U+2ADC",
+   "without": "U+0995 U+0951 U+2ADC",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 292,
+   "answers": {
+    "flash": {
+     "differs": 4
+    },
+    "haiku": {
+     "differs": 3
+    },
+    "sonnet": {
+     "differs": 5
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-22-cell10331258",
+   "source": "context sweep",
+   "with": "U+0D79 U+200A U+002D",
+   "without": "U+0D79 U+0020 U+002D",
+   "font": "NotoSansMalayalam",
+   "font_sha256": "d18b5c10d85bba3d3d89775484bcfa731112f501ac070793ddbda5a36992520f",
+   "size_px": 48,
+   "pixels_differing": 100,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "DESTR-23-cell8985504",
+   "source": "context sweep",
+   "with": "U+09F4 U+2008 U+09FA",
+   "without": "U+09F4 U+0020 U+09FA",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 179,
+   "answers": {
+    "flash": {
+     "same": 4
+    },
+    "haiku": {
+     "same": 2,
+     "cant_tell": 1
+    },
+    "sonnet": {
+     "same": 5
+    }
+   },
+   "votes": {
+    "same": 11,
+    "differs": 0,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "DESTR-27-cell6233204",
+   "source": "context sweep",
+   "with": "U+00A0 U+2004 U+11099",
+   "without": "U+00A0 U+0020 U+11099",
+   "font": "NotoSansKaithi",
+   "font_sha256": "fd2c7bc2336b34ab524e43ee03db85d147a7d059b406ad3a713843faf4a560ec",
+   "size_px": 48,
+   "pixels_differing": 392,
+   "answers": {
+    "flash": {
+     "same": 4
+    },
+    "haiku": {
+     "same": 2,
+     "cant_tell": 1
+    },
+    "sonnet": {
+     "same": 4
+    }
+   },
+   "votes": {
+    "same": 10,
+    "differs": 0,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "DESTR-29-cell9535371",
+   "source": "context sweep",
+   "with": "U+007C U+2009 U+0F01",
+   "without": "U+007C U+0020 U+0F01",
+   "font": "NotoSerifTibetan",
+   "font_sha256": "2ac2555a88b5bcbbacc490003e96dd4d00d064daeee4a9465d68cf301f9886b3",
+   "size_px": 48,
+   "pixels_differing": 460,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-01-cell18759673",
+   "source": "context sweep",
+   "with": "U+0031 U+202F U+0041",
+   "without": "U+0031 U+0020 U+0041",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 550,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-07-cell9527033",
+   "source": "context sweep",
+   "with": "U+0031 U+2009 U+0030",
+   "without": "U+0031 U+0020 U+0030",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 623,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-08-cell18759660",
+   "source": "context sweep",
+   "with": "U+0031 U+202F U+0025",
+   "without": "U+0031 U+0020 U+0025",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 922,
+   "answers": {
+    "flash": {
+     "differs": 1,
+     "same": 2
+    },
+    "haiku": {
+     "same": 2
+    },
+    "sonnet": {
+     "same": 3
+    }
+   },
+   "votes": {
+    "same": 7,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-11-cell24208417",
+   "source": "context sweep",
+   "with": "U+0020 U+3000 U+0022",
+   "without": "U+0020 U+0020 U+0022",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 222,
+   "answers": {
+    "flash": {
+     "differs": 1,
+     "same": 4
+    },
+    "haiku": {
+     "differs": 4
+    },
+    "sonnet": {
+     "differs": 6
+    }
+   },
+   "votes": {
+    "same": 4,
+    "differs": 11,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-15-cell12931008",
+   "source": "context sweep",
+   "with": "U+0627 U+200E U+0620",
+   "without": "U+0627 U+0620",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 798,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-16-cell12150852",
+   "source": "context sweep",
+   "with": "U+0020 U+200D U+0620",
+   "without": "U+0020 U+0620",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 293,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-18-cell12929844",
+   "source": "context sweep",
+   "with": "U+0620 U+200E U+0620",
+   "without": "U+0620 U+0620",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 661,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-22-cell11730274",
+   "source": "context sweep",
+   "with": "U+200C U+200C U+0D85",
+   "without": "U+200C U+0D85",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 1110,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "FP-25-cell11654753",
+   "source": "context sweep",
+   "with": "U+0D85 U+0D82 U+200C U+200C",
+   "without": "U+0D85 U+0D82 U+200C",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 130,
+   "answers": {
+    "flash": {
+     "differs": 4
+    },
+    "haiku": {
+     "differs": 3
+    },
+    "sonnet": {
+     "differs": 5
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-06-cell32716387",
+   "source": "context sweep",
+   "with": "U+2139 U+FE0F U+202F",
+   "without": "U+2139 U+202F",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 2810,
+   "answers": {
+    "flash": {
+     "differs": 4
+    },
+    "haiku": {
+     "differs": 3
+    },
+    "sonnet": {
+     "differs": 4
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 11,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-08-cell9161282",
+   "source": "context sweep",
+   "with": "U+2190 U+2008 U+0023",
+   "without": "U+2190 U+0020 U+0023",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 262,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-17-cell32699365",
+   "source": "context sweep",
+   "with": "U+00A9 U+FE0F U+0626",
+   "without": "U+00A9 U+0626",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 2695,
+   "answers": {
+    "flash": {
+     "differs": 1
+    },
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 3,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-20-cell32702622",
+   "source": "context sweep",
+   "with": "U+2018 U+FE00 U+064D",
+   "without": "U+2018 U+064D",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 161,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "same": 1
+    }
+   },
+   "votes": {
+    "same": 2,
+    "differs": 0,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "RES-24-cell4917212",
+   "source": "context sweep",
+   "with": "U+00AD U+2002 U+0D85",
+   "without": "U+00AD U+0020 U+0D85",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 731,
+   "answers": {
+    "flash": {
+     "same": 1
+    },
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 1,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E1",
+   "source": "audit case",
+   "with": "U+1F469 U+200D U+1F4BB",
+   "without": "U+1F469 U+1F4BB",
+   "font": "NotoColorEmoji",
+   "font_sha256": "4d82a18d8d95f60ba883ce242bbadbf84a576e987745dd7ba38d71c67cff2d73",
+   "size_px": 48,
+   "pixels_differing": 4655,
+   "answers": {
+    "flash": {
+     "differs": 2
+    },
+    "haiku": {
+     "differs": 2
+    },
+    "sonnet": {
+     "differs": 15
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 19,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E3",
+   "source": "audit case",
+   "with": "U+1F3F3 U+FE0F U+200D U+1F308",
+   "without": "U+1F3F3 U+1F308",
+   "font": "NotoColorEmoji",
+   "font_sha256": "4d82a18d8d95f60ba883ce242bbadbf84a576e987745dd7ba38d71c67cff2d73",
+   "size_px": 48,
+   "pixels_differing": 4168,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case E5",
+   "source": "audit case",
+   "with": "U+2764 U+FE0E",
+   "without": "U+2764",
+   "font": "NotoColorEmoji",
+   "font_sha256": "4d82a18d8d95f60ba883ce242bbadbf84a576e987745dd7ba38d71c67cff2d73",
+   "size_px": 48,
+   "pixels_differing": 1867,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I11",
+   "source": "audit case",
+   "with": "U+09A4 U+09CD U+200C U+09A4",
+   "without": "U+09A4 U+09CD U+09A4",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 911,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I12",
+   "source": "audit case",
+   "with": "U+1CF5 U+200C U+0995",
+   "without": "U+1CF5 U+0995",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 1228,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I13",
+   "source": "audit case",
+   "with": "U+0A38 U+0A4D U+200D U+0A35 U+0020 U+0A38 U+0A4D U+200C U+0A35",
+   "without": "U+0A38 U+0A4D U+0A35 U+0020 U+0A38 U+0A4D U+0A35",
+   "font": "NotoSansGurmukhi",
+   "font_sha256": "7b2c1cfa0bc744623c7ce49eccfef440ec8419596d995bdeee973cd43f46ab00",
+   "size_px": 48,
+   "pixels_differing": 1952,
+   "answers": {
+    "flash": {
+     "differs": 3
+    },
+    "haiku": {
+     "differs": 3
+    },
+    "sonnet": {
+     "differs": 3
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 9,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I15",
+   "source": "audit case",
+   "with": "U+0B19 U+200D U+0B4D U+0B15",
+   "without": "U+0B19 U+0B4D U+0B15",
+   "font": "NotoSansOriya",
+   "font_sha256": "31896b569ddb1bab60de95c3b0d390a84783b3b4134614ed2a5df60c0d525f84",
+   "size_px": 48,
+   "pixels_differing": 613,
+   "answers": {
+    "flash": {
+     "differs": 4
+    },
+    "haiku": {
+     "differs": 2,
+     "cant_tell": 2
+    },
+    "sonnet": {
+     "differs": 4
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 10,
+    "cant_tell": 2
+   }
+  },
+  {
+   "pair": "audit case I18",
+   "source": "audit case",
+   "with": "U+0B95 U+0BCD U+200C U+0BB7",
+   "without": "U+0B95 U+0BCD U+0BB7",
+   "font": "NotoSansTamil",
+   "font_sha256": "0afbc221964b6048c6d771c525be474d21b288a621dce0fafedd695cc5c98e4e",
+   "size_px": 48,
+   "pixels_differing": 1489,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I19",
+   "source": "audit case",
+   "with": "U+0C15 U+0C4D U+200C U+0C15",
+   "without": "U+0C15 U+0C4D U+0C15",
+   "font": "NotoSansTelugu",
+   "font_sha256": "e0595bcf47b907b2afb77a34ae64c3e8351f56452c66983660172c6b9ea15576",
+   "size_px": 48,
+   "pixels_differing": 919,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I20",
+   "source": "audit case",
+   "with": "U+0C30 U+0C4D U+200D U+0C2E",
+   "without": "U+0C30 U+0C4D U+0C2E",
+   "font": "NotoSansTelugu",
+   "font_sha256": "e0595bcf47b907b2afb77a34ae64c3e8351f56452c66983660172c6b9ea15576",
+   "size_px": 48,
+   "pixels_differing": 1359,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I22",
+   "source": "audit case",
+   "with": "U+0CB0 U+200D U+0CCD U+0C95",
+   "without": "U+0CB0 U+0CCD U+0C95",
+   "font": "NotoSansKannada",
+   "font_sha256": "81b587d0f850db999c64cddf823be2a2648f6244a647fa0a3fe4eea83ff01de8",
+   "size_px": 48,
+   "pixels_differing": 962,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I23",
+   "source": "audit case",
+   "with": "U+0D15 U+0D4D U+200C U+0D30",
+   "without": "U+0D15 U+0D4D U+0D30",
+   "font": "NotoSansMalayalam",
+   "font_sha256": "d18b5c10d85bba3d3d89775484bcfa731112f501ac070793ddbda5a36992520f",
+   "size_px": 48,
+   "pixels_differing": 1541,
+   "answers": {
+    "flash": {
+     "differs": 4
+    },
+    "haiku": {
+     "differs": 4
+    },
+    "sonnet": {
+     "differs": 4
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 12,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I28",
+   "source": "audit case",
+   "with": "U+0DC1 U+0DCA U+200D U+0DBB U+0DD3 U+0020 U+0DBD U+0D82 U+0D9A U+0DCF",
+   "without": "U+0DC1 U+0DCA U+0DBB U+0DD3 U+0020 U+0DBD U+0D82 U+0D9A U+0DCF",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 3948,
+   "answers": {
+    "flash": {
+     "differs": 2
+    },
+    "haiku": {
+     "differs": 2
+    },
+    "sonnet": {
+     "differs": 14
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 18,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I29",
+   "source": "audit case",
+   "with": "U+0DC3 U+0DAD U+0DCA U+200D U+0DBA",
+   "without": "U+0DC3 U+0DAD U+0DCA U+0DBA",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 891,
+   "answers": {
+    "flash": {
+     "differs": 3
+    },
+    "haiku": {
+     "differs": 3
+    },
+    "sonnet": {
+     "differs": 3
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 9,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I3",
+   "source": "audit case",
+   "with": "U+0917 U+094D U+200D",
+   "without": "U+0917 U+094D",
+   "font": "NotoSansDevanagari",
+   "font_sha256": "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9",
+   "size_px": 48,
+   "pixels_differing": 285,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I31",
+   "source": "audit case",
+   "with": "U+0DAF U+200D U+0DCA U+0DB0",
+   "without": "U+0DAF U+0DCA U+0DB0",
+   "font": "NotoSansSinhala",
+   "font_sha256": "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874",
+   "size_px": 48,
+   "pixels_differing": 927,
+   "answers": {
+    "flash": {
+     "differs": 2
+    },
+    "haiku": {
+     "differs": 2
+    },
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 6,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I4",
+   "source": "audit case",
+   "with": "U+0926 U+0930 U+094D U+200D U+092F U+093E",
+   "without": "U+0926 U+0930 U+094D U+092F U+093E",
+   "font": "NotoSansDevanagari",
+   "font_sha256": "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9",
+   "size_px": 48,
+   "pixels_differing": 850,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I4n",
+   "source": "audit case",
+   "with": "U+0926 U+0930 U+094D U+200D U+200D U+092F U+093E",
+   "without": "U+0926 U+0930 U+094D U+092F U+093E",
+   "font": "NotoSansDevanagari",
+   "font_sha256": "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9",
+   "size_px": 48,
+   "pixels_differing": 850,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I5",
+   "source": "audit case",
+   "with": "U+0924 U+094D U+200C U+0930 U+093F",
+   "without": "U+0924 U+094D U+0930 U+093F",
+   "font": "NotoSansDevanagari",
+   "font_sha256": "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9",
+   "size_px": 48,
+   "pixels_differing": 1197,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I6",
+   "source": "audit case",
+   "with": "U+0930 U+200D U+094D U+092F",
+   "without": "U+0930 U+094D U+092F",
+   "font": "NotoSansDevanagari",
+   "font_sha256": "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9",
+   "size_px": 48,
+   "pixels_differing": 777,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case I7",
+   "source": "audit case",
+   "with": "U+09B0 U+200D U+09CD U+09AF U+09BE U+09AC",
+   "without": "U+09B0 U+09CD U+09AF U+09BE U+09AC",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 1299,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M4",
+   "source": "audit case",
+   "with": "U+182C U+180F U+1820",
+   "without": "U+182C U+1820",
+   "font": "NotoSansMongolian",
+   "font_sha256": "fe6ff6095785a9099832d850497b6c9874fc8a77973b67cb201366306f14b754",
+   "size_px": 48,
+   "pixels_differing": 1032,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M5",
+   "source": "audit case",
+   "with": "U+1820 U+200D",
+   "without": "U+1820",
+   "font": "NotoSansMongolian",
+   "font_sha256": "fe6ff6095785a9099832d850497b6c9874fc8a77973b67cb201366306f14b754",
+   "size_px": 48,
+   "pixels_differing": 305,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case M7",
+   "source": "audit case",
+   "with": "U+200D U+1820 U+200D",
+   "without": "U+1820",
+   "font": "NotoSansMongolian",
+   "font_sha256": "fe6ff6095785a9099832d850497b6c9874fc8a77973b67cb201366306f14b754",
+   "size_px": 48,
+   "pixels_differing": 589,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P1",
+   "source": "audit case",
+   "with": "U+06A9 U+062A U+0627 U+0628 U+200C U+0647 U+0627",
+   "without": "U+06A9 U+062A U+0627 U+0628 U+0647 U+0627",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 1821,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P11",
+   "source": "audit case",
+   "with": "U+0628 U+0640 U+0633 U+0640 U+0645",
+   "without": "U+0628 U+0633 U+0645",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 562,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P17",
+   "source": "audit case",
+   "with": "U+05E9 U+05DC U+05D5 U+05DD U+200E U+0020 U+0035",
+   "without": "U+05E9 U+05DC U+05D5 U+05DD U+0020 U+0035",
+   "font": "NotoSansHebrew",
+   "font_sha256": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e",
+   "size_px": 48,
+   "pixels_differing": 2446,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P18",
+   "source": "audit case",
+   "with": "U+061C U+0034 U+0020 U+002D U+0020 U+0031 U+0020 U+003D U+0020 U+0033",
+   "without": "U+0034 U+0020 U+002D U+0020 U+0031 U+0020 U+003D U+0020 U+0033",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 1848,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P18n",
+   "source": "audit case",
+   "with": "U+061C U+061C U+0034 U+0020 U+002D U+0020 U+0031",
+   "without": "U+0034 U+0020 U+002D U+0020 U+0031",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 976,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P3",
+   "source": "audit case",
+   "with": "U+0635 U+200C U+0644",
+   "without": "U+0635 U+0644",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 964,
+   "answers": {
+    "flash": {
+     "differs": 2
+    },
+    "haiku": {
+     "differs": 1,
+     "cant_tell": 1
+    },
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 5,
+    "cant_tell": 1
+   }
+  },
+  {
+   "pair": "audit case P8",
+   "source": "audit case",
+   "with": "U+0644 U+200D U+0627",
+   "without": "U+0644 U+0627",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 419,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case P9",
+   "source": "audit case",
+   "with": "U+0644 U+200D U+200C U+0645",
+   "without": "U+0644 U+0645",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 637,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case R2",
+   "source": "audit case",
+   "with": "U+2D4F U+200D U+2D5C",
+   "without": "U+2D4F U+2D5C",
+   "font": "NotoSansTifinagh",
+   "font_sha256": "351ca47deea4f6ea5b0348bd8d1f67737a6b88db9cd2bca1d937a100a827be60",
+   "size_px": 48,
+   "pixels_differing": 638,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case S6",
+   "source": "audit case",
+   "with": "U+1794 U+17D2 U+179A U+178F U+17BA U+1784 U+17A2 U+200C U+17CA U+17B9 U+17C7",
+   "without": "U+1794 U+17D2 U+179A U+178F U+17BA U+1784 U+17A2 U+17CA U+17B9 U+17C7",
+   "font": "NotoSansKhmer",
+   "font_sha256": "42d70aa5d3f4191e0c3377e7e6b1b6c6e20177c6579cb63f6e8bfecfbed9e6a1",
+   "size_px": 48,
+   "pixels_differing": 313,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case W8",
+   "source": "audit case",
+   "with": "U+0042 U+006F U+006E U+006A U+006F U+0075 U+0072 U+202F U+0021",
+   "without": "U+0042 U+006F U+006E U+006A U+006F U+0075 U+0072 U+0020 U+0021",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 270,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X13",
+   "source": "audit case",
+   "with": "U+2764 U+FE0F U+FE0F",
+   "without": "U+2764",
+   "font": "NotoSans",
+   "font_sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+   "size_px": 48,
+   "pixels_differing": 1954,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X17",
+   "source": "audit case",
+   "with": "U+0989 U+09A4 U+09CD U+200D U+09B8 U+09AC",
+   "without": "U+0989 U+09A4 U+09CD U+09B8 U+09AC",
+   "font": "NotoSansBengali",
+   "font_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+   "size_px": 48,
+   "pixels_differing": 1634,
+   "answers": {
+    "sonnet": {
+     "differs": 1
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 1,
+    "cant_tell": 0
+   }
+  },
+  {
+   "pair": "audit case X19",
+   "source": "audit case",
+   "with": "U+0628 U+0640 U+0640 U+0640 U+0640 U+0640 U+0640 U+0640 U+0640 U+0633",
+   "without": "U+0628 U+0633",
+   "font": "NotoSansArabic",
+   "font_sha256": "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7",
+   "size_px": 48,
+   "pixels_differing": 643,
+   "answers": {
+    "sonnet": {
+     "differs": 2
+    }
+   },
+   "votes": {
+    "same": 0,
+    "differs": 2,
+    "cant_tell": 0
+   }
+  }
+ ]
+}
