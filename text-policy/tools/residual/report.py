@@ -140,29 +140,31 @@ def sentence_languages():
             ("prose@1", "soft-hyphen"), ("prose@1", "letter-cyrillic-greek")]
     by = {(c["preset"], c["class"]): c for c in s["classes"]}
     langs = [lang for lang in LANG_NAMES]
-    out = ["| Choices under `prose@1` | " + " | ".join(LANG_NAMES[lang] for lang in langs) + " |",
-           "| --- |" + " --- |" * len(langs)]
-    for key in keep:
-        c = by[key]
+    # Languages are the rows: fourteen language columns, beside the wording of each choice, would
+    # overflow a GitHub table.
+    out = ["| Language, choices under `prose@1` | " + " | ".join(CLASS_NAMES[key[1]] for key in keep) + " |",
+           "| --- |" + " --- |" * len(keep)]
+    for lang in langs:
         cells = []
-        for lang in langs:
-            v = c["languages"].get(lang)
+        for key in keep:
+            v = by[key]["languages"].get(lang)
             cells.append(f"{v[1]}/{v[0]}" if v else "")
-        out.append(f"| {CLASS_NAMES[key[1]]} | " + " | ".join(cells) + " |")
+        out.append(f"| {LANG_NAMES[lang]} | " + " | ".join(cells) + " |")
     return "\n".join(out)
 
 
 def covers():
     c = load("covers.json")
-    out = ["| Preset | Cover | Choice | Places | Distinct accepted variants | Identical in all five | Choice information |",
-           "| --- | --- | --- | --- | --- | --- | --- |"]
+    out = []
     for r in c["covers"]:
         cover = r["cover"]
         if cover.startswith("U+"):
             cover = "".join(f"\\u{{{p[2:]}}}" for p in cover.split())
-        out.append(f"| `{r['preset']}` | `{cover}` | {CLASS_NAMES.get(r['choice'], r['choice'])} | {r['places']} | "
-                   f"{r['distinct_accepted']} | {r['identical_in_all_configurations']} | "
-                   f"{r['choice_information_bits']:g} bits |")
+        out.append(f"- **`{r['preset']}`**\n  - **Cover.** `{cover}`\n"
+                   f"  - **Choice.** {CLASS_NAMES.get(r['choice'], r['choice'])}\n"
+                   f"  - **Places.** {r['places']}. **Distinct accepted variants.** {r['distinct_accepted']}. "
+                   f"**Identical in all five.** {r['identical_in_all_configurations']}. "
+                   f"**Choice information.** {r['choice_information_bits']:g} bits.")
     return "\n".join(out)
 
 
