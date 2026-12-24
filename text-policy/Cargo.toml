@@ -171,3 +171,7 @@ required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pa
 [[test]]
 name = "worst_case"
 required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin-text"]
+
+[[test]]
+name = "invisibles_audit"
+required-features = ["edition-u18", "emoji-data"]

@@ -1,0 +1,193 @@
+# Invisible and format characters in context: the audit's cases with their sources, each
+# legitimate spelling paired with a nearby case that does not qualify. Expected outcomes are
+# written by hand from the reviewed decisions and are never regenerated from the implementation;
+# tests/invisibles_audit.rs checks them under unrestricted prose@1, label@1 and source@1.
+#
+# Columns, separated by |:
+#   id | kind | pair | group | use | source | code points | prose@1 | label@1 | source@1 | later
+# kind: legit (a documented or established spelling), restricted (legitimate, deliberately
+#   refused by every preset), observed (found in real text, purpose unresolved), not (does not
+#   qualify: a misuse or a near miss of a legitimate case).
+# pair: for a legit case, a case of kind `not` beside it; cases may share one.
+# Outcomes: pass (accepted unchanged); repair:RULES=CODE POINTS (accepted, changed by the listed
+#   repairs into the given text); refuse:SUBJECTS (refused by exactly these rules, where
+#   conflict:RULE is a repair conflict). RULES and SUBJECTS are joined by +, in sorted order.
+# later: empty when the three outcomes are the reviewed decision. `keep` when the decision
+#   keeps the spelling unchanged in all three presets but a later track implements its context;
+#   the three outcomes are then today's interim behaviour, which must never delete the joiner.
+
+W1|legit|W1n|Western|WJ: no break in base+delta|TUS 23.2.1 Word Joiner|0062 0061 0073 0065 2060 002B 0064 0065 006C 0074 0061|pass|repair:word-joiners@1=0062 0061 0073 0065 002B 0064 0065 006C 0074 0061|refuse:word-joiners@1|
+W1n|not||Western|a run of word joiners|near miss of W1|0062 0061 0073 0065 2060 2060 002B 0064 0065 006C 0074 0061|repair:paste-debris@1=0062 0061 0073 0065 002B 0064 0065 006C 0074 0061|repair:paste-debris@1=0062 0061 0073 0065 002B 0064 0065 006C 0074 0061|refuse:invisibles@1|
+W2|legit|W2n|Western|WJ after VERTICAL FOUR DOTS in dictionary a.plomb|TUS 6.2 dictionary punctuation|0061 205E 2060 0070 006C 006F 006D 0062|pass|repair:word-joiners@1=0061 205E 0070 006C 006F 006D 0062|refuse:word-joiners@1|
+W2n|not||Western|a word joiner beside a space|near miss of W2|0061 2060 0020 0070 006C 006F 006D 0062|repair:paste-debris@1=0061 0020 0070 006C 006F 006D 0062|repair:paste-debris@1=0061 0020 0070 006C 006F 006D 0062|refuse:invisibles@1|
+W3|legit|W3n|Western|Soft hyphen German Wach-stube|TUS 23.2.1 Hyphenation|0057 0061 0063 0068 00AD 0073 0074 0075 0062 0065|pass|repair:soft-hyphens@1=0057 0061 0063 0068 0073 0074 0075 0062 0065|refuse:soft-hyphens@1|
+W3n|not||Western|two soft hyphens in a row|near miss of W3|0057 0061 0063 0068 00AD 00AD 0073 0074 0075 0062 0065|pass|repair:soft-hyphens@1=0057 0061 0063 0068 0073 0074 0075 0062 0065|refuse:soft-hyphens@1|
+W4|restricted||Western|ZWJ requests f+i ligature|TUS 23.2.2 Implementation Notes|0066 200D 0069 006E 0065|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+W5|restricted||Western|ZWNJ blocks f+l ligature at compound seam (Auf-lage)|TUS 23.2.2 Non-joiner (generic)|0041 0075 0066 200C 006C 0061 0067 0065|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+W6|legit|W7|Western|CGJ keeps acute above a ligature tie (t-s)|TUS 7.9 Fig 7-11|0074 0361 034F 0301 0073|pass|pass|pass|
+W7|not||Western|CGJ blocks Slovak ch contraction in collation|TUS 23.2.4 CGJ and Collation|0063 034F 0068|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+W6n|not||Western|CGJ between marks already in canonical order|near miss of W6|0074 0301 034F 0361 0073|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+W8|legit|W8n|Western|NNBSP before ! in French|TUS 6.2 espace fine insecable|0042 006F 006E 006A 006F 0075 0072 202F 0021|pass|repair:space-variants@1=0042 006F 006E 006A 006F 0075 0072 0020 0021|pass|
+W8n|not||Western|two narrow no-break spaces|near miss of W8|0042 006F 006E 006A 006F 0075 0072 202F 202F 0021|pass|refuse:repeated-spaces@1|pass|
+C1|legit|C1n|CJK|ZWSP word break in Japanese|TUS 23.2.1 Zero Width Space|65E5 672C 8A9E 200B 306E 6587 7AE0|pass|pass|pass|
+C1n|not||CJK|ZWSP between two ideographs|near miss of C1|65E5 672C 200B 8A9E|repair:paste-debris@1=65E5 672C 8A9E|repair:paste-debris@1=65E5 672C 8A9E|refuse:invisibles@1|
+C1b|legit|C1bn|CJK|ZWSP between kana words|TUS 23.2.1 Zero Width Space|3053 308C 200B 306F 3000|repair:line-end-whitespace@1=3053 308C 200B 306F|repair:outer-whitespace@1=3053 308C 200B 306F|pass|
+C1bn|not||CJK|ZWSP between kana and a Latin letter|near miss of C1b|3053 308C 200B 0061|repair:paste-debris@1=3053 308C 0061|repair:paste-debris@1=3053 308C 0061|refuse:invisibles@1|
+C2|legit|C2n|CJK|ZWSP separates Hangul compatibility jamo|TUS 18.6.4 Table 18-11|3131 200B 314F|pass|pass|pass|
+C2n|not||CJK|ZWSP between Hangul syllables|near miss of C2|AC00 200B AC01|repair:paste-debris@1=AC00 AC01|repair:paste-debris@1=AC00 AC01|refuse:invisibles@1|
+C3|legit|C3n|CJK|WJ separates Hangul compatibility jamo, no break|TUS 18.6.4 Table 18-11|3131 2060 314F|pass|pass|pass|
+C3n|not||CJK|WJ between Hangul syllables, an ordinary word joiner|near miss of C3|AC00 2060 AC01|pass|repair:word-joiners@1=AC00 AC01|refuse:word-joiners@1|
+C3r|not||CJK|two WJ between compatibility jamo|near miss of C3|3131 2060 2060 314F|repair:paste-debris@1=3131 314F|repair:paste-debris@1=3131 314F|refuse:invisibles@1|
+C4|legit|C4n|CJK|IVS on a Japanese ideograph|IVD_Sequences.txt 845B E0100|845B E0100|pass|pass|pass|
+C4n|not||CJK|ideographic selector after a Latin letter|near miss of C4|0061 E0100|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P1|legit|P1n|Persian|ZWNJ Persian plural ketab-ha|TUS 9.2 Non-joiner and Joiner|06A9 062A 0627 0628 200C 0647 0627|pass|pass|pass|
+P1n|not||Persian|ZWNJ before a space|near miss of P1|06A9 062A 0627 0628 200C 0020 0647 0627|repair:paste-debris@1=06A9 062A 0627 0628 0020 0647 0627|repair:paste-debris@1=06A9 062A 0627 0628 0020 0647 0627|refuse:invisibles@1|
+P2|legit|X5|Persian|ZWNJ verbal prefix mi-khaham|TUS 23.2.2 (nondefault joining, Persian)|0645 06CC 200C 062E 0648 0627 0647 0645|pass|pass|pass|
+P3|legit|P3n|Arabic|ZWNJ breaks sad+lam joining|TUS 23.2.2 Fig 23-1|0635 200C 0644|pass|pass|pass|
+P3n|not||Arabic|ZWNJ between an Arabic and a Latin letter|near miss of P3|0635 200C 0061|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P4|legit|P4n|Arabic|ZWJ hijri marker heh after year|TUS 9.2 Fig 9-2|0661 0664 0661 0665 0020 0647 200D|pass|pass|pass|
+P4n|not||Arabic|ZWJ after a right-joining letter at a word end|near miss of P4|0627 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P5|legit|P5n|Arabic|ZWJ hijri marker heh before full stop|TUS 9.2 Fig 9-2|0647 200D 002E|pass|pass|pass|
+P5n|not||Arabic|ZWJ between two joining letters|near miss of P5|0647 200D 0645|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P6|legit|P6n|Arabic|ZWJ ghain ZWJ: medial form in isolation|TUS 23.2.2 Fig 23-2 (from ISIRI 3342)|200D 063A 200D|pass|pass|pass|
+P6n|not||Arabic|ZWJ before a non-joining letter|near miss of P6|200D 0621|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P7|legit|P7n|Arabic|ZWJ before heh: final form in isolation|TUS 23.2.2 / 9.2 joiner adjacent to letter|200D 0647|pass|pass|pass|
+P7n|not||Arabic|ZWJ before a Latin letter|near miss of P7|200D 0061|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P8|legit|P8n|Arabic|ZWJ between lam and alef: connected, no ligature|TUS 23.2.2 backward-compat ZWJ in Arabic|0644 200D 0627|pass|pass|pass|
+P8n|not||Arabic|ZWJ between lam and meem|near miss of P8|0644 200D 0645|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P9|legit|P9n|Arabic|X ZWJ ZWNJ Y: X cursive, Y isolated|TUS 23.2.2|0644 200D 200C 0645|pass|pass|pass|
+P9n|not||Arabic|ZWJ ZWNJ between Latin letters|near miss of P9|0061 200D 200C 0062|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P10|legit|P10n|Arabic|X ZWJ ZWNJ ZWJ Y: no ligature, both cursive|TUS 23.2.2|0644 200D 200C 200D 0627|pass|pass|pass|
+P10n|not||Arabic|ZWJ ZWNJ ZWJ before a non-joining letter|near miss of P10|0644 200D 200C 200D 0621|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P11|legit|X19|Arabic|Tatweel stretching|TUS 9.2 justification|0628 0640 0633 0640 0645|pass|pass|pass|
+P12|legit|P12n|Hebrew|ZWNJ: left-positioned meteg with hataf patah|TUS 9.1 Meteg|05D0 05B2 200C 05BD|pass|pass|pass|
+P12n|not||Hebrew|ZWNJ between a letter and meteg|near miss of P12|05D0 200C 05BD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P12b|legit|P12bn|Hebrew|ZWNJ left meteg with hataf patah, letter follows|TUS 9.1 Meteg|05D0 05B2 200C 05BD 05DE|pass|pass|pass|
+P12bn|not||Hebrew|ZWNJ before a point other than meteg|near miss of P12b|05D0 05B2 200C 05B8 05DE|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P13|legit|P13n|Hebrew|ZWJ: medial meteg with hataf patah|TUS 9.1 Meteg|05D0 05B2 200D 05BD|pass|pass|pass|
+P13n|not||Hebrew|ZWJ before a point other than meteg|near miss of P13|05D0 05B2 200D 05B8|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P14|legit|P14n|Hebrew|CGJ: right-positioned meteg before hataf patah|TUS 9.1 Meteg|05D0 05BD 034F 05B2|pass|pass|pass|
+P14n|not||Hebrew|CGJ between points already in canonical order|near miss of P14|05D0 05B2 034F 05BD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P15|legit|P15n|Hebrew|CGJ: meteg right of sheva|TUS 9.1 Meteg|05D1 05BD 034F 05B0|pass|pass|pass|
+P15n|not||Hebrew|CGJ directly after a letter|near miss of P15|05D1 034F 05BD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P16|legit|P16n|Hebrew|CGJ: patah before hiriq (Yerushalaim ending)|TUS 23.2.4 Blocking Reordering|05DC 05B7 034F 05B4 05DD|pass|pass|pass|
+P16n|not||Hebrew|CGJ between hiriq and patah, already in canonical order|near miss of P16|05DC 05B4 034F 05B7 05DD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P17|legit|P17n|Hebrew|LRM after Hebrew word before digit|UAX 9 implicit marks (TUS 23.2.5)|05E9 05DC 05D5 05DD 200E 0020 0035|pass|repair:direction-marks@1=05E9 05DC 05D5 05DD 0020 0035|refuse:direction-marks@1|
+P17n|not||Hebrew|two LRM in a row|near miss of P17|05E9 05DC 05D5 05DD 200E 200E 0020 0035|pass|repair:direction-marks@1=05E9 05DC 05D5 05DD 0020 0035|refuse:direction-marks@1|
+P18|legit|P18n|Arabic|ALM before digits of an Arabic formula|UAX 9 implicit marks (TUS 23.2.5)|061C 0034 0020 002D 0020 0031 0020 003D 0020 0033|pass|repair:direction-marks@1=0034 0020 002D 0020 0031 0020 003D 0020 0033|refuse:direction-marks@1|
+P18n|not||Arabic|two ALM in a row|near miss of P18|061C 061C 0034 0020 002D 0020 0031|pass|repair:direction-marks@1=0034 0020 002D 0020 0031|refuse:direction-marks@1|
+I1|legit|X9|Devanagari|ZWNJ explicit virama k.ssa|TUS 12.1 Fig 12-4|0915 094D 200C 0937|pass|pass|pass|
+I2|legit|I2n|Devanagari|ZWJ half-form k.ssa|TUS 12.1 Fig 12-5|0915 094D 200D 0937|pass|pass|pass|
+I2n|not||Devanagari|ZWJ between consonants without a virama|near miss of I2|0915 200D 0937|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I3|legit|I3n|Devanagari|ZWJ independent half-form ga, word end|TUS 12.1 Fig 12-6|0917 094D 200D|pass|pass|pass|
+I3n|not||Devanagari|ZWJ after a consonant at a word end, no virama|near miss of I3|0917 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I4|legit|I4n|Devanagari|ZWJ eyelash ra (R5a) Marathi darya|TUS 12.1 R5a|0926 0930 094D 200D 092F 093E|pass|pass|pass|
+I4n|not||Devanagari|two ZWJ after a virama|near miss of I4|0926 0930 094D 200D 200D 092F 093E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I5|legit|X8|Devanagari|ZWNJ blocks i-matra reordering (R16)|TUS 12.1 R16|0924 094D 200C 0930 093F|pass|pass|pass|
+I6|legit|I6n|Devanagari|RA ZWJ VIRAMA YA: RA with reduced YA (Braj Bhasha)|TUS 12.1 Alternative Forms of Cluster-Initial RA|0930 200D 094D 092F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I6n|not||Devanagari|ZWJ between consonants, no virama follows|near miss of I6|0930 200D 0915|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I7|legit|I7n|Bengali|RA ZWJ VIRAMA YA: ra-phala (rab)|TUS 12.2 Interaction of Repha and Ya-phalaa|09B0 200D 09CD 09AF 09BE 09AC|pass|pass|pass|
+I7n|not||Bengali|ZWJ between consonants, no virama follows|near miss of I7|09B0 200D 09AF|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I8|legit|I8n|Bengali|ZWJ requests ga+u ligature, inside word|TUS 12.2 Fig 12-12|0997 200D 09C1 09A3|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I8n|not||Bengali|ZWJ before a vowel sign the ligature list does not name|near miss of I8|0997 200D 09C7|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I9|legit|I9n|Bengali|ZWNJ blocks ga+u ligature, inside word|TUS 12.2 Fig 12-13|0997 200C 09C1 09A3|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I9n|not||Bengali|ZWNJ after a consonant the ligature list does not name|near miss of I9|0995 200C 09C1|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I10|legit|I10n|Bengali|ZWNJ blocks ga+u ligature, word end|TUS 12.2 Fig 12-13|0985 09A8 09C1 0997 200C 09C1|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I10n|not||Bengali|ZWNJ at the end of a word, no sign follows|near miss of I10|0985 09A8 09C1 0997 200C|repair:paste-debris@1=0985 09A8 09C1 0997|repair:paste-debris@1=0985 09A8 09C1 0997|refuse:invisibles@1|
+I11|legit|I11n|Bengali|ZWNJ explicit hasant in tta|TUS 12.2 Fig 12-14|09A4 09CD 200C 09A4|pass|pass|pass|
+I11n|not||Bengali|ZWNJ between consonants without a hasant|near miss of I11|09A4 200C 09A4|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I12|legit|I12n|Bengali|ZWNJ after jihvamuliya before ka (linear form)|TUS 12.2 Jihvamuliya and Upadhmaniya|1CF5 200C 0995|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I12n|not||Bengali|ZWJ after jihvamuliya|near miss of I12|1CF5 200D 0995|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I13|legit|I13n|Gurmukhi|ZWJ / ZWNJ after virama s.va|TUS 12.3 Table 12-20|0A38 0A4D 200D 0A35 0020 0A38 0A4D 200C 0A35|pass|pass|pass|
+I13n|not||Gurmukhi|ZWJ between consonants without a virama|near miss of I13|0A38 200D 0A35|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I14|legit|I14n|Gujarati|ZWNJ explicit virama (research row)|TUS 23.2.2 Indic joiners (generic)|0AA5 0ACD 200C 0AA5|pass|pass|pass|
+I14n|not||Gujarati|ZWNJ between consonants without a virama|near miss of I14|0AA5 200C 0AA5|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I15|legit|I15n|Oriya|NGA ZWJ VIRAMA KA: final half-form|TUS 12.1 Fig 12-7|0B19 200D 0B4D 0B15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I15n|not||Oriya|ZWJ between consonants, no virama follows|near miss of I15|0B19 200D 0B15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I16|legit|I16n|Oriya|O ZWJ candrabindu: om ligature requested|TUS 12.5 Table 12-27|0B13 200D 0B01|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I16n|not||Oriya|O ZWJ anusvara|near miss of I16|0B13 200D 0B02|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I17|legit|I17n|Oriya|O ZWNJ candrabindu: om ligature blocked|TUS 12.5 Table 12-27|0B13 200C 0B01|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I17n|not||Oriya|O ZWNJ at the end of the text|near miss of I17|0B13 200C|repair:paste-debris@1=0B13|repair:paste-debris@1=0B13|refuse:invisibles@1|
+I18|legit|I18n|Tamil|ZWNJ after pulli in k.ssa|TUS 12.6 Virama|0B95 0BCD 200C 0BB7|pass|pass|pass|
+I18n|not||Tamil|ZWNJ between consonants without a pulli|near miss of I18|0B95 200C 0BB7|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I19|legit|I19n|Telugu|ZWNJ prevents subscript kka|TUS 12.7 Reph|0C15 0C4D 200C 0C15|pass|pass|pass|
+I19n|not||Telugu|ZWNJ between consonants without a virama|near miss of I19|0C15 200C 0C15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I20|legit|I20n|Telugu|RA VIRAMA ZWJ MA: explicit reph|TUS 12.7 Reph|0C30 0C4D 200D 0C2E|pass|pass|pass|
+I20n|not||Telugu|ZWJ between consonants, no virama|near miss of I20 and I21|0C30 200D 0C2E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I21|legit|I20n|Telugu|RA ZWJ VIRAMA MA: no reph|TUS 12.7 Reph|0C30 200D 0C4D 0C2E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I22|legit|I22n|Kannada|RA ZWJ VIRAMA KA|TUS 12.8 Consonant Clusters Involving RA|0CB0 200D 0CCD 0C95|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I22n|not||Kannada|ZWJ between consonants, no virama|near miss of I22|0CB0 200D 0C95|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I23|legit|I23n|Malayalam|C1 VIRAMA ZWNJ C2 visible candrakkala k.ra|TUS 12.9 Table 12-39|0D15 0D4D 200C 0D30|pass|pass|pass|
+I23n|not||Malayalam|ZWNJ between consonants, no virama|near miss of I23, I24 and I25|0D15 200C 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I24|legit|I23n|Malayalam|C1 ZWJ VIRAMA C2 traditional ligature k.ra|TUS 12.9 Table 12-39|0D15 200D 0D4D 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I25|legit|I23n|Malayalam|C1 ZWNJ VIRAMA C2 reformed open form k.ra|TUS 12.9 Table 12-39|0D15 200C 0D4D 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I26|legit|I26n|Malayalam|legacy chillu n avan (pre-5.1)|TUS 12.9 Table 12-43|0D05 0D35 0D28 0D4D 200D|pass|pass|pass|
+I26n|not||Malayalam|ZWJ after a consonant at a word end, no virama|near miss of I26 and I27|0D05 0D35 0D28 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I27|legit|I26n|Malayalam|legacy nta na VIRAMA ZWJ rra|TUS 12.9 Legacy nta|0D0E 0D28 0D4D 200D 0D31 0D46|pass|pass|pass|
+I28|legit|I28n|Sinhala|rakaransaya in Sri (Sri Lanka)|TUS 13.2 Table 13-3|0DC1 0DCA 200D 0DBB 0DD3 0020 0DBD 0D82 0D9A 0DCF|pass|pass|pass|
+I28n|not||Sinhala|ZWJ between consonants, no al-lakuna|near miss of I28 to I31|0DC1 200D 0DBB|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I29|legit|I28n|Sinhala|yansaya satya|TUS 13.2 Table 13-3|0DC3 0DAD 0DCA 200D 0DBA|pass|pass|pass|
+I30|legit|I28n|Sinhala|repaya karma|TUS 13.2 Table 13-3|0D9A 0DBB 0DCA 200D 0DB8|pass|pass|pass|
+I31|legit|I28n|Sinhala|touching conjunct d ZWJ al-lakuna dha|TUS 13.2 Virama and Consonant Forms|0DAF 200D 0DCA 0DB0|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S1|legit|S1n|Thai|ZWSP word break|TUS 16.1 / 23.2.1|0E15 0E32 200B 0E01 0E25 0E21|pass|pass|pass|
+S1n|not||Thai|ZWSP before a space|near miss of S1 to S4|0E15 0E32 200B 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|refuse:invisibles@1|
+S2|legit|S1n|Lao|ZWSP word break|TUS 23.2.1 (research row)|0E9E 0EB2 0EAA 0EB2 200B 0EA5 0EB2 0EA7|pass|pass|pass|
+S3|legit|S1n|Khmer|ZWSP word break|TUS 16.4 Spacing|1797 17B6 179F 17B6 200B 1781 17D2 1798 17C2 179A|pass|pass|pass|
+S4|legit|S1n|Myanmar|ZWSP word break|TUS 16.3 Spacing|1019 103C 1014 103A 1019 102C 200B 1018 102C 101E 102C|pass|pass|pass|
+S5|legit|S5n|Khmer|ZWNJ keeps triisap superscript, beer|TUS 16.4 Consonant Shifters|1794 200C 17CA 17B8 1799 17C2 179A|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S5n|not||Khmer|ZWNJ between two consonants|near miss of S5, S5b, S7 and S8|1794 200C 1780|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+S5b|legit|S5n|Khmer|ZWNJ after triisap before vowel (UTN 61 order)|UTN 61 Shifter = 17CA ZWNJ (?=AboveVowel)|1794 17CA 200C 17B8 1799 17C2 179A|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S6|legit|S6n|Khmer|ZWNJ keeps triisap superscript, word end (urgent)|TUS 16.4 Consonant Shifters|1794 17D2 179A 178F 17BA 1784 17A2 200C 17CA 17B9 17C7|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S6n|not||Khmer|ZWNJ at a word end before a space|near miss of S6|1784 17A2 200C 0020 1780|repair:paste-debris@1=1784 17A2 0020 1780|repair:paste-debris@1=1784 17A2 0020 1780|refuse:invisibles@1|
+S7|legit|S5n|Khmer|ZWNJ blocks muul ligature vo+i|TUS 16.4 Fig 16-4|179C 200C 17B7 1791 17BC|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S8|legit|S5n|Khmer|ZWJ requests muul ligature vo+i|TUS 16.4 Fig 16-4|179C 200D 17B7 1791 17BC|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S9|legit|S9n|Thai|WJ suppresses a break inside a word (research row)|TUS 23.2.1 Word Joiner (generic)|0E15 0E32 2060 0E01 0E25 0E21|pass|repair:word-joiners@1=0E15 0E32 0E01 0E25 0E21|refuse:word-joiners@1|
+S9n|not||Thai|WJ before a space|near miss of S9|0E15 0E32 2060 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|refuse:invisibles@1|
+S10|legit|S10n|Khmer|ZWJ marks final coeng (Middle Khmer)|UTN 61 FCoeng = ZWJ Coeng|1780 17B6 200D 17D2 1799|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+S10n|not||Khmer|ZWJ between a vowel sign and a consonant, no coeng|near miss of S10|1780 17B6 200D 1799|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+S11|legit|S11n|Khmer|doubled ZWSP between words: one break kept|FLORES khm_Khmr pattern; TUS 16.4 and 23.2.1|1797 17B6 179F 17B6 200B 200B 1781 17D2 1798 17C2 179A|repair:paste-debris@1=1797 17B6 179F 17B6 200B 1781 17D2 1798 17C2 179A|repair:paste-debris@1=1797 17B6 179F 17B6 200B 1781 17D2 1798 17C2 179A|refuse:invisibles@1|
+S11n|not||Khmer|doubled ZWSP before a space|near miss of S11|1797 17B6 179F 17B6 200B 200B 0020 1781|repair:paste-debris@1=1797 17B6 179F 17B6 0020 1781|repair:paste-debris@1=1797 17B6 179F 17B6 0020 1781|refuse:invisibles@1|
+S11t|not||Khmer|three ZWSP between words: one break kept|near miss of S11|1797 17B6 200B 200B 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|refuse:invisibles@1|
+S11f|not||Khmer|ZWSP, BOM, ZWSP between words: the BOM goes, one break kept|near miss of S11|1797 17B6 200B FEFF 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|refuse:invisibles@1|
+S11w|not||Khmer|a WJ between letters joined by a ZWSP run: the word joiner goes, one break kept|near miss of S11|1797 17B6 2060 200B 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|refuse:invisibles@1|
+M1|legit|X15|Mongolian|MVS before final a: qana tent wall|TUS 13.5 Fig 13-10|182C 1820 1828 180E 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+M2|legit|X15|Mongolian|MVS before separated suffix|TUS 13.5 Separated Suffixes|182E 1823 1829 182D 1823 182F 180E 1824 1828|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+M3|legit|X4|Mongolian|FVS1 undotted ga in gal|TUS 13.5 Fig 13-8, StandardizedVariants.txt|182D 180B 1820 182F|pass|pass|pass|
+M4|legit|X4|Mongolian|FVS4 fifth form of qa|StandardizedVariants.txt 182C 180F|182C 180F 1820|pass|pass|pass|
+M5|legit|M5n|Mongolian|ZWJ after a: initial form|TUS 13.5 Cursive Joining|1820 200D|pass|pass|pass|
+M5n|not||Mongolian|ZWJ between two letters inside a word|near miss of M5|1820 200D 1828|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+M6|legit|P7n|Mongolian|ZWJ before a: final form|TUS 13.5 Cursive Joining|200D 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+M7|legit|P7n|Mongolian|ZWJ a ZWJ: medial form|TUS 13.5 Cursive Joining|200D 1820 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+R1|legit|R1n|Syriac|ZWNJ after semkath: right-joining form|TUS 9.3 Semkath|0723 200C 0710|pass|pass|pass|
+R1n|not||Syriac|ZWNJ between a Syriac and a Latin letter|near miss of R1|0723 200C 0061|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+R2|legit|R2n|Tifinagh|ZWJ: optional bi-consonant ligature|TUS 19.3 Bi-Consonants|2D4F 200D 2D5C|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+R2n|not||Tifinagh|ZWJ between Latin letters|near miss of R2|0061 200D 0062|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+E1|legit|X6|Emoji|woman technologist|emoji-zwj-sequences.txt|1F469 200D 1F4BB|pass|pass|pass|
+E2|legit|X7|Emoji|man detective medium skin|emoji-zwj-sequences.txt|1F575 1F3FD 200D 2642 FE0F|pass|pass|pass|
+E3|legit|X7|Emoji|rainbow flag|emoji-zwj-sequences.txt|1F3F3 FE0F 200D 1F308|pass|pass|pass|
+E4|legit|X6|Emoji|woman white cane facing right|emoji-zwj-sequences.txt|1F469 1F3FB 200D 1F9AF 200D 27A1 FE0F|pass|pass|pass|
+E5|legit|X13|Emoji|text-style heart|emoji-variation-sequences.txt|2764 FE0E|pass|pass|pass|
+X1|not||misuse|Latin ZWSP inside java-script|research row; TUS 23.2.1 (ZWSP for unspaced scripts)|006A 0061 0076 0061 200B 0073 0063 0072 0069 0070 0074|repair:paste-debris@1=006A 0061 0076 0061 0073 0063 0072 0069 0070 0074|repair:paste-debris@1=006A 0061 0076 0061 0073 0063 0072 0069 0070 0074|refuse:invisibles@1|
+X2|not||misuse|Doubled ZWSP between Thai words: one break kept|research row; TUS 23.2.1|0E15 0E32 200B 200B 0E01 0E25 0E21|repair:paste-debris@1=0E15 0E32 200B 0E01 0E25 0E21|repair:paste-debris@1=0E15 0E32 200B 0E01 0E25 0E21|refuse:invisibles@1|
+X3|not||misuse|Mid-text BOM as word joiner|TUS 23.2.1 Zero Width No-Break Space|0061 FEFF 0062|repair:paste-debris@1=0061 0062|repair:paste-debris@1=0061 0062|refuse:invisibles@1|
+X4|not||misuse|FVS after a base with no registered variant|TUS 13.5 (unlisted FVS is ignored)|0061 180B|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X5|not||misuse|Tashkil after ZWNJ|TUS 9.2 Tashkil (undefined, security issue)|0645 06CC 200C 064E 062E 0648|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X5j|not||misuse|Tashkil after ZWJ|TUS 9.2 Tashkil|0628 200D 064E 0633|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X6|not||misuse|ZWNJ inside emoji ZWJ sequence|UTS 51 / research row|1F469 200C 1F4BB|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X7|not||misuse|Lone and doubled ZWJ|research row|200D 200D|refuse:invisibles@1|refuse:blank@1+invisibles@1|refuse:invisibles@1|
+X8|not||misuse|ZWNJ after Devanagari matra|research row (C-DAC); TUS 12.1 defines ZWNJ only after virama|092E 0939 093E 200C 0930 093E 0937 094D 091F 094D 0930|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X9|not||misuse|ZWNJ after virama at word end|research row; TUS 12.1 Fig 12-4 needs a following consonant|0915 094D 200C 0020|repair:line-end-whitespace@1+paste-debris@1=0915 094D|repair:outer-whitespace@1+paste-debris@1=0915 094D|refuse:invisibles@1|
+X10|not||misuse|Khmer inherent vowel U+17B4|TUS 16.4 (discouraged, errors in the encoding)|1780 17B4 1781|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X11|not||misuse|Tags outside a flag|UTS 51 Annex C|0061 E0068 E0069 E007F|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|
+X12|not||misuse|VS16 on ASCII letter|emoji-variation-sequences.txt (no base)|0061 FE0F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X13|not||misuse|Two variation selectors stacked|TUS 23.4|2764 FE0F FE0F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X14|not||misuse|ZWJ between already-joining Persian letters inside a word|research row; TUS 23.2.2 documents only the lam-alef ligature control|0628 200D 0633 062A|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X15|not||misuse|MVS in Latin text|research row|0061 180E 0062|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+X16|not||misuse|CGJ as blank name|research row|034F|refuse:detached-marks@1+invisibles@1|refuse:blank@1+detached-marks@1+invisibles@1|refuse:invisibles@1|
+X17|not||misuse|Legacy Bengali khanda ta (pre-4.1)|TUS 12.2 Khanda Ta (use U+09CE in new text)|0989 09A4 09CD 200D 09B8 09AC|pass|pass|pass|
+X18|not||misuse|Tamil ZWNJ after pulli outside k.ssa|research row (Tamil Nadu G.O. 29)|0B9F 0BCD 200C 0B9F|pass|pass|pass|
+X19|not||misuse|Excessive tatweel run|research row|0628 0640 0640 0640 0640 0640 0640 0640 0640 0633|pass|pass|pass|
+I32|observed||Devanagari|Marathi A ZWJ candra E (FLORES pattern)|TUS 12.1 Table 12-1 (use U+0972)|0905 200D 0945 0932|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I33|observed||Kannada|VIRAMA ZWJ ZWNJ (FLORES pattern)|none found|0CB8 0CCD 200D 200C 0C97|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I34|observed||Malayalam|chillu ZWNJ letter (FLORES pattern)|none found|0D2B 0D7D 200C 0D17|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I35|observed||Telugu|ZWSP between virama and letter (FLORES pattern)|none found|0C38 0C4D 200B 0C32 0C4B|refuse:conflict:paste-debris@1|refuse:conflict:paste-debris@1|refuse:invisibles@1|
