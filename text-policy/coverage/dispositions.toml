@@ -382,6 +382,13 @@ relation = "conditional"
 mechanism = "braille-blanks"
 
 [[disposition]]
+predicate = "rule/latin-ligatures@1"
+kind = "rule"
+definition = "latin-ligatures@1"
+relation = "exact"
+note = "U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block."
+
+[[disposition]]
 predicate = "rule/width-forms@1"
 kind = "rule"
 definition = "width-forms@1"

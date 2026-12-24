@@ -204,7 +204,10 @@ fn usage(message: impl Into<String>) -> (u8, String) {
 }
 
 fn output_error(error: io::Error) -> (u8, String) {
-    (2, format!("cannot write output ({error})"))
+    (
+        2,
+        format!("cannot write output ({})", super::io_words(&error)),
+    )
 }
 
 /// A JSON string with every non-ASCII character escaped.
@@ -424,7 +427,9 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
         Mode::Text(path) => {
             let bytes = read_file(path, to_usize(options.caps.input_bytes()))?;
             let outcome = plan.inspect(Input::utf8_bytes(&bytes), options.caps);
-            write_result(&mut out, &plan, None, None, &outcome).map_err(output_error)?;
+            let name = path.to_string_lossy();
+            write_result(&mut out, &plan, Some(&name), None, None, &outcome)
+                .map_err(output_error)?;
             match outcome {
                 Ok(InspectionOutcome::Complete(_)) => 0,
                 Ok(InspectionOutcome::InvalidEncoding(_)) => 1,
@@ -446,7 +451,16 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
                         .truncate(true)
                         .create_new(!overwrite)
                         .open(path)
-                        .map_err(|error| (2, format!("cannot create {} ({error})", quote(path))))?;
+                        .map_err(|error| {
+                            (
+                                2,
+                                format!(
+                                    "cannot create {} ({})",
+                                    quote(path),
+                                    super::io_words(&error)
+                                ),
+                            )
+                        })?;
                     Some(BufWriter::new(file))
                 }
                 None => None,
@@ -532,7 +546,12 @@ fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
     } else {
         File::open(Path::new(path)).and_then(|mut file| read(&mut file))
     };
-    result.map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
+    result.map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({})", quote(path), super::io_words(&error)),
+        )
+    })
 }
 
 /// Inspect each record of a JSON Lines file. Returns whether any text was not inspected or
@@ -545,8 +564,12 @@ fn run_samples(
     summary: &mut Summary,
     mut results: Option<&mut BufWriter<File>>,
 ) -> CliResult<bool> {
-    let file = File::open(Path::new(path))
-        .map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))?;
+    let file = File::open(Path::new(path)).map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({})", quote(path), super::io_words(&error)),
+        )
+    })?;
     let mut reader = BufReader::new(file);
     // A JSON escape spells a scalar in at most 12 bytes.
     let bounds = options.bounds;
@@ -566,7 +589,12 @@ fn run_samples(
         let read = (&mut reader)
             .take(u64::try_from(max_line.saturating_add(2)).unwrap_or(u64::MAX))
             .read_until(b'\n', &mut line)
-            .map_err(|error| (2, format!("cannot read samples ({error})")))?;
+            .map_err(|error| {
+                (
+                    2,
+                    format!("cannot read samples ({})", super::io_words(&error)),
+                )
+            })?;
         if read == 0 {
             break;
         }
@@ -627,7 +655,8 @@ fn run_samples(
         let outcome = plan.inspect(text, options.caps);
         incomplete |= outcome.is_err();
         if let Some(results) = results.as_deref_mut() {
-            write_result(results, plan, Some(id), Some(stratum), &outcome).map_err(output_error)?;
+            write_result(results, plan, None, Some(id), Some(stratum), &outcome)
+                .map_err(output_error)?;
         }
         summary.observe(plan, id, stratum, &outcome);
     }
@@ -639,9 +668,11 @@ fn run_samples(
     Ok(incomplete)
 }
 
+/// One text's result; `path` names the file `facts FILE` read, every outcome included.
 fn write_result(
     out: &mut impl Write,
     plan: &Plan,
+    path: Option<&str>,
     id: Option<&str>,
     stratum: Option<&str>,
     outcome: &Result<InspectionOutcome, OperationError>,
@@ -650,6 +681,10 @@ fn write_result(
     json_string(out, RESULT_FORMAT)?;
     write!(out, ",\"feature_digest\":")?;
     json_string(out, plan.feature_digest())?;
+    if let Some(path) = path {
+        write!(out, ",\"path\":")?;
+        json_string(out, path)?;
+    }
     if let Some(id) = id {
         write!(out, ",\"id\":")?;
         json_string(out, id)?;

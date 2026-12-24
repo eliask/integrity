@@ -55,10 +55,10 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
-RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control. Right-to-left text displays correctly without it.
+RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
@@ -122,10 +122,10 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
-RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control. Right-to-left text displays correctly without it.
+RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
@@ -260,10 +260,10 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
 accept "Café de Paris"
 refuse: bidi-controls@1 at bytes 5..8
-Remove the direction control. Right-to-left text displays correctly without it.
+Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 {"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
@@ -293,7 +293,7 @@ def refuse_repairs(preset):
 policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
 ```
 
-For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1` and `space-variants@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1` and `space-variants@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `tp_scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 
@@ -316,7 +316,7 @@ for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
 
 ```text
 store 'Al Smith' [['outer-whitespace@1'], ['space-variants@1'], ['outer-whitespace@1']]
-Your name contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'Al'. Remove the direction control. Right-to-left text displays correctly without it. bidi-controls@1 [2, 3]
+Your name contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'. Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. bidi-controls@1 [2, 3]
 The length was not checked yet.
 ```
 
@@ -340,11 +340,11 @@ if "limits" in refused.findings["checks_not_run"]:
 ```
 
 ```text
-Your name contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Al'. Remove the invisible character. Retyping the word removes it. [2, 3]
+Your name contains an invisible character (U+200B ZERO WIDTH SPACE) after 'Al'. Remove the invisible character; if it is inside a word, retyping the word removes it. [2, 3]
 The length was not checked yet.
 ```
 
-- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's name and code point when the finding has one, and where it is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line; `at the start`; or a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`.
+- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's code point and name when the finding has one, and where it is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line; `at the start`; or a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`.
 - **What was not checked.** Admission stops at the first stage that fails, so a refusal at the candidate check says nothing about length: `checks_not_run` lists the checks of the policy it never reached, among `repairs`, `rules`, `normalization` and `limits`, and only checks the policy has ([The findings record](#the-findings-record)). Say they are unchecked; never imply the text meets them. To check them anyway, admit the value again once the person has fixed it.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
 - **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules, the packs, the rules with whether each can repair, the units, the checks and every explanation.

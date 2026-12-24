@@ -76,6 +76,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ("any:paste-debris@1=reject", "a\u{2060}b", &["scalar"]),
     ("any:space-variants@1=reject", "a\u{00A0}b", &["scalar"]),
     ("any:hyphen-variants@1=reject", "a\u{2010}b", &["scalar"]),
+    ("any:latin-ligatures@1=reject", "a\u{FB02}b", &["scalar"]),
     (
         "any:nonstandard-separators@1=reject",
         "a\u{2028}b",

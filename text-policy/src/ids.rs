@@ -150,6 +150,7 @@ enum RuleIdInner {
     BlankV1,
     BlankSubstitutesV1,
     MixedScriptWordsV1,
+    LatinLigaturesV1,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -186,6 +187,7 @@ impl RuleId {
     pub const BLANK_V1: Self = Self(RuleIdInner::BlankV1);
     pub const BLANK_SUBSTITUTES_V1: Self = Self(RuleIdInner::BlankSubstitutesV1);
     pub const MIXED_SCRIPT_WORDS_V1: Self = Self(RuleIdInner::MixedScriptWordsV1);
+    pub const LATIN_LIGATURES_V1: Self = Self(RuleIdInner::LatinLigaturesV1);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
@@ -218,6 +220,7 @@ impl RuleId {
         Self::BLANK_V1,
         Self::BLANK_SUBSTITUTES_V1,
         Self::MIXED_SCRIPT_WORDS_V1,
+        Self::LATIN_LIGATURES_V1,
     ];
 
     pub const fn as_str(&self) -> &'static str {
@@ -322,7 +325,7 @@ impl RuleId {
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
                 matcher_priority: 14,
-                repair_priority: Some(9),
+                repair_priority: Some(10),
                 impact: Some(RepairImpact::Spelling),
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
@@ -415,6 +418,12 @@ impl RuleId {
                 repair_priority: None,
                 impact: None,
             },
+            RuleIdInner::LatinLigaturesV1 => &RuleDescriptor {
+                id: "latin-ligatures@1",
+                matcher_priority: 31,
+                repair_priority: Some(9),
+                impact: Some(RepairImpact::Spelling),
+            },
         }
     }
 
@@ -486,7 +495,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 29 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 30 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

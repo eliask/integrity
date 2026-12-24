@@ -275,6 +275,15 @@ pub(crate) fn singleton_clean_row(tables: &PolicyTables, scalar: char) -> u16 {
         .unwrap_or(0)
 }
 
+/// Whether `label@1` repairs `ch` with `latin-ligatures@1`. The singleton tables serve both
+/// presets, and `prose@1` keeps ligatures, so `label@1` leaves the fast path at one here.
+pub(crate) fn is_latin_ligature(tables: &PolicyTables, ch: char) -> bool {
+    tables
+        .latin_ligatures
+        .iter()
+        .any(|&(ligature, _)| ligature == u32::from(ch))
+}
+
 fn scan_singleton_from(
     edition: Edition,
     text: &str,
@@ -300,7 +309,10 @@ fn scan_singleton_from(
                 return Ok(None);
             }
             if is_label {
-                if ch == '\n' || (ch == ' ' && matches!(prev_char, None | Some(' '))) {
+                if ch == '\n'
+                    || (ch == ' ' && matches!(prev_char, None | Some(' ')))
+                    || is_latin_ligature(tables, ch)
+                {
                     return Ok(None);
                 }
             } else if ch == '\n' && prev_char == Some(' ') {
@@ -346,7 +358,10 @@ fn scan_singleton_from(
             return Ok(None);
         }
         if is_label {
-            if ch == '\n' || (ch == ' ' && matches!(prev_char, None | Some(' '))) {
+            if ch == '\n'
+                || (ch == ' ' && matches!(prev_char, None | Some(' ')))
+                || is_latin_ligature(tables, ch)
+            {
                 return Ok(None);
             }
         } else if ch == '\n' && prev_char == Some(' ') {

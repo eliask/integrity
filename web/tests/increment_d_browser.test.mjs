@@ -140,7 +140,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.equal(labelCheck.pressed, "true");
     // Both rules refuse the text. The decision first explains the earlier violation, the double
     // space, and lists the line break.
-    assert.match(labelCheck.decText, /Repeated interior spaces are not allowed in this field \(refused by Repeated interior spaces\)\./);
+    assert.match(labelCheck.decText, /Two or more spaces in a row are not allowed in this field \(refused by Repeated interior spaces\)\./);
     assert.match(labelCheck.decText, /Also refused:Line breaks: U\+000A LINE FEED \(LF\)/);
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
@@ -148,7 +148,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     // Selecting the listed violation explains it instead, and lists the first.
     await cdp.evaluate("document.querySelector('[data-role=\"select-violation\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Line breaks are not allowed in this field (refused by Line breaks).')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('A line break is not allowed in this field (refused by Line breaks).')",
       "Label explains the selected line break",
     );
     const selectedCheck = await cdp.evaluate(`({
@@ -165,12 +165,12 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       })()`);
     await setAction("repeated-spaces@1", "permit");
     await cdp.waitFor(
-      "() => { const t = document.querySelector('[data-part=\"decision\"]').textContent; return t.includes('Line breaks are not allowed in this field (refused by Line breaks).') && !t.includes('Repeated interior spaces are not allowed'); }",
+      "() => { const t = document.querySelector('[data-part=\"decision\"]').textContent; return t.includes('A line break is not allowed in this field (refused by Line breaks).') && !t.includes('Two or more spaces in a row are not allowed'); }",
       "Permitting Repeated interior spaces leaves the line break refused",
     );
     await setAction("repeated-spaces@1", "reject");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Repeated interior spaces are not allowed in this field (refused by Repeated interior spaces).')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Two or more spaces in a row are not allowed in this field (refused by Repeated interior spaces).')",
       "Repeated interior spaces refuses again",
     );
 
@@ -204,7 +204,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       detail: document.querySelector('[data-part="character-detail"]').textContent,
       decision: document.querySelector('[data-part="decision"]').textContent,
     })`);
-    assert.match(mixedCheck.decision, /\(CYRILLIC SMALL LETTER A, U\+0430, Cyrillic, in a Latin word\)/);
+    assert.match(mixedCheck.decision, /\(U\+0430 CYRILLIC SMALL LETTER A \(Cyrillic\) in a Latin word\)/);
     assert.match(mixedCheck.detail, /U\+0430/);
     assert.match(mixedCheck.detail, /Script: Cyrillic/);
     await checkInvariants("Mixed-script Example #5 1280x800");

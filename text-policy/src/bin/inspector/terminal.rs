@@ -181,7 +181,9 @@ fn line_break(source: Range<usize>, last: bool) -> Finding {
         kind: "line-break",
         source,
         message: if last {
-            "A final line break: pasted at a shell prompt, it runs the last line at once."
+            "The text ends with a line break: pasted at a shell prompt, it runs the last line as \
+             soon as it is pasted, before you can read or edit it; copy the text without it to \
+             look first."
         } else {
             "A line break: pasted at a shell prompt, it runs the line before it."
         },

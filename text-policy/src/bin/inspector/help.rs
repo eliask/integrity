@@ -169,18 +169,24 @@ runnable text-inspect clean line to preview it, tried first: it replaces a contr
 line, which may have stood for a character, instead of deleting it, reads a leading U+FEFF as
 the file's signature, and says what it cannot fix. --require-unchanged refuses a text the
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
-accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
-one, never the input); --in-place replaces the input file atomically; --write puts the bytes
+accepted text: -o PATH writes a new file for one input (--overwrite replaces an existing one,
+never the input); --in-place replaces each input file atomically and on its own, a read-only
+one too, keeping its mode; --write puts the bytes of one input
 alone on standard output, and the headline and change lines on standard error. Nothing is
-written for a refusal. Never redirect onto the input (text-inspect ... f > f): the shell
+written for a refusal. --line-endings crlf writes each line ending of the accepted text as CR LF;
+lf, the default, writes it as accepted. Never redirect onto the input (text-inspect ... f > f): the shell
 empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
+--changed-lines DIFF takes the inputs from a unified diff (git diff -U0 BASE...HEAD, or - for
+standard input), checks each changed file whole and lists and fails only the places on lines
+the diff adds; places on other lines are counted in one line, and a file refused only there
+passes (outcome pass-on-changed-lines, exit 0). Run it at the top of the repository.
 
 Examples:
   text-inspect --policy prose@1 notes.txt
   text-inspect --policy label@1 --allow latin-text@1 --limit graphemes=1..64 name.txt
   text-inspect --policy prose@1 -o clean.txt draft.txt
-  text-inspect --print-policy-string --policy label@1 --allow latin-text@1 > name.policy
+  git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 
@@ -189,12 +195,17 @@ Usage: text-inspect clean POLICY [TRANSFORM...] [-o PATH [--overwrite] | --in-pl
                           [--require-unchanged] [--detail] [--format FORMAT] [FILE...]
 TRANSFORM, run in the order given, each once over the text the previous one left:
   --remove SELECTOR            delete what SELECTOR matches
-  --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars) in place of each match
+  --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars joined by +, as
+                               U+005D+U+0020) in place of each match
   --collapse-spaces            turn each run of two or more spaces into one
-  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC;
-                               U+3000 IDEOGRAPHIC SPACE stays
+  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC,
+                               as U+FF21 to A and U+FF5E FULLWIDTH TILDE to ~; U+3000
+                               IDEOGRAPHIC SPACE stays
   --nfkc                       every compatibility mapping, then NFC: ligatures to letters,
-                               but also superscripts to digits and NO-BREAK SPACE to a space
+                               but also superscripts to digits, NO-BREAK SPACE to a space,
+                               U+2026 to ..., U+2011 to U+2010 and a Hangul compatibility jamo
+                               such as U+314B to its conjoining form, which joins the letters
+                               beside it into syllables
   --ascii-punctuation          curly quotes to ' and \", en dashes to -, em dashes to --, the
                                ellipsis to ...
 SELECTOR is U+XXXX scalars joined by + (such as U+0003+U+000C), controls,
@@ -238,7 +249,7 @@ Examples:
 ";
 
 const COMPARE: &str = "\
-Usage: text-inspect compare [--detail] [--full-source] [--format json] [--input-bytes N]
+Usage: text-inspect compare [--detail] [--full-source] [--format json|github] [--input-bytes N]
                             BEFORE AFTER
 
 Compare two inputs byte for byte, malformed UTF-8 included: identical bytes (exit 0), or the
@@ -284,7 +295,9 @@ Usage:
   text-inspect [inspect] [FILE...]           what in the text deserves attention (review@1)
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
-  text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
+  text-inspect POLICY [-o PATH | --in-place | --write] [FILE...]
+                                             check the text against a policy, and write
+                                             the accepted text
   text-inspect clean POLICY [TRANSFORM...] [FILE...]
                                              transform the text, then check it: a preview,
                                              or written with -o, --in-place or --write
@@ -298,25 +311,36 @@ Usage:
 POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --reject,
 --repair, --permit, --limit and --bom, or those modifiers alone (text-inspect help policy).
 
-Inputs: each FILE in order, then each path --files-from PATH lists, one per line, or ended by
-NUL with --null; - is standard input, also when there is no FILE. A list entry is a literal
-path. --stdin-filename NAME names standard input in reports. --skip-binary skips and lists
-each input with a NUL byte or bytes that are not UTF-8 (outcome skipped, exit 0). Put --
-before a FILE that starts with -. Each input is checked on its own, with its own caps; one that cannot be read is
+Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
+blank lines are passed over), or ended by NUL with --null; - is standard input, also when
+there is no FILE. A list entry is a literal path. --stdin-filename NAME names standard input
+in reports. --skip-binary skips and lists each input with a NUL byte or bytes that are not
+UTF-8, and each that is not a file, such as a directory (outcome skipped, exit 0). Put --
+before a FILE that starts with -. --changed-lines DIFF checks the files a diff changes and
+reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag.
+what a reader sees as one character, such as a letter with its accent or a flag. The @1 in an
+ID such as prose@1 is its version: what it checks never changes, and a change gets @2. A
+warning deserves a look and fails inspect (exit 1); a note, typography or layout, only
+describes. NFC is the composed form of a text, as e with its accent written as one character.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line) or github (workflow annotations,
-::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
-error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
-the exit status is the answer. --detail adds an excerpt of the line around each finding, lists
-more and names the Unicode edition; --full-source adds the whole input escaped.
+\"results\"), jsonl (one document per input, per line), github (workflow annotations,
+::warning, or ::error with --github-level error) or sarif (one SARIF 2.1.0 log, for code
+scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a JSON document,
+a github ::error command or a SARIF log too. --color auto|always|never colours severities and
+verdicts in the text format; auto, the default, when standard output is a terminal and
+NO_COLOR is unset. --quiet prints nothing but errors:
+the exit status is the answer. --detail adds an excerpt of the line around each finding, marked
+[[...]], lists more and names the Unicode edition; --full-source adds the whole input. Reports
+always escape what acts on a terminal or hides, as \\u{202E}; the text format also escapes
+combining marks, emoji and right-to-left letters, whose width a terminal may get wrong, unless
+--raw-unicode is given.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.
@@ -346,13 +370,16 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
            are an error. --limit sets a unit's bounds once; --bom sets BOM handling.
 A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
 its pinned string.
-Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, paste-debris@1, space-variants@1,
-hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the
-candidate before NFC and every selected rule must pass on the output.
+Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, direction-marks@1, paste-debris@1,
+space-variants@1, hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1,
+latin-ligatures@1, non-nfc@1. Rejected rules guard the candidate before NFC and every selected
+rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag
-  skipped        0  --skip-binary: the input holds a NUL byte or is not UTF-8
+  pass-on-changed-lines
+                 0  --changed-lines: the policy refuses only lines the diff does not add
+  skipped        0  --skip-binary: the input holds a NUL byte, is not UTF-8 or is not a file
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
   changed        1  --require-unchanged and the policy would repair or a cleaning change it
@@ -376,29 +403,7 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
     let storage = Options::for_max_input(DEFAULT_INPUT_BYTES).storage_bytes();
     let report = DEFAULT_INPUT_BYTES * REPORT_BYTES_PER_INPUT_BYTE;
     let overview = OVERVIEW.replace("{SCHEMA}", &SCHEMA.to_string());
-    write!(
-        out,
-        "{overview}
-Caps, each per input:
-  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
-  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
-                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
-                use none and do not take it
-  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
-                byte by default
-  --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
-  --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
-                violations
-When a cap stops a check, the report names the file, the resource, its amount and the option
-that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
-(texts, the decoded policy, edition versions), then list entries beyond a refusal's first
-violation, and says it was cut; when even that does not fit, in any format, the report is
-the error report_capacity, which always fits a small allowance beyond the cap, so every
-format gives the same outcome.
-
-{POLICY_REFERENCE}
-"
-    )?;
+    write!(out, "{overview}\n{POLICY_REFERENCE}\n")?;
     let catalogue = Catalogue::new();
     writeln!(out, "Rules (* marks a rule that can repair)")?;
     let width = RuleId::ALL
@@ -424,6 +429,27 @@ format gives the same outcome.
     for pack in PackId::ALL {
         catalogue.entry(out, " ", pack.as_str(), width)?;
     }
+    write!(
+        out,
+        "
+Caps, each per input:
+  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
+  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
+                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
+                use none and do not take it
+  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
+                byte by default
+  --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
+  --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
+                violations
+When a cap stops a check, the report names the file, the resource, its amount and the option
+that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
+(texts, the decoded policy, edition versions), then list entries beyond a refusal's first
+violation, and says it was cut; when even that does not fit, in any format, the report is
+the error report_capacity, which always fits a small allowance beyond the cap, so every
+format gives the same outcome.
+"
+    )?;
     Ok(())
 }
 

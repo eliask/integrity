@@ -1,5 +1,4 @@
 invalid.input: malformed UTF-8 (invalid UTF-8 at bytes 0..1) | edition u18.0.0-e18.0-cldr49-r1
 invalid.input:1:1: warning[encoding]: invalid UTF-8 at byte 0
-    \xFF\xFF
-    ^
+    [[\xFF]]\xFF
   the text is not UTF-8: find out which encoding it was saved in and convert it, with iconv -f THAT-ENCODING -t UTF-8

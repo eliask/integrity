@@ -300,6 +300,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
     (RuleId::HYPHEN_VARIANTS_V1, Action::Repair),
     (RuleId::INVISIBLES_V1, Action::Reject),
+    (RuleId::LATIN_LIGATURES_V1, Action::Repair),
     (RuleId::LINE_BREAKS_V1, Action::Reject),
     (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
     (RuleId::NON_NFC_V1, Action::Repair),

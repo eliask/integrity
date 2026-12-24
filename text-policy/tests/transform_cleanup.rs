@@ -24,7 +24,8 @@ const SHEET: &str = "\u{00A0}Acme\u{00A0}Corp \t";
 const VT: &str = "Line one\u{000B}line two\u{0007}\n";
 
 /// The tester's Markdown policy: prose@1, allowing TAB and keeping line-end spaces, which
-/// CommonMark reads as a hard break, and repairing soft hyphens, space and hyphen variants.
+/// CommonMark reads as a hard break, and repairing soft hyphens and hyphen variants. Space variants
+/// stay, since French puts a no-break space before `:`, `;`, `?` and `!`.
 fn markdown() -> Policy {
     commit()
         .into_builder()
@@ -40,7 +41,6 @@ fn commit() -> Policy {
         .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
         .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
         .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
         .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
         .build()
         .unwrap()
@@ -197,7 +197,7 @@ case!(
     WORD,
     [Replace(scalars(&['\u{2028}']), "\n".into())],
     markdown(),
-    "<U+201C>Hello,<U+201D> she said <U+2014> it<U+2019>s 10<U+2013>20 pages.<U+000A>Second line here third line   <U+000A>Line<U+000A>break here<U+000A>Fourth bonjour !<U+000A>",
+    "<U+201C>Hello,<U+201D> she said <U+2014> it<U+2019>s 10<U+2013>20 pages.<U+000A>Second line here third line   <U+000A>Line<U+000A>break here<U+000A>Fourth bonjour<U+00A0>!<U+000A>",
     [
         "0..3 <U+FEFF> =>  [paste-debris@1]",
         "50..52 <U+000D><U+000A> => <U+000A> [cr@1]",
@@ -205,7 +205,6 @@ case!(
         "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
         "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
         "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
-        "120..122 <U+00A0> =>   [space-variants@1]",
         "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
@@ -217,7 +216,7 @@ case!(
         AsciiPunctuation
     ],
     commit(),
-    "\"Hello,\" she said -- it's 10-20 pages.<U+000A>Second line here third line<U+000A>Line<U+000A>break here<U+000A>Fourth bonjour !<U+000A>",
+    "\"Hello,\" she said -- it's 10-20 pages.<U+000A>Second line here third line<U+000A>Line<U+000A>break here<U+000A>Fourth bonjour<U+00A0>!<U+000A>",
     [
         "0..3 <U+FEFF> =>  [paste-debris@1]",
         "3..6 <U+201C> => \" [ascii-punctuation]",
@@ -231,7 +230,6 @@ case!(
         "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
         "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
         "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
-        "120..122 <U+00A0> =>   [space-variants@1]",
         "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
@@ -336,22 +334,16 @@ case!(
     SHEET,
     [Remove(scalars(&['\t']))],
     markdown(),
-    " Acme Corp ",
-    [
-        "0..2 <U+00A0> =>   [space-variants@1]",
-        "6..8 <U+00A0> =>   [space-variants@1]",
-        "13..14 <U+0009> =>  [remove=U+0009]",
-    ],
+    "<U+00A0>Acme<U+00A0>Corp ",
+    ["13..14 <U+0009> =>  [remove=U+0009]",],
 );
 case!(
     sheet_to_commit,
     SHEET,
     [Remove(scalars(&['\t']))],
     commit(),
-    " Acme Corp",
+    "<U+00A0>Acme<U+00A0>Corp",
     [
-        "0..2 <U+00A0> =>   [space-variants@1]",
-        "6..8 <U+00A0> =>   [space-variants@1]",
         "12..13   =>  [line-end-whitespace@1]",
         "13..14 <U+0009> =>  [remove=U+0009]",
     ],

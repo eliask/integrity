@@ -10,18 +10,11 @@ import { formatBytesUpperHex, formatUnitsUpperHex } from "./source-map.mjs";
 
 export { formatBytesUpperHex, formatUnitsUpperHex };
 
+// The one field the catalogue does not define: inspection with no policy.
 const FIELD_TITLES_FALLBACK = Object.freeze({
   none: Object.freeze({
     name: "No field policy",
     summary: "Inspection only. Choose a field to also check the text against its requirements.",
-  }),
-  "prose@1": Object.freeze({
-    name: "Multiline prose",
-    summary: "For comments, posts, and descriptions. Line breaks and spacing matter.",
-  }),
-  "label@1": Object.freeze({
-    name: "Single-line label",
-    summary: "For titles, tags, and display names. One line with trimmed edges.",
   }),
 });
 
@@ -982,7 +975,7 @@ function describeWhere(location, sourceMap) {
 /**
  * The engine's words for each violation of a refusal, from its `described` findings: each
  * violation with `words`, the library's description of the finding at its location, such as
- * "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a
+ * "contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a
  * Latin word) after 'Hi p'", or null when the engine gave none for that place.
  */
 export function withEngineWords(violations, described) {
@@ -1002,7 +995,7 @@ const namedByKind = (violation) =>
  * One violation in a line: what refuses it, what it found and where, such as
  * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
  * kind is said in the engine's words, which say where: "Mixed-script words: contains a word that
- * mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'".
+ * mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Hi p'".
  */
 export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
   const line = presentReason(violation, catalogueRules);
@@ -1170,6 +1163,7 @@ export function presentRefusalExplanation({
     };
   }
   if (ruleId === "emoji@1") {
+    const rule = presentRule(ruleId, catalogueRules);
     let subject;
     if (markerToken && markerLabel && markerToken !== markerLabel) {
       subject = `${markerToken} ${markerLabel}`;
@@ -1181,7 +1175,7 @@ export function presentRefusalExplanation({
       subject = "This character";
     }
     return {
-      headline: `${subject} is an emoji, and this field's Emoji rule refuses emoji.`,
+      headline: `${subject} is an emoji, and this field's ${rule.name} rule refuses emoji.`,
       orderNote: null,
     };
   }
@@ -1275,19 +1269,19 @@ export function presentRefusalExplanation({
   }
   if (ruleId === "line-breaks@1") {
     return {
-      headline: `Line breaks are not allowed in this field (refused by ${rule.name}).`,
+      headline: `A line break is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
   if (ruleId === "repeated-spaces@1") {
     return {
-      headline: `Repeated interior spaces are not allowed in this field (refused by ${rule.name}).`,
+      headline: `Two or more spaces in a row are not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
   if (ruleId === "blank@1") {
     return {
-      headline: `Blank-only text is not allowed in this field (refused by ${rule.name}).`,
+      headline: `Text made only of blank characters is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }

@@ -1662,21 +1662,21 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     const { rules, reasons } = tp.catalogue();
     const found = (id) => [...rules, ...reasons].find((entry) => entry.id === id).found;
     assert.deepEqual(refused.descriptions, [
-      `${found("repertoire:outside_repertoire")} (GRINNING FACE, U+1F600) after 'A'`,
-      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'A\u{1F600}'`,
+      `${found("repertoire:outside_repertoire")} (U+1F600 GRINNING FACE) after 'A'`,
+      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'A\u{1F600}'`,
     ]);
     // The quoted text is cut between graphemes, never inside an emoji's two UTF-16 units.
     const emoji = username.admit(`a${"\u{1F600}".repeat(5)}b\u{200B}`, username.optionsForText(40));
     assert.equal(
       emoji.descriptions.at(-1),
-      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'a${"\u{1F600}".repeat(5)}b'`,
+      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'a${"\u{1F600}".repeat(5)}b'`,
     );
     const short = username.admit("ab", username.optionsForText(40));
     assert.deepEqual(short.descriptions, [`${found("limit:min")} (2 graphemes, at least 3)`]);
     // A cleaning's refusal quotes its proposed text.
     const cleaned = username.clean(REMOVE_ETX, "\u0003Jo\u{200B}hn", username.optionsForText(40));
     assert.deepEqual(cleaned.admission.descriptions, [
-      `${found("invisibles@1")} (ZERO WIDTH SPACE, U+200B) after 'Jo'`,
+      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'Jo'`,
     ]);
   } finally {
     username.dispose();
