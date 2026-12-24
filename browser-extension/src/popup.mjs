@@ -53,10 +53,19 @@ function headlineNode(text, loud) {
   return el("h1", { class: loud ? "loud" : "", title: text }, text);
 }
 
-/** "U+00A0 NO-BREAK SPACE ×4", or the drawn characters themselves, each kind once. */
-function samplesNode(samples) {
+/**
+ * "U+00A0 NO-BREAK SPACE ×4", or the drawn characters themselves, each kind once. The counts are
+ * of the places the review lists, so when it lists fewer than the item has, the line says so.
+ */
+function samplesNode(item) {
   const line = el("div", { class: "samples" });
-  for (const sample of samples) {
+  if (item.listed < item.count) {
+    line.append(
+      el("span", { class: "muted" }, `In the ${item.listed.toLocaleString("en")} of ${item.count.toLocaleString("en")} places listed:`),
+      " ",
+    );
+  }
+  for (const sample of item.samples) {
     const count = sample.count > 1 ? ` ×${sample.count.toLocaleString("en")}` : "";
     line.append(
       sample.drawn !== null
@@ -75,7 +84,7 @@ function itemNode(item) {
     "li",
     {},
     el("div", { class: item.level === "loud" ? "item-title loud" : "item-title" }, itemName(item)),
-    item.samples.length > 0 ? samplesNode(item.samples) : null,
+    item.samples.length > 0 ? samplesNode(item) : null,
   );
   for (const word of item.words ?? []) {
     node.append(segmentsNode(word.segments));
@@ -141,9 +150,6 @@ function detailsNode(view) {
   const layout = view.items.filter((item) => item.level === "layout");
   if (loud.length > 0) {
     box.append(el("ul", {}, ...loud.map(itemNode)));
-  }
-  if (view.shown) {
-    box.append(el("p", { class: "muted" }, view.shown));
   }
   if (view.writing && view.loud) {
     box.append(el("p", { class: "muted" }, view.writing));

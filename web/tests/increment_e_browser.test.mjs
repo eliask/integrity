@@ -857,13 +857,13 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event("click", { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order, as stored)')",
       "Caret click moves exploded line to Line 4",
     );
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order, as stored)')",
       "ArrowUp moves exploded line to Line 3",
     );
     await cdp.evaluate(`(() => {
@@ -894,7 +894,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       stage.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false, clientX: r.left + 20, clientY: r.top + 12 }));
     })()`);
     const hoverReveal = await cdp.evaluate("document.querySelector('.itd-active-line-label').textContent");
-    assert.equal(hoverReveal, "Line 3 (logical order)", "Plain text hover must not change active line");
+    assert.equal(hoverReveal, "Line 3 (logical order, as stored)", "Plain text hover must not change active line");
 
     // Read-only stage click on multiline malformed upload switches exploded line cleanly
     await uploadBytes(
@@ -902,7 +902,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "multiline-bad.bin",
     );
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"malformed-text\"]')?.textContent?.includes('a[FF]b') && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 1 (logical order)')",
+      "() => document.querySelector('[data-role=\"malformed-text\"]')?.textContent?.includes('a[FF]b') && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 1 (logical order, as stored)')",
       "Multiline malformed upload ready",
     );
     await cdp.evaluate(`(() => {
@@ -912,7 +912,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + 24, clientY: r.top + lh * 1.4 }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 2 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 2 (logical order, as stored)')",
       "Clicking line 2 in read-only stage moves exploded line to Line 2",
     );
 
