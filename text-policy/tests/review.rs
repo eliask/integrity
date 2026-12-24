@@ -17,7 +17,7 @@ use text_policy::inspection::review::{
     CLASSIFICATION, Medium, Outcome, Reason, Review, ReviewClass, ReviewOutcome, ReviewRequest,
     Verdict, review, write_json,
 };
-use text_policy::{Edition, Input, OperationError, Options, RuleId};
+use text_policy::{Admission, Edition, Input, OperationError, Options, Policy, RuleId};
 
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 
@@ -1014,4 +1014,30 @@ fn field_trial_samples() {
             .filter(|reason| reason.class().is_warning());
         assert_eq!(first_warning, first, "{name}");
     }
+}
+
+/// A regression case from a shipped localization file (TypeScript v7.1.2,
+/// `tsc/internal/diagnostics/loc/ru-RU.generated.json`, line 567): the Russian message for
+/// "Creates a tsconfig.json ..." spells the file name `tsconfig.js` with U+0441 CYRILLIC SMALL
+/// LETTER ES at its end. The review names the word; `source@1` does not refuse it, since a
+/// mixed-script refusal would refuse thousands of ordinary multilingual lines, and a repository
+/// that wants it opts in with `mixed-script-words@1=reject`.
+#[test]
+fn a_cyrillic_letter_in_a_latin_file_name_is_found_by_the_review() {
+    let text = "\u{0421}\u{043E}\u{0437}\u{0434}\u{0430}\u{0435}\u{0442} tsconfig.js\u{0441} \u{0440}\u{0435}\u{043A}\u{043E}\u{043C}\u{0435}\u{043D}\u{0434}\u{0443}\u{0435}\u{043C}\u{044B}\u{043C}\u{0438} \u{043F}\u{0430}\u{0440}\u{0430}\u{043C}\u{0435}\u{0442}\u{0440}\u{0430}\u{043C}\u{0438} \u{0432} \u{0440}\u{0430}\u{0431}\u{043E}\u{0447}\u{0435}\u{0439} \u{043F}\u{0430}\u{043F}\u{043A}\u{0435}.";
+    let review = run(Medium::File, text);
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&review), [Reason::MixedScriptWord]);
+    assert_eq!(extents(&review, text), ["js\u{0441}"]);
+    let edition = Edition::U18_0_2026;
+    let source = Policy::parse_or_expand("source@1", edition).unwrap();
+    assert!(matches!(
+        source.admit(Input::str(text), &OPTIONS),
+        Ok(Admission::Pass(_))
+    ));
+    let strict = Policy::parse_or_expand("source@1:any:mixed-script-words@1=reject", edition).unwrap();
+    assert!(matches!(
+        strict.admit(Input::str(text), &OPTIONS),
+        Ok(Admission::Refuse(_))
+    ));
 }

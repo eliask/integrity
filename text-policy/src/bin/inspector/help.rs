@@ -367,7 +367,8 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
 --allow PACK, repeated, makes the repertoire that union of writing-system packs; without it
            the repertoire is the base's, unrestricted for a preset.
 --reject, --repair and --permit set one rule's action; two different actions for one rule
-           are an error. --limit sets a unit's bounds once; --bom sets BOM handling.
+           are an error. --limit sets a unit's bounds once; --bom sets BOM handling, which source@1
+           sets to strip-encoded-signature.
 A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
 its pinned string.
 Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, direction-marks@1, paste-debris@1,

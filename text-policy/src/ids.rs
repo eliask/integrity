@@ -152,6 +152,7 @@ enum RuleIdInner {
     MixedScriptWordsV1,
     LatinLigaturesV1,
     WordJoinersV1,
+    SourceControlsV1,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -190,6 +191,7 @@ impl RuleId {
     pub const MIXED_SCRIPT_WORDS_V1: Self = Self(RuleIdInner::MixedScriptWordsV1);
     pub const LATIN_LIGATURES_V1: Self = Self(RuleIdInner::LatinLigaturesV1);
     pub const WORD_JOINERS_V1: Self = Self(RuleIdInner::WordJoinersV1);
+    pub const SOURCE_CONTROLS_V1: Self = Self(RuleIdInner::SourceControlsV1);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
@@ -224,6 +226,7 @@ impl RuleId {
         Self::MIXED_SCRIPT_WORDS_V1,
         Self::LATIN_LIGATURES_V1,
         Self::WORD_JOINERS_V1,
+        Self::SOURCE_CONTROLS_V1,
     ];
 
     pub const fn as_str(&self) -> &'static str {
@@ -433,6 +436,12 @@ impl RuleId {
                 repair_priority: Some(5),
                 impact: Some(RepairImpact::Layout),
             },
+            RuleIdInner::SourceControlsV1 => &RuleDescriptor {
+                id: "source-controls@1",
+                matcher_priority: 33,
+                repair_priority: None,
+                impact: None,
+            },
         }
     }
 
@@ -504,7 +513,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 31 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 32 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

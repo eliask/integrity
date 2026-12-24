@@ -65,6 +65,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 | `rule/latin-ligatures@1` | · | · | · | · | · | · | · | · |
 | `rule/word-joiners@1` | · | · | · | · | · | · | · | · |
+| `rule/source-controls@1` | · | · | · | · | · | · | · | · |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
 | `repertoire/greek-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
@@ -151,7 +152,7 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `altered/cyrillic-a` | `mixed-script-words@1` |
 | `altered/zwsp-command` | `invisibles@1`, `paste-debris@1` |
 | `altered/rlo-filename` | `bidi-controls@1`, `invisibles@1` |
-| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-lf@1` |
+| `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-lf@1`, `source-controls@1` |
 | `altered/mixed-digits` | none |
 | `altered/zalgo` | `non-nfc@1`, `excessive-marks@1` |
 | `altered/trailing-spaces` | `line-end-whitespace@1`, `outer-whitespace@1`, `repeated-spaces@1` |

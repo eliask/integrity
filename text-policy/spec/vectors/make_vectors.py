@@ -117,7 +117,7 @@ REPAIRABLE = {
     "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
-    "repeated-spaces@1": False, "soft-hyphens@1": True, "space-variants@1": True,
+    "repeated-spaces@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
     "width-forms@1": False, "word-joiners@1": True,
 }
@@ -156,14 +156,15 @@ PRESETS = {
     # nothing.
     "source@1": dict.fromkeys(
         [
-            "bidi-controls@1", "blank-substitutes@1", "controls-except-tab-lf@1",
-            "direction-marks@1", "invisibles@1", "nonstandard-separators@1",
-            "object-replacements@1", "soft-hyphens@1", "tag-payloads@1", "unassigned@1",
-            "word-joiners@1",
+            "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "invisibles@1",
+            "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
+            "source-controls@1", "tag-payloads@1", "unassigned@1", "word-joiners@1",
         ],
         "reject",
     ),
 }
+# source@1 checks files, so it reads an initial encoding signature as the file's encoding.
+PRESET_BOM = {"prose@1": "text", "label@1": "text", "source@1": "strip"}
 
 
 def ascii_sorted(keys):
@@ -232,7 +233,7 @@ def expand_short(text):
     else:
         preset, repertoire, settings = None, sections[0], ""
     rules = dict(PRESETS[preset]) if preset else {}
-    limits, bom = {}, "text"
+    limits, bom = {}, PRESET_BOM[preset] if preset else "text"
     for setting in filter(None, settings.split(",")):
         key, value = setting.split("=")
         if key == "bom":
@@ -258,7 +259,7 @@ def valid_examples():
         ["latin-text@1", "greek-text@1"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
-    yield "source-any", policy("any", PRESETS["source@1"])
+    yield "source-any", policy("any", PRESETS["source@1"], bom="strip")
     yield "markdown-comment", policy(
         "any", {**prose, "line-end-whitespace@1": "reject"}, {"bytes": {"max": 65535}},
     )
@@ -315,6 +316,8 @@ def short_examples():
         "prose@1",
         "source@1",
         "prose@1:mixed-script-words@1=reject",
+        # bom=text undoes the signature handling source@1 sets.
+        "source@1:any:bom=text",
     ]:
         yield text, pinned(expand_short(text))
 
@@ -398,6 +401,7 @@ def short_invalid_examples():
     yield "permit-for-absent-rule", "prose@1:any:emoji@1=permit", "RedundantSetting"
     yield "permit-without-preset", "any:emoji@1=permit", "RedundantSetting"
     yield "bom-text", "prose@1:any:bom=text", "RedundantSetting"
+    yield "source-bom-strip", "source@1:any:bom=strip", "RedundantSetting"
     yield "off", "prose@1:any:paste-debris@1=off", "InvalidSyntax"
     yield "custom", "custom:any", "InvalidSyntax"
     yield "custom-base", "custom+prose@1:latin-text@1:emoji@1=reject", "InvalidSyntax"

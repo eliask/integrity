@@ -50,8 +50,9 @@ pub enum PolicyStringErrorKind {
     UnknownId,
     /// A pack or setting key appears twice.
     Duplicate,
-    /// A setting that changes nothing: `bom=text`, or in a short form the action a rule
-    /// already has, including `permit` for a rule the start does not set.
+    /// A setting that changes nothing: `bom=text` in a pinned string, or in a short form the
+    /// action a rule already has, including `permit` for a rule the start does not set, or the
+    /// byte-order-mark handling the start already has.
     RedundantSetting,
     /// A valid policy spelled differently from its pinned string.
     Noncanonical,
@@ -690,12 +691,13 @@ struct Parsed {
 fn parse_settings(
     token: Option<Token<'_>>,
     start: RuleTable,
+    start_bom: BomMode,
     form: Form,
 ) -> Result<Parsed, PolicyStringError> {
     let mut parsed = Parsed {
         rules: start,
         limits: Limits::default(),
-        bom: BomMode::Text,
+        bom: start_bom,
     };
     let Some(token) = token else {
         return Ok(parsed);
@@ -724,11 +726,21 @@ fn parse_settings(
         }
         previous = Some(key.text);
         if key.text == "bom" {
-            match value.text {
-                "strip" => parsed.bom = BomMode::StripEncodedSignature,
-                "text" => return Err(setting.error(PolicyStringErrorKind::RedundantSetting)),
-                _ => return Err(value.syntax("strip")),
+            // A short form can undo the stripping its preset sets with `bom=text`; a setting
+            // that repeats the start's handling changes nothing.
+            let bom = match (value.text, form) {
+                ("strip", _) => BomMode::StripEncodedSignature,
+                ("text", Form::Short) => BomMode::Text,
+                ("text", Form::Pinned) => {
+                    return Err(setting.error(PolicyStringErrorKind::RedundantSetting));
+                }
+                (_, Form::Pinned) => return Err(value.syntax("strip")),
+                (_, Form::Short) => return Err(value.syntax("strip or text")),
+            };
+            if bom == parsed.bom {
+                return Err(setting.error(PolicyStringErrorKind::RedundantSetting));
             }
+            parsed.bom = bom;
         } else if let Ok(unit) = key.text.parse::<Unit>() {
             *parsed.limits.get_mut(unit) = parse_bounds(value)?;
         } else if is_definition_id(key.text) {
@@ -838,7 +850,12 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
     }
     let edition = parse_edition(edition)?;
     let repertoire = parse_repertoire(repertoire, Form::Pinned)?;
-    let parsed = parse_settings(settings, [Action::Permit; RULE_COUNT], Form::Pinned)?;
+    let parsed = parse_settings(
+        settings,
+        [Action::Permit; RULE_COUNT],
+        BomMode::Text,
+        Form::Pinned,
+    )?;
 
     let mut expected = Expect::new(body.text.as_bytes());
     write_body(
@@ -884,19 +901,20 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         (3, [Some(p), Some(r), Some(s), ..]) => (Some(p), Some(r), Some(s)),
         _ => return Err(whole.syntax(SHORT)),
     };
-    let start = match preset {
+    let (start, start_bom) = match preset {
         Some(token) => {
-            let table = parse_preset(token)?.table();
+            let preset = parse_preset(token)?;
+            let table = preset.table();
             check_start(token, &table)?;
-            table
+            (table, preset.bom())
         }
-        None => [Action::Permit; RULE_COUNT],
+        None => ([Action::Permit; RULE_COUNT], BomMode::Text),
     };
     let repertoire = match repertoire {
         Some(token) => parse_repertoire(token, Form::Short)?,
         None => Repertoire::unrestricted(),
     };
-    let parsed = parse_settings(settings, start, Form::Short)?;
+    let parsed = parse_settings(settings, start, start_bom, Form::Short)?;
     Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
         .map_err(|error| whole.error(build_error(error)))
 }

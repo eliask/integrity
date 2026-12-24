@@ -37,7 +37,7 @@ text-inspect --policy source@1 --skip-binary --changed-lines change.diff --forma
 
 `--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow also writes the summary line to the job's summary page. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
-To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. Write it with `text-inspect --print-policy-string --policy source@1 --permit direction-marks@1 > .text-policy`, for example, for a repository with right-to-left text.
+To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
 
 ## Leave out files that hold such characters on purpose
 
@@ -47,13 +47,25 @@ Some files carry controls and hidden characters on purpose. Leave them out with 
 | --- | --- | --- |
 | Test fixtures | Inputs that test hidden characters | `':(exclude,glob)**/fixtures/**'` |
 | Snapshots | Recorded output, with its escape sequences | `':(exclude,glob)**/__snapshots__/**'` `':(exclude,glob)**/*.snap'` |
-| Licence texts | The LGPL 2.0 and 2.1 texts separate pages with FORM FEED; the current GNU GPL 2 and GPL 3 texts have none | `':(exclude,glob)**/COPYING*'` `':(exclude,glob)**/LICENSE*'` |
 | Captured logs | Terminal output with colour codes | `':(exclude,glob)**/*.log'` |
 
 ```sh
-git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/LICENSE*' |
+git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/*.log' |
   text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
+
+## Check localization data with direction marks
+
+Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source@1` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source@1`:
+
+```sh
+git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' > code.diff
+git diff -U0 "$BASE"...HEAD -- ':(glob)locales/**' > locales.diff
+text-inspect --policy source@1 --skip-binary --changed-lines code.diff --format github
+text-inspect --policy-string source@1:any:direction-marks@1=permit --skip-binary --changed-lines locales.diff --format github
+```
+
+Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks)
 
 ## Check files before each commit
 

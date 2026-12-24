@@ -147,6 +147,7 @@ fixture-altered	rule/outer-whitespace@1	1	1	28	236	4237.3	35.7	1	fixtures/attent
 fixture-altered	rule/repeated-spaces@1	1	1	28	236	4237.3	35.7	1	fixtures/attention-1/altered/trailing-spaces
 fixture-altered	rule/excessive-marks@1	1	1	28	236	4237.3	35.7	1	fixtures/attention-1/altered/zalgo
 fixture-altered	rule/mixed-script-words@1	10	10	28	236	42372.9	357.1	1	fixtures/attention-1/altered/cyrillic-a
+fixture-altered	rule/source-controls@1	1	1	28	236	4237.3	35.7	1	fixtures/attention-1/altered/bell
 fixture-altered	repertoire/cyrillic-text@1	198	28	28	236	838983.1	1000.0	14	fixtures/attention-1/altered/rlo-filename
 fixture-altered	repertoire/east-asian-text@1	196	27	28	236	830508.5	964.3	14	fixtures/attention-1/altered/rlo-filename
 fixture-altered	repertoire/greek-text@1	200	28	28	236	847457.6	1000.0	14	fixtures/attention-1/altered/rlo-filename

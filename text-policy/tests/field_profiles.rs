@@ -1082,12 +1082,12 @@ fn frozen_profiles_have_exact_ordered_rules() {
     let expected_source = vec![
         (RuleId::BIDI_CONTROLS_V1, Reject),
         (RuleId::BLANK_SUBSTITUTES_V1, Reject),
-        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Reject),
         (RuleId::DIRECTION_MARKS_V1, Reject),
         (RuleId::INVISIBLES_V1, Reject),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
         (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
         (RuleId::SOFT_HYPHENS_V1, Reject),
+        (RuleId::SOURCE_CONTROLS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
         (RuleId::WORD_JOINERS_V1, Reject),

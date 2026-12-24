@@ -75,8 +75,8 @@ const ODD_LETTERS_KEPT: usize = 8;
 const NON_JOINER_REACH: usize = 4;
 
 /// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
-/// `controls-except-lf@1` and `line-breaks@1` are left out: controls, TAB and line feeds come from
-/// the scan of scalar facts, which also classifies what `direction-marks@1`,
+/// `controls-except-lf@1`, `source-controls@1` and `line-breaks@1` are left out: controls, TAB
+/// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks@1`,
 /// `object-replacements@1` and `blank-substitutes@1` match; those three run so that a review
 /// counts their matches.
 pub const RULES: [RuleId; 25] = [

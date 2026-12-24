@@ -32,7 +32,7 @@ label@1:any:graphemes=1..,utf16=..5
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5,word-joiners@1=repair:a148de0eee2ff48b
 
 source@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e
 ```
 
 In Rust, the builder gives the same pinned strings:
@@ -62,7 +62,7 @@ let source_file = PolicyBuilder::new(edition)
     .build()?;
 assert!(commonmark_body.as_str().ends_with(":73cc84c52aa1f7a1"));
 assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5,word-joiners@1=repair:a148de0eee2ff48b"));
-assert!(source_file.as_str().ends_with(":ed3b9d4eb9a3a467"));
+assert!(source_file.as_str().ends_with(":0e6aaa61124fb07e"));
 ```
 
 In Chromium and two CommonMark parsers, each configuration got every case measured for its kind of field right: 4 of 4 CommonMark posts, 2 of 2 plain texts, 5 of 5 prose texts in narrow columns, and 9 of 9 required names, whether typed into a form or sent by a program. A five-unit UTF-16 maximum checked before the field got 4 of 4 names right, delivering the two that fit and refusing the two that do not; checked after sending, every configuration got 1 of 4 right. [Destination results](../../destinations/README.md) · [Cases and their sources](../../destinations/README.md#cases-and-their-sources) · [Why the destination decides](../../destinations/README.md#why-the-destination-decides) · [Field profiles](policies.md#field-profiles)

@@ -68,10 +68,10 @@ When UTF-8 bytes are decoded as Windows-1252 and saved again, bytes 0x81, 0x8D, 
 
 ### LGPL 2.x licence texts contain form feeds
 
-The GNU Library and Lesser GPL version 2.0 and 2.1 texts contain nine U+000C FORM FEED characters as page breaks, in GNU's own copy and in copies vendored into projects. A check that refuses control characters refuses the licence file.
+The GNU Library and Lesser GPL version 2.0 and 2.1 texts contain nine U+000C FORM FEED characters as page breaks, each alone on its line, in GNU's own copy and in copies vendored into projects; GNU-style C sources separate their pages the same way. A check that refuses every control character refuses these files.
 
-- **See it:** `tr -cd '\f' < lgpl-2.1.txt | wc -c` prints `9` for [GNU's copy](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt). `printf 'GNU LGPL\fsection 2\n' | text-inspect --policy source@1` prints `error[controls-except-tab-lf@1]: U+000C FORM FEED (FF)`.
-- **Do:** leave licence files out of the check with a pathspec, as in `git ls-files -z -- . ':(exclude,glob)**/LICENSE*' ':(exclude,glob)**/COPYING*'`. [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
+- **See it:** `tr -cd '\f' < lgpl-2.1.txt | wc -c` prints `9` for [GNU's copy](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt), and `grep -c $'^\f$' lgpl-2.1.txt` prints `9` too. `printf 'GNU LGPL\n\f\nsection 2\n' | text-inspect --policy source@1` passes; `printf 'GNU LGPL\fsection 2\n' | text-inspect --policy source@1` prints `error[source-controls@1]: U+000C FORM FEED (FF)`.
+- **Do:** let a page break alone on its line pass and refuse a form feed anywhere else, as `source@1` does. [Control characters](../text-policy/docs/policies.md#control-characters)
 
 ### XML refuses C0 control characters, even written as `&#12;`
 
@@ -85,14 +85,14 @@ XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written
 U+FEFF at the start of a file is a signature that some Windows tools write. In the middle of a file it is almost always a second file appended to the first: in a notices file, a bundled package's licence began with one. There it is an invisible character inside a line, and a check reports it as such.
 
 - **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[joiner]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
-- **Do:** strip a leading U+FEFF from each part before you concatenate files. text-inspect reads a leading one as a signature with `--bom strip-encoded-signature` and still reports one inside the text.
+- **Do:** strip a leading U+FEFF from each part before you concatenate files. `text-inspect --policy source@1` reads a file's leading one as its signature and still refuses one inside the text.
 
 ### A byte-order mark before `#!` turns a script into a shell script
 
 The kernel runs a script only if its first two bytes are `#!`. With U+FEFF in front, `execve` fails with "Exec format error", and bash then runs the file as a shell script: it reports the first line as a command it cannot find, runs the rest and exits with the status of the last command. A Python script saved with a signature and started from bash is read by bash.
 
 - **See it:** `printf '\uFEFF#!/bin/sh\necho second line ran\n' > bom.sh && chmod +x bom.sh && bash -c ./bom.sh; echo $?` prints `./bom.sh: line 1: #!/bin/sh: No such file or directory`, with an invisible U+FEFF before `#!`, then `second line ran` and `0`. [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html); bash 5.3 manual, [Command Search and Execution](https://www.gnu.org/software/bash/manual/html_node/Command-Search-and-Execution.html)
-- **Do:** save scripts without a signature. `text-inspect --policy source@1` refuses a leading U+FEFF unless you pass `--bom strip-encoded-signature`, so leave that option off for scripts.
+- **Do:** save scripts without a signature. `text-inspect --policy source@1` reads a file's leading signature as its encoding, except directly before `#!`, where it refuses it.
 
 ### A leading byte-order mark breaks Python's JSON and CSV readers
 

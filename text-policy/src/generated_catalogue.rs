@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 31] = [
+pub(crate) static RULES: [RuleText; 32] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -346,6 +346,17 @@ pub(crate) static RULES: [RuleText; 31] = [
         noun: "a word joiner",
         found: "contains a word joiner",
     },
+    RuleText {
+        id: "source-controls@1",
+        title: "Control characters except tabs and page breaks",
+        summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.",
+        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text",
+        content_label: None,
+        repair_effect: None,
+        next_step: "Remove the control character, or, inside a line, put the character it stood for in its place.",
+        noun: "a control character",
+        found: "contains a control character",
+    },
 ];
 
 /// In `PresetId::ALL` order.
@@ -366,7 +377,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 
@@ -512,7 +523,7 @@ pub(crate) static REASONS: [Explanation; 18] = [
     Explanation {
         id: "signature:byte_order_mark",
         explanation: "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text.",
-        next_step: "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it.",
+        next_step: "Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does, or save the file without it.",
         noun: "a byte-order mark at the start",
         found: "starts with a byte-order mark",
     },

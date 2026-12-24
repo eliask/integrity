@@ -257,7 +257,8 @@ pub(super) fn suggested_operations(
         match *id {
             RuleId::CONTROLS_V1
             | RuleId::CONTROLS_EXCEPT_LF_V1
-            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => match scalar {
+            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+            | RuleId::SOURCE_CONTROLS_V1 => match scalar {
                 // TAB and BEL separate columns and table cells: deleting them joins the words.
                 Some(c @ ('\t' | '\u{0007}')) => separators.push((c, "SPACE")),
                 // Word writes a manual line break as VT; NEL is a line break too.

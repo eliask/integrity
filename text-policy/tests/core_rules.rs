@@ -490,6 +490,31 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
     if rule == RuleId::CONTROLS_V1 {
         return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::Control));
     }
+    if rule == RuleId::SOURCE_CONTROLS_V1 {
+        // As controls-except-tab-lf@1, less each form feed that is its line's only character.
+        let lines: Vec<Range<usize>> = {
+            let mut lines = Vec::new();
+            let mut start = 0;
+            for (at, ch) in input.char_indices() {
+                if ch == '\n' {
+                    lines.push(start..at);
+                    start = at + 1;
+                }
+            }
+            lines.push(start..input.len());
+            lines
+        };
+        let alone = |at: usize| {
+            lines.iter().any(|line| {
+                let text = &input[line.clone()];
+                line.start == at && (text == "\u{000C}" || text == "\u{000C}\r")
+            })
+        };
+        return independent_rule_matches(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, input)
+            .into_iter()
+            .filter(|(range, _)| !(input[range.clone()] == *"\u{000C}" && alone(range.start)))
+            .collect();
+    }
     if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_V1 {
         let mut out = Vec::new();
         let mut i = 0;
@@ -2435,6 +2460,57 @@ fn eval_unrestricted_reject(rule: RuleId) -> Policy {
 }
 
 #[test]
+fn source_controls_pass_a_form_feed_alone_on_its_line() {
+    let profile = eval_unrestricted_reject(RuleId::SOURCE_CONTROLS_V1);
+    for ok in [
+        "\u{000C}",
+        "\u{000C}\n",
+        "a\n\u{000C}",
+        "a\n\u{000C}\nb",
+        "a\r\n\u{000C}\r\nb",
+        "a\n\u{000C}\r\nb",
+        "a\r\n\u{000C}\nb",
+        "a\n\u{000C}\n\u{000C}\nb",
+        "\ta\n",
+    ] {
+        assert_eq!(accept(&profile, ok).as_str(), ok, "{ok:?}");
+    }
+    // Indentation, trailing spaces, a second form feed on the line, a lone CR beside it, text on
+    // the line and the other controls are refused, as controls-except-tab-lf@1 refuses them.
+    for (bad, range, scalar) in [
+        (" \u{000C}\n", 1..2, '\u{000C}'),
+        ("\u{000C} \n", 0..1, '\u{000C}'),
+        ("a\n\t\u{000C}\n", 3..4, '\u{000C}'),
+        ("x;\u{000C}\n", 2..3, '\u{000C}'),
+        ("\n\u{000C}y", 1..2, '\u{000C}'),
+        ("a\r\u{000C}\nb", 1..2, '\r'),
+        ("a\n\u{000C}\rb", 2..3, '\u{000C}'),
+        ("a\x1Bb", 1..2, '\x1B'),
+        ("a\u{0085}b", 1..3, '\u{0085}'),
+    ] {
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::SOURCE_CONTROLS_V1,
+            exact(range.start, range.end),
+            scalar_kind(scalar),
+            bad,
+        );
+    }
+    // Two form feeds on one line are both refused; so is a form feed before a lone CR.
+    assert_eq!(refuse(&profile, "\n\u{000C}\u{000C}\n").total(), 2);
+    assert_eq!(refuse(&profile, "\n\u{000C}\rb").total(), 2);
+    for input in ["", "a\n\u{000C}\nb", " \u{000C}", "\u{000C}\u{000C}", "a\r\u{000C}\r\n"] {
+        assert_eq!(
+            independent_rule_matches(RuleId::SOURCE_CONTROLS_V1, input),
+            inspected_matches(RuleId::SOURCE_CONTROLS_V1, input),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
 fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
     let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF_V1);
 
@@ -3531,7 +3607,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
         ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
         ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
-        ("print(\"\u{001B}[31m\")", "controls-except-tab-lf@1 E[7,8)"),
+        ("print(\"\u{001B}[31m\")", "source-controls@1 E[7,8)"),
         // Everything a reviewer calls hidden: direction marks, soft hyphens, the JavaScript line
         // terminators, object placeholders, Braille blanks, unassigned code points and
         // noncharacters, and a lone CR.
@@ -3551,7 +3627,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("a\u{2800}b", "blank-substitutes@1 E[1,4)"),
         ("a\u{0378}b", "unassigned@1 E[1,3)"),
         ("a\u{FFFE}b", "unassigned@1 E[1,4)"),
-        ("ok\rfailed", "controls-except-tab-lf@1 E[2,3)"),
+        ("ok\rfailed", "source-controls@1 E[2,3)"),
     ] {
         assert!(
             witnesses(&refuse(&source, text)).contains(&refused.to_owned()),

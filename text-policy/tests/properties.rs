@@ -1466,8 +1466,8 @@ fn builder_and_derived_order_independence() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
+    // A preset sets the BOM handling as well as the rule map, so a BOM setting comes after it.
     let f2 = PolicyBuilder::new(Edition::U18_0_2026)
-        .bom(BomMode::StripEncodedSignature)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -1491,6 +1491,7 @@ fn builder_and_derived_order_independence() -> TestResult {
             .map_err(|e| format!("{e:?}"))?,
         ))
         .preset(PresetId::PROSE_V1)
+        .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 

@@ -8,7 +8,7 @@
 )]
 
 use text_policy::{
-    Action, Admission, Check, Edition, Input, LimitBounds, Location, OperationError, Options,
+    Action, Admission, BomMode, Check, Edition, Input, LimitBounds, Location, OperationError, Options,
     PackId, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit,
     catalogue,
 };
@@ -343,10 +343,19 @@ fn the_ffi_guide_rust_workflow_runs() -> Result<(), Box<dyn std::error::Error>> 
 
 #[test]
 fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
+    // source@1 reads a file's signature as its encoding; checked literally, its U+FEFF is text.
     let source = PolicyBuilder::new(edition())
         .preset(PresetId::SOURCE_V1)
         .build()
         .unwrap();
+    assert!(matches!(
+        source.admit(
+            Input::utf8_bytes(b"\xEF\xBB\xBF# readme\n"),
+            &Options::for_max_input(1 << 16)
+        ),
+        Ok(Admission::Pass(_))
+    ));
+    let source = source.into_builder().bom(BomMode::Text).build().unwrap();
     let refused = refuse(&source, "\u{FEFF}# readme\n");
     let findings = refused.findings(source.edition());
     let explanation = findings.get(0).unwrap().explanation().unwrap();
@@ -354,7 +363,7 @@ fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
     assert!(
         explanation
             .next_step
-            .contains("--bom strip-encoded-signature"),
+            .contains("reads it as the encoding signature, as the preset for source files does"),
         "{}",
         explanation.next_step
     );

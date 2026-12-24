@@ -442,7 +442,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         .collect();
     let registry: Vec<&str> = RuleId::ALL.iter().map(RuleId::as_str).collect();
     assert_eq!(rules, registry);
-    assert_eq!(rules.len(), 31);
+    assert_eq!(rules.len(), 32);
     assert!(plan.unavailable().is_empty());
     let ids: BTreeSet<&str> = plan.features().iter().map(|f| f.id()).collect();
     assert_eq!(ids.len(), plan.features().len(), "feature IDs are unique");

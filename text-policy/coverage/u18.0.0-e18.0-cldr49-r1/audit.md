@@ -94,6 +94,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/mixed-script-words@1` | 0 | 0 |  |
 | `rule/latin-ligatures@1` | 7 | 1 | Ll 7 |
 | `rule/word-joiners@1` | 0 | 0 |  |
+| `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
@@ -125,6 +126,8 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-lf@1` | superset | LF passes. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | superset | TAB and LF pass; CR passes inside CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | conditional: [crlf](#mechanisms) |  |
+| `prop/gc/Cc@1` | 65 | rule | `source-controls@1` | superset | TAB and LF pass; CR passes inside CRLF; U+000C passes alone on its line, as it is when it is the whole text. |
+| `prop/gc/Cc@1` | 65 | rule | `source-controls@1` | conditional: [page-break-line](#mechanisms) |  |
 | `prop/gc/Cc@1` | 65 | rule | `cr@1` | superset | CR alone or in CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `line-breaks@1` | overlap | LF, VT, FF, CR and NEL; CRLF counts once. |
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |
@@ -183,7 +186,8 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 <!-- BEGIN TABLE: coverage-mechanisms -->
 | Mechanism | Status | Facts | Evidence or need |
 | --- | --- | --- | --- |
-| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1` | `worked_ledgers_all_eight_through_real_engine`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
+| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1`, `rule/source-controls@1` | `worked_ledgers_all_eight_through_real_engine`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
+| page-break-line | matches only | `rule/source-controls@1` | `source_controls_pass_a_form_feed_alone_on_its_line`. A U+000C between the start of the text or a line feed and a line feed, a CRLF or the end of the text. |
 | whitespace-runs | exercised | `rule/line-end-whitespace@1`, `rule/outer-whitespace@1`, `rule/repeated-spaces@1` | `a_trailing_whitespace_run_counts_once_per_rule`, `line_end_whitespace_matches_every_hard_break_and_field_end` |
 | whole-field-blank | exercised | `rule/blank@1` | `blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank` |
 | invisible-contexts | exercised | `exempt/invisibles@1/virama-joiner`, `exempt/invisibles@1/joining-zwnj`, `exempt/invisibles@1/word-break-zwsp`, `exempt/invisibles@1/registered-variation`, `exempt/invisibles@1/emoji-sequence`, `exempt/invisibles@1/jamo-separator`, `exempt/invisibles@1/reordering-cgj`, `exempt/invisibles@1/meteg-joiner`, `exempt/invisibles@1/arabic-ligature-control` | `every_case_has_its_reviewed_outcome`, `joiners_in_their_contexts_are_counted_by_exemption`, `zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match`, `registered_variation_pair_passes_and_an_unregistered_selector_matches`, `invisibles_respect_complete_emoji_and_joining_context`, `joiner_contexts_match_unicode_data`, `a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris`, `paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors` |

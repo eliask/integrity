@@ -5612,12 +5612,18 @@ fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// A leading U+FEFF under a policy that refuses it gets one next step, the same in the hint and
-/// in `what to do`: read it as the file's signature, with a command that then accepts the file.
+/// source@1 reads a file's leading byte-order mark as its encoding signature and keeps it when it
+/// writes the file. A leading U+FEFF under a policy that refuses it gets one next step, the same
+/// in the hint and in `what to do`: read it as the file's signature, with a command that then
+/// accepts the file.
 #[test]
 fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
     let input = b"\xEF\xBB\xBFName,Score\r\nAda,10\r\n";
     let output = pipe(&["--policy", "source@1", "-"], input);
+    assert_eq!(text(&output), "<stdin>: source@1: requirements met\n");
+    let written = pipe(&["--policy", "source@1", "--write", "-"], input);
+    assert_eq!(written.stdout, input);
+    let output = pipe(&["--policy", "source@1", "--bom", "text", "-"], input);
     assert_eq!(
         text(&output),
         "<stdin>: source@1: refused: 1 place\n\
@@ -5625,25 +5631,18 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
          to check it with the byte-order mark read as the file's signature: text-inspect \
          --policy source@1 --bom strip-encoded-signature -\n"
     );
-    let detail = text(&pipe(&["--policy", "source@1", "--detail", "-"], input)).to_owned();
+    let detail = text(&pipe(
+        &["--policy", "source@1", "--bom", "text", "--detail", "-"],
+        input,
+    ))
+    .to_owned();
     assert!(
-        detail.contains("what to do: Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does"),
+        detail.contains("what to do: Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does"),
         "{detail}"
     );
-    let accepted = pipe(
-        &[
-            "--policy",
-            "source@1",
-            "--bom",
-            "strip-encoded-signature",
-            "-",
-        ],
-        input,
-    );
-    assert_eq!(accepted.status.code(), Some(0));
     // With another refusal, the signature and the cleaning come in one command.
     let both = pipe(
-        &["--policy", "source@1", "-"],
+        &["--policy", "source@1", "--bom", "text", "-"],
         b"\xEF\xBB\xBFa\xE2\x80\x8Bb\n",
     );
     assert!(

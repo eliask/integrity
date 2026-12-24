@@ -111,7 +111,7 @@ A policy is one base changed by modifiers, built in a fixed order whatever the o
 | `--allow PACK`, repeated | The repertoire is that union of writing-system packs, such as `latin-text@1` and `east-asian-text@1` |
 | `--reject RULE`, `--repair RULE`, `--permit RULE` | One rule's action; `--permit` removes the rule |
 | `--limit UNIT=BOUND` | Bounds of the accepted output: `UNIT=MAX`, `MIN..MAX`, `MIN..` or `..MAX` in `bytes`, `scalars`, `utf16` or `graphemes` |
-| `--bom text` or `--bom strip-encoded-signature` | Whether a leading U+FEFF is text or a signature to remove |
+| `--bom text` or `--bom strip-encoded-signature` | Whether a leading U+FEFF is text or a signature to remove; `source@1` strips it, except directly before `#!`, and the other presets keep it as text |
 | `--edition ID` | The Unicode edition of a preset, a short form or modifiers alone; a pinned string names its own |
 
 ```sh

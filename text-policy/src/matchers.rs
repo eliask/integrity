@@ -131,6 +131,7 @@ fn rule_matches(
         RuleId::BIDI_CONTROLS_V1
         | RuleId::CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+        | RuleId::SOURCE_CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_LF_V1
         | RuleId::STYLED_ALPHANUMERICS_V1
         | RuleId::WIDTH_FORMS_V1

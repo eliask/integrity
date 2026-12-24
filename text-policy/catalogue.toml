@@ -135,7 +135,7 @@ note = "Refuses double interior spaces that collapse visually."
 id = "source@1"
 title = "Literal source text"
 summary = "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing."
-description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
+description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -1717,6 +1717,40 @@ expect_rule = "word-joiners@1"
 expect_span = [4, 7]
 note = "Refuses the word joiner at its original UTF-8 byte range."
 
+[[rules]]
+id = "source-controls@1"
+title = "Control characters except tabs and page breaks"
+summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass."
+next_step = "Remove the control character, or, inside a line, put the character it stood for in its place."
+noun = "a control character"
+found = "contains a control character"
+description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text"
+location = "Each matched scalar"
+witness = 'a\u{000C}b'
+witness_span = [1, 2]
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#control-characters"
+
+[[rules.examples]]
+id = "source-controls-page-break-pass"
+label = "Positive: a form feed alone on its line"
+kind = "positive"
+text = "int a;\n\u000C\r\nint b;\n"
+expect_verdict = "pass"
+expect_accepted = "int a;\n\u000C\r\nint b;\n"
+note = "GNU-style sources and licence texts separate pages this way."
+
+[[rules.examples]]
+id = "source-controls-indented-page-break-refuse"
+label = "Negative: a form feed after a space"
+kind = "negative"
+text = "int a;\n \u000C\nint b;\n"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "source-controls@1"
+expect_span = [8, 9]
+note = "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control."
+
 # ---------------------------------------------------------------------------
 # Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own
 # `summary` and `next_step`. Each `id` joins the record's `kind` and its discriminating member:
@@ -1835,7 +1869,7 @@ found = "needs more memory to check than this application allows"
 [[reasons]]
 id = "signature:byte_order_mark"
 explanation = "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text."
-next_step = "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it."
+next_step = "Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does, or save the file without it."
 noun = "a byte-order mark at the start"
 found = "starts with a byte-order mark"
 

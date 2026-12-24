@@ -1976,6 +1976,42 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
             },
         ],
     },
+    EntryDoc {
+        id: "source-controls@1",
+        doc_target: "text-policy/docs/policies.md#control-characters",
+        examples: &[
+            ExampleDoc {
+                id: "source-controls-page-break-pass",
+                label: "Positive: a form feed alone on its line",
+                kind: "positive",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "int a;\n\u{000C}\r\nint b;\n",
+                expect_verdict: "pass",
+                expect_accepted: Some("int a;\n\u{000C}\r\nint b;\n"),
+                expect_refusal: None,
+                expect_rule: None,
+                expect_span: None,
+                note: "GNU-style sources and licence texts separate pages this way.",
+            },
+            ExampleDoc {
+                id: "source-controls-indented-page-break-refuse",
+                label: "Negative: a form feed after a space",
+                kind: "negative",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "int a;\n \u{000C}\nint b;\n",
+                expect_verdict: "refuse",
+                expect_accepted: None,
+                expect_refusal: Some("rule"),
+                expect_rule: Some("source-controls@1"),
+                expect_span: Some([8, 9]),
+                note: "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control.",
+            },
+        ],
+    },
 ];
 
 /// The documentation link and examples of a preset, pack or rule.
