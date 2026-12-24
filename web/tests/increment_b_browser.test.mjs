@@ -83,6 +83,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   );
 
   const bidiCatalogue = {
+    fields: { "prose@1": { title: "Multiline prose" } },
     rules: { "bidi-controls@1": { title: "Direction controls", supportsRepair: false } },
   };
   assert.equal(

@@ -138,7 +138,8 @@ fn rule_matches(
         | RuleId::UNASSIGNED_V1
         | RuleId::OBJECT_REPLACEMENTS_V1
         | RuleId::HYPHEN_VARIANTS_V1
-        | RuleId::SOFT_HYPHENS_V1 => scalars::scalar_rule(edition, text, rule, emit),
+        | RuleId::SOFT_HYPHENS_V1
+        | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),
         RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
         RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
         RuleId::NONSTANDARD_SEPARATORS_V1 => {

@@ -295,6 +295,7 @@ const CATALOGUE_RULES = {
     "blank@1": false,
     "blank-substitutes@1": false,
     "mixed-script-words@1": false,
+    "latin-ligatures@1": true,
 };
 const CATALOGUE_PACKS = new Set(["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]);
 const PRESETS = new Set(["label@1", "prose@1", "source@1"]);

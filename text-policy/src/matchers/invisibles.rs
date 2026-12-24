@@ -8,7 +8,7 @@ use super::context::{
     is_unconditional_paste_debris, is_word_break, resolve_script_set,
 };
 use super::{Emit, Event, emoji};
-use crate::{Class, Edition, Exhaustion, MatchKind};
+use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 
 /// U+09CD BENGALI SIGN VIRAMA.
 const BENGALI_VIRAMA: char = '\u{09CD}';
@@ -27,7 +27,10 @@ pub enum InvisibleExemption {
     WordBreakZwsp,
     /// A variation selector directly after its registered standardized or ideographic base.
     RegisteredVariation,
-    /// A scalar inside a listed emoji spelling, registered emoji pair or valid flag sequence.
+    /// A scalar inside a listed emoji spelling, registered emoji pair or valid flag sequence, or
+    /// one U+FE0E or U+FE0F that ends its grapheme cluster directly after any scalar with the
+    /// Emoji property. Keyboards and emoji pickers add U+FE0F after emoji that have no
+    /// registered variation sequence, and one selector after an emoji carries at most one bit.
     EmojiSequence,
     /// U+200D after a letter that joins on both sides, at the end of a word, where it shows the
     /// letter's joined form, as in a Persian abbreviation.
@@ -118,6 +121,12 @@ pub(super) fn invisibles(
                         edition.classes(next).contains(Class::WhiteSpace)
                             || edition.unicode().major_category(next) == MajorCategory::Punctuation
                     });
+                // One presentation selector ending the cluster after any emoji, as emoji pickers
+                // write it, registered or not.
+                let emoji_selector = offset > 0
+                    && end == base + cluster.len()
+                    && matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
+                    && prev_scalar.is_some_and(|c| range_value(edition.tables().emoji, c));
                 previous = Some(scalar);
                 if !edition.unicode().is_mark(scalar) {
                     prev_base = Some(scalar);
@@ -154,7 +163,9 @@ pub(super) fn invisibles(
                         .is_some_and(|base| is_registered_variation(edition, base, scalar))
                 {
                     Some(InvisibleExemption::RegisteredVariation)
-                } else if *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster)) {
+                } else if emoji_selector
+                    || *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster))
+                {
                     Some(InvisibleExemption::EmojiSequence)
                 } else {
                     None
