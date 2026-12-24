@@ -1246,7 +1246,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
         const composedCp = composed.codePointAt(0);
         graphemeSummary = `One displayed character, ${countWord} code points; the policy combines these into ${composed} (${formatCodePointHex(composedCp)}).`;
       } else {
-        graphemeSummary = `One displayed character, ${countWord} code points; combined by Combining accent normalization.`;
+        graphemeSummary = `One displayed character, ${countWord} code points; combined by ${presentRule("non-nfc@1", state.catalogueRules).name}.`;
       }
     } else if (seed.repairRuleId === "cr@1" || info.codePoint === 0x000d) {
       if (rawSlice === "\r\n") {

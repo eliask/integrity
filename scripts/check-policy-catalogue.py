@@ -686,6 +686,39 @@ def render_debugger_examples(data: dict) -> str:
     return "\n".join(lines)
 
 
+# The browser extension and the debugger take every rule title from the catalogue, so a renamed
+# rule cannot leave a stale title in their pages. Tests and harness fixtures assert what a page
+# shows and may quote titles; comments may name them.
+TITLE_FREE_DIRS = ("web", "browser-extension")
+TITLE_FREE_SKIP = {"tests", "harness", "node_modules", "dist"}
+
+
+def check_no_hardcoded_rule_titles(root: Path, rules: list) -> None:
+    """Refuse a rule title of two or more words written into extension or debugger source.
+    One-word titles such as Emoji also name the thing itself, so they are left to review."""
+    titles = sorted({r["title"] for r in rules if " " in r["title"]}, key=len, reverse=True)
+    found = []
+    for top in TITLE_FREE_DIRS:
+        for path in sorted((root / top).rglob("*")):
+            rel = path.relative_to(root)
+            if not path.is_file() or path.suffix not in (".mjs", ".js", ".html"):
+                continue
+            if TITLE_FREE_SKIP & set(rel.parts) or "generated" in path.name:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.strip()
+                if code.startswith(("//", "*", "/*")):
+                    continue
+                for title in titles:
+                    if title in code:
+                        found.append(f"{rel}:{number}: rule title {title!r}")
+    if found:
+        raise ValueError(
+            "rule titles written into extension or debugger source; take them from the catalogue:\n"
+            + "\n".join(found)
+        )
+
+
 def validate_and_render(root: Path = ROOT):
     toml_path = root / "text-policy/catalogue.toml"
     ids_src = (root / "text-policy/src/ids.rs").read_text(encoding="utf-8")
@@ -706,6 +739,7 @@ def validate_and_render(root: Path = ROOT):
     fields_by_id = {f["id"]: f for f in data.get("fields", [])}
     packs_by_id = {p["id"]: p for p in data.get("packs", [])}
     rules_by_id = {r["id"]: r for r in data.get("rules", [])}
+    check_no_hardcoded_rule_titles(root, data.get("rules", []))
 
     if set(fields_by_id) != rust_fields:
         raise ValueError(f"fields mismatch: toml={sorted(fields_by_id)} vs rust={sorted(rust_fields)}")
