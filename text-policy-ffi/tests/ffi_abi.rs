@@ -3835,12 +3835,12 @@ fn each_finding_reads_as_words_with_the_text_before_it() {
     let invisible = found("invisibles@1");
     assert_eq!(
         descriptions(policy, "Jo\u{200B}hn"),
-        [format!("{invisible} (ZERO WIDTH SPACE, U+200B) after 'Jo'")]
+        [format!("{invisible} (U+200B ZERO WIDTH SPACE) after 'Jo'")]
     );
     assert_eq!(
         descriptions(policy, "\u{200B}John"),
         [format!(
-            "{invisible} (ZERO WIDTH SPACE, U+200B) at the start"
+            "{invisible} (U+200B ZERO WIDTH SPACE) at the start"
         )]
     );
     // A length limit gives its numbers in the catalogue's unit.
@@ -3852,7 +3852,7 @@ fn each_finding_reads_as_words_with_the_text_before_it() {
     assert_eq!(
         descriptions(policy, "a\u{200B}b\u{200B}c").get(1),
         Some(&format!(
-            "{invisible} (ZERO WIDTH SPACE, U+200B) after 'a<U+200B>b'"
+            "{invisible} (U+200B ZERO WIDTH SPACE) after 'a<U+200B>b'"
         ))
     );
     // At most 12 graphemes, cut at a grapheme boundary: neither the flag nor the accented letter
@@ -3862,7 +3862,7 @@ fn each_finding_reads_as_words_with_the_text_before_it() {
     assert_eq!(
         descriptions(policy, &long).last().map(String::as_str),
         Some(
-            format!("{invisible} (ZERO WIDTH SPACE, U+200B) after '...{flags}e\u{301}cdefghijkl'")
+            format!("{invisible} (U+200B ZERO WIDTH SPACE) after '...{flags}e\u{301}cdefghijkl'")
                 .as_str()
         )
     );
@@ -3932,7 +3932,7 @@ fn descriptions_quote_utf16_inputs_and_count_lines() {
     assert_eq!(
         String::from_utf8(words).unwrap_or_default(),
         format!(
-            "{} (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'second ' on line 2",
+            "{} (U+202E RIGHT-TO-LEFT OVERRIDE) after 'second ' on line 2",
             found("bidi-controls@1")
         )
     );

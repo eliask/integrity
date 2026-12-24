@@ -3899,7 +3899,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         "{report}"
     );
     assert!(
-        report.contains("    what to do: Remove the direction control."),
+        report.contains("    what to do: Remove the direction control:"),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
@@ -5550,8 +5550,9 @@ fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
         &["--policy", "label.policy", "-"],
         &label_pdf,
     ));
-    // A repertoire that refuses a ligature: the hint spells it out and says why.
-    let cyrillic: &[&str] = &["--policy", "label@1", "--allow", "cyrillic-text@1", "-"];
+    // A repertoire that refuses a ligature: the hint spells it out and says why. prose@1 keeps
+    // ligatures, where label@1 would repair them first.
+    let cyrillic: &[&str] = &["--policy", "prose@1", "--allow", "cyrillic-text@1", "-"];
     let input = "\u{0434}\u{FB02}\u{0434}\u{3}x".as_bytes();
     faults.extend(hint_faults(&hints, cyrillic, input));
     let refused = text(&pipe(cyrillic, input)).to_owned();

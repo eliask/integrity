@@ -1062,3 +1062,17 @@ fn input_and_output_caps_clamp_to_the_32_bit_ceiling() {
         too_large(6)
     );
 }
+
+#[cfg(feature = "scalar-names")]
+#[test]
+fn the_escape_and_label_helpers_are_display_and_debug() {
+    fn both(value: impl std::fmt::Display + std::fmt::Debug) -> (String, String) {
+        (value.to_string(), format!("{value:?}"))
+    }
+    let (shown, debug) = both(text_policy::escape(b"a\\\xE2\x80\x8Bb\xFF"));
+    assert_eq!(shown, r"a\\\u{200B}b\xFF");
+    assert!(!debug.is_empty());
+    let edition = text_policy::Edition::U18_0_2026;
+    let (shown, _) = both(text_policy::describe::scalar_label(edition, '\u{200B}'));
+    assert_eq!(shown, "U+200B ZERO WIDTH SPACE");
+}

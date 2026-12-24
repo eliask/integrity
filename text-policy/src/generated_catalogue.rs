@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 29] = [
+pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -34,7 +34,7 @@ pub(crate) static RULES: [RuleText; 29] = [
         description: "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the direction control. Right-to-left text displays correctly without it.",
+        next_step: "Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.",
         noun: "a direction control",
         found: "contains a direction control",
     },
@@ -53,10 +53,10 @@ pub(crate) static RULES: [RuleText; 29] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji, registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the invisible character. Retyping the word removes it.",
+        next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
         noun: "an invisible character",
         found: "contains an invisible character",
     },
@@ -150,7 +150,7 @@ pub(crate) static RULES: [RuleText; 29] = [
     },
     RuleText {
         id: "non-nfc@1",
-        title: "Combining accent normalization",
+        title: "Spellings not in NFC",
         summary: "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
         content_label: Some("Characters in a nonstandard spelling"),
@@ -295,7 +295,7 @@ pub(crate) static RULES: [RuleText; 29] = [
         id: "blank@1",
         title: "Blank-only text",
         summary: "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match.",
-        description: "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match",
+        description: "Nonempty candidates consisting solely of characters that display blank: White_Space, Default_Ignorable_Code_Point (the Hangul fillers among them) and the blank characters that are not spaces (U+2800, U+1D159, U+13441, U+13442); empty text does not match",
         content_label: None,
         repair_effect: None,
         next_step: "Enter visible text, or leave the field empty.",
@@ -304,14 +304,14 @@ pub(crate) static RULES: [RuleText; 29] = [
     },
     RuleText {
         id: "blank-substitutes@1",
-        title: "Braille blanks outside Braille",
-        summary: "The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space.",
-        description: "U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side",
+        title: "Blank characters that are not spaces",
+        summary: "Characters that show as empty space but are neither whitespace nor invisible formatting, such as the blank Braille pattern, used to fake an empty or spaced value. Each passes in the writing that uses it, such as Braille text.",
+        description: "The characters the Unicode Standard says display blank that are neither White_Space nor Default_Ignorable_Code_Point: U+2800 BRAILLE PATTERN BLANK, except in a run that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side; U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, except before a combining mark; and U+13441 and U+13442 EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, except in a run that an Egyptian hieroglyph touches on either side",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the blank Braille pattern, and put an ordinary space between words.",
-        noun: "a blank Braille pattern",
-        found: "contains a blank Braille pattern",
+        next_step: "Remove the blank character, and put an ordinary space between words.",
+        noun: "a blank character that is not a space",
+        found: "contains a blank character that is not a space",
     },
     RuleText {
         id: "mixed-script-words@1",
@@ -324,6 +324,17 @@ pub(crate) static RULES: [RuleText; 29] = [
         noun: "a word that mixes writing systems",
         found: "contains a word that mixes writing systems",
     },
+    RuleText {
+        id: "latin-ligatures@1",
+        title: "Latin ligatures",
+        summary: "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them.",
+        description: "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block",
+        content_label: None,
+        repair_effect: Some("writes each as its letters, as NFKD does"),
+        next_step: "Type the letters separately.",
+        noun: "a Latin ligature",
+        found: "contains a Latin ligature",
+    },
 ];
 
 /// In `PresetId::ALL` order.
@@ -332,7 +343,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
@@ -344,7 +355,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 
@@ -514,7 +525,7 @@ pub(crate) const RESOURCE_STORAGE: usize = 14;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -549,6 +560,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
         next_step: "Remove the escape character before pasting the text into a terminal.",
         noun: "a terminal escape character",
         found: "contains a terminal escape character",
+    },
+    Explanation {
+        id: "lone-carriage-return",
+        explanation: "A carriage return with no line feed after it. Printed to a terminal it moves back to the start of the line, so the text after it covers the text before.",
+        next_step: "Replace it with a line feed, or remove it.",
+        noun: "a carriage return without a line feed",
+        found: "contains a carriage return without a line feed",
     },
     Explanation {
         id: "control",
@@ -664,10 +682,10 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
     },
     Explanation {
         id: "typography",
-        explanation: "Ordinary typography, such as a superscript, a symbol or a letterlike form.",
-        next_step: "Nothing, unless the destination accepts only plain letters.",
-        noun: "special typography",
-        found: "contains special typography, such as a superscript or a symbol",
+        explanation: "A compatibility character, such as a ligature, a superscript or a letterlike symbol: it looks like ordinary characters but searches and compares differently.",
+        next_step: "Nothing for reading. Normalize the text to NFKC, or retype it, where it must match plain letters.",
+        noun: "a compatibility character",
+        found: "contains a compatibility character, such as a ligature or a superscript",
     },
     Explanation {
         id: "emoji",
@@ -727,10 +745,10 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
     },
     Explanation {
         id: "line-ending",
-        explanation: "A carriage return line ending, from Windows or old Mac text.",
+        explanation: "A Windows line ending, a carriage return before the line feed.",
         next_step: "Convert the line endings to LF if the destination expects them.",
-        noun: "a carriage return line ending",
-        found: "contains a carriage return line ending",
+        noun: "a Windows line ending",
+        found: "contains a Windows line ending",
     },
     Explanation {
         id: "repeated-spaces",

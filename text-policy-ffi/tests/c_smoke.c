@@ -625,8 +625,9 @@ int main(void) {
               "check a refusal");
         const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
                               "\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
-                              "control. Right-to-left text displays correctly without it.\",\"span\":[1,4],"
-                              "\"text\":\"contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'a'\"}],"
+                              "control: in code it can make the code read differently from how it runs, "
+                              "and right-to-left text displays correctly without it.\",\"span\":[1,4],"
+                              "\"text\":\"contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'a'\"}],"
                               "\"text\":null}";
         check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
         check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,

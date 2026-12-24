@@ -9,7 +9,7 @@ import { buildSite, launchChromiumCdp, requireChromiumBinary, startStaticServer 
 
 // What `text-inspect --print-policy-string --policy-string label@1:any:graphemes=1..` prints.
 const LABEL_MIN_ONE =
-  "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:32479546739b0c5a";
+  "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:fcea039b7ae68c6f";
 
 const tagCharacters = (text) => Array.from(text, (ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0))).join("");
 
@@ -86,7 +86,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.match(await read('[data-part="character-detail"]'), /LATIN SMALL LETTER P/);
     assert.equal(
       await read('[data-role="result-summary"]'),
-      "The text contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'see http://p', which Mixed-script words refuses.",
+      "The text contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'see http://p', which Mixed-script words refuses.",
     );
 
     // W5: the length control builds the policy `label@1:any:graphemes=1..`; an empty text is then refused.

@@ -149,7 +149,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await click('[data-role="field-btn"][data-field-id="label@1"]');
     await type("Invoice \u202Egnp.exe from p\u0430ypal");
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted' && document.querySelector('[data-role="clean-heading"]')?.textContent === 'Still refused'`, "the two refusals");
-    const mixedWords = "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after '...p.exe from p'";
+    const mixedWords = "contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after '...p.exe from p'";
     assert.ok((await readAll('[data-role="select-violation"]')).includes(`Mixed-script words: ${mixedWords}`));
     assert.deepEqual(await readAll('[data-part="cleaning"] .itd-cleaning-reasons li'), [`Mixed-script words: ${mixedWords}`]);
     assert.doesNotMatch(await read("main"), /word with incompatible scripts/);

@@ -119,7 +119,7 @@ text-inspect --policy source@1 prompt.txt
 text-inspect --policy source@1 --permit direction-marks@1 prompt-rtl.txt
 ```
 
-It refuses invisible characters that no writing system or emoji needs, soft hyphens, hidden tag text, U+2028 and U+2029, object placeholders, Braille blanks, unassigned code points and control characters other than tab, line feed and CRLF. [What source@1 refuses](policies.md#field-profiles)
+It refuses invisible characters that no writing system or emoji needs, soft hyphens, hidden tag text, U+2028 and U+2029, object placeholders, blank characters that are not spaces, unassigned code points and control characters other than tab, line feed and CRLF. [What source@1 refuses](policies.md#field-profiles)
 
 To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 

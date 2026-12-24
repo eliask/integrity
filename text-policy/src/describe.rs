@@ -2,11 +2,11 @@
 //! catalogue's phrases, so every binding shows the same words.
 //!
 //! [`Finding::describe`] completes a sentence whose subject is the field, as in "Your display
-//! name contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'.": the catalogue's
-//! `found` phrase for the primary reason, the character's name and code point when the finding has
+//! name contains an invisible character (U+200B ZERO WIDTH SPACE) after 'Jo'.": the catalogue's
+//! `found` phrase for the primary reason, the character's [`scalar_label`] when the finding has
 //! one, and where it is. A word that mixes writing systems names its first letter outside the
-//! script most of its letters share, that letter's scripts and the word's script, and is placed
-//! at that letter. Where it is: the text before it on its line, at most
+//! script most of its letters share, that letter's scripts and the word's script, as
+//! [`odd_letter_label`] writes them, and is placed at that letter. Where it is: the text before it on its line, at most
 //! [`CONTEXT_GRAPHEMES`] graphemes and [`CONTEXT_SCALARS`] scalars, cut at a grapheme boundary of
 //! the edition so no letter, emoji or flag is split, with the line number after the first line;
 //! "at the start"; or a length limit's numbers. A character in the quoted text that a reader could
@@ -58,6 +58,85 @@ impl fmt::Display for DescribeError {
 }
 
 impl std::error::Error for DescribeError {}
+
+/// `U+0430 CYRILLIC SMALL LETTER A`: a character as every report names it, its code point and
+/// then its name under `edition`, the edition of the policy or review that reported it. The name
+/// is the Unicode name, a control's Unicode 1.0 name or a label such as `PRIVATE USE`; a scalar
+/// with no name in this build is written `U+0430` alone.
+pub const fn scalar_label(edition: Edition, scalar: char) -> ScalarLabel {
+    ScalarLabel { edition, scalar }
+}
+
+/// A character's label; see [`scalar_label`].
+#[derive(Clone, Copy, Debug)]
+pub struct ScalarLabel {
+    edition: Edition,
+    scalar: char,
+}
+
+impl fmt::Display for ScalarLabel {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "U+{:04X}", u32::from(self.scalar))?;
+        let mut name = Name(out, false);
+        self.edition
+            .unicode()
+            .write_scalar_display_name(self.scalar, &mut name)?;
+        Ok(())
+    }
+}
+
+/// Writes a space before the first piece of a name.
+struct Name<'o, 'f>(&'o mut fmt::Formatter<'f>, bool);
+
+impl fmt::Write for Name<'_, '_> {
+    fn write_str(&mut self, piece: &str) -> fmt::Result {
+        if !self.1 && !piece.is_empty() {
+            self.0.write_char(' ')?;
+            self.1 = true;
+        }
+        self.0.write_str(piece)
+    }
+}
+
+/// `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`: the first letter of a word that
+/// mixes writing systems outside the script most of its letters share, as
+/// [`Finding::word_letters`] or a review location's `word()` gives them: its [`scalar_label`],
+/// its scripts, and the word's script when the word was short enough to describe. `None` when
+/// the word has no such letter.
+pub fn odd_letter_label(edition: Edition, letters: &WordLetters) -> Option<OddLetterLabel<'_>> {
+    letters
+        .odd()
+        .items()
+        .first()
+        .map(|_| OddLetterLabel { edition, letters })
+}
+
+/// A mixed-script word's odd letter in words; see [`odd_letter_label`].
+#[derive(Clone, Copy, Debug)]
+pub struct OddLetterLabel<'a> {
+    edition: Edition,
+    letters: &'a WordLetters,
+}
+
+impl fmt::Display for OddLetterLabel<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(letter) = self.letters.odd().items().first() else {
+            return Ok(());
+        };
+        write!(out, "{} (", scalar_label(self.edition, letter.scalar()))?;
+        for (i, script) in letter.scripts().iter().enumerate() {
+            if i > 0 {
+                out.write_str(", ")?;
+            }
+            out.write_str(script.name())?;
+        }
+        out.write_char(')')?;
+        if let Some(majority) = self.letters.majority() {
+            write!(out, " in a {} word", majority.name())?;
+        }
+        Ok(())
+    }
+}
 
 impl Finding<'_> {
     /// Experimental: this finding in words for the person who typed the text, completing a
@@ -322,39 +401,14 @@ impl fmt::Display for Description<'_, '_> {
             .explanation()
             .map_or(catalogue::reason(self.reason).found, |words| words.found);
         out.write_str(found)?;
-        if let Some(letter) = self
+        if let Some(label) = self
             .letters
-            .and_then(|letters| letters.odd().items().first())
+            .and_then(|letters| odd_letter_label(self.edition, letters))
         {
-            // `(CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word)`.
-            let scalar = letter.scalar();
-            out.write_str(" (")?;
-            if self
-                .edition
-                .unicode()
-                .write_scalar_display_name(scalar, out)?
-            {
-                out.write_str(", ")?;
-            }
-            write!(out, "U+{:04X}", u32::from(scalar))?;
-            for (i, script) in letter.scripts().iter().enumerate() {
-                out.write_str(if i == 0 { ", " } else { " or " })?;
-                out.write_str(script.name())?;
-            }
-            if let Some(majority) = self.letters.and_then(WordLetters::majority) {
-                write!(out, ", in a {} word", majority.name())?;
-            }
-            out.write_char(')')?;
+            // `(U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word)`.
+            write!(out, " ({label})")?;
         } else if let Some(scalar) = self.finding.scalar() {
-            out.write_str(" (")?;
-            if self
-                .edition
-                .unicode()
-                .write_scalar_display_name(scalar, out)?
-            {
-                out.write_str(", ")?;
-            }
-            write!(out, "U+{:04X})", u32::from(scalar))?;
+            write!(out, " ({})", scalar_label(self.edition, scalar))?;
         }
         if let Reason::Limit {
             unit,
@@ -519,7 +573,7 @@ mod tests {
     fn every_input_form_gives_the_same_words() {
         let text = "Jo\u{200B}hn";
         let want = format!(
-            "{} (ZERO WIDTH SPACE, U+200B) after 'Jo'",
+            "{} (U+200B ZERO WIDTH SPACE) after 'Jo'",
             found("invisibles@1")
         );
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -559,7 +613,7 @@ mod tests {
     fn a_mixed_script_word_names_its_odd_letter_in_every_input_form() {
         let text = "Pay p\u{0430}ypal";
         let want = format!(
-            "{} (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Pay p'",
+            "{} (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Pay p'",
             found("mixed-script-words@1")
         );
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -574,6 +628,41 @@ mod tests {
         ] {
             assert_eq!(words(input), [Ok(want.clone())], "{input:?}");
         }
+    }
+
+    #[test]
+    fn the_words_name_a_character_as_the_labels_do() {
+        let edition = Edition::U18_0_2026;
+        let policy = PolicyBuilder::new(edition)
+            .preset(crate::PresetId::from_id("label@1").unwrap())
+            .build()
+            .unwrap();
+        for text in [
+            "Jo\u{200C}hn",
+            "Pay p\u{0430}ypal",
+            "a\u{0007}b",
+            "x\u{E000}",
+        ] {
+            let input = Input::str(text);
+            let Ok(Admission::Refuse(refused)) =
+                policy.admit(input, &Options::for_max_input(1 << 16))
+            else {
+                panic!("not refused: {text:?}");
+            };
+            for finding in refused.findings(edition).iter() {
+                let words = finding.describe(edition, input).unwrap();
+                let label = match finding.word_letters(edition, input).unwrap() {
+                    Some(letters) => odd_letter_label(edition, &letters).unwrap().to_string(),
+                    None => scalar_label(edition, finding.scalar().unwrap()).to_string(),
+                };
+                assert!(words.contains(&format!(" ({label})")), "{words} / {label}");
+            }
+        }
+        assert_eq!(
+            scalar_label(edition, '\u{0430}').to_string(),
+            "U+0430 CYRILLIC SMALL LETTER A"
+        );
+        assert_eq!(scalar_label(edition, '\u{0007}').to_string(), "U+0007 BELL");
     }
 
     #[test]

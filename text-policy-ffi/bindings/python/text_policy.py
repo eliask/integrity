@@ -724,8 +724,8 @@ class Refused:
     library's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`), and each finding in words for
     the person who typed the text (`descriptions`, one per item of `findings`, in order; None with
     it). A description completes a sentence whose subject is the field, as in
-    `f"Your display name {description}."`: "contains an invisible character (ZERO WIDTH SPACE,
-    U+200B) after 'Jo'"."""
+    `f"Your display name {description}."`: "contains an invisible character (U+200B ZERO
+    WIDTH SPACE) after 'Jo'"."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
     at: Stage

@@ -466,7 +466,8 @@ impl MatchKind {
 ///
 /// This is the notation of the co-shipped inspector's reports, outside the
 /// compatibility promise: it changes with them.
-pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
+pub fn escape(input: &[u8]) -> impl fmt::Display + fmt::Debug + '_ {
+    #[derive(Debug)]
     struct Escaped<'a>(&'a [u8]);
     impl fmt::Display for Escaped<'_> {
         fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

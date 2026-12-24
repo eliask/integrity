@@ -1,5 +1,6 @@
 //! Rules about line breaks, whitespace runs and blank fields.
 
+use super::blanks::is_blank_rendering;
 use super::context::{is_horizontal_whitespace, is_line_break};
 use super::{Emit, Event};
 use crate::{Class, Edition, Exhaustion, MatchKind, RuleId};
@@ -109,28 +110,14 @@ pub(super) fn repeated_spaces(
     Ok(())
 }
 
-fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
-    edition.classes(scalar).contains(Class::WhiteSpace)
-        || matches!(
-            scalar,
-            '\u{2800}'
-                | '\u{3164}'
-                | '\u{115F}'
-                | '\u{1160}'
-                | '\u{FFA0}'
-                | '\u{180E}'
-                | '\u{034F}'
-                | '\u{200B}'
-                | '\u{200C}'
-                | '\u{200D}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-        )
-}
-
-/// A nonempty text of whitespace and blank-looking scalars only.
+/// A nonempty text of characters that display blank only: whitespace, default ignorable code
+/// points and the blank glyphs of `blank-substitutes@1`.
 pub(super) fn blank(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
-    if !text.is_empty() && text.chars().all(|scalar| is_blank_scalar(edition, scalar)) {
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|scalar| is_blank_rendering(edition, scalar))
+    {
         emit(Event::complete(0..text.len(), MatchKind::BlankField))?;
     }
     Ok(())

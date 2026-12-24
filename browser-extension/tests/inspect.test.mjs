@@ -299,10 +299,10 @@ test("French no-break spaces are named in the headline, in the name style of eve
   assert.equal(view.headline, "No warnings · Latin text · U+00A0 NO-BREAK SPACE ×4");
 });
 
-test("a copied string's leading U+FEFF is hidden spacing", () => {
+test("a copied string's leading U+FEFF is an invisible character", () => {
   const { view } = check("﻿# title");
   assert.equal(view.loud, true);
-  assert.deepEqual(reasons(view), [["zero-width-space", 1]]);
+  assert.deepEqual(reasons(view), [["invisible", 1]]);
 });
 
 test("text is described by script", () => {
