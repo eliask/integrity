@@ -4,6 +4,7 @@
 use std::fmt::{self, Write as _};
 
 use text_policy::changes::Changes;
+use text_policy::check::Checked;
 use text_policy::inspection::INSPECTION_FORMAT;
 use text_policy::transform::TransformHistory;
 use text_policy::{BomMode, Edition, EncodingFailure, Input, LimitBounds, Location, Policy, Unit};
@@ -203,6 +204,66 @@ pub(crate) fn cleaning(
     }
     out.write_str(",\"history\":")?;
     records::transform_history(out, style, history)?;
+    out.write_char('}')
+}
+
+/// `{"accepted":B,"changes":[{...},...],"checks_not_run":["limits",...],"messages":[{"id":"...",
+/// "next_step":"...","span":[S,E]|null,"text":"..."},...],"text":"..."|null}`: a check, with each
+/// change's original range in the input's units by `offsets`.
+pub(crate) fn check(
+    out: &mut Sink<'_>,
+    style: Style,
+    checked: &Checked<'_>,
+    changes: Option<&Changes<'_>>,
+    mut offsets: InputOffsets<'_>,
+) -> fmt::Result {
+    write!(
+        out,
+        "{{\"accepted\":{},\"changes\":[",
+        checked.is_accepted()
+    )?;
+    for (i, change) in changes
+        .iter()
+        .flat_map(|changes| changes.iter())
+        .enumerate()
+    {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        let range = change.original_range();
+        let original = offsets.at(range.start)?..offsets.at(range.end)?;
+        records::change_in(out, style, &change, original)?;
+    }
+    out.write_str("],\"checks_not_run\":[")?;
+    for (i, check) in checked.checks_not_run().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "\"{}\"", check.id())?;
+    }
+    out.write_str("],\"messages\":[")?;
+    for (i, message) in checked.messages().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"id\":")?;
+        records::string(out, message.id, style.ascii)?;
+        out.write_str(",\"next_step\":")?;
+        records::string(out, message.next_step, style.ascii)?;
+        out.write_str(",\"span\":")?;
+        match &message.span {
+            Some(span) => write!(out, "[{},{}]", span.start, span.end)?,
+            None => out.write_str("null")?,
+        }
+        out.write_str(",\"text\":")?;
+        records::string(out, &message.text, style.ascii)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"text\":")?;
+    match checked.text() {
+        Some(text) => records::string(out, text, style.ascii)?,
+        None => out.write_str("null")?,
+    }
     out.write_char('}')
 }
 

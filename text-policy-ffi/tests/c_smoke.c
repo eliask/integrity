@@ -91,6 +91,18 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
     check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
+    {
+        /* Experimental: a scalar's name, which tells U+00E9 from e and U+0301. */
+        const char *edition = "u18.0.0-e18.0-cldr49-r1";
+        uint8_t name[128];
+        size_t name_len = 0;
+        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xE9, name, sizeof name, &name_len) == TP_STATUS_OK,
+              "scalar name");
+        check(name_len == 31 && memcmp(name, "LATIN SMALL LETTER E WITH ACUTE", 31) == 0, "scalar name text");
+        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xD800, name, sizeof name, &name_len) ==
+                  TP_STATUS_INVALID_ARGUMENT,
+              "a surrogate has no name");
+    }
     /* A library of the same major and a later minor serves a caller; another major or an older
        minor does not. */
     check(tp_abi_compatible(UINT32_C(0x00010003), 1, 2), "a later minor is compatible");
@@ -601,7 +613,33 @@ int main(void) {
     free(record);
     tp_cleaning_free(cleaned);
 
-    /* 9. WASM allocator sanity check. */
+    /* 9. One-call check (experimental): a refusal's words, and a pass's text and changes. */
+    {
+        char check_buf[1024];
+        size_t check_len = 0;
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+                             2, &check_len) == TP_STATUS_BUFFER_TOO_SMALL,
+              "check sizes its JSON");
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+                             sizeof check_buf, &check_len) == TP_STATUS_OK,
+              "check a refusal");
+        const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
+                              "\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
+                              "control. Right-to-left text displays correctly without it.\",\"span\":[1,4],"
+                              "\"text\":\"contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'a'\"}],"
+                              "\"text\":null}";
+        check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,
+                             sizeof check_buf, &check_len) == TP_STATUS_OK,
+              "check a pass");
+        const char *passed = "{\"accepted\":true,\"changes\":[{\"operations\":[],\"original\":[2,3],\"output\":[2,2],"
+                             "\"precision\":\"exact\",\"removed\":\" \",\"replacement\":\"\",\"rules\":"
+                             "[\"line-end-whitespace@1\"]}],\"checks_not_run\":[],\"messages\":[],"
+                             "\"text\":\"ok\\n\"}";
+        check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
+    }
+
+    /* 10. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);
     check(z != NULL && (((uintptr_t)z) % 8u) == 0u, "wasm alloc(0) aligned non-null");
     tp_wasm_dealloc(z, 0);

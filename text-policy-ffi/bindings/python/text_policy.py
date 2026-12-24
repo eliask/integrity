@@ -40,7 +40,7 @@ ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
 ABI_VERSION_MINOR = 1
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
-EXPERIMENTAL_ABI_VERSION = 5
+EXPERIMENTAL_ABI_VERSION = 6
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
@@ -571,6 +571,19 @@ class Change(_ChangeFields, total=False):
     may_stand_for_character: bool
 
 
+class CheckMessage(TypedDict):
+    """Experimental: one finding of a refusal from `Policy.check`, for the person who typed the
+    value: `text`, its words completing a sentence whose subject is the field; `next_step`, the
+    catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and
+    `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering
+    range), or None for the whole field."""
+
+    id: str
+    next_step: str
+    span: list[int] | None
+    text: str
+
+
 class TransformEdit(TypedDict):
     """Experimental: one edit of a recipe operation. `before` is the range it replaced in the text
     the operation was given, and `after` where its `replacement` lies in the text it made, both
@@ -778,6 +791,22 @@ class Cleaned:
     admission: Accepted | Refused
     changes: list[Change] | None
     history: TransformHistory
+
+
+@dataclass(frozen=True)
+class Checked:
+    """Experimental: what a form shows for a value, from `Policy.check`. `accepted` is True for a
+    pass, and `text` is then the accepted text, the only text to store, else None. `messages`
+    gives each finding of a refusal as a `CheckMessage`, with the words `Refused.descriptions`
+    gives, and is empty for a pass; `checks_not_run` lists the checks a refusal never reached, as
+    its findings do. `changes` lists what a pass changed, as `Policy.clean` with an empty recipe
+    gives it, and is empty for a refusal."""
+
+    accepted: bool
+    text: str | None
+    messages: list[CheckMessage]
+    checks_not_run: list[str]
+    changes: list[Change]
 
 
 @dataclass(frozen=True)
@@ -1119,6 +1148,9 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_transform_utf16", u32, u8_ptr, size, u16_ptr, size, *tail)
     declare("tp_clean_bytes", u32, _TpPolicyPtr, u8_ptr, size, u32, u8_ptr, size, *tail)
     declare("tp_clean_utf16", u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, *tail)
+    declare("tp_check_bytes", u32, _TpPolicyPtr, u32, u8_ptr, size, options_ptr, u8_ptr, size, size_ptr)
+    declare("tp_check_utf16", u32, _TpPolicyPtr, u16_ptr, size, options_ptr, u8_ptr, size, size_ptr)
+    declare("tp_scalar_name", u32, u8_ptr, size, u32, u8_ptr, size, size_ptr)
     declare("tp_cleaning_free", None, _TpCleaningPtr)
     declare("tp_cleaning_outcome", u32, _TpCleaningPtr)
     declare("tp_cleaning_proposed_utf8", u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)
@@ -1589,6 +1621,44 @@ class Policy:
         finally:
             lib.tp_admission_free(out)
 
+    def check(
+        self,
+        input_data: str | bytes | bytearray | memoryview,
+        options: Options,
+        *,
+        encoding: str | int | None = None,
+    ) -> Checked:
+        """Experimental: admit `input_data` and give what a form shows, in one call: whether the
+        policy accepted it, the accepted text, each finding of a refusal in words, and what a pass
+        changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with the
+        recipe `tx-experimental-1:EDITION:` give one at a time, with ranges counted as `clean`
+        counts them. The input, the encoding and the caps raise as in `admit`; a library whose
+        experimental version is not this binding's raises `UNSUPPORTED`."""
+        ptr = self._require_ptr()
+        lib = self._lib
+        _check_experimental(lib)
+        _check_options(options)
+        units, enc, buf, length = _input_buffer(input_data, encoding, options)
+
+        def call(b: Any, c: int, n: Any) -> int:
+            if units:
+                status = lib.tp_check_utf16(ptr, buf, length, ctypes.byref(options), b, c, n)
+            else:
+                status = lib.tp_check_bytes(ptr, int(enc), buf, length, ctypes.byref(options), b, c, n)
+            _check_capacity(status, options)
+            return int(status)
+
+        record = _read_json(call, "tp_check")
+        changes = record["changes"]
+        if isinstance(input_data, str) and changes:
+            _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
+        if changes:
+            _to_code_points([change["output"] for change in changes], record["text"], _NON_ASCII, _utf8_width)
+        if isinstance(input_data, str):
+            spans = [message["span"] for message in record["messages"] if message["span"] is not None]
+            _to_code_points(spans, input_data, _SUPPLEMENTARY, _utf16_width)
+        return Checked(**record)
+
     def clean(
         self,
         recipe: str,
@@ -2016,6 +2086,36 @@ def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> t
     )
 
 
+def scalar_labels(edition: str, text: str, lib_path: str | os.PathLike[str] | None = None) -> list[str]:
+    """Each code point of `text` as `U+XXXX NAME`, with its name under the installed `edition`,
+    such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for `"e\u0301"`:
+    a way to show a change whose removed and replacement texts look alike. A scalar without a name
+    gets a label such as `PRIVATE USE`, and a surrogate, or any scalar in a build without names,
+    only its `U+XXXX`. Experimental: raises `UNSUPPORTED` when the library's experimental version
+    is not this binding's."""
+    if not isinstance(edition, str):
+        raise TypeError(f"edition must be a str, got {type(edition).__name__}")
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str, got {type(text).__name__}")
+    lib = _get_library(lib_path)
+    _check_experimental(lib)
+    edition_arg = _bytes_arg(edition.encode("utf-8", "surrogatepass"))
+    buf, out_len = (ctypes.c_uint8 * 128)(), ctypes.c_size_t()
+    labels = []
+    for ch in text:
+        code = f"U+{ord(ch):04X}"
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            labels.append(code)
+            continue
+        status = lib.tp_scalar_name(*edition_arg, ord(ch), buf, len(buf), ctypes.byref(out_len))
+        if status == STATUS_UNSUPPORTED:
+            raise _edition_error(lib, status, edition)
+        _check_status(status, "tp_scalar_name")
+        name = ctypes.string_at(buf, out_len.value).decode("ascii")
+        labels.append(code if name == code else f"{code} {name}")
+    return labels
+
+
 def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
     """The code-point range `[start, end)` of `value`, as the ranges of a `str` count, in UTF-16
     code units: the range a browser's `textarea.setSelectionRange(start, end)` takes, since a
@@ -2176,6 +2276,8 @@ __all__ = [
     "Change",
     "Character",
     "CheckStage",
+    "CheckMessage",
+    "Checked",
     "Cleaned",
     "CleaningOutcome",
     "Counts",
@@ -2239,6 +2341,7 @@ __all__ = [
     "editions",
     "explain",
     "inspect",
+    "scalar_labels",
     "transform",
     "utf16_range",
 ]
