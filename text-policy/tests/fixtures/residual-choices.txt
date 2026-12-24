@@ -1,0 +1,44 @@
+# Choices that can carry hidden information after a text check: a plain spelling and a variant
+# that can display the same, and what prose@1, label@1 and source@1 do with the variant. These are
+# the rows of the admission table in docs/residual-choices.md. Expected outcomes are written by
+# hand from the presets' documented behaviour and are never regenerated from the implementation;
+# tests/residual_choices.rs runs each pair, fails on any difference, and only then renders the
+# table the page must show.
+#
+# Columns, separated by |:
+#   id | choice | plain | variant | prose@1 | label@1 | source@1
+# choice: what the row shows, in Markdown. plain, variant: code points, read as a file's UTF-8 bytes.
+# Outcomes, for the variant against the plain spelling under the same preset:
+#   kept            both pass unchanged and differ: the choice survives
+#   kept-repaired   both pass, at least one after a repair, and the accepted texts still differ
+#   closed:RULES    both pass and the accepted texts are equal: the repair removes the choice
+#   refused:RULES   the plain spelling passes and the variant is refused
+#   plain-refused   the plain spelling is refused, so the preset offers no choice here
+# RULES: the rules that repaired or refused the variant, joined by +.
+
+nbsp|U+00A0 NO-BREAK SPACE for a space|0032 0030 0020 0025|0032 0030 00A0 0025|kept|closed:space-variants@1|kept
+narrow-nbsp|U+202F NARROW NO-BREAK SPACE for a space|0032 0030 0020 0025|0032 0030 202F 0025|kept|closed:space-variants@1|kept
+thin-space|U+2009 THIN SPACE for a space|0061 0020 0062|0061 2009 0062|kept|closed:space-variants@1|kept
+two-spaces|Two spaces for one|0061 0020 0062|0061 0020 0020 0062|kept|refused:repeated-spaces@1|kept
+trailing-space|A space at the end|0061 0062|0061 0062 0020|closed:line-end-whitespace@1|closed:outer-whitespace@1|kept
+crlf|CRLF for LF|0061 000A 0062|0061 000D 000A 0062|closed:cr@1|plain-refused|kept
+nb-hyphen|U+2011 NON-BREAKING HYPHEN for a hyphen|0065 002D 006D 0061 0069 006C|0065 2011 006D 0061 0069 006C|kept|closed:hyphen-variants@1|kept
+saltillo|U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe|0064 006F 006E 0027 0074|0064 006F 006E A78C 0074|kept|kept|kept
+soft-hyphen|A soft hyphen inside a word|0065 0078 0061 006D 0070 006C 0065|0065 0078 00AD 0061 006D 0070 006C 0065|kept|closed:soft-hyphens@1|refused:soft-hyphens@1
+soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006C 0065|0065 0078 00AD 00AD 0061 006D 0070 006C 0065|kept|closed:soft-hyphens@1|plain-refused
+lrm-beside-space|U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text|0061 0020 0062|0061 200E 0020 0062|kept|refused:direction-marks@1|refused:direction-marks@1
+lrm-repeated|Two left-to-right marks for one|0061 200E 0020 0062|0061 200E 200E 0020 0062|kept|plain-refused|plain-refused
+zwnj-right-joining|U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right|06A9 0627 0631 0647 0627|06A9 0627 0631 200C 0647 0627|kept|kept|kept
+zwsp-khmer|U+200B ZERO WIDTH SPACE between Khmer syllables|1780 1798 17D2 1796 17BB 1787 17B6|1780 1798 17D2 1796 17BB 200B 1787 17B6|kept|kept|kept
+zwsp-thai|U+200B ZERO WIDTH SPACE between Thai words|0E2A 0E27 0E31 0E2A 0E14 0E35|0E2A 0E27 0E31 0E2A 200B 0E14 0E35|kept|kept|kept
+quote-selector|U+FE00 after a right single quotation mark, a registered variant|0069 0074 2019 0073|0069 0074 2019 FE00 0073|kept|kept|kept
+digit-text-selector|U+FE0E, text style, after a digit|0031 0032|0031 FE0E 0032|kept|kept|kept
+emoji-selector|U+FE0F after an emoji shown as emoji anyway|1F99C|1F99C FE0F|kept|kept|kept
+ideographic-variant|An ideographic variation selector after a Han character|845B|845B E0100|kept|kept|kept
+cyrillic-in-word|A Cyrillic letter for its Latin lookalike inside a word|0070 0061 0079 0070 0061 006C|0070 0430 0079 0070 0061 006C|kept|refused:mixed-script-words@1|kept
+whole-word-cyrillic|A whole word in Cyrillic lookalikes|0063 006F 0070|0441 043E 0440|kept|kept|kept
+roman-numeral|U+2167 ROMAN NUMERAL EIGHT for VIII|0056 0049 0049 0049|2167|kept|refused:styled-alphanumerics@1|kept
+small-capital|U+1D04 LATIN LETTER SMALL CAPITAL C for c|0069 0063 0065|0069 1D04 0065|kept|kept|kept
+math-sans|U+1D5BA MATHEMATICAL SANS-SERIF SMALL A for a|0064 0061 0074 0061|0064 1D5BA 0074 0061|kept|refused:styled-alphanumerics@1|kept
+ligature|U+FB01 LATIN SMALL LIGATURE FI for fi|0066 0069 006C 0065|FB01 006C 0065|kept|closed:latin-ligatures@1|kept
+decomposed|A decomposed accent for a precomposed letter|0063 0061 0066 00E9|0063 0061 0066 0065 0301|closed:non-nfc@1|closed:non-nfc@1|kept
