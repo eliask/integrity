@@ -274,6 +274,7 @@ impl From<CliError> for Failure {
     }
 }
 
+#[derive(Clone)]
 struct Args {
     operation: Operation,
     /// The inputs of a batch operation.
@@ -295,6 +296,9 @@ struct Args {
     stdin_name: Option<OsString>,
     /// The options that selected the policy, as given, for a command a report suggests.
     policy_args: Vec<OsString>,
+    /// Each `clean` transform as the user typed it, such as `--replace U+0003=U+005D`, in recipe
+    /// order: what a change line names its maker by.
+    transform_labels: Vec<String>,
     /// The command `--format github` annotates findings with: `warning` or `error`.
     github_level: &'static str,
     /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
@@ -302,6 +306,7 @@ struct Args {
 }
 
 /// What each input is checked by.
+#[derive(Clone)]
 enum Check {
     Inspect(Edition),
     Measure(Edition),
@@ -335,6 +340,7 @@ impl Check {
     }
 }
 
+#[derive(Clone)]
 enum Operation {
     Batch(Check),
     Anatomy {
@@ -355,7 +361,7 @@ enum Operation {
 }
 
 /// The inputs of a batch: paths given as arguments, then those a list names.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Inputs {
     paths: Vec<OsString>,
     /// `--files-from PATH`, and whether its entries end in NUL rather than LF.
@@ -589,10 +595,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
 fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let word = word.to_ascii_lowercase();
     let letters = word.trim_start_matches('-').len();
+    // An ID without its version: `mixed-script@1` names the start of `mixed-script-words@1`.
+    let stem = |id: &str| id.split('@').next().unwrap_or(id).to_owned();
+    let word_stem = stem(&word);
     candidates
         .into_iter()
         .filter_map(|candidate| {
-            let distance = if letters >= 3 && candidate.starts_with(word.as_str()) {
+            let prefix = candidate.starts_with(word.as_str())
+                || (word.contains('@') && stem(candidate).starts_with(word_stem.as_str()));
+            let distance = if letters >= 3 && prefix {
                 0
             } else {
                 edit_distance(&word, candidate)
@@ -674,7 +685,12 @@ fn parse_pack(value: &OsStr) -> Result<PackId, String> {
         .and_then(|id| id.parse::<PackId>().ok())
         .ok_or_else(|| {
             let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
-            invalid_value("--allow", value, format!("expected {}", list_or(&ids)))
+            let suggestion = did_you_mean(&value.to_string_lossy(), ids.iter().copied());
+            invalid_value(
+                "--allow",
+                value,
+                format!("expected {}{suggestion}", list_or(&ids)),
+            )
         })
 }
 
@@ -891,6 +907,16 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 "invalid {what}: {kind} (bytes {}..{})",
                 span.start, span.end
             )
+        }
+        // A misspelled action, as `emoji@1=rejet`.
+        kind @ PolicyStringErrorKind::InvalidSyntax { expected }
+            if expected.contains("reject") && !token.is_empty() =>
+        {
+            let suggestion = did_you_mean(
+                &String::from_utf8_lossy(token),
+                ["reject", "repair", "permit"],
+            );
+            format!("invalid {what}: {kind} {}{suggestion}", at(token))
         }
         PolicyStringErrorKind::UnknownId => {
             let ids = PresetId::ALL
@@ -1142,6 +1168,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         require_unchanged: false,
         stdin_name: None,
         policy_args: Vec::new(),
+        transform_labels: Vec::new(),
         github_level: "warning",
         skip_binary: false,
     };
@@ -1229,6 +1256,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 change_list::operation(option, text)
                     .map_err(|why| invalid_value(option, &value, why))?,
             );
+            options.transform_labels.push(if needs_value {
+                format!("{option} {text}")
+            } else {
+                option.to_owned()
+            });
             continue;
         }
         let once = |given: bool| {
@@ -1925,6 +1957,31 @@ pub(crate) struct Stdout {
     #[cfg(not(unix))]
     file: io::Stdout,
     reader_left: bool,
+    /// Standard output was closed when the program started, so nothing written reaches anyone.
+    closed: bool,
+}
+
+/// Whether standard output was closed at start. The Rust runtime opens `/dev/null` read-write
+/// on a standard descriptor that is closed when a program starts, so that no file it opens
+/// takes that number; a shell's `> /dev/null` opens it write-only.
+#[cfg(target_os = "linux")]
+fn closed_at_start() -> bool {
+    let null =
+        std::fs::read_link("/proc/self/fd/1").is_ok_and(|path| path == Path::new("/dev/null"));
+    let read_write = std::fs::read_to_string("/proc/self/fdinfo/1")
+        .ok()
+        .and_then(|info| {
+            info.lines()
+                .find_map(|line| line.strip_prefix("flags:"))
+                .and_then(|flags| u32::from_str_radix(flags.trim(), 8).ok())
+        })
+        .is_some_and(|flags| flags & 0o3 == 0o2);
+    null && read_write
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn closed_at_start() -> bool {
+    false
 }
 
 impl Stdout {
@@ -1939,7 +1996,16 @@ impl Stdout {
         Ok(Self {
             file,
             reader_left: false,
+            closed: closed_at_start(),
         })
+    }
+
+    /// The device and inode of the regular file standard output writes to, if it is one.
+    #[cfg(unix)]
+    fn file_identity(&self) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.file.metadata().ok()?;
+        meta.is_file().then(|| (meta.dev(), meta.ino()))
     }
 
     /// Whether the reader stopped reading before the output ended.
@@ -1970,6 +2036,9 @@ impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.reader_left {
             return Ok(bytes.len());
+        }
+        if self.closed && !bytes.is_empty() {
+            return Err(io::Error::other("standard output is closed"));
         }
         let result = self.file.write(bytes);
         self.note(result, bytes.len())
@@ -2270,16 +2339,47 @@ fn run_admission(
                 }
                 if !args.quiet {
                     let mut line = format!("{}: {label}: ", source.display);
-                    if recipe.is_some() {
-                        line.push_str("accepted after cleaning");
-                    } else {
-                        let _ = render::pass_words(&mut line, label, accepted.repairs().len());
+                    let repairs = accepted.repairs().len();
+                    // A failed file check makes the exit status 1, so the line never reads as a
+                    // pass.
+                    if file_finding {
+                        line.push_str("final-newline check failed; ");
                     }
-                    warn(format_args!(
+                    match (recipe.is_some(), file_finding) {
+                        (true, false) => line.push_str("accepted after cleaning"),
+                        (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
+                        (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
+                        (false, true) => line.push_str(&format!(
+                            "the policy repairs {repairs} place{} (the output differs)",
+                            render::s(repairs)
+                        )),
+                        (false, false) => {
+                            let _ = render::pass_words(&mut line, label, repairs);
+                        }
+                    }
+                    let line = format!(
                         "{line} | wrote {} byte{} to standard output",
                         bytes.len(),
                         render::s(bytes.len())
-                    ));
+                    );
+                    // Standard output carries the accepted bytes, so the change lines that -o
+                    // prints go to standard error with the headline.
+                    let report = render::AdmissionReport {
+                        source,
+                        input: &input,
+                        policy,
+                        admission,
+                        checks: checks.as_ref(),
+                        written: render::Written::Nothing,
+                        recipe,
+                        proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                        original,
+                        signature,
+                        changes: net.as_ref(),
+                        hint: None,
+                    };
+                    let summary = render::write_summary(args, &line, &report);
+                    let _ = io::stderr().lock().write_all(summary.as_bytes());
                 }
                 return Ok(Checked {
                     status,
@@ -2303,6 +2403,17 @@ fn run_admission(
         }
     }
     let head = head.with_status(status);
+    let hint = match admission {
+        // Only a text report shows the hint, but under a small report cap every format must
+        // know the text report's size.
+        Admission::Refuse(refused)
+            if recipe.is_none()
+                && (args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND) =>
+        {
+            suggest(args, policy, refused, source, &input)
+        }
+        _ => None,
+    };
     let report = render::AdmissionReport {
         source,
         input: &input,
@@ -2315,11 +2426,110 @@ fn run_admission(
         original,
         signature,
         changes: net.as_ref(),
+        hint: hint.as_ref(),
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
+    })
+}
+
+/// The next step a refusal suggests, as a command to run as it stands: a cleaning preview with
+/// the operations that would remove or replace what the policy refused, or a check that reads a
+/// leading U+FEFF as the file's signature. The command is run here too, so the hint says what it
+/// would leave that the policy still refuses.
+fn suggest(
+    args: &Args,
+    policy: &Policy,
+    refused: &text_policy::Refused,
+    source: &Source<'_>,
+    input: &[u8],
+) -> Option<render::Hint> {
+    let text = change_list::located_chars(args.encoding, input);
+    let suggestion = change_list::suggested_operations(refused, &text)?;
+    let check_only = suggestion.operations.is_empty();
+    let mut words: Vec<&[u8]> = vec![b"text-inspect"];
+    if !check_only {
+        words.push(b"clean");
+    }
+    // The policy options as given, with --bom changed when the hint strips the signature.
+    let mut given = args.policy_args.iter();
+    while let Some(arg) = given.next() {
+        if suggestion.strip_signature && arg == "--bom" {
+            given.next();
+            continue;
+        }
+        words.push(arg.as_encoded_bytes());
+    }
+    if suggestion.strip_signature {
+        words.extend([&b"--bom"[..], b"strip-encoded-signature"]);
+    }
+    words.extend(suggestion.operations.iter().map(String::as_bytes));
+    // A path that starts with `-` would read as an option, or as standard input.
+    let path = source.path.as_encoded_bytes();
+    let dotted = [&b"./"[..], path].concat();
+    words.push(match path {
+        _ if source.stdin => b"-",
+        [b'-', ..] => &dotted,
+        _ => path,
+    });
+    // What the policy would still refuse after the command.
+    let edition = policy.edition();
+    let rebuilt;
+    let checking = if suggestion.strip_signature {
+        let mut builder = PolicyBuilder::new(edition)
+            .repertoire(policy.repertoire().clone())
+            .bom(BomMode::StripEncodedSignature);
+        for (rule, action) in policy.rules() {
+            builder = builder.action(rule, action);
+        }
+        for unit in [
+            Unit::Bytes,
+            Unit::Scalars,
+            Unit::Utf16Units,
+            Unit::Graphemes,
+        ] {
+            let bounds = policy.limit(unit);
+            if !bounds.is_empty() {
+                builder = builder.limit(unit, bounds);
+            }
+        }
+        rebuilt = builder.build().ok()?;
+        &rebuilt
+    } else {
+        policy
+    };
+    let mut operations = Vec::new();
+    let mut pending = suggestion.operations.iter();
+    while let Some(option) = pending.next() {
+        let value = match option.as_str() {
+            "--remove" | "--replace" => pending.next().map_or("", String::as_str),
+            _ => "",
+        };
+        operations.push(change_list::operation(option, value).ok()?);
+    }
+    let input_form = args.encoding.to_input(input);
+    let cleaned_slot;
+    let admitted_slot;
+    let admission = if check_only {
+        admitted_slot = checking.admit(input_form, &args.caps).ok();
+        admitted_slot.as_ref()
+    } else {
+        let recipe = Recipe::new(edition, operations).ok()?;
+        cleaned_slot = transform::clean(&recipe, checking, input_form, &args.caps).ok();
+        cleaned_slot.as_ref().map(transform::Cleaned::admission)
+    };
+    let remains = admission.map(|admission| match admission {
+        Admission::Pass(_) => Vec::new(),
+        Admission::Refuse(still) => render::still_refused(edition, still),
+    });
+    Some(render::Hint {
+        command: change_list::shell_line(&words),
+        check_only,
+        in_line: suggestion.in_line,
+        ligatures: suggestion.ligatures,
+        remains,
     })
 }
 
@@ -2673,11 +2883,60 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     Ok(tally.exit())
 }
 
+/// The input that standard output writes to, if any: a shell redirection such as
+/// `text-inspect --write f > f` empties the file before the program starts, so there is nothing
+/// left to check and the output would land on the input.
+#[cfg(unix)]
+fn output_onto_input(args: &Args, stdout: &Stdout) -> Option<String> {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+    let output = stdout.file_identity()?;
+    let same = |meta: std::fs::Metadata| (meta.dev(), meta.ino()) == output;
+    let mut paths: Vec<&OsStr> = Vec::new();
+    match &args.operation {
+        Operation::Batch(_) => {
+            paths.extend(args.inputs.paths.iter().map(OsString::as_os_str));
+            paths.extend(args.inputs.list.as_ref().map(|(list, _)| list.as_os_str()));
+        }
+        Operation::Anatomy { path, .. } | Operation::Explain { path, .. } => paths.push(path),
+        Operation::Compare(before, after) => paths.extend([before.as_os_str(), after.as_os_str()]),
+        _ => return None,
+    }
+    let reads_stdin = paths.is_empty() || paths.iter().any(|path| *path == "-");
+    if reads_stdin
+        && let Ok(stdin) = io::stdin().as_fd().try_clone_to_owned()
+        && File::from(stdin).metadata().is_ok_and(same)
+    {
+        return Some("the file standard input reads".to_owned());
+    }
+    paths
+        .into_iter()
+        .filter(|path| *path != "-")
+        .find(|path| std::fs::metadata(path).is_ok_and(same))
+        .map(|path| format!("the input {}", quote(path)))
+}
+
+#[cfg(not(unix))]
+fn output_onto_input(_: &Args, _: &Stdout) -> Option<String> {
+    None
+}
+
 fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
         Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
     };
+    if let Some(input) = output_onto_input(args, stdout) {
+        let write = if args.writing == Writing::Stdout {
+            "write the accepted text with --in-place, or with -o PATH to another file"
+        } else {
+            "send the report to another file"
+        };
+        return Err(CliError::usage(format!(
+            "standard output writes to {input}: a shell redirection empties the file before \
+             text-inspect reads it, so it may already be empty; restore it, then {write}"
+        )));
+    }
     let mut out = render::Output::new(args.report_bytes);
     let status = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {
