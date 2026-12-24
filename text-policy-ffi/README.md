@@ -552,11 +552,16 @@ The bindings check the input cap before they copy the input. A `tp_options_t` wi
 
 Every range is half-open, from `start` up to but not including `end`, written in JSON as the pair `[start, end]`, in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations, a change's `original`) in the input as passed, a repair's `surviving` in the accepted text and a change's `output` in the result as returned, and a cleaning's admission in its proposed text as returned. Only a repair's `before` and the ranges of a transform history always count UTF-8 bytes, of texts the caller never holds. Every admission record, a pass's and a refusal's, names the input's form in `ingress`: its `encoding` and the `offset_unit` its input ranges count in, so a stored record reads alone. So do the findings, check and cleaning records. The units are:
 
-- **C:** bytes of a byte input, any consumed byte-order mark included, and UTF-16 code units of `tp_*_utf16`; `surviving`, a change's `output` and a cleaning's admission in UTF-8 bytes of the text they point into. `tp_refusal_info_t.offset_unit` gives the unit without JSON.
+- **C:** bytes of a byte input, any consumed byte-order mark included, and UTF-16 code units of `tp_*_utf16`; `surviving`, a change's `output` and a cleaning's admission in UTF-8 bytes of the text they point into. `tp_refusal_info_t` gives the unit, `offset_unit`, and the consumed mark's length in it, `signature_len`, without JSON; native code units never have a consumed mark, since a leading U+FEFF in them is text.
 - **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code points of the `str` they point into.
 - **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code units of the string they point into.
 
 A browser counts UTF-16 code units, as `textarea.setSelectionRange(start, end)` does, so a Python server that highlights a refused character in a form converts each code-point range of the submitted `str` with `tp.utf16_range(value, start, end)`. For `"e\u0301\U0001F600x\u200b!"` the zero width space is at `[4, 5]` in Python and `tp.utf16_range` gives `(5, 6)`, the range JavaScript reports for the same string.
+
+A C server converts a byte range of UTF-8 input to the code units of the same text as the page holds it, without a signature: count the scalars from byte `signature_len` up to `start`, one unit for each up to U+FFFF and two for each above, and likewise up to `end`. With no signature, `signature_len` is 0. Two kinds of range need more:
+
+- **A malformed input.** An `invalid_encoding` violation covers the first malformed bytes, which have no UTF-16 equivalent. Convert its `start`, before which the input is valid, and highlight one unit there: a page that decodes the bytes with `TextDecoder` puts one U+FFFD in their place, since it replaces the same maximal subpart the range covers.
+- **A disjoint location.** `tp_violation_t` gives a `TP_LOCATION_DISJOINT` violation's covering range, which includes the text between its spans. The separate spans are only in the record's JSON, as `location.spans`.
 
 A browser submits a form's line breaks as CRLF, though the textarea's `value` holds LF, so a range computed for the posted value lies one unit further on for each line break before it. Replace each CRLF with LF before you admit a posted value, as `value.replace("\r\n", "\n")`, and store and highlight that text.
 
@@ -769,7 +774,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp_admit_bytes(policy, encoding, input, len, options, diagnostic, admission)`, `tp_admit_utf16(...)` | Admit a value |
 | `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`; treat any other value as no decision |
 | `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
-| `tp_admission_refusal_info(admission, info)` | How many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, and the input's encoding and offset unit; `UNSUPPORTED` for a pass |
+| `tp_admission_refusal_info(admission, info)` | How many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, the input's encoding and offset unit, and the consumed byte-order mark's length; `UNSUPPORTED` for a pass |
 | `tp_admission_violation(admission, index, violation)` | A refusal's violation, for `index` below `kept`: its location kind and range, its reason kind and catalogue ID, its rule and, for a limit, its unit, bound and actual length; `INVALID_ARGUMENT` at or past `kept`, and for a struct whose `size` was not set |
 | `tp_admission_json(admission, buf, cap, len)` | The whole record as JSON |
 | `tp_experimental_api(version)`, `tp_experimental_v7()` | The experimental tier-7 table, or `NULL` when the library has no tier 7; call every experimental function through it |

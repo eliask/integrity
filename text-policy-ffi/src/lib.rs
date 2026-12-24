@@ -333,7 +333,8 @@ impl Default for tp_diagnostic_t {
 
 /// What a refusal is, without JSON: how many violations `tp_admission_violation()` reads and
 /// how many there are in all, the stage that failed, the repair pass's rule for a repair stage,
-/// and the input's encoding and offset unit, in which every location counts.
+/// the input's encoding and offset unit, in which every location counts, and the length in that
+/// unit of the byte-order mark ingress consumed, which every location counts too.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_refusal_info_t {
@@ -345,6 +346,7 @@ pub struct tp_refusal_info_t {
     pub repair_rule_len: usize,
     pub encoding: TpEncoding,
     pub offset_unit: TpOffsetUnit,
+    pub signature_len: u64,
 }
 
 impl Default for tp_refusal_info_t {
@@ -358,6 +360,7 @@ impl Default for tp_refusal_info_t {
             repair_rule_len: 0,
             encoding: 0,
             offset_unit: 0,
+            signature_len: 0,
         }
     }
 }
@@ -376,9 +379,9 @@ const POLICY_ERROR_SIZE_1_0: usize = 40;
 /// length: 88 bytes on LP64, 72 on WebAssembly.
 const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>() + 24;
 const DIAGNOSTIC_SIZE_1_0: usize = 8 + 3 * size_of::<usize>();
-/// 48 bytes on LP64, 40 on WebAssembly.
+/// 56 bytes on LP64, 48 on WebAssembly, where `total` after the 4-byte `kept` is padded to 8.
 const REFUSAL_INFO_SIZE_1_0: usize =
-    24 + 3 * size_of::<usize>() + if size_of::<usize>() == 4 { 4 } else { 0 };
+    32 + 3 * size_of::<usize>() + if size_of::<usize>() == 4 { 4 } else { 0 };
 
 /// An inspection request, exact for the tier whose table takes it: a tier that changes it is a
 /// new tier, so it carries no version or size of its own.
@@ -2125,8 +2128,8 @@ pub unsafe extern "C" fn tp_admission_violation(
 
 /// Write what the refusal is to `*out_info`: how many violations `tp_admission_violation()`
 /// reads (`kept`) and how many there are in all (`total`), the stage that failed with the repair
-/// pass's rule for a repair stage, and the input's encoding and offset unit, in which every
-/// location counts.
+/// pass's rule for a repair stage, the input's encoding and offset unit, in which every location
+/// counts, and the consumed byte-order mark's length in that unit.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
@@ -2181,6 +2184,9 @@ pub unsafe extern "C" fn tp_admission_refusal_info(
             repair_rule_len,
             encoding,
             offset_unit,
+            signature_len: ingress
+                .consumed_signature()
+                .map_or(0, |signature| signature.len() as u64),
             ..tp_refusal_info_t::default()
         };
         // SAFETY: `out_info` is writable, and its size was checked above.

@@ -239,14 +239,16 @@ extern "C" {
  * FFI guide gives the complete grammar. Every range is half-open,
  * `[start,end)`, written in JSON as the array `[start,end]`. Input locations
  * count in the input's own units, bytes of a byte input or UTF-16 code units
- * of `tp_admit_utf16()`, which every record names in its `ingress`, so a
- * stored record reads alone. Within one major version an admission record
- * keeps every member, type and value listed here; a reader must ignore
- * members it does not know, which a later release may add. A pinned policy
- * string's record never changes: a value the reader's documentation does not
- * list can come only from a policy string naming an edition or definition
- * newer than the reader, and the outcome and accepted text stay valid. Show
- * it as given.
+ * of `tp_admit_utf16()`, from the first unit passed, a consumed byte-order
+ * mark included, which every record names in its `ingress`, so a stored
+ * record reads alone. A `TP_LOCATION_DISJOINT` violation's separate spans are
+ * only in the JSON; `tp_violation_t` gives the range covering them. Within one
+ * major version an admission record keeps every member, type and value listed
+ * here; a reader must ignore members it does not know, which a later release
+ * may add. A pinned policy string's record never changes: a value the reader's
+ * documentation does not list can come only from a policy string naming an
+ * edition or definition newer than the reader, and the outcome and accepted
+ * text stay valid. Show it as given.
  *
  * WebAssembly: `tp_wasm_alloc()` returns 8-byte aligned memory (a non-null
  * aligned sentinel for size 0) or `NULL`; free it with `tp_wasm_dealloc()` and
@@ -480,8 +482,13 @@ typedef struct tp_diagnostic_t {
  * from 0 to `kept - 1`; `total`, how many there are in all, so `total > kept`
  * says the list was cut (a refusal keeps its first 64); the `stage` that
  * failed, with the repair pass's rule ID for `TP_STAGE_REPAIR` (`NULL` and 0
- * otherwise, borrowed from the library); and the input's `encoding` and the
- * `offset_unit` every location counts in.
+ * otherwise, borrowed from the library); the input's `encoding` and the
+ * `offset_unit` every location counts in; and `signature_len`, the length in
+ * those units of the byte-order mark that `TP_BOM_STRIP` consumed at the start
+ * of the input: 3 bytes of UTF-8, 2 of UTF-16LE or UTF-16BE, and otherwise 0,
+ * always for native code units, whose leading U+FEFF is text. Locations count
+ * from the first unit passed, the signature included: subtract `signature_len`
+ * to index a copy of the text without it.
  */
 typedef struct tp_refusal_info_t {
     uint32_t size;
@@ -492,8 +499,9 @@ typedef struct tp_refusal_info_t {
     size_t repair_rule_len;
     tp_encoding_t encoding;
     tp_offset_unit_t offset_unit;
+    uint64_t signature_len;
 } tp_refusal_info_t;
-#define TP_REFUSAL_INFO_INIT {sizeof(tp_refusal_info_t), 0, 0, 0, NULL, 0, 0, 0}
+#define TP_REFUSAL_INFO_INIT {sizeof(tp_refusal_info_t), 0, 0, 0, NULL, 0, 0, 0, 0}
 
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;

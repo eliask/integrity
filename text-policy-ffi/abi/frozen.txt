@@ -3,4 +3,4 @@
 # never change, and an addition takes a newer minor version. The first publication is ABI 1.0;
 # nothing is released yet, so changing it before that publication means recording its new digest
 # here, on purpose.
-1.0 93b815755697024c41293df143fbdacdd47174ee4a6f2536e7da333cf69ff270
+1.0 4547938bc2241acef07bb1270e80bb5902ec1876774c67a27bda42c476489e8a

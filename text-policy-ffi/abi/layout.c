@@ -58,5 +58,6 @@ int main(void) {
     MEMBER(tp_refusal_info_t, repair_rule_len);
     MEMBER(tp_refusal_info_t, encoding);
     MEMBER(tp_refusal_info_t, offset_unit);
+    MEMBER(tp_refusal_info_t, signature_len);
     return 0;
 }

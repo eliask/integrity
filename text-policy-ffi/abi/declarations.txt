@@ -105,6 +105,7 @@
 1.0 member tp_refusal_info_t.repair_rule_len size_t
 1.0 member tp_refusal_info_t.encoding tp_encoding_t
 1.0 member tp_refusal_info_t.offset_unit tp_offset_unit_t
+1.0 member tp_refusal_info_t.signature_len uint64_t
 1.0 function tp_abi_version() -> uint32_t
 1.0 function tp_status_name(tp_status_t) -> const char*
 1.0 function tp_policy_error_is_unavailable(tp_policy_error_kind_t) -> uint8_t

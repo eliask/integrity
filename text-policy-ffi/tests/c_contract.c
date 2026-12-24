@@ -7,6 +7,8 @@
  * - a refusal is enumerated by its count, a missing initializer is an error and never the end of
  *   the list, and 120 violations keep 64 with a total of 120;
  * - the refusal information names each stage as the record's `at` does, and the input's units;
+ * - a consumed byte-order mark's length is in the refusal information, in the input's units, and
+ *   every location counts it, in each encoding;
  * - a struct one byte below its first published size is refused and left unwritten;
  * - an empty accepted text is read by its length.
  *
@@ -376,6 +378,60 @@ int main(void) {
               "an empty accepted text has length 0");
         tp_admission_free(a);
         tp_policy_free(short_field);
+    }
+
+    /* A consumed signature: its length in the input's units, which every location counts, as the
+       record's `consumed_signature` says. */
+    {
+        TpPolicyBuilder *b = NULL;
+        TpPolicy *strip = NULL;
+        tp_policy_builder_new(TP_STR(EDITION), &b);
+        tp_policy_builder_preset(b, TP_STR("prose@1"));
+        tp_policy_builder_bom(b, TP_BOM_STRIP);
+        check(tp_policy_builder_build(b, &strip) == TP_STATUS_OK, "a policy that strips a signature");
+        tp_policy_builder_free(b);
+        tp_options_t options = TP_OPTIONS_INIT;
+        tp_options_for_max_input(64, &options);
+        /* 'a' then U+202E, with and without a signature. */
+        static const struct {
+            tp_encoding_t encoding;
+            const char *bytes;
+            size_t len;
+            uint64_t signature, start;
+            const char *record;
+        } cases[] = {
+            {TP_ENCODING_UTF8, "\xef\xbb\xbf" "a\xe2\x80\xae", 7, 3, 4, "\"consumed_signature\":[0,3]"},
+            {TP_ENCODING_UTF8, "a\xe2\x80\xae", 4, 0, 1, "\"consumed_signature\":null"},
+            {TP_ENCODING_UTF16_LE, "\xff\xfe" "a\0\x2e\x20", 6, 2, 4, "\"consumed_signature\":[0,2]"},
+            {TP_ENCODING_UTF16_BE, "\xfe\xff" "\0a\x20\x2e", 6, 2, 4, "\"consumed_signature\":[0,2]"},
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            TpAdmission *a = NULL;
+            tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+            tp_violation_t v = TP_VIOLATION_INIT;
+            char json[2048];
+            size_t json_len = 0;
+            check(tp_admit_bytes(strip, cases[i].encoding, (const uint8_t *)cases[i].bytes, cases[i].len, &options, 0, &a)
+                          == TP_STATUS_OK
+                      && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && tp_admission_violation(a, 0, &v) == TP_STATUS_OK
+                      && tp_admission_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
+                  "a refusal with or without a signature");
+            json[json_len] = '\0';
+            check(info.signature_len == cases[i].signature && v.start == cases[i].start
+                      && strstr(json, cases[i].record) != NULL,
+                  "the signature's length, counted by every location, as the record says");
+            tp_admission_free(a);
+        }
+        const uint16_t units[] = {0xFEFF, 'a', 0x202E};
+        TpAdmission *a = NULL;
+        tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+        tp_violation_t v = TP_VIOLATION_INIT;
+        check(tp_admit_utf16(strip, units, 3, &options, 0, &a) == TP_STATUS_OK
+                  && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && tp_admission_violation(a, 0, &v) == TP_STATUS_OK
+                  && info.offset_unit == TP_OFFSET_UNIT_UTF16 && info.signature_len == 0 && v.start == 2,
+              "native code units have no signature: a leading U+FEFF is text");
+        tp_admission_free(a);
+        tp_policy_free(strip);
     }
 
     /* A struct one byte below its first published size, which is this header's: refused, and
