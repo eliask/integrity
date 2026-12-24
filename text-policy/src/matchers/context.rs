@@ -163,7 +163,6 @@ pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet 
     set
 }
 
-
 /// Scalars a U+200B's context test looks past on both sides: further U+200B and the
 /// characters `paste-debris@1` deletes wherever they stand next to one. A U+2060 beside a U+200B
 /// is never in word-joining context, so it is always among them.
@@ -308,7 +307,11 @@ pub(crate) fn is_word_joining(edition: Edition, before: Option<char>, after: Opt
 /// before it: `base` is an Arabic-script letter that joins (Joining_Type D, R, L or C) and
 /// `next` an Arabic-script combining mark. The Unicode Standard leaves the display of that order
 /// undefined (section 9.2, "Joiners").
-pub(crate) fn is_mark_after_joiner(edition: Edition, base: Option<char>, next: Option<char>) -> bool {
+pub(crate) fn is_mark_after_joiner(
+    edition: Edition,
+    base: Option<char>,
+    next: Option<char>,
+) -> bool {
     let unicode = edition.unicode();
     let arabic = resolve_script_set(edition, &["Arab"]);
     base.is_some_and(|base| {
@@ -317,7 +320,10 @@ pub(crate) fn is_mark_after_joiner(edition: Edition, base: Option<char>, next: O
             .is_some_and(|scripts| scripts.intersects(arabic))
             && matches!(
                 unicode.joining_type(base),
-                JoiningType::Dual | JoiningType::Right | JoiningType::Left | JoiningType::JoinCausing
+                JoiningType::Dual
+                    | JoiningType::Right
+                    | JoiningType::Left
+                    | JoiningType::JoinCausing
             )
     }) && next.is_some_and(|next| {
         unicode.is_mark(next)

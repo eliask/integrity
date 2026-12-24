@@ -93,7 +93,11 @@ fn class_2_hidden_content() {
     // A word joiner beside a space or another invisible character is a joiner, never counted
     // under the zero width space; between two visible characters it is typography.
     assert_reasons("pay\u{2060} pal", Outcome::Attention, &[Joiner]);
-    assert_reasons("pay\u{2060}\u{2060}pal", Outcome::Attention, &[Joiner, Joiner]);
+    assert_reasons(
+        "pay\u{2060}\u{2060}pal",
+        Outcome::Attention,
+        &[Joiner, Joiner],
+    );
     assert_reasons("pay\u{FEFF}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200C}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200D}pal", Outcome::Attention, &[Joiner]);

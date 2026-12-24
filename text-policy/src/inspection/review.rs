@@ -1144,7 +1144,13 @@ impl Classifier<'_> {
             '\u{FFFC}' => Reason::ObjectPlaceholder,
             // A script's first two bytes must be #! for the system to run the interpreter it
             // names, so a signature before them stops the script from running as one.
-            '\u{FEFF}' if at == 0 && self.text.get(3..).is_some_and(|rest| rest.starts_with("#!")) => {
+            '\u{FEFF}'
+                if at == 0
+                    && self
+                        .text
+                        .get(3..)
+                        .is_some_and(|rest| rest.starts_with("#!")) =>
+            {
                 Reason::BomBeforeShebang
             }
             '\u{FEFF}' if at == 0 => match self.medium {

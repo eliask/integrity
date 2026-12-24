@@ -540,7 +540,13 @@ fn joiner_contexts_match_unicode_data() {
                 ),
                 // Directly before a combining mark a ZWNJ is never debris; only a virama before it
                 // explains it there.
-                (None, '\u{200C}', Some(c), alone && !mark(c), cursive_pair(c, c)),
+                (
+                    None,
+                    '\u{200C}',
+                    Some(c),
+                    alone && !mark(c),
+                    cursive_pair(c, c),
+                ),
             ] {
                 text.extend(prefix);
                 text.push(c);

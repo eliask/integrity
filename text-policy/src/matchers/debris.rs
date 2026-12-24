@@ -3,8 +3,8 @@
 //! that no line break falls there.
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
-    is_jamo_separation, is_word_joining,
+    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan, is_jamo_separation,
+    is_word_joining,
 };
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
@@ -30,12 +30,8 @@ pub(super) fn paste_debris(
                 spaces.classify(edition, text, end)?,
                 ZeroWidthSpaceContext::WordBreak | ZeroWidthSpaceContext::JamoSeparation
             ),
-            '\u{200C}' => {
-                non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris
-            }
-            '\u{2060}' => {
-                !is_word_joining(edition, prev, next) && !is_jamo_separation(prev, next)
-            }
+            '\u{200C}' => non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris,
+            '\u{2060}' => !is_word_joining(edition, prev, next) && !is_jamo_separation(prev, next),
             '\u{FEFF}' => true,
             _ => false,
         };

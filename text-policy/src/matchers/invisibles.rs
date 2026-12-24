@@ -4,9 +4,9 @@
 use bounded_unicode::{JoiningType, MajorCategory};
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
-    is_direction_mark, is_jamo_separation, is_mark_after_joiner, is_registered_variation,
-    is_word_joining, resolve_script_set,
+    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan, is_direction_mark,
+    is_jamo_separation, is_mark_after_joiner, is_registered_variation, is_word_joining,
+    resolve_script_set,
 };
 use super::{Emit, Event, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
@@ -194,7 +194,9 @@ pub(super) fn invisibles(
                 {
                     let mut ahead = rest.char_indices();
                     let sequence = match (ahead.next(), ahead.next()) {
-                        _ if prev_base == Some(LAM) && next.is_some_and(|c| LIGATURE_ALEFS.contains(&c)) => {
+                        _ if prev_base == Some(LAM)
+                            && next.is_some_and(|c| LIGATURE_ALEFS.contains(&c)) =>
+                        {
                             Some(0)
                         }
                         (Some((_, '\u{200C}')), Some((_, letter))) if arabic_letter(letter) => {
@@ -230,8 +232,10 @@ pub(super) fn invisibles(
                 // Grapheme Joiner").
                 let reordering = scalar == CGJ
                     && prev_scalar.zip(next).is_some_and(|(before, after)| {
-                        let (before, after) =
-                            (unicode.combining_class(before), unicode.combining_class(after));
+                        let (before, after) = (
+                            unicode.combining_class(before),
+                            unicode.combining_class(after),
+                        );
                         after > 0 && before > after
                     });
                 // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").

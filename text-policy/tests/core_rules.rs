@@ -1768,7 +1768,10 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
     assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
     // The other letterlike compatibility forms tagged <compat> stay outside the rule: the numero
     // and Celsius signs, a parenthesized letter, a Kangxi radical and the long s.
-    assert!(passes(&profile, "\u{2116} \u{2103} \u{249C} \u{2F00} \u{017F}"));
+    assert!(passes(
+        &profile,
+        "\u{2116} \u{2103} \u{249C} \u{2F00} \u{017F}"
+    ));
 
     for (text, scalar, tag) in [
         ("𝐀", '𝐀', DecompositionTag::Font),
@@ -2830,8 +2833,16 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     // repeated word break.
     for (input, repaired, repeated) in [
         ("ไทย\u{200B}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(12, 15)]),
-        ("ไทย\u{200B}\u{200B}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(12, 15), (15, 18)]),
-        ("ไทย\u{200B}\u{FEFF}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(15, 18)]),
+        (
+            "ไทย\u{200B}\u{200B}\u{200B}ลาว",
+            "ไทย\u{200B}ลาว",
+            vec![(12, 15), (15, 18)],
+        ),
+        (
+            "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
+            "ไทย\u{200B}ลาว",
+            vec![(15, 18)],
+        ),
     ] {
         assert_eq!(accept(&combined, input).as_str(), repaired, "{input:?}");
         assert_eq!(accept(&combined, repaired).as_str(), repaired, "{input:?}");
@@ -2839,10 +2850,12 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         let kinds: Vec<_> = refused
             .violations()
             .iter()
-            .filter_map(|violation| match (violation.reason(), violation.location()) {
-                (Reason::Rule { kind, .. }, Location::Exact(range)) => Some((*kind, range)),
-                _ => None,
-            })
+            .filter_map(
+                |violation| match (violation.reason(), violation.location()) {
+                    (Reason::Rule { kind, .. }, Location::Exact(range)) => Some((*kind, range)),
+                    _ => None,
+                },
+            )
             .filter(|(kind, _)| matches!(kind, MatchKind::RepeatedWordBreak { .. }))
             .map(|(_, range)| (range.start, range.end))
             .collect();

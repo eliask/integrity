@@ -1624,7 +1624,9 @@ fn is_word_break(before: char, after: char) -> Result<bool, String> {
         .or_else(|| unicode.mark_scripts(before));
     let after_scripts = unicode.letter_scripts(after);
     let japanese_break = before_scripts.zip(after_scripts).is_some_and(|(b, a)| {
-        b.intersects(japanese) && a.intersects(japanese) && (b.intersects(kana) || a.intersects(kana))
+        b.intersects(japanese)
+            && a.intersects(japanese)
+            && (b.intersects(kana) || a.intersects(kana))
     });
     Ok(japanese_break || (is_se_asian(before, true)? && is_se_asian(after, false)?))
 }
@@ -1724,8 +1726,9 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
                 }
             }
             '\u{200C}' => {
-                let before_mark = after
-                    .is_some_and(|a| Edition::U18_0_2026.unicode().major_category(a) == MajorCategory::Mark);
+                let before_mark = after.is_some_and(|a| {
+                    Edition::U18_0_2026.unicode().major_category(a) == MajorCategory::Mark
+                });
                 if before_mark || !is_declared_empty_zwnj(&body[..i], &body[i + 1..]) {
                     out.push(ch);
                 }
@@ -2879,12 +2882,16 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                             .mark_scripts(p)
                             .is_some_and(|s| s.intersects(se_asian))
                 });
-                let next_ok = chars.as_str().chars().find(|&n| n != '\u{200B}').is_some_and(|n| {
-                    Edition::U18_0_2026
-                        .unicode()
-                        .letter_scripts(n)
-                        .is_some_and(|s| s.intersects(se_asian))
-                });
+                let next_ok = chars
+                    .as_str()
+                    .chars()
+                    .find(|&n| n != '\u{200B}')
+                    .is_some_and(|n| {
+                        Edition::U18_0_2026
+                            .unicode()
+                            .letter_scripts(n)
+                            .is_some_and(|s| s.intersects(se_asian))
+                    });
                 if prev_ok && next_ok {
                     out.push(ch);
                 }

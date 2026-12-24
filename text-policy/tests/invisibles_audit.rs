@@ -104,7 +104,12 @@ fn the_case_list_is_well_formed() {
     let kinds: HashMap<&str, &str> = cases.iter().map(|case| (case.id, case.kind)).collect();
     assert_eq!(kinds.len(), cases.len(), "duplicate case ids");
     for case in &cases {
-        assert!(KINDS.contains(&case.kind), "{}: kind {}", case.id, case.kind);
+        assert!(
+            KINDS.contains(&case.kind),
+            "{}: kind {}",
+            case.id,
+            case.kind
+        );
         assert!(
             matches!(case.later, "" | "keep"),
             "{}: later is empty or keep",
