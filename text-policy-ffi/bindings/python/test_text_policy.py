@@ -1195,7 +1195,7 @@ class TestReference(unittest.TestCase):
         scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
         exec(snippet, scope)
         with scope["policy"] as policy:  # type: ignore[attr-defined]
-            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u200fb", "direction-marks@1", [1, 2])):
+            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u00a0b", "space-variants@1", [1, 2])):
                 with self.subTest(value=value):
                     refused = policy.admit(value, policy.options_for_text(40))
                     self.assertIsInstance(refused, tp.Refused)

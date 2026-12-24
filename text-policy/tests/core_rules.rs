@@ -1914,7 +1914,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("☺\u{FE0E}\u{0301}", 3..6, scalar_kind('\u{FE0E}')),
         ("👩\u{200D}🍏", 4..7, scalar_kind('\u{200D}')),
         ("👩\u{200D}🔬\u{0301}", 4..7, scalar_kind('\u{200D}')),
-        ("\u{0600}1", 0..2, scalar_kind('\u{0600}')),
         ("\u{3164}", 0..3, scalar_kind('\u{3164}')),
         ("\u{206A}", 0..3, scalar_kind('\u{206A}')),
         (
@@ -3494,15 +3493,30 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
         assert!(passes(&bidi, inside.as_str()), "{inside:?}");
         assert!(passes(&invisibles, inside.as_str()), "{inside:?}");
     }
-    // label@1 repairs the rule: a name-final mark goes, and the name passes with one repair.
+    // label@1 rejects the rule: a mark controls reading order, so removing it could change what
+    // readers see, and the refusal says so. A field that chooses the repair removes it.
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let accepted = accept(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
+    let refused = refuse(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
+    assert_eq!(witnesses(&refused), ["direction-marks@1 E[6,9)"]);
+    let findings = refused.findings(Edition::U18_0_2026);
+    let explanation = findings.get(0).unwrap().explanation().unwrap();
+    assert!(
+        explanation.next_step.contains("controls reading order"),
+        "{}",
+        explanation.next_step
+    );
+    assert_eq!(witnesses(&refuse(&label, "a\u{200F}b")), ["direction-marks@1 E[1,4)"]);
+    let chosen = label
+        .into_builder()
+        .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
+        .build()
+        .unwrap();
+    let accepted = accept(&chosen, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
     assert_eq!(accepted.as_str(), "\u{05D3}\u{05D5}\u{05D3}");
-    assert_eq!(accept(&label, "a\u{200F}b").as_str(), "ab");
 }
 
 #[test]
@@ -3693,6 +3707,52 @@ fn detached_marks_pass_over_format_extenders() {
     assert_eq!(
         witnesses(&refuse(&emoji, "(\u{1F3FB})")),
         ["emoji@1 E[1,5)"]
+    );
+}
+
+/// The 13 prepended concatenation marks (`Prepended_Concatenation_Mark`, PropList.txt) are visible
+/// signs that span what follows them, so `invisibles@1` passes them alone and in context, and every
+/// preset keeps them unchanged; their general category stays Cf. U+070F SYRIAC ABBREVIATION MARK
+/// is an overline stroke over the letters after it: HarfBuzz draws it with Noto Sans Syriac alone
+/// and over two letters, so it is no invisible misuse either.
+#[test]
+fn prepended_concatenation_marks_are_visible_signs() {
+    let marks = [
+        '\u{0600}', '\u{0601}', '\u{0602}', '\u{0603}', '\u{0604}', '\u{0605}', '\u{06DD}',
+        '\u{070F}', '\u{0890}', '\u{0891}', '\u{08E2}', '\u{110BD}', '\u{110CD}',
+    ];
+    let invisibles = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    for mark in marks {
+        assert!(Edition::U18_0_2026.classes(mark).contains(Class::Format), "{mark:?}");
+        for text in [
+            mark.to_string(),
+            format!("{mark}\u{0661}\u{0662}\u{0663}"),
+            format!("a {mark} b"),
+        ] {
+            assert!(passes(&invisibles, text.as_str()), "{text:?}");
+            assert!(inspected_matches(RuleId::INVISIBLES_V1, &text).is_empty(), "{text:?}");
+        }
+    }
+    // Every preset keeps them, alone and in context: an Arabic year sign before digits, a Syriac
+    // abbreviation over two letters and a Kaithi number sign before a letter.
+    for preset in PresetId::ALL {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(*preset)
+            .build()
+            .unwrap();
+        for text in [
+            "\u{0601}\u{0661}\u{0664}\u{0664}\u{0665}",
+            "\u{070F}\u{0710}\u{0712}",
+            "\u{070F}",
+            "\u{110BD}\u{11083}",
+        ] {
+            assert_eq!(accept(&policy, text).as_str(), text, "{preset} {text:?}");
+        }
+    }
+    // Other format characters are still invisible.
+    assert_eq!(
+        witnesses(&refuse(&invisibles, "\u{0661}\u{200B}\u{0662}")),
+        ["invisibles@1 E[2,5)"]
     );
 }
 

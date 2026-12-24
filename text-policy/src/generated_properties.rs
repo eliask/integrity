@@ -321,6 +321,17 @@ pub(super) static EMOJI_MODIFIERS: &[(u32, u32, bool)] = &[
 ];
 
 #[rustfmt::skip]
+pub(super) static PREPENDED_CONCATENATION_MARKS: &[(u32, u32, bool)] = &[
+    (0x600, 0x605, true),
+    (0x6DD, 0x6DD, true),
+    (0x70F, 0x70F, true),
+    (0x890, 0x891, true),
+    (0x8E2, 0x8E2, true),
+    (0x110BD, 0x110BD, true),
+    (0x110CD, 0x110CD, true),
+];
+
+#[rustfmt::skip]
 pub(super) static LATIN_LIGATURES: &[(u32, &str)] = &[
     (0xFB00, "ff"),
     (0xFB01, "fi"),

@@ -167,6 +167,9 @@ fn class_5_is_described_only() {
         [(SpaceVariant, 1), (WordJoiner, 2)]
     );
     assert!(reasons(&string("a\u{2060}\u{2009}b")).contains(&Joiner));
+    // A prepended concatenation mark is a visible sign, not an invisible character.
+    assert_reasons("\u{0600}\u{0661}\u{0662}", Outcome::Clear, &[]);
+    assert_reasons("\u{070F}\u{0710}\u{0712}", Outcome::Clear, &[]);
     // A skin-tone swatch alone is an emoji, not a detached mark.
     assert_reasons("cp=\"\u{1F3FB}\"", Outcome::Clear, &[Emoji]);
     // Registered emoji sequences, joiners after a virama and Thai word breaks are no finding.

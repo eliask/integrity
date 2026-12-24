@@ -409,7 +409,7 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 
 ### Tell the user instead of repairing
 
-A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a direction mark, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
+A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a soft hyphen, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
 
 ```python
 def refuse_repairs(preset):
@@ -420,7 +420,7 @@ def refuse_repairs(preset):
 policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
 ```
 
-For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+For `label@1` these are `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u00a0b"` by `space-variants@1` at `[1, 2]` instead of accepted as `"a b"`. `label@1` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks@1` at `[1, 2]`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 

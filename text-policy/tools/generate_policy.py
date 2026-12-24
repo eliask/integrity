@@ -190,6 +190,21 @@ def emoji_table(out, data):
     return emoji
 
 
+def prepended_concatenation_mark_table(out, data):
+    """Scalars with the Prepended_Concatenation_Mark property (PropList.txt): visible signs that
+    span the digits or letters after them, such as the Arabic number sign U+0600, which
+    `invisibles@1` leaves alone although their category is Cf."""
+    marks = [False] * LIMIT
+    for field, prop, *_ in rows(data, "PropList.txt"):
+        if prop == "Prepended_Concatenation_Mark":
+            start, end = span(field)
+            marks[start:end + 1] = [True] * (end + 1 - start)
+    assert sum(marks) == 13
+    table(out, "PREPENDED_CONCATENATION_MARKS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(marks)
+    ))
+
+
 def emoji_modifier_table(out, data):
     """Scalars with the Emoji_Modifier property (emoji-data.txt), the skin-tone swatches, which
     have an appearance of their own, so `detached-marks@1` passes one that stands alone."""
@@ -686,6 +701,7 @@ def generate(data, out):
     width_table(out, unicode_data)
     emoji = emoji_table(out, data)
     emoji_modifier_table(out, data)
+    prepended_concatenation_mark_table(out, data)
     ligature_table(out, unicode_data)
     compatibility_table(out, unicode_data, masks, styled, emoji)
     repertoire_tables(data, out, unicode_data, masks, styled)

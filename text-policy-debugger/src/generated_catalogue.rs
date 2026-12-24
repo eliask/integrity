@@ -617,7 +617,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_refusal: None,
                 expect_rule: None,
                 expect_span: None,
-                note: "The name displays the same without the mark, and compares equal to the name typed without it.",
+                note: "A field that chooses the repair compares the name equal to the name typed without the mark; beside other text, punctuation or digits the name can then read in another order.",
             },
             ExampleDoc {
                 id: "direction-marks-filename-repair-pass",

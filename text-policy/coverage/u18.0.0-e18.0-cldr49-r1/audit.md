@@ -67,7 +67,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
 | `rule/bidi-controls@1` | 9 | 2 | Cf 9 |
 | `rule/direction-marks@1` | 3 | 2 | Cf 3 |
-| `rule/invisibles@1` | 4,202 | 23 | Cn 3,769, Mn 263, Cf 166, Lo 4 |
+| `rule/invisibles@1` | 4,189 | 16 | Cn 3,769, Mn 263, Cf 153, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |

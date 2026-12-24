@@ -5414,6 +5414,74 @@
       }
     },
     {
+      "id": "direction-marks-label-name-final-refuse",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:f0f15737491b8b1e",
+      "input": {
+        "kind": "str",
+        "text": "\u05d3\u05d5\u05d3\u200f"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "direction-marks@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u05d3\u05d5\u05d3\u200f"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    6,
+                    9
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT MARK",
+                    "scalar": 8207
+                  },
+                  "rule": "direction-marks@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "direction-marks-label-name-final-repair",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
       "input": {

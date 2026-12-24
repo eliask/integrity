@@ -1603,9 +1603,9 @@ fn is_horiz_ws(ch: char) -> bool {
 /// The scalars a field's declared equivalence identifies with the empty spelling outright.
 /// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
 /// What an earlier pass of the field deletes before the paste repair reads the text:
-/// `label@1`'s soft hyphens and direction marks.
+/// `label@1`'s soft hyphens.
 fn deleted_before_paste(preset: PresetId, ch: char) -> bool {
-    preset == PresetId::LABEL_V1 && matches!(ch, '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
+    preset == PresetId::LABEL_V1 && ch == '\u{00AD}'
 }
 
 /// Whether the scalars outside a U+200B run make a word break: a Southeast Asian letter or mark
@@ -1700,8 +1700,7 @@ fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
 }
 
 /// A body with the field's declared spellings substituted, as `core-1.md` defines them: first
-/// delete what the field's earlier passes delete (for `label@1`, U+00AD and the direction
-/// marks); then U+FEFF is empty; U+2060 is empty unless the field is `prose@1` and it joins two
+/// delete what the field's earlier passes delete (for `label@1`, U+00AD); then U+FEFF is empty; U+2060 is empty unless the field is `prose@1` and it joins two
 /// visible characters or brackets a thin space between them; a maximal run of U+200B, U+2060 and U+FEFF between a Southeast Asian
 /// letter or mark and a Southeast Asian letter keeps one U+200B and any other U+200B is empty;
 /// and U+200C is empty beside a space, punctuation or a body edge, unless a combining mark

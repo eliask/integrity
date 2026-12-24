@@ -141,13 +141,14 @@ PRESETS = {
             [
                 *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
                 "styled-alphanumerics@1", "mixed-script-words@1", "blank-substitutes@1",
+                "direction-marks@1",
             ],
             "reject",
         ),
         **dict.fromkeys(
             [
-                *PASTE_REPAIRS, *FOLDS, "direction-marks@1", "outer-whitespace@1",
-                "latin-ligatures@1", "non-nfc@1", "word-joiners@1",
+                *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1",
+                "non-nfc@1", "word-joiners@1",
             ],
             "repair",
         ),

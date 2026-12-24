@@ -77,10 +77,10 @@ P15|legit|P15n|Hebrew|CGJ: meteg right of sheva|TUS 9.1 Meteg|05D1 05BD 034F 05B
 P15n|not||Hebrew|CGJ directly after a letter|near miss of P15|05D1 034F 05BD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P16|legit|P16n|Hebrew|CGJ: patah before hiriq (Yerushalaim ending)|TUS 23.2.4 Blocking Reordering|05DC 05B7 034F 05B4 05DD|pass|pass|pass|
 P16n|not||Hebrew|CGJ between hiriq and patah, already in canonical order|near miss of P16|05DC 05B4 034F 05B7 05DD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-P17|legit|P17n|Hebrew|LRM after Hebrew word before digit|UAX 9 implicit marks (TUS 23.2.5)|05E9 05DC 05D5 05DD 200E 0020 0035|pass|repair:direction-marks@1=05E9 05DC 05D5 05DD 0020 0035|refuse:direction-marks@1|
-P17n|not||Hebrew|two LRM in a row|near miss of P17|05E9 05DC 05D5 05DD 200E 200E 0020 0035|pass|repair:direction-marks@1=05E9 05DC 05D5 05DD 0020 0035|refuse:direction-marks@1|
-P18|legit|P18n|Arabic|ALM before digits of an Arabic formula|UAX 9 implicit marks (TUS 23.2.5)|061C 0034 0020 002D 0020 0031 0020 003D 0020 0033|pass|repair:direction-marks@1=0034 0020 002D 0020 0031 0020 003D 0020 0033|refuse:direction-marks@1|
-P18n|not||Arabic|two ALM in a row|near miss of P18|061C 061C 0034 0020 002D 0020 0031|pass|repair:direction-marks@1=0034 0020 002D 0020 0031|refuse:direction-marks@1|
+P17|legit|P17n|Hebrew|LRM after Hebrew word before digit|UAX 9 implicit marks (TUS 23.2.5)|05E9 05DC 05D5 05DD 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|
+P17n|not||Hebrew|two LRM in a row|near miss of P17|05E9 05DC 05D5 05DD 200E 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|
+P18|legit|P18n|Arabic|ALM before digits of an Arabic formula|UAX 9 implicit marks (TUS 23.2.5)|061C 0034 0020 002D 0020 0031 0020 003D 0020 0033|pass|refuse:direction-marks@1|refuse:direction-marks@1|
+P18n|not||Arabic|two ALM in a row|near miss of P18|061C 061C 0034 0020 002D 0020 0031|pass|refuse:direction-marks@1|refuse:direction-marks@1|
 I1|legit|X9|Devanagari|ZWNJ explicit virama k.ssa|TUS 12.1 Fig 12-4|0915 094D 200C 0937|pass|pass|pass|
 I2|legit|I2n|Devanagari|ZWJ half-form k.ssa|TUS 12.1 Fig 12-5|0915 094D 200D 0937|pass|pass|pass|
 I2n|not||Devanagari|ZWJ between consonants without a virama|near miss of I2|0915 200D 0937|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|

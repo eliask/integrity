@@ -1055,7 +1055,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::CONTROLS_EXCEPT_LF_V1, Reject),
         (RuleId::CR_V1, Repair),
         (RuleId::DETACHED_MARKS_V1, Reject),
-        (RuleId::DIRECTION_MARKS_V1, Repair),
+        (RuleId::DIRECTION_MARKS_V1, Reject),
         (RuleId::EXCESSIVE_MARKS_V1, Reject),
         (RuleId::HYPHEN_VARIANTS_V1, Repair),
         (RuleId::INVISIBLES_V1, Reject),

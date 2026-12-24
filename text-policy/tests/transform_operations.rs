@@ -112,6 +112,11 @@ fn unexpected_invisibles_keep_justified_joiners_and_sequences() {
     );
     // Word joiners that bracket a thin space are word-joiners@1's, as in admission and review; a
     // joiner on one side only goes.
+    // A prepended concatenation mark is a visible sign, which the selector keeps.
+    assert_eq!(
+        remove(Selector::UnexpectedInvisibles, "\u{0600}\u{0661}\u{200B}"),
+        "\u{0600}\u{0661}"
+    );
     let bracket = "a\u{2060}\u{2009}\u{2060}b";
     assert_eq!(remove(Selector::UnexpectedInvisibles, bracket), bracket);
     assert_eq!(

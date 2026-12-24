@@ -250,6 +250,18 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         Class::CancelTag,
     ];
     let mut expected = vec![UNASSIGNED; 0x110000];
+    // The prepended concatenation marks, visible signs that invisibles@1 passes.
+    let mut prepended = vec![false; 0x110000];
+    for row in rows(data!("PropList.txt")) {
+        let (field, property) = row.split_once(';').unwrap();
+        if property.trim() == "Prepended_Concatenation_Mark" {
+            let field = field.trim();
+            let (from, to) = field.split_once("..").unwrap_or((field, field));
+            let hex = |field| usize::from_str_radix(field, 16).unwrap();
+            prepended[hex(from)..=hex(to)].fill(true);
+        }
+    }
+    assert_eq!(prepended.iter().filter(|&&p| p).count(), 13);
     let mut alphanumeric = vec![false; 0x110000];
     let mut decompositions = Vec::new();
     let mut canonical_components = BTreeSet::new();
@@ -391,11 +403,13 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 let direction_mark = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
                 let refuses = match rule {
                     RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl) && !direction_mark,
-                    // U+00AD has its own rule, soft-hyphens@1.
+                    // U+00AD has its own rule, soft-hyphens@1, and the prepended concatenation
+                    // marks are visible signs.
                     RuleId::INVISIBLES_V1 => {
                         (has(Class::Format) || has(Class::DefaultIgnorable))
                             && c != '\u{00AD}'
                             && !direction_mark
+                            && !prepended[c as usize]
                     }
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     // A form feed between spaces is not alone on its line.
