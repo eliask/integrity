@@ -1604,7 +1604,7 @@ description = "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATUR
 location = "Each matched scalar"
 witness = 'a\u{FB02}'
 witness_span = [1, 4]
-repair_effect = "writes each as the letters of its compatibility decomposition, as NFKD does"
+repair_effect = "writes each as its letters, as NFKD does"
 docs_data = "Unicode 18.0.0 compatibility decompositions"
 doc_target = "text-policy/docs/policies.md#latin-ligatures"
 

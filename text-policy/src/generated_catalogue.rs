@@ -330,9 +330,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         summary: "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them.",
         description: "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block",
         content_label: None,
-        repair_effect: Some(
-            "writes each as the letters of its compatibility decomposition, as NFKD does",
-        ),
+        repair_effect: Some("writes each as its letters, as NFKD does"),
         next_step: "Type the letters separately.",
         noun: "a Latin ligature",
         found: "contains a Latin ligature",
