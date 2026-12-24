@@ -814,7 +814,46 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
   }
   validateRefusalRecord(outcome.refusal, `${label}.refusal`);
   validateChecksNotRun(outcome.checks_not_run, `${label}.checks_not_run`);
+  if (outcome.suggestion !== null) validateSuggestion(outcome.suggestion, `${label}.suggestion`);
   return outcome;
+}
+
+const VALID_SUGGESTION_TRIALS = Object.freeze(["nothing", "accepted", "refused", "not-tried", "unchecked"]);
+const VALID_SUGGESTED_OPERATIONS = Object.freeze(["remove", "replace", "collapse-spaces", "fold-width", "nfkc", "ascii-punctuation"]);
+
+/**
+ * What the engine suggests doing about a refusal: the operations it adds, each with its recipe
+ * step, the byte-order-mark reading, each control it replaces with a space because it stands
+ * inside a line, the ligatures it spells out, the cases to judge by hand, the names of the
+ * characters its operations select and what trying it gave.
+ */
+function validateSuggestion(suggestion, label) {
+  assertPlainObject(suggestion, label);
+  if (suggestion.bom !== null) assertEnum(suggestion.bom, ["strip-encoded-signature", "text"], "invalid-shape", `${label}.bom`);
+  assertEnum(suggestion.trial, VALID_SUGGESTION_TRIALS, "invalid-shape", `${label}.trial`);
+  if (suggestion.recipe !== null) assertNonEmptyString(suggestion.recipe, `${label}.recipe`);
+  for (const key of ["in_line", "manual", "names", "operations", "spelled"]) {
+    if (!Array.isArray(suggestion[key])) throw new ProtocolError("invalid-shape", `${label}.${key} must be an array`);
+  }
+  for (const [i, operation] of suggestion.operations.entries()) {
+    assertPlainObject(operation, `${label}.operations[${i}]`);
+    assertEnum(operation.op, VALID_SUGGESTED_OPERATIONS, "invalid-shape", `${label}.operations[${i}].op`);
+    assertNonEmptyString(operation.step, `${label}.operations[${i}].step`);
+  }
+  for (const [i, found] of suggestion.in_line.entries()) {
+    assertPlainObject(found, `${label}.in_line[${i}]`);
+    assertUnicodeScalar(found.scalar, `${label}.in_line[${i}].scalar`);
+    validateRecordSpan(found.first, `${label}.in_line[${i}].first`);
+    assertIndex(found.count, `${label}.in_line[${i}].count`);
+    if (found.example !== null) assertUnicodeScalar(found.example, `${label}.in_line[${i}].example`);
+  }
+  suggestion.spelled.forEach((cp, i) => assertUnicodeScalar(cp, `${label}.spelled[${i}]`));
+  for (const [i, entry] of suggestion.names.entries()) {
+    assertPlainObject(entry, `${label}.names[${i}]`);
+    assertUnicodeScalar(entry.scalar, `${label}.names[${i}].scalar`);
+    assertString(entry.name, `${label}.names[${i}].name`);
+  }
+  return suggestion;
 }
 
 /** The checks a refusal left unrun, as the engine lists them: known IDs in admission order. */

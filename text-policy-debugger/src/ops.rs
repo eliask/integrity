@@ -9,6 +9,7 @@ use text_policy::inspection::review::{self, Medium, ReviewRequest};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
+use text_policy::transform::{self, Suggestion};
 use text_policy::{
     Accepted, Admission, Checks, Edition, Input, OperationError, Options, Policy, Refused,
 };
@@ -673,6 +674,14 @@ impl DemoEngine {
             admission,
         };
 
+        // What a refusal suggests doing, decided by the library for every client; a malformed
+        // input, which no cleaning reads, suggests nothing.
+        let suggestion = match &retained.admission {
+            Admission::Refuse(refused) => {
+                transform::suggest_cleaning(policy, input, refused, None, options).ok()
+            }
+            Admission::Pass(_) => None,
+        };
         // What a refusal left unchecked, which only the policy that refused can say.
         let checks_not_run = match &retained.admission {
             Admission::Refuse(refused) => refused.checks_not_run(policy),
@@ -685,6 +694,7 @@ impl DemoEngine {
             &retained,
             described.as_str(),
             checks_not_run,
+            suggestion.as_ref(),
             inspection.as_ref(),
             &mut out_buffers,
             &mut frame_buf,
@@ -1448,6 +1458,7 @@ fn write_eval_frame(
     ev: &RetainedEval,
     described: &str,
     checks_not_run: Checks,
+    suggestion: Option<&Suggestion>,
     inspection: Option<&Inspection>,
     out_buffers: &mut Vec<OutboundBuffer>,
     out: &mut FallibleString,
@@ -1508,6 +1519,11 @@ fn write_eval_frame(
                 records::ingress(out, refused.ingress())?;
                 out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;
                 records::refusal(out, style, refused)?;
+                out.write_str(",\"suggestion\":")?;
+                match suggestion {
+                    Some(suggestion) => records::suggestion(out, style, suggestion)?,
+                    None => out.write_str("null")?,
+                }
                 out.write_char('}')?;
             }
         }

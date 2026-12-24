@@ -56,11 +56,15 @@ test("the first screen takes a paste at once, agrees with itself, and says when 
     // The card says what the letter means and what to do, in the catalogue's words.
     assert.match(await text('[data-role="review-explanation"]'), /A word mixes letters from different alphabets/);
     assert.match(await text('[data-role="review-next-step"]'), /^What to do: Check the odd letter/);
-    // The cleaning steps change nothing here, so there is nothing to copy as cleaned.
+    // No field policy refuses anything, so nothing is suggested or copied as cleaned, and there is
+    // no command until the reader chooses a step.
     assert.equal(await text('[data-role="clean-heading"]'), "Cannot be cleaned automatically");
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="copy-clean-proposed"]')`), null);
     assert.match(await text('[data-role="clean-unfixed"]'), /Mixed-script word: Check the odd letter/);
-    assert.match(await text('[data-role="clean-command"]'), /^Equivalent command: text-inspect clean --policy-string 'tp1:/);
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-role="clean-command"]').hidden`), true);
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="controls"]').click()`);
+    await cdp.waitFor(`() => document.querySelector('[data-role="clean-command"]')?.hidden === false`, "the command");
+    assert.match(await text('[data-role="clean-command"]'), /^Equivalent command: text-inspect clean --policy-string 'tp1:\S+' --remove controls-except-tab-line-endings FILE$/);
 
     // A text the steps do change offers its copy; the browser refusing the write says so.
     await cdp.evaluate(`(() => {

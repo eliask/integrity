@@ -1902,6 +1902,14 @@ body.itd-page {
   font-size: 0.84rem;
 }
 
+/* What the suggestion says about its own operations, read before the command and the result. */
+.itd-cleaning .itd-cleaning-advice {
+  margin: 0;
+  padding: 0 0 0 1.2rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
 .itd-cleaning .itd-cleaning-result {
   display: flex;
   flex-direction: column;

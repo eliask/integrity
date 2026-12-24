@@ -1,10 +1,12 @@
 /**
- * The cleaning card's model: the steps a reader can choose, the recipe they make, the engine's
- * `clean` reply read into changes the page can place, and the card's words.
+ * The cleaning card's model: the library's suggestion for what the field refuses, the steps a
+ * reader can add, the recipe they make, the engine's `clean` reply read into changes the page can
+ * place, and the card's words.
  *
  * Cleaning is the reader's own decision about the content, kept apart from what the field
  * policy repairs: the engine runs the chosen steps, then checks the whole result under the
- * policy. Text the policy still refuses is only ever offered as proposed text.
+ * policy. Text the policy still refuses is only ever offered as proposed text. What to suggest is
+ * the engine's decision, the one `text-inspect` prints after a refusal; the card only words it.
  *
  * Pure ES module (no DOM).
  */
@@ -36,7 +38,7 @@ export const CLEANING_STEPS = Object.freeze(
       step: "remove=controls-except-tab-line-endings",
       label: "Remove control characters, except tab and line breaks",
       short: "Remove control characters",
-      on: true,
+      hint: "Inside a line a control may have stood for a character, such as ] in text from a PDF.",
     },
     {
       id: "separators",
@@ -44,7 +46,6 @@ export const CLEANING_STEPS = Object.freeze(
       step: "replace=U+2028+U+2029>U+000A",
       label: "Replace line and paragraph separators with a line break",
       short: "Replace separators",
-      on: true,
     },
     {
       id: "direction-controls",
@@ -52,7 +53,6 @@ export const CLEANING_STEPS = Object.freeze(
       step: "remove=direction-controls",
       label: "Remove direction controls, such as right-to-left override",
       short: "Remove direction controls",
-      on: true,
     },
     {
       id: "direction-marks",
@@ -61,9 +61,8 @@ export const CLEANING_STEPS = Object.freeze(
       label: "Remove direction marks",
       short: "Remove direction marks",
       hint: "Each one controls reading order, so removing it can change what readers see: check the text without them first.",
-      on: false,
     },
-    { id: "tags", step: "remove=invalid-tags", cli: "--remove invalid-tags", label: "Remove hidden tag text", short: "Remove hidden tag text", on: true },
+    { id: "tags", step: "remove=invalid-tags", cli: "--remove invalid-tags", label: "Remove hidden tag text", short: "Remove hidden tag text" },
     {
       id: "invisibles",
       cli: "--remove unexpected-invisibles",
@@ -71,7 +70,6 @@ export const CLEANING_STEPS = Object.freeze(
       label: "Remove unexpected invisible characters, such as zero-width space",
       short: "Remove invisible characters",
       hint: "Joiners in emoji and in scripts that need them stay.",
-      on: true,
     },
     {
       id: "fold-width",
@@ -79,7 +77,6 @@ export const CLEANING_STEPS = Object.freeze(
       step: "fold-width",
       label: "Fold full-width and half-width letters",
       short: "Fold width",
-      on: false,
     },
     {
       id: "nfkc",
@@ -88,7 +85,6 @@ export const CLEANING_STEPS = Object.freeze(
       label: "Fold compatibility characters (NFKC)",
       short: "NFKC",
       hint: "Also turns ligatures into letters, superscripts into digits and ™ into TM.",
-      on: false,
     },
     {
       id: "ascii-punctuation",
@@ -96,7 +92,6 @@ export const CLEANING_STEPS = Object.freeze(
       step: "ascii-punctuation",
       label: "Use plain ASCII quotes, dashes and ellipses",
       short: "ASCII punctuation",
-      on: false,
     },
     {
       id: "collapse-spaces",
@@ -104,36 +99,67 @@ export const CLEANING_STEPS = Object.freeze(
       step: "collapse-spaces",
       label: "Collapse repeated spaces",
       short: "Collapse spaces",
-      on: false,
     },
   ].map((s) => Object.freeze(s)),
 );
 
-/** The steps on when the page opens. */
-export const DEFAULT_CLEANING_STEPS = Object.freeze(CLEANING_STEPS.filter((s) => s.on).map((s) => s.id));
+/** The step that runs the engine's suggestion, listed first when there is one. */
+export const SUGGESTED = "suggested";
 
-/** The chosen steps, in their running order. */
+/** The steps on when the page opens: the suggestion, when the field refuses the text. */
+export const DEFAULT_CLEANING_STEPS = Object.freeze([SUGGESTED]);
+
+/** The suggested operations, when the suggestion step is chosen and has any. */
+function suggestedOperations(chosenIds, suggestion) {
+  return chosenIds.includes(SUGGESTED) ? (suggestion?.operations ?? []) : [];
+}
+
+/** The chosen steps a reader adds, in their running order. */
 function chosenSteps(chosenIds) {
   const chosen = new Set(chosenIds);
   return CLEANING_STEPS.filter((s) => chosen.has(s.id));
 }
 
-/**
- * The `text-inspect clean` command that runs the chosen steps under the applied policy, in the
- * order the page runs them; null when no step is chosen or the policy is incomplete.
- */
-export function cleaningCommand(policy, catalogueFields, chosenIds) {
-  const policyArgument = cliPolicyArgument(policy, catalogueFields);
-  const steps = chosenSteps(chosenIds);
-  if (!policyArgument || steps.length === 0) return null;
-  return `text-inspect clean ${policyArgument} ${steps.map((s) => s.cli).join(" ")} FILE`;
+/** A replacement as `text-inspect clean` writes it: `SPACE`, `LF` or `U+XXXX` joined by `+`. */
+function cliReplacement(text) {
+  if (text === " ") return "SPACE";
+  if (text === "\n") return "LF";
+  return Array.from(text, (ch) => formatCodePointHex(ch.codePointAt(0))).join("+");
 }
 
-/** The recipe of the chosen steps under `edition`, or null when none is chosen. */
-export function cleaningRecipe(edition, chosenIds) {
-  const steps = chosenSteps(chosenIds);
-  if (!edition || steps.length === 0) return null;
-  return `tx-experimental-1:${edition}:${steps.map((s) => s.step).join(",")}`;
+/** One suggested operation as the `text-inspect clean` options that ask for it. */
+function cliOperation(operation) {
+  if (operation.op === "remove") return `--remove ${operation.selector}`;
+  if (operation.op === "replace") return `--replace ${operation.selector}=${cliReplacement(operation.replacement)}`;
+  return `--${operation.op}`;
+}
+
+/**
+ * The command that does what the card does under the applied policy, in the order the page runs
+ * it: `text-inspect clean` with the suggested operations and the chosen steps, or the check with
+ * the suggested byte-order-mark reading; null when nothing is chosen or the policy is incomplete.
+ */
+export function cleaningCommand(policy, catalogueFields, chosenIds, suggestion = null) {
+  const policyArgument = cliPolicyArgument(policy, catalogueFields);
+  const options = [
+    ...suggestedOperations(chosenIds, suggestion).map(cliOperation),
+    ...chosenSteps(chosenIds).map((s) => s.cli),
+  ];
+  const bom = chosenIds.includes(SUGGESTED) && suggestion?.bom ? ` --bom ${suggestion.bom}` : "";
+  if (!policyArgument || (options.length === 0 && !bom)) return null;
+  if (options.length === 0) return `text-inspect ${policyArgument}${bom} FILE`;
+  return `text-inspect clean ${policyArgument}${bom} ${options.join(" ")} FILE`;
+}
+
+/**
+ * The recipe of the suggested operations and the chosen steps under `edition`, in that order,
+ * with no operations when nothing is chosen, so the card still says what the field makes of the
+ * text; null without an edition.
+ */
+export function cleaningRecipe(edition, chosenIds, suggestion = null) {
+  if (!edition) return null;
+  const steps = [...suggestedOperations(chosenIds, suggestion).map((o) => o.step), ...chosenSteps(chosenIds).map((s) => s.step)];
+  return `tx-experimental-1:${edition}:${steps.join(",")}`;
 }
 
 // Engine errors a reader can act on, written for them: a cap, invalid text, missing data.
@@ -257,7 +283,7 @@ function describeText(text, names) {
 const where = (place) => `line ${count(place.line)}, column ${count(place.column)}`;
 
 /** One change in position order: what it did, where, and which step or repair did it. */
-function presentChange(change, { names, steps, catalogueRules, markerAt }) {
+function presentChange(change, { names, suggested, offset, steps, catalogueRules, markerAt }) {
   let what;
   if (change.precision === "coarse") {
     what = `Changed the text from ${where(change.start)} to ${where(change.end)}`;
@@ -268,8 +294,14 @@ function presentChange(change, { names, steps, catalogueRules, markerAt }) {
   } else {
     what = `Replaced ${describeText(change.removed, names)} with ${describeText(change.replacement, names)}`;
   }
+  // The recipe runs the suggested operations, then the chosen steps, numbered as the card lists
+  // them, after the suggestion's own row when it has one (`offset`).
+  const byStep = (i) =>
+    i < suggested
+      ? "By the suggested cleaning"
+      : `By step ${CLEANING_STEPS.indexOf(steps[i - suggested]) + 1 + offset}: ${steps[i - suggested].short}`;
   const by = [
-    ...change.operations.map((i) => `By step ${CLEANING_STEPS.indexOf(steps[i]) + 1}: ${steps[i].short}`),
+    ...[...new Set(change.operations.map(byStep))],
     ...change.rules.map((rule) => `By the field's repair: ${presentRule(rule, catalogueRules).name}`),
   ];
   return Object.freeze({
@@ -302,6 +334,87 @@ function unfixedWarnings(left, catalogueReviewReasons) {
   );
 }
 
+/** A suggested operation in words, naming the characters it selects. */
+function describeOperation(operation, names) {
+  const selected = () =>
+    operation.selector.startsWith("U+")
+      ? formatListPlain(operation.selector.split("+U+").map((hex) => scalarLabel(parseInt(hex.replace("U+", ""), 16), names)))
+      : (SELECTOR_WORDS[operation.selector] ?? operation.selector);
+  switch (operation.op) {
+    case "remove":
+      return `remove ${selected()}`;
+    case "replace": {
+      const replacement = operation.replacement === " " ? "a space" : operation.replacement === "\n" ? "a line break" : quote(operation.replacement);
+      return `replace ${selected()} with ${replacement}`;
+    }
+    case "collapse-spaces":
+      return "collapse repeated spaces";
+    case "fold-width":
+      return "fold full-width and half-width letters";
+    case "nfkc":
+      return "fold compatibility characters (NFKC)";
+    default:
+      return operation.op;
+  }
+}
+
+const SELECTOR_WORDS = Object.freeze({
+  "direction-controls": "direction controls",
+  "invalid-tags": "hidden tag text",
+  "unexpected-invisibles": "unexpected invisible characters",
+});
+
+/**
+ * What the engine's suggestion says beyond its operations, in the card's words: each control it
+ * replaces with a space because it stands inside a line, each ligature it spells as letters, the
+ * byte-order-mark reading, and the cases to judge by hand.
+ */
+function suggestionAdvice(suggestion, sourceMap) {
+  if (!suggestion) return [];
+  const names = new Map(suggestion.names.map((n) => [n.scalar, n.name]));
+  const advice = [];
+  if (suggestion.trial === "unchecked") {
+    advice.push("No cleaning is suggested: checking one against the whole text needs more than the caps allow.");
+  }
+  let places = new Map();
+  try {
+    const original = sourceMap.decodeNativeSlice(suggestion.signatureEnd, sourceMap.nativeLength);
+    places = locateUtf8Offsets(original, suggestion.in_line.map((found) => found.first[0]));
+  } catch {
+    // Without places the notes still name the characters.
+  }
+  for (const found of suggestion.in_line) {
+    const label = `${formatCodePointHex(found.scalar)} ${found.name}`;
+    const place = places.get(found.first[0]);
+    const at = place ? ` at ${where(place)}` : "";
+    const more = found.count === 1 ? "" : found.count === 2 ? " and 1 other place" : ` and ${count(found.count - 1)} other places`;
+    const example = found.example === null ? null : String.fromCodePoint(found.example);
+    advice.push(
+      example
+        ? `${label}${at}${more} is inside a line, where it may have stood for a character, such as ${example} in text from a PDF: the suggestion writes a space there. For ${example}, use --replace ${formatCodePointHex(found.scalar)}=${formatCodePointHex(found.example)} in the command.`
+        : `${label}${at}${more} is inside a line, where it may have stood for a character: the suggestion writes a space there. To write that character instead, use --replace ${formatCodePointHex(found.scalar)}=U+XXXX in the command, with its code point.`,
+    );
+  }
+  for (const cp of suggestion.spelled) {
+    advice.push(`The field refuses ${scalarLabel(cp, names)}, so the suggestion spells it as letters.`);
+  }
+  if (suggestion.bom) {
+    advice.push("The U+FEFF at the very start is a file's encoding signature: the command checks the file with it read as one.");
+  }
+  for (const manual of suggestion.manual) {
+    if (manual.kind === "signature-before-shebang") {
+      advice.push("The byte-order mark stands before #!, where it stops the script from running: save the file without it, as UTF-8 without a signature.");
+    } else if (manual.kind === "direction-marks") {
+      advice.push(
+        manual.action === "repair"
+          ? "A direction mark controls reading order: check how the text reads without it, and if removing it is right, choose the field's repair on purpose: --repair direction-marks@1."
+          : "A direction mark controls reading order: check how the text reads without it; if the text is reviewed localization data, check it with the marks permitted: --permit direction-marks@1.",
+      );
+    }
+  }
+  return advice;
+}
+
 /**
  * The cleaning card's view model, or null when there is no text to clean. `markers` are the
  * page's character markers, so a change at a marked character can be shown in the text.
@@ -309,11 +422,32 @@ function unfixedWarnings(left, catalogueReviewReasons) {
 export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   if (!state.specimen || state.specimen.length === 0) return null;
   const chosen = new Set(state.cleanSteps);
-  const stepRows = Object.freeze(
-    CLEANING_STEPS.map((s, i) =>
-      Object.freeze({ id: s.id, number: i + 1, label: s.label, hint: s.hint ?? null, checked: chosen.has(s.id) }),
+  const suggestion = state.evaluationVm?.suggestion ?? null;
+  const names = new Map((suggestion?.names ?? []).map((n) => [n.scalar, n.name]));
+  const offered = suggestion?.operations.length > 0;
+  const suggestedRow = offered
+    ? [
+        Object.freeze({
+          id: SUGGESTED,
+          number: 1,
+          label: `Suggested for what the field refuses: ${formatListPlain(suggestion.operations.map((o) => describeOperation(o, names)))}`,
+          hint: null,
+          checked: chosen.has(SUGGESTED),
+        }),
+      ]
+    : [];
+  const stepRows = Object.freeze([
+    ...suggestedRow,
+    ...CLEANING_STEPS.map((s, i) =>
+      Object.freeze({ id: s.id, number: i + 1 + suggestedRow.length, label: s.label, hint: s.hint ?? null, checked: chosen.has(s.id) }),
     ),
-  );
+  ]);
+  const anyChosen = (offered && chosen.has(SUGGESTED)) || chosenSteps(state.cleanSteps).length > 0;
+  const changeNothing = anyChosen
+    ? "The chosen steps change nothing in this text"
+    : offered
+      ? "No step is chosen"
+      : "Nothing is suggested and no step is chosen";
   const base = {
     steps: stepRows,
     changes: Object.freeze([]),
@@ -323,7 +457,11 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
     checksNote: null,
     unfixed: Object.freeze([]),
     unfixedHeading: null,
-    command: state.policyDraftError || state.policyLinkError ? null : cleaningCommand(state.policy, state.catalogueFields, state.cleanSteps),
+    command:
+      state.policyDraftError || state.policyLinkError
+        ? null
+        : cleaningCommand(state.policy, state.catalogueFields, state.cleanSteps, suggestion),
+    advice: Object.freeze(suggestionAdvice(suggestion, state.sourceMap)),
     preview: null,
   };
   const status = (kind, heading, summary, extra = {}) =>
@@ -332,10 +470,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   if (state.policyLinkError || state.policyDraftError) {
     return status("not-checked", "Not checked", "No policy applies, so the text was not cleaned.");
   }
-  const recipe = cleaningRecipe(state.policy?.edition, state.cleanSteps);
-  if (!recipe && state.policy) {
-    return status("none", "Nothing chosen", "Choose at least one step to clean the text.");
-  }
+  const recipe = cleaningRecipe(state.policy?.edition, state.cleanSteps, suggestion);
   if (state.phase === "error") {
     return status("not-checked", "Not checked", state.errorMessage ?? "The text was not checked, so it was not cleaned.");
   }
@@ -352,9 +487,10 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
     markers.find((m) => m.nativeStart === start && m.nativeEnd === end) ??
     markers.find((m) => m.nativeStart >= start && m.nativeEnd <= end && m.nativeEnd > m.nativeStart) ??
     null;
+  const suggested = chosen.has(SUGGESTED) ? (suggestion?.operations.length ?? 0) : 0;
   const changes = Object.freeze(
     clean.changes.map((c) =>
-      presentChange(c, { names: clean.names, steps, catalogueRules: state.catalogueRules, markerAt }),
+      presentChange(c, { names: clean.names, suggested, offset: suggestedRow.length, steps, catalogueRules: state.catalogueRules, markerAt }),
     ),
   );
   const changesNote =
@@ -368,8 +504,9 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   const left = warningsLeft(clean.review);
   const unfixed = unfixedWarnings(left, state.catalogueReviewReasons);
   // What the steps leave in the text is said above the copy. When they change nothing there is
-  // no cleaned copy to offer, and the card says what the steps cannot do.
-  const unchanged = clean.total === 0;
+  // no cleaned copy to offer, and the card says what the steps cannot do. With no step chosen
+  // the changes are the field's own repairs, which the verdict above already shows.
+  const unchanged = clean.total === 0 || !anyChosen;
 
   // Accepted text exists only when a field policy accepted it; anything else is a proposal.
   const accepted = clean.kind === "accepted" && fieldActive;
@@ -389,14 +526,14 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   if (unchanged && !(fieldActive && clean.kind === "accepted")) {
     const refused = clean.kind === "refused" && fieldActive;
     if (!refused && unfixed.length === 0) {
-      return status("nothing", "Nothing to clean", "The chosen steps change nothing in this text.");
+      return status("nothing", "Nothing to clean", `${changeNothing}.`);
     }
     const items = refused ? clean.refusal.violations.items : [];
     const reasons = [...new Set(items.map((v) => presentReason(v, state.catalogueRules)))];
     return status(
       "cannot-clean",
       "Cannot be cleaned automatically",
-      "The chosen steps change nothing in this text, so there is no cleaned copy.",
+      `${changeNothing}, so there is no cleaned copy.`,
       {
         reasons: Object.freeze(reasons.slice(0, REASONS_SHOWN)),
         reasonsNote: reasons.length > REASONS_SHOWN || (refused && clean.refusal.violations.truncated) ? "It has other problems too." : null,
@@ -448,7 +585,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       nothingLeft(left) ? "accepted" : "accepted-unclear",
       heading,
       unfixed.length > 0
-        ? "The chosen steps change nothing in this text, and the field accepts it as it is."
+        ? `${changeNothing}, and the field accepts the text as it is.`
         : "Nothing to clean: the field accepts the text as it is.",
       { unfixed, unfixedHeading: unfixed.length > 0 ? "The steps cannot fix what the review found:" : null },
     );

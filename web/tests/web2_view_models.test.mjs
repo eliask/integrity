@@ -132,11 +132,16 @@ test("the cleaning card offers no copy of text the steps did not change", async 
   const plain = (await settled(session)).cleaning;
   assert.equal(plain.heading, "Nothing to clean");
   assert.equal(plain.preview, null);
-  // A text the steps change keeps its copy, and says what the steps leave.
-  await session.setTypedText("pаypal​");
+  // Without a field policy nothing is suggested; a step the reader chooses that changes the
+  // text keeps its copy, and says what the step leaves.
+  await session.setTypedText(`p\u0430ypal\u200B`);
+  const unsuggested = (await settled(session)).cleaning;
+  assert.equal(unsuggested.heading, "Cannot be cleaned automatically");
+  assert.equal(unsuggested.summary, "Nothing is suggested and no step is chosen, so there is no cleaned copy.");
+  await session.setCleanStep("invisibles", true);
   const mixed = (await settled(session)).cleaning;
   assert.equal(mixed.heading, "Cleaned, not checked");
-  assert.equal(mixed.preview.copyText, "pаypal");
+  assert.equal(mixed.preview.copyText, "p\u0430ypal");
   assert.deepEqual(mixed.unfixed.map((u) => u.label), ["Mixed-script word"]);
   assert.equal(mixed.unfixedHeading, "Still in the cleaned text:");
 });
@@ -179,15 +184,13 @@ test("the equivalent command names the preset as it is, else the pinned policy s
   assert.equal(vm.policyPanel.applied.command, "text-inspect --policy label@1 FILE");
   await session.setTypedText("a\u0003b");
   vm = await settled(session);
-  assert.equal(
-    vm.cleaning.command,
-    "text-inspect clean --policy label@1 --remove controls-except-tab-line-endings --replace U+2028+U+2029=LF --remove direction-controls --remove invalid-tags --remove unexpected-invisibles FILE",
-  );
+  // The suggestion's operation, which keeps the place of a control inside a line.
+  assert.equal(vm.cleaning.command, "text-inspect clean --policy label@1 --replace U+0003=SPACE FILE");
   await session.setLimits({ graphemes: { max: 8 } });
   vm = await settled(session);
   const pinned = vm.policyPanel.policyString;
   assert.equal(vm.policyPanel.applied.command, `text-inspect --policy-string '${pinned}' FILE`);
-  assert.match(vm.cleaning.command, new RegExp(`^text-inspect clean --policy-string '${pinned}' --remove `));
+  assert.match(vm.cleaning.command, new RegExp(`^text-inspect clean --policy-string '${pinned}' --replace `));
   // Every step has its own option, in the order the page runs them.
   const everything = cleaningCommand({ label: "prose@1", pinned: "tp1:x", bom: "text", repertoire: { mode: "unrestricted" }, limits: {} }, { "prose@1": {} }, [
     "collapse-spaces", "ascii-punctuation", "nfkc", "fold-width", "direction-marks",
