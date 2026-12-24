@@ -121,6 +121,12 @@ pub(super) fn invisibles(
                         edition.classes(next).contains(Class::WhiteSpace)
                             || edition.unicode().major_category(next) == MajorCategory::Punctuation
                     });
+                // One presentation selector ending the cluster after any emoji, as emoji pickers
+                // write it, registered or not.
+                let emoji_selector = offset > 0
+                    && end == base + cluster.len()
+                    && matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
+                    && prev_scalar.is_some_and(|c| range_value(edition.tables().emoji, c));
                 previous = Some(scalar);
                 if !edition.unicode().is_mark(scalar) {
                     prev_base = Some(scalar);
@@ -157,13 +163,9 @@ pub(super) fn invisibles(
                         .is_some_and(|base| is_registered_variation(edition, base, scalar))
                 {
                     Some(InvisibleExemption::RegisteredVariation)
-                } else if offset > 0
-                    && end == base + cluster.len()
-                    && matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
-                    && prev_scalar.is_some_and(|c| range_value(edition.tables().emoji, c))
+                } else if emoji_selector
+                    || *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster))
                 {
-                    Some(InvisibleExemption::EmojiSequence)
-                } else if *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster)) {
                     Some(InvisibleExemption::EmojiSequence)
                 } else {
                     None
