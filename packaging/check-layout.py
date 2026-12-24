@@ -71,7 +71,17 @@ def main(target: str) -> None:
         print(f"ABI on {target}: {error}", file=sys.stderr)
     if errors:
         sys.exit(1)
-    print(f"{target}: text_policy.h compiles as C11 and C++17, and its {len(observed)} layout entries match layout.txt")
+    # Only a struct's current size can be measured. Its sizes from earlier minor versions are
+    # checked by compare as the offset the members added later must start at or after.
+    latest: dict[str, tuple[int, ...]] = {}
+    for key, (_, _, since) in tables.layout.items():
+        if " sizeof " in key:
+            struct = key.split()[0]
+            latest[struct] = max(latest.get(struct, ()), tuple(map(int, since.split("."))))
+    earlier = [f"{key.split()[0]} {since}" for key, (_, _, since) in tables.layout.items()
+               if " sizeof " in key and tuple(map(int, since.split("."))) != latest[key.split()[0]]]
+    print(f"{target}: text_policy.h compiles as C11 and C++17; the {len(observed)} measured layout entries match "
+          f"layout.txt, and its earlier struct sizes ({', '.join(earlier)}) hold as the start of later members")
 
 
 if __name__ == "__main__":
