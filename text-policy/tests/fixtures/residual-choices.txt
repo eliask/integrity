@@ -29,6 +29,8 @@ soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006
 lrm-beside-space|U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text|0061 0020 0062|0061 200E 0020 0062|kept|refused:direction-marks@1|refused:direction-marks@1
 lrm-repeated|Two left-to-right marks for one|0061 200E 0020 0062|0061 200E 200E 0020 0062|kept|plain-refused|plain-refused
 zwnj-right-joining|U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right|06A9 0627 0631 0647 0627|06A9 0627 0631 200C 0647 0627|kept|kept|kept
+arabic-zwj|U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature|0643 062A 0627 0628|0643 200D 062A 0627 0628|kept|kept|kept
+arabic-zwj-zwnj-zwj|ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request|0643 062A 0627 0628|0643 200D 200C 200D 062A 0627 0628|kept|kept|kept
 zwsp-khmer|U+200B ZERO WIDTH SPACE between Khmer syllables|1780 1798 17D2 1796 17BB 1787 17B6|1780 1798 17D2 1796 17BB 200B 1787 17B6|kept|kept|kept
 zwsp-thai|U+200B ZERO WIDTH SPACE between Thai words|0E2A 0E27 0E31 0E2A 0E14 0E35|0E2A 0E27 0E31 0E2A 200B 0E14 0E35|kept|kept|kept
 quote-selector|U+FE00 after a right single quotation mark, a registered variant|0069 0074 2019 0073|0069 0074 2019 FE00 0073|kept|kept|kept

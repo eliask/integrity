@@ -4,17 +4,19 @@ use super::Builder;
 use super::recipe::Selector;
 use crate::accounting::Accounting;
 use crate::matchers::context::is_direction_mark;
-use crate::matchers::{self, Event, Matcher};
+use crate::matchers::{self, Event, Matcher, Start};
 use crate::{Class, Edition, Exhaustion, RuleId};
 
 const BLACK_FLAG: char = '\u{1F3F4}';
 const CANCEL_TAG: char = '\u{E007F}';
 
-/// Replace every match of `selector` in `text` with `replacement`, writing to `b`.
+/// Replace every match of `selector` in `text`, which starts at `start`, with `replacement`,
+/// writing to `b`.
 pub(super) fn select(
     edition: Edition,
     selector: &Selector,
     text: &str,
+    start: Start,
     b: &mut Builder<'_>,
     replacement: &str,
     acct: &mut Accounting<'_>,
@@ -41,9 +43,22 @@ pub(super) fn select(
             return matchers::run(
                 edition,
                 text,
+                start,
                 Matcher::Rule(RuleId::INVISIBLES_V1),
                 acct,
                 |event, acct| match event {
+                    // A U+FEFF inside the text can be an old no-break space or a signature left
+                    // by joining files, and only a person can tell which: the selector leaves it,
+                    // and the scalar selector U+FEFF removes it on request.
+                    Event::Complete { span, kind, .. }
+                        if kind.scalar() == Some('\u{FEFF}')
+                            && !(span.start == 0 && start == Start::Input) =>
+                    {
+                        Ok(())
+                    }
+                    // So is a joiner or zero-width space of a spelling whose purpose is
+                    // unresolved, such as a non-joiner after a virama at the end of a word.
+                    Event::Complete { kind, .. } if kind.is_unresolved_spelling() => Ok(()),
                     Event::Complete { span, .. } => edit(span.start, span.end, acct),
                     Event::Exempt { .. } => Ok(()),
                 },

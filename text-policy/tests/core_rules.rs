@@ -335,14 +335,11 @@ fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
-    let next_ok = rest
-        .chars()
-        .find(|&ch| !matches!(ch, '\u{2060}' | '\u{FEFF}'))
-        .is_some_and(|ch| {
-            edition
-                .letter_scripts(ch)
-                .is_some_and(|s| s.intersects(se_asian))
-        });
+    let next_ok = rest.chars().find(|&ch| ch != '\u{2060}').is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+    });
     prev_ok && next_ok
 }
 
@@ -351,15 +348,18 @@ fn independent_paste_debris_matches(input: &str) -> Vec<Range<usize>> {
     let mut prev = None;
     let mut chars = input.char_indices();
     while let Some((at, ch)) = chars.next() {
+        // A U+FEFF is debris only where it starts the text.
+        let signature = ch == '\u{FEFF}' && at == 0;
         let is_match = match ch {
-            '\u{2060}' | '\u{FEFF}' => true,
+            '\u{2060}' => true,
+            '\u{FEFF}' => signature,
             '\u{200B}' => !is_se_asian_zwsp_context(prev, chars.as_str()),
             _ => false,
         };
         if is_match {
             out.push(at..at + ch.len_utf8());
         }
-        if !matches!(ch, '\u{2060}' | '\u{FEFF}') {
+        if ch != '\u{2060}' && !signature {
             prev = Some(ch);
         }
     }
@@ -1229,7 +1229,7 @@ fn repairs_preflight_output_capacity_before_materialization() {
         (RuleId::NON_NFC_V1, generated.as_str(), 8u64),
         (RuleId::CR_V1, "\ra\r", 2u64),
         (RuleId::SOFT_HYPHENS_V1, "a\u{00AD}bc\u{00AD}", 2u64),
-        (RuleId::PASTE_DEBRIS_V1, "a\u{2060}bc\u{FEFF}", 2u64),
+        (RuleId::PASTE_DEBRIS_V1, "\u{FEFF}a\u{2060}bc", 2u64),
         (RuleId::SPACE_VARIANTS_V1, "\u{00A0}abc\u{2003}", 3u64),
         (RuleId::HYPHEN_VARIANTS_V1, "\u{2010}abc\u{2011}", 3u64),
         (RuleId::LINE_END_WHITESPACE_V1, "a \nb ", 2u64),
@@ -1580,7 +1580,7 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 
     let acc = accept(
         &profile,
-        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
+        "\u{FEFF}\t55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
     );
     // Beside CJK text the ideographic spaces stay for line-end and outer trimming.
     assert_eq!(acc.as_str(), "55-12\n\u{3000}\u{958B}\u{59CB}");
@@ -1895,7 +1895,13 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("\u{060C}\u{200C} ب", 2..5, scalar_kind('\u{200C}')),
         ("ا\u{064B}\u{200C} ب", 4..7, scalar_kind('\u{200C}')),
         ("\u{200C}ب", 0..3, scalar_kind('\u{200C}')),
-        ("क्\u{200C} ष", 6..9, scalar_kind('\u{200C}')),
+        // After a virama at the end of a word, a spelling whose purpose is unresolved, it is
+        // refused with a kind that names it, and never debris.
+        (
+            "क्\u{200C} ष",
+            6..9,
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+        ),
         ("👩\u{200C}🔬", 4..7, scalar_kind('\u{200C}')),
         (
             "🏴\u{200C}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
@@ -2938,11 +2944,6 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             "ไทย\u{200B}ลาว",
             vec![(12, 15), (15, 18)],
         ),
-        (
-            "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
-            "ไทย\u{200B}ลาว",
-            vec![(15, 18)],
-        ),
     ] {
         assert_eq!(accept(&combined, input).as_str(), repaired, "{input:?}");
         assert_eq!(accept(&combined, repaired).as_str(), repaired, "{input:?}");
@@ -2961,6 +2962,17 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             .collect();
         assert_eq!(kinds, repeated, "{input:?}");
     }
+    // A U+FEFF inside the text ends the run: it stays for invisibles@1, which refuses it, and
+    // the zero-width spaces on either side of it stand beside it, at no word break.
+    let refused = refuse(&combined, "ไทย\u{200B}\u{FEFF}\u{200B}ลาว");
+    assert_rule_refusal(
+        &refused,
+        CheckPoint::Candidate,
+        RuleId::INVISIBLES_V1,
+        exact(12, 15),
+        scalar_kind('\u{FEFF}'),
+        "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
+    );
     // Before a space the run is no word break, so all of it goes.
     assert_eq!(
         accept(&combined, "ไทย\u{200B}\u{200B} ลาว").as_str(),
@@ -2986,13 +2998,15 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         );
     }
 
-    // A BOM is deleted even in Thai text, a word joiner between two letters is word-joiners@1's
-    // and stays, and the U+200B context looks past both. A soft hyphen is not paste debris: it
-    // stays, and beside a U+200B it is the neighbour, so that U+200B is no word break.
+    // A BOM that starts the text is deleted even in Thai text, and a word joiner between two
+    // letters is word-joiners@1's and stays. A BOM inside the text is refused. A soft hyphen is
+    // not paste debris: it stays, and beside a U+200B it is the neighbour, so that U+200B is no
+    // word break.
     assert_eq!(
-        accept(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข").as_str(),
+        accept(&combined, "\u{FEFF}ส\u{00AD}ค\u{2060}กข").as_str(),
         "ส\u{00AD}ค\u{2060}กข"
     );
+    refuse(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข");
     // With soft-hyphens@1 repaired as well, its pass runs first, so the paste repair sees the
     // Thai letters on both sides of the U+200B.
     let shy_first = PolicyBuilder::new(Edition::U18_0_2026)
@@ -3005,7 +3019,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     for (input, kept, removed) in [
         ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
-        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("\u{FEFF}ก\u{2060}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
         // Once the soft hyphen is gone the two U+200B are one run, which keeps one.
         ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
     ] {
@@ -3063,7 +3077,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     // A non-joiner is a format character, not a combining mark, so detached-marks@1 passes
     // over it wherever it stands.
     type Spans = &'static [(usize, usize)];
-    let cases: [(&str, Spans, &str); 8] = [
+    let cases: [(&str, Spans, &str); 7] = [
         (
             "\u{0628}\u{060C}\u{200C} \u{0645}",
             &[(4, 7)],
@@ -3087,11 +3101,6 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
             "\u{0628}\u{200C}\u{2060}\u{200C}\u{200B} \u{0628}",
             &[(2, 5), (5, 8), (8, 11), (11, 14)],
             "\u{0628} \u{0628}",
-        ),
-        (
-            "\u{0915}\u{094D}\u{200C} \u{0937}",
-            &[(6, 9)],
-            "\u{0915}\u{094D} \u{0937}",
         ),
     ];
     for (input, matches, repaired) in cases {
@@ -3122,6 +3131,15 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         .build()
         .unwrap();
     assert_eq!(accept(&label, shy).as_str(), "\u{0628} \u{0628}");
+
+    // After a virama that follows a consonant, at the end of a word, its purpose is unresolved:
+    // it is no debris, and prose@1 refuses it instead of deleting it.
+    let final_virama = "\u{0915}\u{094D}\u{200C} \u{0937}";
+    assert!(passes(&debris, final_virama));
+    assert_eq!(
+        witnesses(&refuse(&prose, final_virama)),
+        ["invisibles@1 E[6,9)"]
+    );
 
     // Between letters, or beside anything but a space or punctuation, it is not debris.
     for input in [
@@ -3799,6 +3817,10 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
         "\u{06A9}\u{200D}",
         "\u{06A9}\u{200D} \u{0628}",
         "\u{0628}\u{064E}\u{200D}.",
+        // ZWJ between a dual-joining letter and one that joins on its right, which means ZWJ
+        // ZWNJ ZWJ: both joined, no ligature.
+        "\u{06A9}\u{200D}\u{062A}",
+        "\u{0644}\u{064E}\u{200D}\u{0627}",
     ] {
         assert!(passes(&invisibles, text), "{text:?}");
     }
@@ -3810,13 +3832,22 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
         // ZWNJ after an ASCII digit, or after an Arabic digit before a Latin letter.
         ("12\u{200C}ab", "invisibles@1 E[2,5)"),
         ("\u{0661}\u{200C}a", "invisibles@1 E[2,5)"),
-        // ZWJ between letters, after a right-joining letter, or after a Latin letter.
-        ("\u{06A9}\u{200D}\u{062A}", "invisibles@1 E[2,5)"),
+        // ZWJ before a letter that does not join, between a right-joining letter and a letter,
+        // before a Latin letter, after a right-joining letter at a word end, or after a
+        // Latin letter.
+        ("\u{06A9}\u{200D}\u{0621}", "invisibles@1 E[2,5)"),
+        ("\u{062F}\u{200D}\u{0645}", "invisibles@1 E[2,5)"),
+        ("\u{06A9}\u{200D}b", "invisibles@1 E[2,5)"),
         ("\u{062F}\u{200D}", "invisibles@1 E[2,5)"),
         ("pay\u{200D}", "invisibles@1 E[3,6)"),
     ] {
         assert_eq!(witnesses(&refuse(&invisibles, text)), [refused], "{text:?}");
     }
+    // A doubled ZWJ between joining letters is no ligature control: both are refused.
+    assert_eq!(
+        witnesses(&refuse(&invisibles, "\u{06A9}\u{200D}\u{200D}\u{062A}")),
+        ["invisibles@1 E[2,5)", "invisibles@1 E[5,8)"]
+    );
 }
 
 #[test]
@@ -3884,4 +3915,235 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
         ["nonstandard-separators@1 E[4,7)"]
     );
+}
+
+/// The joiners and zero-width spaces of spellings that real text uses but no source documents
+/// are refused by every preset under a match kind that names the spelling, and no repair deletes
+/// them, at the end of a word as anywhere else; each occurrence counts, past the ones a refusal
+/// keeps.
+#[test]
+fn unresolved_spellings_are_refused_never_deleted() {
+    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
+    let cases: [(&str, MatchKind, (usize, usize)); 9] = [
+        // Kannada, Malayalam and Telugu: a non-joiner after a virama at the end of a word.
+        (
+            "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (9, 12),
+        ),
+        (
+            "\u{0D28}\u{0D4D}\u{200C}.",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        (
+            "\u{0C32}\u{0C4D}\u{200C} \u{0C15}",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        // Both joiners after a virama are one match, at a word end too.
+        (
+            "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
+            MatchKind::ViramaJoinerPair,
+            (6, 12),
+        ),
+        (
+            "\u{0CB8}\u{0CCD}\u{200C}\u{200D} \u{0C97}",
+            MatchKind::ViramaJoinerPair,
+            (6, 12),
+        ),
+        (
+            "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C}",
+            MatchKind::ChilluNonJoiner { scalar: '\u{200C}' },
+            (12, 15),
+        ),
+        (
+            "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B}",
+            MatchKind::ViramaZeroWidthSpace { scalar: '\u{200B}' },
+            (6, 9),
+        ),
+        (
+            "\u{1C60}\u{1C5A}\u{200C} \u{1C60}",
+            MatchKind::OlChikiNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        (
+            "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}",
+            MatchKind::SinhalaVowelSignNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+    ];
+    for (text, kind, (start, end)) in cases {
+        assert!(passes(&debris, text), "{text:?}");
+        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1] {
+            let policy = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::unrestricted())
+                .build()
+                .unwrap();
+            let refused = refuse(&policy, text);
+            let first = refused
+                .violations()
+                .iter()
+                .find(|v| {
+                    matches!(
+                        v.reason(),
+                        Reason::Rule {
+                            id: RuleId::INVISIBLES_V1,
+                            ..
+                        }
+                    )
+                })
+                .unwrap_or_else(|| panic!("{preset}: {text:?}: {:?}", witnesses(&refused)));
+            assert_eq!(
+                first.reason(),
+                &Reason::Rule {
+                    id: RuleId::INVISIBLES_V1,
+                    kind
+                },
+                "{preset}: {text:?}"
+            );
+            assert_eq!(
+                Place::location(first.location()),
+                exact(start, end),
+                "{preset}: {text:?}"
+            );
+        }
+    }
+    // A run of non-joiners after a Sinhala vowel sign: each is one occurrence of the spelling.
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(&prose, "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}")),
+        ["invisibles@1 E[6,9)", "invisibles@1 E[9,12)"]
+    );
+    // Every occurrence counts, past the 64 a refusal keeps, and none is deleted.
+    let many = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ".repeat(70);
+    let refused = refuse(&prose, many.as_str());
+    assert_eq!(refused.total(), 70);
+    assert!(refused.is_truncated());
+    // Inside a word, before a consonant, a non-joiner after a virama still passes.
+    assert!(passes(&prose, "\u{0C95}\u{0CCD}\u{200C}\u{0C95}"));
+}
+
+/// The joiners The Unicode Standard and the Marathi contribution L2/07-255 document in Indic
+/// scripts pass every preset unchanged, and the same joiners beside other letters are refused.
+#[test]
+fn documented_indic_joiners_pass_and_their_near_misses_are_refused() {
+    let presets = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap()
+    });
+    for text in [
+        // RA ZWJ VIRAMA before a consonant: Devanagari, Telugu and Kannada.
+        "\u{0930}\u{200D}\u{094D}\u{092F}",
+        "\u{0C30}\u{200D}\u{0C4D}\u{0C2E}",
+        "\u{0CB0}\u{200D}\u{0CCD}\u{0C95}",
+        // Any consonant, ZWJ, virama, consonant: Oriya half-form, Sinhala touching conjunct.
+        "\u{0B19}\u{200D}\u{0B4D}\u{0B15}",
+        "\u{0DAF}\u{200D}\u{0DCA}\u{0DB0}",
+        // Malayalam traditional and reformed conjuncts.
+        "\u{0D15}\u{200D}\u{0D4D}\u{0D30}",
+        "\u{0D15}\u{200C}\u{0D4D}\u{0D30}",
+        // Bengali consonant-vowel ligatures, requested and blocked, also at a word end.
+        "\u{0997}\u{200D}\u{09C1}\u{09A3}",
+        "\u{09B9}\u{200C}\u{09C3}",
+        "\u{0985}\u{09A8}\u{09C1}\u{0997}\u{200C}\u{09C1}",
+        // Bengali jihvamuliya before KA, the Oriya om, and the Marathi A ZWJ CANDRA E.
+        "\u{1CF5}\u{200C}\u{0995}",
+        "\u{0B13}\u{200D}\u{0B01}",
+        "\u{0B13}\u{200C}\u{0B01}",
+        "\u{0905}\u{200D}\u{0945}\u{0932}",
+    ] {
+        for policy in &presets {
+            assert_eq!(accept(policy, text).as_str(), text, "{policy}: {text:?}");
+        }
+    }
+    for text in [
+        // RA rules take RA only, and the cluster needs a consonant after the virama.
+        "\u{0915}\u{200D}\u{094D}\u{092F}",
+        "\u{0C15}\u{200D}\u{0C4D}\u{0C2E}",
+        "\u{0CB0}\u{200D}\u{0CCD}",
+        // ZWNJ before the virama is Malayalam's alone.
+        "\u{0B19}\u{200C}\u{0B4D}\u{0B15}",
+        // A vowel sign the Bengali ligature list does not name, a ZWJ after jihvamuliya.
+        "\u{0997}\u{200D}\u{09C7}",
+        "\u{1CF5}\u{200D}\u{0995}",
+        "\u{1CF5}\u{200C}\u{1CF5}",
+        // A and a vowel sign other than candra E; O and anusvara.
+        "\u{0905}\u{200D}\u{0947}",
+        "\u{0B13}\u{200D}\u{0B02}",
+    ] {
+        for policy in &presets {
+            assert!(!passes(policy, text), "{policy}: {text:?}");
+        }
+    }
+}
+
+/// Southeast Asian word breaks after the U+FEFF and virama decisions: a zero-width space after a
+/// Khmer coeng, a Myanmar virama or a Thai phinthu, all `Canonical_Combining_Class=9`, before a
+/// letter of the script is still a word break that every preset keeps, never the unresolved
+/// virama boundary; word joiners in a run go and one break stays; a U+FEFF that starts the text
+/// goes, and one inside a run ends it and is refused.
+#[test]
+fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
+    let policy = |preset| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap()
+    };
+    let (prose, label, source) = (
+        policy(PresetId::PROSE_V1),
+        policy(PresetId::LABEL_V1),
+        policy(PresetId::SOURCE_V1),
+    );
+    for text in [
+        "\u{1780}\u{17D2}\u{200B}\u{1781}",
+        "\u{1000}\u{1039}\u{200B}\u{1001}",
+        "\u{0E01}\u{0E3A}\u{200B}\u{0E02}",
+    ] {
+        for policy in [&prose, &label, &source] {
+            assert_eq!(accept(policy, text).as_str(), text, "{policy}: {text:?}");
+        }
+    }
+    for (text, repaired) in [
+        (
+            "\u{0E9E}\u{2060}\u{200B}\u{200B}\u{0EA5}",
+            "\u{0E9E}\u{200B}\u{0EA5}",
+        ),
+        (
+            "\u{FEFF}\u{0E01}\u{200B}\u{0E02}",
+            "\u{0E01}\u{200B}\u{0E02}",
+        ),
+        (
+            "\u{FEFF}\u{1780}\u{200B}\u{200B}\u{1781}",
+            "\u{1780}\u{200B}\u{1781}",
+        ),
+    ] {
+        assert_eq!(accept(&prose, text).as_str(), repaired, "{text:?}");
+        assert_eq!(accept(&label, text).as_str(), repaired, "{text:?}");
+        assert!(!passes(&source, text), "{text:?}");
+    }
+    for text in [
+        "\u{0E01}\u{200B}\u{FEFF}\u{0E02}",
+        "\u{1780}\u{FEFF}\u{200B}\u{1781}",
+        "\u{1000}\u{200B}\u{FEFF}\u{200B}\u{1001}",
+    ] {
+        for policy in [&prose, &label, &source] {
+            assert!(
+                witnesses(&refuse(policy, text))
+                    .iter()
+                    .any(|w| w.starts_with("invisibles@1")),
+                "{policy}: {text:?}"
+            );
+        }
+    }
 }

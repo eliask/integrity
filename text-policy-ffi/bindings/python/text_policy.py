@@ -298,6 +298,12 @@ class _MatchKindAndName(TypedDict):
         "mixed_script_word",
         "repeated_word_break",
         "mark_after_joiner",
+        "final_virama_non_joiner",
+        "virama_joiner_pair",
+        "chillu_non_joiner",
+        "virama_zero_width_space",
+        "ol_chiki_non_joiner",
+        "sinhala_vowel_sign_non_joiner",
     ]
     name: str
 

@@ -649,6 +649,11 @@ impl Pass {
         acct.release_tracked_vec(&mut self.detailed, &mut self.detailed_cap);
     }
 
+    /// Whether this pass edits the first scalar of its input.
+    pub(crate) fn edits_start(&self) -> bool {
+        self.records.first().is_some_and(|entry| entry.before == 0)
+    }
+
     /// The elementary edits of this pass.
     pub(crate) fn edits(&self) -> Edits<'_> {
         Edits {

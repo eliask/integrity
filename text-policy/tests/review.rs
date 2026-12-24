@@ -98,7 +98,7 @@ fn class_2_hidden_content() {
         Outcome::Attention,
         &[Joiner, Joiner],
     );
-    assert_reasons("pay\u{FEFF}pal", Outcome::Attention, &[Joiner]);
+    assert_reasons("pay\u{FEFF}pal", Outcome::Attention, &[ByteOrderMarkInText]);
     assert_reasons("pay\u{200C}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200D}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("a\u{180E}b", Outcome::Attention, &[Invisible]);
@@ -399,7 +399,10 @@ fn the_medium_decides_a_leading_byte_order_mark() {
     assert_eq!(copied.outcome(), Outcome::Attention);
     assert_eq!(reasons(&copied)[0], Reason::Invisible);
     // Anywhere else it works as a word joiner, in a file too.
-    assert_eq!(reasons(&run(Medium::File, "a\u{FEFF}b")), [Reason::Joiner]);
+    assert_eq!(
+        reasons(&run(Medium::File, "a\u{FEFF}b")),
+        [Reason::ByteOrderMarkInText]
+    );
 }
 
 /// A byte-order mark directly before the #! that starts a script stops the system from running

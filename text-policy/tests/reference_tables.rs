@@ -124,8 +124,11 @@ fn exemption_context(exemption: InvisibleExemption) -> &'static str {
             "a CGJ between two combining marks whose combining classes descend"
         }
         InvisibleExemption::MetegJoiner => "a ZWJ or ZWNJ between a Hebrew point and a meteg",
+        InvisibleExemption::IndicLigatureControl => {
+            "a ZWJ or ZWNJ that requests or blocks a documented Bengali, Oriya or Marathi ligature"
+        }
         InvisibleExemption::ArabicLigatureControl => {
-            "a ZWJ between lam and alef, or ZWJ ZWNJ (ZWJ) between two Arabic letters"
+            "a ZWJ between an Arabic letter that joins on both sides and one that joins on its right, or ZWJ ZWNJ (ZWJ) between two Arabic letters"
         }
         other => panic!("no description for the exemption {}", other.id()),
     }

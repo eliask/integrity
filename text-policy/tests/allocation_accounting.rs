@@ -345,7 +345,7 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
             || cr_profile.admit(Input::str("a\rb"), &caps),
             |admission| matches!(admission, Admission::Pass(acc) if acc.as_str() == "a\nb"),
         );
-        let varied = "Cafe\u{301} a\u{A0}b  \u{200B}x \r\n\u{FEFF}y\u{2011}z";
+        let varied = "\u{FEFF}Cafe\u{301} a\u{A0}b  \u{200B}x \r\ny\u{2011}z";
         sweep(
             "prose",
             || prose.admit(Input::str(varied), &caps),

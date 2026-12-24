@@ -92,14 +92,26 @@ impl<'a> Matcher<'a> {
     }
 }
 
+/// Where the text a matcher reads starts, which decides what a U+FEFF at its first byte is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Start {
+    /// At the input's first scalar, with no encoding signature consumed before it: a U+FEFF
+    /// there is the signature a paste brought along, which `paste-debris@1` deletes.
+    Input,
+    /// After a consumed encoding signature, or after a repair edited the input's start: a U+FEFF
+    /// there is a second one, text that `invisibles@1` judges like any other.
+    Later,
+}
+
 /// Where a matcher sends its events.
 pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), Exhaustion> + 's;
 
-/// Run `matcher` over all of `text`, giving `sink` each event and the account the matcher draws
-/// its scratch storage from.
+/// Run `matcher` over all of `text`, which starts at `start`, giving `sink` each event and the
+/// account the matcher draws its scratch storage from.
 pub(crate) fn run(
     edition: Edition,
     text: &str,
+    start: Start,
     matcher: Matcher<'_>,
     acct: &mut Accounting<'_>,
     mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
@@ -109,7 +121,7 @@ pub(crate) fn run(
     }
     let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
-        Matcher::Rule(rule) => rule_matches(edition, text, rule, &mut emit),
+        Matcher::Rule(rule) => rule_matches(edition, text, start, rule, &mut emit),
         Matcher::Repertoire(packs) => {
             crate::profile::repertoire::matches(edition, packs, text, &mut emit)
         }
@@ -119,13 +131,14 @@ pub(crate) fn run(
 fn rule_matches(
     edition: Edition,
     text: &str,
+    start: Start,
     rule: RuleId,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     match rule {
         RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
         RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
-        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, emit),
+        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, start, emit),
         RuleId::DIRECTION_MARKS_V1 => direction::direction_marks(edition, text, emit),
         RuleId::BLANK_SUBSTITUTES_V1 => blanks::blank_substitutes(edition, text, emit),
         RuleId::BIDI_CONTROLS_V1
@@ -142,7 +155,7 @@ fn rule_matches(
         | RuleId::SOFT_HYPHENS_V1
         | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),
         RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
-        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
+        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, start, emit),
         RuleId::WORD_JOINERS_V1 => debris::word_joiners(edition, text, emit),
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             separators::nonstandard_separators(edition, text, emit)

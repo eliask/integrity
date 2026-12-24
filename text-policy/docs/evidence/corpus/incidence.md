@@ -80,6 +80,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `exempt/invisibles@1/reordering-cgj` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/meteg-joiner` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/arabic-ligature-control` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/indic-ligature-control` | · | · | · | · | · | · | · | · |
 <!-- END TABLE: incidence -->
 
 Matches per million scalars, for features with at least one match.

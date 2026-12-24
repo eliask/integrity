@@ -24,6 +24,8 @@ Each row is a plain spelling and a variant that can display the same. **Kept** m
 | U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text | `a b` | `a\u{200E} b` | **Kept** | Refuses (`direction-marks@1`) | Refuses (`direction-marks@1`) |
 | Two left-to-right marks for one | `a\u{200E} b` | `a\u{200E}\u{200E} b` | **Kept** | Refuses both | Refuses both |
 | U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right | `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}` | `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}` | **Kept** | **Kept** | **Kept** |
+| U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
+| ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{200C}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
 | U+200B ZERO WIDTH SPACE between Khmer syllables | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}` | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{200B}\u{1787}\u{17B6}` | **Kept** | **Kept** | **Kept** |
 | U+200B ZERO WIDTH SPACE between Thai words | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}` | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{200B}\u{0E14}\u{0E35}` | **Kept** | **Kept** | **Kept** |
 | U+FE00 after a right single quotation mark, a registered variant | `it\u{2019}s` | `it\u{2019}\u{FE00}s` | **Kept** | **Kept** | **Kept** |
@@ -38,7 +40,7 @@ Each row is a plain spelling and a variant that can display the same. **Kept** m
 | U+FB01 LATIN SMALL LIGATURE FI for fi | `file` | `\u{FB01}le` | **Kept** | Repairs to the plain spelling (`latin-ligatures@1`) | **Kept** |
 | A decomposed accent for a precomposed letter | `caf\u{00E9}` | `cafe\u{0301}` | Repairs to the plain spelling (`non-nfc@1`) | Repairs to the plain spelling (`non-nfc@1`) | **Kept** |
 
-Of these 26 choices, `prose@1` keeps 23, `label@1` keeps 10 and `source@1` keeps 22.
+Of these 28 choices, `prose@1` keeps 25, `label@1` keeps 12 and `source@1` keeps 24.
 <!-- END GENERATED: admission -->
 
 ## Which of them look identical
@@ -65,6 +67,8 @@ Each pair was drawn in headless Chromium on one line of a canvas, black on white
 | U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text | Identical | Identical | Identical | Identical | Identical | the requested font |
 | Two left-to-right marks for one | Identical | Identical | Identical | Identical | Identical | the requested font |
 | U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right | Identical | Shifted 0.03 em | Shifted 0.03 em | Shifted 0.03 em | Identical | Noto Sans Arabic |
+| U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature | Identical | Identical | Identical | Identical | Identical | Noto Sans Arabic |
+| ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request | Identical | Identical | Identical | Identical | Identical | Noto Sans Arabic |
 | U+200B ZERO WIDTH SPACE between Khmer syllables | Identical | Identical | Identical | Identical | Identical | Noto Sans Khmer |
 | U+200B ZERO WIDTH SPACE between Thai words | Identical | Identical | Identical | Identical | Identical | Noto Sans Thai |
 | U+FE00 after a right single quotation mark, a registered variant | Identical | Identical | Identical | Identical | Identical | the requested font |
@@ -85,6 +89,7 @@ Rows that read differently from their neighbours:
 - **A registered variant that no tested font implements draws as its base.** None of the pinned fonts has an entry for U+2019 U+FE00 or the other quotation-mark variants, so those pairs are identical for want of support, not because the sequences select nothing. U+FE0E after a digit asks for the text style, which every font draws anyway.
 - **A font that implements a sequence shows it.** Noto Sans CJK JP draws U+845B U+E0100 as a different glyph from U+845B, so the ideographic variant is visible in every configuration. U+845B U+E0101 draws as the plain character and is identical. [Every probe](evidence/residual/probes.tsv)
 - **The Persian non-joiner depends on the font.** DejaVu Sans and DejaVu Sans Mono have their own Arabic letters and draw the pair identically; the other three configurations fall back to Noto Sans Arabic, which moves the letters after the non-joiner by 0.03 em.
+- **An Arabic joiner that asks for no ligature draws as nothing where the font has no ligature to stop.** A single ZWJ between two joining Arabic letters, and the ZWJ ZWNJ ZWJ it stands for, drew identically to the word without them in all five configurations: none of the pinned fonts joins kaf and teh in a ligature, so the request changes nothing visible. Every preset keeps both, because The Unicode Standard documents them and whether a font has a ligature at a pair cannot be a stable test. No FLORES-200 sentence contains either, but 1,935,066 places in 44,197 sentences stand between an Arabic letter that joins on both sides and one that joins on its right, other than lam before alef, where a writer could put one. [Arabic ligature control](legitimate-invisibles.md#arabic)
 - **Line endings and spaces are drawn preformatted**, with `white-space: pre`, since a canvas line has no line breaks. There a CRLF and a trailing space are identical and a second space is visible; in normal HTML flow the second space is identical too, as the wrapping table shows.
 
 ### Requested fonts and the fonts that drew the text

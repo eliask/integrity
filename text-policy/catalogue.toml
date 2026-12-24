@@ -544,7 +544,7 @@ summary = "Invisible formatting characters that can hide data or split words for
 next_step = "Remove the invisible character; if it is inside a word, retyping the word removes it."
 noun = "an invisible character"
 found = "contains an invisible character"
-description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
 location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
 witness = 'a\u{200B}b'
 witness_span = [1, 4]
@@ -1103,13 +1103,13 @@ note = "Refuses the soft hyphen at its original UTF-8 byte range."
 [[rules]]
 id = "paste-debris@1"
 title = "Hidden paste characters"
-summary = "Byte-order marks, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept."
+summary = "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file."
 next_step = "Remove the hidden character. Retyping the word removes it."
 noun = "an invisible character left by copying"
 found = "contains an invisible character left by copying"
-description = "Byte-order marks (U+FEFF); word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them"
+description = "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them"
 location = "Each matched scalar"
-witness = 'a\u{FEFF}b'
+witness = 'a\u{200B}b'
 witness_span = [1, 4]
 repair_effect = "removes them"
 docs_data = "Unicode 18.0.0"
@@ -1812,6 +1812,16 @@ next_step = "Remove the character yourself and check the letters beside it."
 noun = "a character that cannot be removed automatically"
 found = "contains a character that cannot be removed without changing the letters beside it"
 
+# Not a reason of its own: the explanation of that conflict when trimming white space at the end
+# of a line would attach the character after it, such as a skin-tone swatch after a space, to the
+# character before the white space.
+[[reasons]]
+id = "repair_conflict:attached_after_whitespace"
+explanation = "Removing the white space before this character would attach it to the character before the white space, which would change what was written."
+next_step = "Remove the character, or the white space before it, yourself."
+noun = "a character that trimming white space would attach to another"
+found = "contains a character that removing the white space before it would attach to another"
+
 [[reasons]]
 id = "limit:max"
 explanation = "The text is longer than this field allows."
@@ -1884,6 +1894,15 @@ next_step = "Check the file's bytes with a policy that reads it as the encoding 
 noun = "a byte-order mark at the start"
 found = "starts with a byte-order mark"
 
+# Not a reason of its own: a finding's explanation when its rule matched a U+FEFF anywhere but at
+# the very start of the input, where it is no encoding signature.
+[[reasons]]
+id = "signature:byte_order_mark_inside_text"
+explanation = "A byte-order mark inside the text, which can keep a line from breaking there, as an old spelling of a word joiner, or be the signature of a file that was joined onto another."
+next_step = "Use U+2060 WORD JOINER where the line must not break. Remove the byte-order mark if it is a signature left by joining files."
+noun = "a byte-order mark inside the text"
+found = "contains a byte-order mark inside the text"
+
 # Not reasons of their own: a finding's explanation when invisibles@1 matched a joiner before an
 # Arabic vowel mark, or a zero-width space after the first of a run at a word break.
 [[reasons]]
@@ -1899,6 +1918,50 @@ explanation = "A second zero-width space at a word break, where the first alread
 next_step = "Keep one zero-width space between the words and remove the others."
 noun = "a repeated zero-width space"
 found = "contains a repeated zero-width space"
+
+# Not reasons of their own either: a finding's explanation when invisibles@1 matched a joiner or
+# zero-width space in a spelling found in real text whose purpose no source documents.
+[[reasons]]
+id = "match:final_virama_non_joiner"
+explanation = "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word."
+next_step = "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet."
+noun = "a non-joiner after a virama at the end of a word"
+found = "contains a non-joiner after a virama at the end of a word"
+
+[[reasons]]
+id = "match:virama_joiner_pair"
+explanation = "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically."
+next_step = "Check the word and keep the one control it needs, if any."
+noun = "a joiner and a non-joiner together after a virama"
+found = "contains a joiner and a non-joiner together after a virama"
+
+[[reasons]]
+id = "match:chillu_non_joiner"
+explanation = "A zero width non-joiner after a Malayalam chillu, a letter that already has no vowel of its own. Real text has it, but no source says what it does there, so it is not removed automatically."
+next_step = "Check the word: if the non-joiner does nothing there, remove it."
+noun = "a non-joiner after a Malayalam chillu"
+found = "contains a non-joiner after a Malayalam chillu"
+
+[[reasons]]
+id = "match:virama_zero_width_space"
+explanation = "A zero width space between a virama and the letter after it. Telugu text has it, but no source says whether it marks a word break, a place to break the line or a typing workaround; removing it would join the two consonants into a conjunct, so it is not removed automatically."
+next_step = "Check the word: U+200C ZERO WIDTH NON-JOINER after the virama is the documented way to keep the consonants apart; if they belong together, remove the space."
+noun = "a zero width space between a virama and a letter"
+found = "contains a zero width space between a virama and a letter"
+
+[[reasons]]
+id = "match:ol_chiki_non_joiner"
+explanation = "A zero width non-joiner after an Ol Chiki letter. Santali text has it inside words and at their ends, but no source says what it does there, so it is not removed automatically."
+next_step = "Check the word: if the non-joiner does nothing there, remove it."
+noun = "a non-joiner after an Ol Chiki letter"
+found = "contains a non-joiner after an Ol Chiki letter"
+
+[[reasons]]
+id = "match:sinhala_vowel_sign_non_joiner"
+explanation = "A zero width non-joiner, sometimes several, after a Sinhala vowel sign. Real text has it, but no source says what it does there, and a renderer can draw the word differently with it, so it is not removed automatically."
+next_step = "Check the word: if the non-joiners do nothing there, remove them."
+noun = "a non-joiner after a Sinhala vowel sign"
+found = "contains a non-joiner after a Sinhala vowel sign"
 
 # ---------------------------------------------------------------------------
 # Checks a refusal can leave unrun, in the order admission runs them. A refusal reports only the
@@ -2023,6 +2086,20 @@ explanation = "An invisible joiner where no writing system needs one."
 next_step = "Remove the joiner."
 noun = "an invisible joiner"
 found = "contains an invisible joiner"
+
+[[review_reasons]]
+id = "unresolved-spelling"
+explanation = "An invisible joiner or space in a spelling that real text uses but no source documents yet, so its purpose is unresolved."
+next_step = "Check the word with someone who writes the language, and remove the character only if it does nothing there."
+noun = "a spelling with an unresolved joiner"
+found = "contains a spelling with an unresolved joiner"
+
+[[review_reasons]]
+id = "byte-order-mark-in-text"
+explanation = "A byte-order mark inside the text, which can keep a line from breaking there, as an old spelling of a word joiner, or be the signature of a file that was joined onto another."
+next_step = "Use U+2060 WORD JOINER where the line must not break. Remove the byte-order mark if it is a signature left by joining files."
+noun = "a byte-order mark inside the text"
+found = "contains a byte-order mark inside the text"
 
 [[review_reasons]]
 id = "zero-width-space"

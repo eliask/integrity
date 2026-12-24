@@ -22,6 +22,13 @@ U+200C ZERO WIDTH NON-JOINER is part of everyday Persian spelling: 713 of 997 Pe
 - **See it:** `printf '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645\n' | text-inspect` and `printf '\u09B0\u200D\u09CD\u09AF\n' | text-inspect` both print `no inspection warnings`, while `printf 'a\u200Db\n' | text-inspect` prints `warning[joiner]: U+200D ZERO WIDTH JOINER`. [Corpus counts](../text-policy/docs/evidence/corpus/incidence.md#findings); [The Unicode Standard 18.0, section 12.2, "Interaction of Repha and Ya-phalaa"](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/)
 - **Do:** judge a joiner by its neighbours, as text-policy's `invisibles@1` does, citing the Unicode chapters for each context. [Contextual invisibles](failure-classes.md#contextual-invisibles); [Invisibles and format characters](../text-policy/docs/policies.md#invisibles-and-format-characters)
 
+### Indic text puts invisible characters where no standard explains them
+
+FLORES-200 Telugu writes a zero-width space between an English loanword that ends in a virama and the Telugu suffix after it, as in U+0C38 U+0C46 U+0C1F U+0C4D U+200B U+0C32 U+0C4B ("in the set"), in 33 sentences: deleting the space as debris would join the loanword's last consonant and the suffix into one conjunct. Kannada, Malayalam and Oriya text, in Wikipedia, localization files and CLDR as well as FLORES-200, ends words with a virama and U+200C ZERO WIDTH NON-JOINER, as in U+0C86 U+0CAB U+0CCD U+200C ("off"), where the virama already shows and no source says what the non-joiner does. Neither is in The Unicode Standard, and keyboards differ: some type the non-joiner, others delete it when a space follows.
+
+- **See it:** `printf '\u0c38\u0c4d\u200b\u0c32\u0c4b\n' | text-inspect --policy prose@1` refuses `U+200B ZERO WIDTH SPACE between a virama and a letter`, and `printf '\u0c86\u0cab\u0ccd\u200c\n' | text-inspect` warns `unresolved-spelling`. [Evidence for the observed spellings](../text-policy/docs/legitimate-invisibles.md#evidence-for-the-observed-spellings)
+- **Do:** refuse such a spelling with its name rather than deleting the character, and ask a reader of the language; deleting it can change the written word.
+
 ### Greek letters in technical text are not lookalikes, but Greek omicron is
 
 A rule that flags any word mixing scripts flags `5\u03BCs`, with U+03BC GREEK SMALL LETTER MU, and `\u0394t`, with U+0394 GREEK CAPITAL LETTER DELTA, which are ordinary in technical writing. Those letters resemble no Latin letter. U+03BF GREEK SMALL LETTER OMICRON does, so `g\u03BFogle` is the spoof the rule exists for.
@@ -84,7 +91,7 @@ XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written
 
 U+FEFF at the start of a file is a signature that some Windows tools write. In the middle of a file it is almost always a second file appended to the first: in a notices file, a bundled package's licence began with one. There it is an invisible character inside a line, and a check reports it as such.
 
-- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[joiner]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
+- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[byte-order-mark-in-text]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
 - **Do:** strip a leading U+FEFF from each part before you concatenate files. `text-inspect --policy source@1` reads a file's leading one as its signature and still refuses one inside the text.
 
 ### A byte-order mark before `#!` turns a script into a shell script

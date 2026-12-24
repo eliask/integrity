@@ -165,6 +165,12 @@ pub(crate) const fn match_kind_id(kind: MatchKind) -> &'static str {
         MatchKind::MixedScriptWord => "mixed_script_word",
         MatchKind::RepeatedWordBreak { .. } => "repeated_word_break",
         MatchKind::MarkAfterJoiner { .. } => "mark_after_joiner",
+        MatchKind::FinalViramaNonJoiner { .. } => "final_virama_non_joiner",
+        MatchKind::ViramaJoinerPair => "virama_joiner_pair",
+        MatchKind::ChilluNonJoiner { .. } => "chillu_non_joiner",
+        MatchKind::ViramaZeroWidthSpace { .. } => "virama_zero_width_space",
+        MatchKind::OlChikiNonJoiner { .. } => "ol_chiki_non_joiner",
+        MatchKind::SinhalaVowelSignNonJoiner { .. } => "sinhala_vowel_sign_non_joiner",
         _ => "unknown",
     }
 }
@@ -884,6 +890,12 @@ pub(crate) fn suggestion(
             )?,
             Manual::SignatureBeforeShebang => {
                 out.write_str("{\"kind\":\"signature-before-shebang\"}")?;
+            }
+            Manual::ByteOrderMarkInText => {
+                out.write_str("{\"kind\":\"byte-order-mark-in-text\"}")?;
+            }
+            Manual::UnresolvedSpelling => {
+                out.write_str("{\"kind\":\"unresolved-spelling\"}")?;
             }
             _ => out.write_str("{\"kind\":\"other\"}")?,
         }

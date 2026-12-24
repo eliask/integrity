@@ -404,6 +404,10 @@ function suggestionAdvice(suggestion, sourceMap) {
   for (const manual of suggestion.manual) {
     if (manual.kind === "signature-before-shebang") {
       advice.push("The byte-order mark stands before #!, where it stops the script from running: save the file without it, as UTF-8 without a signature.");
+    } else if (manual.kind === "unresolved-spelling") {
+      advice.push("A joiner or zero width space in a spelling that real text uses but no source documents is not removed automatically: check the word with someone who writes the language, and remove it only if it does nothing there.");
+    } else if (manual.kind === "byte-order-mark-in-text") {
+      advice.push("A byte-order mark inside the text can keep a line from breaking or be the signature of a file joined onto another: use U+2060 WORD JOINER where the line must not break, or remove it if it is a signature, with --remove U+FEFF in the command.");
     } else if (manual.kind === "direction-marks") {
       advice.push(
         manual.action === "repair"

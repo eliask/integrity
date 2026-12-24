@@ -43,7 +43,7 @@ use crate::coordinates::range_of;
 use crate::execution::StorageAccount;
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::IngressMap;
-use crate::matchers::{self, Event, Matcher};
+use crate::matchers::{self, Event, Matcher, Start};
 use crate::policy::check_rule_feature;
 use crate::{
     BuildError, Class, Counts, DecompositionTag, Edition, EncodingFailure, Exhaustion,
@@ -247,6 +247,8 @@ reasons! {
     TagPayload => HiddenContent, "tag-payload", "Hidden tag characters";
     VariationSelectors => HiddenContent, "variation-selectors", "Unexplained variation selectors";
     Joiner => HiddenContent, "joiner", "Unjustified joiner";
+    UnresolvedSpelling => HiddenContent, "unresolved-spelling", "Spelling with an unresolved joiner";
+    ByteOrderMarkInText => HiddenContent, "byte-order-mark-in-text", "Byte-order mark inside text";
     ZeroWidthSpace => HiddenContent, "zero-width-space", "Hidden spacing";
     Invisible => HiddenContent, "invisible", "Invisible character";
     MixedScriptWord => DeceptiveSpelling, "mixed-script-word", "Mixed-script word";
@@ -1069,6 +1071,7 @@ impl Classifier<'_> {
             matchers::run(
                 self.edition,
                 text,
+                Start::Input,
                 Matcher::Rule(rule),
                 acct,
                 |event, acct| {
@@ -1157,6 +1160,9 @@ impl Classifier<'_> {
                 Medium::File => Reason::FileSignature,
                 Medium::String => Reason::Invisible,
             },
+            // Inside the text it can be an old spelling of a word joiner or the signature of a
+            // file joined onto another, and no rule can tell which.
+            '\u{FEFF}' => Reason::ByteOrderMarkInText,
             _ if scalar != '\n' && self.edition.classes(scalar).contains(Class::Control) => {
                 Reason::Control
             }
@@ -1209,6 +1215,7 @@ impl Classifier<'_> {
                 MatchKind::Scalar { scalar, classes } => invisible_reason(scalar, classes),
                 MatchKind::RepeatedWordBreak { .. } => Reason::ZeroWidthSpace,
                 MatchKind::MarkAfterJoiner { .. } => Reason::Joiner,
+                kind if kind.is_unresolved_spelling() => Reason::UnresolvedSpelling,
                 _ => Reason::TagPayload,
             },
             RuleId::STYLED_ALPHANUMERICS_V1 => match kind {

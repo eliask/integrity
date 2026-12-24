@@ -467,6 +467,79 @@
    }
   },
   {
+   "id": "arabic-zwj",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans Arabic"
+    ],
+    "NotoSerif": [
+     "Noto Sans Arabic"
+    ],
+    "Arimo": [
+     "Noto Sans Arabic"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
+   "id": "arabic-zwj-zwnj-zwj",
+   "drawn": "canvas",
+   "grades": {
+    "DejaVuSans": "identical",
+    "NotoSans": "identical",
+    "NotoSerif": "identical",
+    "Arimo": "identical",
+    "DejaVuSansMono": "identical"
+   },
+   "max_shift_em": {
+    "DejaVuSans": 0,
+    "NotoSans": 0,
+    "NotoSerif": 0,
+    "Arimo": 0,
+    "DejaVuSansMono": 0
+   },
+   "fonts": {
+    "DejaVuSans": [
+     "DejaVu Sans"
+    ],
+    "NotoSans": [
+     "Noto Sans",
+     "Noto Sans Arabic"
+    ],
+    "NotoSerif": [
+     "Noto Sans Arabic",
+     "Noto Serif"
+    ],
+    "Arimo": [
+     "Arimo",
+     "Noto Sans Arabic"
+    ],
+    "DejaVuSansMono": [
+     "DejaVu Sans Mono"
+    ]
+   }
+  },
+  {
    "id": "zwsp-khmer",
    "drawn": "canvas",
    "grades": {

@@ -1682,11 +1682,11 @@ fn is_word_joining(body: &[char], i: usize) -> bool {
 }
 
 /// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
-/// marks, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is `White_Space`
-/// or punctuation, or the body ends there.
+/// marks, U+2060, U+200B and U+200C, the nearest scalar on either side is `White_Space` or
+/// punctuation, or the body ends there.
 fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
     let skipped = |ch: char| {
-        matches!(ch, '\u{2060}' | '\u{FEFF}' | '\u{200B}' | '\u{200C}')
+        matches!(ch, '\u{2060}' | '\u{200B}' | '\u{200C}')
             || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Mark
     };
     let separates = |nearest: Option<&char>| {
@@ -1699,26 +1699,34 @@ fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
         || separates(after.iter().find(|&&ch| !skipped(ch)))
 }
 
-/// A body with the field's declared spellings substituted, as `core-1.md` defines them: first
-/// delete what the field's earlier passes delete (for `label@1`, U+00AD); then U+FEFF is empty; U+2060 is empty unless the field is `prose@1` and it joins two
-/// visible characters or brackets a thin space between them; a maximal run of U+200B, U+2060 and U+FEFF between a Southeast Asian
+/// A body with the field's declared spellings substituted, as `core-1.md` defines them: a
+/// U+FEFF that starts the text is empty, and the tests below read the body without it; then
+/// delete what the field's earlier passes delete (for `label@1`, U+00AD); U+2060 is empty unless the field is `prose@1` and it joins two
+/// visible characters or brackets a thin space between them; a maximal run of U+200B and U+2060 between a Southeast Asian
 /// letter or mark and a Southeast Asian letter keeps one U+200B and any other U+200B is empty;
 /// and U+200C is empty beside a space, punctuation or a body edge, unless a combining mark
 /// directly follows it. Only `label@1` folds the space and hyphen variants.
 #[allow(clippy::indexing_slicing)] // Every index is below the body's length.
-fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, String> {
+fn substitute_declared_spellings(
+    preset: PresetId,
+    raw: &str,
+    text_start: bool,
+) -> Result<String, String> {
     let folds = preset == PresetId::LABEL_V1;
+    let raw = match raw.strip_prefix('\u{FEFF}') {
+        Some(rest) if text_start => rest,
+        _ => raw,
+    };
     let body: Vec<char> = raw
         .chars()
         .filter(|&ch| !deleted_before_paste(preset, ch))
         .collect();
-    let in_run = |ch: char| matches!(ch, '\u{200B}' | '\u{2060}' | '\u{FEFF}');
+    let in_run = |ch: char| matches!(ch, '\u{200B}' | '\u{2060}');
     let mut out = String::with_capacity(raw.len());
     for (i, &ch) in body.iter().enumerate() {
         let before = i.checked_sub(1).and_then(|j| body.get(j)).copied();
         let after = body.get(i + 1).copied();
         match ch {
-            '\u{FEFF}' => {}
             '\u{2060}' => {
                 let jamo = before.is_some_and(is_jamo) && after.is_some_and(is_jamo);
                 if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(&body, i)) {
@@ -1780,7 +1788,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
             segments.push(RefSegment::Body(substitute_declared_spellings(
-                preset, body,
+                preset,
+                body,
+                body_start == 0,
             )?));
             segments.push(RefSegment::Break(RefBreak::Line));
             i += 2;
@@ -1790,7 +1800,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
             segments.push(RefSegment::Body(substitute_declared_spellings(
-                preset, body,
+                preset,
+                body,
+                body_start == 0,
             )?));
             let brk = if ch == '\r' || ch == '\n' {
                 RefBreak::Line
@@ -1808,7 +1820,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
         .get(body_start..)
         .ok_or_else(|| "tail slice failed".to_owned())?;
     segments.push(RefSegment::Body(substitute_declared_spellings(
-        preset, tail,
+        preset,
+        tail,
+        body_start == 0,
     )?));
 
     // Step 2: Apply profile renderer equation.
@@ -2868,11 +2882,12 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     // directly between Southeast Asian letters. A soft hyphen stays, and counts as a neighbour,
     // unless soft-hyphens@1 removed it first.
     let strip_first = |input: &str, soft_hyphens: bool| -> String {
+        // A U+FEFF is deleted only where it starts the text.
+        let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
         let stripped: String = input
             .chars()
             .filter(|&ch| {
-                let deleted =
-                    matches!(ch, '\u{2060}' | '\u{FEFF}') || (soft_hyphens && ch == '\u{00AD}');
+                let deleted = ch == '\u{2060}' || (soft_hyphens && ch == '\u{00AD}');
                 !deleted
             })
             .collect();
@@ -2942,7 +2957,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             };
             let actual = acc.as_str();
             let reference = strip_first(input, soft_hyphens);
-            let declared = substitute_declared_spellings(field, input)?;
+            let declared = substitute_declared_spellings(field, input, true)?;
             assert_eq!(
                 actual, reference,
                 "{field}: simultaneous vs strip-first disagreement on {input:?}"
@@ -2952,6 +2967,11 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                 "{field}: simultaneous vs declared equivalence disagreement on {input:?}"
             );
 
+            // A second U+FEFF at the start is text, which invisibles@1 refuses in every preset;
+            // this pass alone keeps it, and admitting the output again reads it as the first.
+            if actual.starts_with('\u{FEFF}') {
+                continue;
+            }
             let re_acc = accepted(policy, actual)?
                 .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
             assert_eq!(re_acc.as_str(), actual);
@@ -2967,7 +2987,9 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     for (input, kept, removed) in [
         ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
-        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("\u{FEFF}ก\u{2060}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        // A U+FEFF inside the text stays and ends the run, so neither U+200B is at a word break.
+        ("ก\u{200B}\u{FEFF}\u{200B}ข", "ก\u{FEFF}ข", "ก\u{FEFF}ข"),
         // A run of U+200B at a word break keeps one, with deleted characters inside it too.
         ("ก\u{200B}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{2060}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),

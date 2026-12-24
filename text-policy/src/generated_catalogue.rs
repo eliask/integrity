@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
@@ -195,8 +195,8 @@ pub(crate) static RULES: [RuleText; 32] = [
     RuleText {
         id: "paste-debris@1",
         title: "Hidden paste characters",
-        summary: "Byte-order marks, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept.",
-        description: "Byte-order marks (U+FEFF); word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them",
+        summary: "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file.",
+        description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the hidden character. Retyping the word removes it.",
@@ -414,7 +414,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 18] = [
+pub(crate) static REASONS: [Explanation; 26] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -456,6 +456,13 @@ pub(crate) static REASONS: [Explanation; 18] = [
         next_step: "Remove the character yourself and check the letters beside it.",
         noun: "a character that cannot be removed automatically",
         found: "contains a character that cannot be removed without changing the letters beside it",
+    },
+    Explanation {
+        id: "repair_conflict:attached_after_whitespace",
+        explanation: "Removing the white space before this character would attach it to the character before the white space, which would change what was written.",
+        next_step: "Remove the character, or the white space before it, yourself.",
+        noun: "a character that trimming white space would attach to another",
+        found: "contains a character that removing the white space before it would attach to another",
     },
     Explanation {
         id: "limit:max",
@@ -528,6 +535,13 @@ pub(crate) static REASONS: [Explanation; 18] = [
         found: "starts with a byte-order mark",
     },
     Explanation {
+        id: "signature:byte_order_mark_inside_text",
+        explanation: "A byte-order mark inside the text, which can keep a line from breaking there, as an old spelling of a word joiner, or be the signature of a file that was joined onto another.",
+        next_step: "Use U+2060 WORD JOINER where the line must not break. Remove the byte-order mark if it is a signature left by joining files.",
+        noun: "a byte-order mark inside the text",
+        found: "contains a byte-order mark inside the text",
+    },
+    Explanation {
         id: "match:mark_after_joiner",
         explanation: "An invisible joiner before an Arabic vowel mark: the mark belongs before the joiner, and in this order how it shows is undefined.",
         next_step: "Type the vowel mark before the joiner, or remove the joiner.",
@@ -541,6 +555,48 @@ pub(crate) static REASONS: [Explanation; 18] = [
         noun: "a repeated zero-width space",
         found: "contains a repeated zero-width space",
     },
+    Explanation {
+        id: "match:final_virama_non_joiner",
+        explanation: "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet.",
+        noun: "a non-joiner after a virama at the end of a word",
+        found: "contains a non-joiner after a virama at the end of a word",
+    },
+    Explanation {
+        id: "match:virama_joiner_pair",
+        explanation: "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically.",
+        next_step: "Check the word and keep the one control it needs, if any.",
+        noun: "a joiner and a non-joiner together after a virama",
+        found: "contains a joiner and a non-joiner together after a virama",
+    },
+    Explanation {
+        id: "match:chillu_non_joiner",
+        explanation: "A zero width non-joiner after a Malayalam chillu, a letter that already has no vowel of its own. Real text has it, but no source says what it does there, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it.",
+        noun: "a non-joiner after a Malayalam chillu",
+        found: "contains a non-joiner after a Malayalam chillu",
+    },
+    Explanation {
+        id: "match:virama_zero_width_space",
+        explanation: "A zero width space between a virama and the letter after it. Telugu text has it, but no source says whether it marks a word break, a place to break the line or a typing workaround; removing it would join the two consonants into a conjunct, so it is not removed automatically.",
+        next_step: "Check the word: U+200C ZERO WIDTH NON-JOINER after the virama is the documented way to keep the consonants apart; if they belong together, remove the space.",
+        noun: "a zero width space between a virama and a letter",
+        found: "contains a zero width space between a virama and a letter",
+    },
+    Explanation {
+        id: "match:ol_chiki_non_joiner",
+        explanation: "A zero width non-joiner after an Ol Chiki letter. Santali text has it inside words and at their ends, but no source says what it does there, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it.",
+        noun: "a non-joiner after an Ol Chiki letter",
+        found: "contains a non-joiner after an Ol Chiki letter",
+    },
+    Explanation {
+        id: "match:sinhala_vowel_sign_non_joiner",
+        explanation: "A zero width non-joiner, sometimes several, after a Sinhala vowel sign. Real text has it, but no source says what it does there, and a renderer can draw the word differently with it, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiners do nothing there, remove them.",
+        noun: "a non-joiner after a Sinhala vowel sign",
+        found: "contains a non-joiner after a Sinhala vowel sign",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -549,21 +605,29 @@ pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 2;
 pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 3;
 pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 4;
 pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 5;
-pub(crate) const LIMIT_MAX: usize = 6;
-pub(crate) const LIMIT_MIN: usize = 7;
-pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 8;
-pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 9;
-pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 10;
-pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 11;
-pub(crate) const RESOURCE_INPUT: usize = 12;
-pub(crate) const RESOURCE_OUTPUT: usize = 13;
-pub(crate) const RESOURCE_STORAGE: usize = 14;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
-pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 16;
-pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 17;
+pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 6;
+pub(crate) const LIMIT_MAX: usize = 7;
+pub(crate) const LIMIT_MIN: usize = 8;
+pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 9;
+pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 10;
+pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 11;
+pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 12;
+pub(crate) const RESOURCE_INPUT: usize = 13;
+pub(crate) const RESOURCE_OUTPUT: usize = 14;
+pub(crate) const RESOURCE_STORAGE: usize = 15;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
+pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 20;
+pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
+pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
+pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
+pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 24;
+pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 25;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 39] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -633,6 +697,20 @@ pub(crate) static REVIEW_REASONS: [Explanation; 39] = [
         next_step: "Remove the joiner.",
         noun: "an invisible joiner",
         found: "contains an invisible joiner",
+    },
+    Explanation {
+        id: "unresolved-spelling",
+        explanation: "An invisible joiner or space in a spelling that real text uses but no source documents yet, so its purpose is unresolved.",
+        next_step: "Check the word with someone who writes the language, and remove the character only if it does nothing there.",
+        noun: "a spelling with an unresolved joiner",
+        found: "contains a spelling with an unresolved joiner",
+    },
+    Explanation {
+        id: "byte-order-mark-in-text",
+        explanation: "A byte-order mark inside the text, which can keep a line from breaking there, as an old spelling of a word joiner, or be the signature of a file that was joined onto another.",
+        next_step: "Use U+2060 WORD JOINER where the line must not break. Remove the byte-order mark if it is a signature left by joining files.",
+        noun: "a byte-order mark inside the text",
+        found: "contains a byte-order mark inside the text",
     },
     Explanation {
         id: "zero-width-space",

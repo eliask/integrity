@@ -79,7 +79,7 @@ fn location_type_invariants() {
         check_disjoint(*spans, &expected);
     }
 
-    // The deleted U+FEFF splits the mixed-script word's original location in two.
+    // The deleted U+200B splits the mixed-script word's original location in two.
     let european = PackSet::new([
         PackId::LATIN_TEXT_V1,
         PackId::GREEK_TEXT_V1,
@@ -91,7 +91,7 @@ fn location_type_invariants() {
         .repertoire(Repertoire::packs(european))
         .build()
         .unwrap();
-    let Admission::Refuse(refused) = label.admit("x\u{FEFF}\u{E9}\u{430}", &OPTIONS).unwrap()
+    let Admission::Refuse(refused) = label.admit("x\u{200B}\u{E9}\u{430}", &OPTIONS).unwrap()
     else {
         panic!("a mixed-script word is refused");
     };

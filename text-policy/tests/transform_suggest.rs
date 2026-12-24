@@ -321,3 +321,175 @@ fn the_guide_example_runs() {
     paste("see [1\u{3} and\n").unwrap();
     paste("plain text\n").unwrap();
 }
+
+/// A byte-order mark inside the text is a case for a person: an old no-break space or the
+/// signature of a joined file. The recipe for another invisible character leaves every one, also
+/// past the violations a refusal keeps, and the scalar selector removes them on request.
+#[test]
+fn a_byte_order_mark_inside_the_text_is_a_manual_case_that_no_selector_removes() {
+    let prose = preset(PresetId::PROSE_V1);
+    let source = preset(PresetId::SOURCE_V1);
+    for (policy, text) in [
+        (&prose, "a\u{FEFF}b".to_owned()),
+        (&source, "pay\u{200C}pal c\u{FEFF}d".to_owned()),
+        // 70 refused zero-width non-joiners, more than a refusal keeps, then the mark.
+        (&source, format!("{}x\u{FEFF}y", "a\u{200C}b ".repeat(70))),
+        (&prose, format!("{}x\u{FEFF}y", "a\u{2063}b ".repeat(70))),
+    ] {
+        let suggestion = suggest(policy, &text);
+        assert_eq!(
+            suggestion.manual(),
+            [Manual::ByteOrderMarkInText],
+            "{text:?}"
+        );
+        let marks = text.matches('\u{FEFF}').count();
+        if let Some(recipe) = suggestion.recipe() {
+            assert!(
+                !suggestion
+                    .added()
+                    .iter()
+                    .any(|operation| matches!(operation, Operation::Remove(Selector::Scalars(s)) if s.contains(&'\u{FEFF}'))),
+                "{text:?}"
+            );
+            let cleaned = clean(
+                recipe,
+                policy,
+                text.as_str(),
+                &Options::for_max_input(1 << 20),
+            )
+            .unwrap();
+            assert_eq!(
+                cleaned.transformed().as_str().matches('\u{FEFF}').count(),
+                marks,
+                "{text:?}"
+            );
+            let Trial::Refused(still) = suggestion.trial() else {
+                panic!("{text:?}: {:?}", suggestion.trial());
+            };
+            assert!(
+                still
+                    .violations()
+                    .iter()
+                    .all(|v| v.reason().kind().and_then(|k| k.scalar()) == Some('\u{FEFF}')),
+                "{text:?}"
+            );
+        }
+        // The explicit request removes them.
+        let explicit =
+            Recipe::new(EDITION, vec![Operation::Remove(scalars(&['\u{FEFF}']))]).unwrap();
+        let cleaned = clean(
+            &explicit,
+            policy,
+            text.as_str(),
+            &Options::for_max_input(1 << 20),
+        )
+        .unwrap();
+        assert!(
+            !cleaned.transformed().as_str().contains('\u{FEFF}'),
+            "{text:?}"
+        );
+    }
+    // The selector itself leaves a U+FEFF inside the text and removes one that starts it.
+    let recipe = Recipe::new(
+        EDITION,
+        vec![Operation::Remove(
+            Selector::from_name("unexpected-invisibles").unwrap(),
+        )],
+    )
+    .unwrap();
+    let cleaned = clean(
+        &recipe,
+        &prose,
+        "\u{FEFF}a\u{200B}\u{FEFF}b",
+        &Options::for_max_input(1 << 20),
+    )
+    .unwrap();
+    assert_eq!(cleaned.transformed().as_str(), "a\u{FEFF}b");
+}
+
+/// A joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner
+/// after a virama at the end of a word, is refused and never removed: not by the preset's repairs
+/// and not by the suggestion's recipe, even when the recipe removes another invisible character
+/// and the spellings are past the violations a refusal keeps.
+#[test]
+fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
+    let kannada = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ";
+    let pair = "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97} ";
+    let telugu = "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B} ";
+    let chillu = "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ";
+    let olck = "\u{1C60}\u{1C5A}\u{200C} ";
+    let sinhala = "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9} ";
+    let all = [kannada, pair, telugu, chillu, olck, sinhala].concat();
+    for policy in [
+        preset(PresetId::PROSE_V1),
+        preset(PresetId::LABEL_V1),
+        preset(PresetId::SOURCE_V1),
+    ] {
+        for text in [
+            all.clone(),
+            // With an unrelated invisible the recipe removes, and 70 copies, past the 64 kept.
+            format!("pay\u{200B}pal {}", kannada.repeat(70)),
+            format!("{}pay\u{2063}pal", all.repeat(12)),
+        ] {
+            let refused = refusal(&policy, &text);
+            assert!(
+                refused.violations().iter().any(|v| v
+                    .reason()
+                    .kind()
+                    .is_some_and(|k| k.is_unresolved_spelling())),
+                "{text:?}"
+            );
+            let suggestion = suggest(&policy, &text);
+            assert!(
+                suggestion.manual().contains(&Manual::UnresolvedSpelling),
+                "{text:?}: {:?}",
+                suggestion.manual()
+            );
+            let controls = |s: &str| {
+                s.chars()
+                    .filter(|c| matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}'))
+                    .count()
+            };
+            let kept = controls(&text) - text.matches("pay\u{200B}pal").count();
+            if let Some(recipe) = suggestion.recipe() {
+                let cleaned = clean(
+                    recipe,
+                    &policy,
+                    text.as_str(),
+                    &Options::for_max_input(1 << 20),
+                )
+                .unwrap();
+                assert_eq!(controls(cleaned.transformed().as_str()), kept, "{text:?}");
+                assert!(matches!(suggestion.trial(), Trial::Refused(_)), "{text:?}");
+            }
+        }
+    }
+}
+
+/// A documented joiner survives suggested cleaning: the recipe for another invisible character
+/// leaves it, and the cleaned text passes.
+#[test]
+fn a_documented_indic_joiner_survives_suggested_cleaning() {
+    let source = preset(PresetId::SOURCE_V1);
+    for spelling in [
+        "\u{0930}\u{200D}\u{094D}\u{092F}",
+        "\u{0D15}\u{200C}\u{0D4D}\u{0D30}",
+        "\u{0997}\u{200D}\u{09C1}\u{09A3}",
+        "\u{0905}\u{200D}\u{0945}\u{0932}",
+    ] {
+        let text = format!("{spelling} pay\u{200B}pal");
+        let suggestion = suggest(&source, &text);
+        let recipe = suggestion
+            .recipe()
+            .unwrap_or_else(|| panic!("{text:?}: no recipe for the zero width space"));
+        let cleaned = clean(
+            recipe,
+            &source,
+            text.as_str(),
+            &Options::for_max_input(1 << 20),
+        )
+        .unwrap();
+        assert_eq!(cleaned.transformed().as_str(), format!("{spelling} paypal"));
+        assert_eq!(suggestion.trial(), &Trial::Accepted, "{text:?}");
+    }
+}

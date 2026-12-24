@@ -150,7 +150,7 @@ text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
 | `--nfkc` | Applies NFKC: ligatures become letters, but superscripts also become digits and NO-BREAK SPACE a space |
 | `--ascii-punctuation` | Turns curly quotes into `'` and `"`, en dashes into `-`, em dashes into `--` and the ellipsis into `...` |
 
-A selector is `U+XXXX` scalars joined by `+`, or `controls`, `controls-except-line-endings`, `controls-except-tab-line-endings`, `direction-controls`, `direction-marks`, `invalid-tags` (hidden tag text) or `unexpected-invisibles` (what `invisibles@1` refuses, keeping joiners, emoji sequences and registered variation sequences). [Cleaning guide](cleaning.md)
+A selector is `U+XXXX` scalars joined by `+`, or `controls`, `controls-except-line-endings`, `controls-except-tab-line-endings`, `direction-controls`, `direction-marks`, `invalid-tags` (hidden tag text) or `unexpected-invisibles` (what `invisibles@1` refuses, keeping joiners, emoji sequences, registered variation sequences and a U+FEFF inside the text, which `U+FEFF` removes). [Cleaning guide](cleaning.md)
 
 ## Check how a file ends
 

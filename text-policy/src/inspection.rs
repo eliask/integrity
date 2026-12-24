@@ -29,7 +29,7 @@ use crate::execution::{StorageAccount, grow_tracked_vec};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::json::{JcsObject, JcsValue};
 use crate::location::IngressMap;
-use crate::matchers::{self, Event, Matcher};
+use crate::matchers::{self, Event, Matcher, Start};
 use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::sha256::{hex_digest, sha256};
@@ -176,6 +176,7 @@ impl InvisibleExemption {
             Self::ReorderingCgj => 7,
             Self::MetegJoiner => 8,
             Self::ArabicLigatureControl => 9,
+            Self::IndicLigatureControl => 10,
         }
     }
 }
@@ -1063,35 +1064,42 @@ impl Run<'_> {
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         let layout = self.layout;
-        matchers::run(layout.edition, text, matcher, acct, |event, _| {
-            match event {
-                Event::Complete { span, kind, .. } => {
-                    occurrences.record(index, || {
-                        Ok(Occurrence {
-                            feature,
-                            kind: Some(kind),
-                            location: self.locate(span)?,
-                        })
-                    })?;
+        matchers::run(
+            layout.edition,
+            text,
+            Start::Input,
+            matcher,
+            acct,
+            |event, _| {
+                match event {
+                    Event::Complete { span, kind, .. } => {
+                        occurrences.record(index, || {
+                            Ok(Occurrence {
+                                feature,
+                                kind: Some(kind),
+                                location: self.locate(span)?,
+                            })
+                        })?;
+                    }
+                    Event::Exempt { span, exemption } => {
+                        let exempt = layout
+                            .exemptions
+                            .get(exemption.index())
+                            .copied()
+                            .flatten()
+                            .ok_or(Exhaustion::Internal)?;
+                        occurrences.record(exempt, || {
+                            Ok(Occurrence {
+                                feature: FeatureKind::InvisiblesExemption(exemption),
+                                kind: None,
+                                location: self.locate(span)?,
+                            })
+                        })?;
+                    }
                 }
-                Event::Exempt { span, exemption } => {
-                    let exempt = layout
-                        .exemptions
-                        .get(exemption.index())
-                        .copied()
-                        .flatten()
-                        .ok_or(Exhaustion::Internal)?;
-                    occurrences.record(exempt, || {
-                        Ok(Occurrence {
-                            feature: FeatureKind::InvisiblesExemption(exemption),
-                            kind: None,
-                            location: self.locate(span)?,
-                        })
-                    })?;
-                }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 }

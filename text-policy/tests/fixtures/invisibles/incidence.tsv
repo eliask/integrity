@@ -240,7 +240,7 @@ feature	ind_Latn	rule/soft-hyphens@1	5	5
 feature	isl_Latn	rule/space-variants@1	1	1
 feature	kab_Latn	rule/space-variants@1	2	4
 feature	kam_Latn	rule/space-variants@1	1	1
-feature	kan_Knda	exempt/invisibles@1/virama-joiner	553	848
+feature	kan_Knda	exempt/invisibles@1/virama-joiner	481	733
 feature	kbp_Latn	rule/soft-hyphens@1	3	3
 feature	kbp_Latn	rule/space-variants@1	82	100
 feature	khk_Cyrl	rule/space-variants@1	28	30
@@ -252,6 +252,7 @@ feature	lus_Latn	rule/space-variants@1	4	7
 feature	lvs_Latn	rule/space-variants@1	232	309
 feature	mal_Mlym	exempt/invisibles@1/virama-joiner	407	632
 feature	mar_Deva	exempt/invisibles@1/virama-joiner	44	45
+feature	mar_Deva	exempt/invisibles@1/indic-ligature-control	20	21
 feature	min_Arab	exempt/invisibles@1/joining-zwnj	7	8
 feature	mlt_Latn	rule/space-variants@1	105	132
 feature	mni_Beng	exempt/invisibles@1/virama-joiner	4	4
@@ -261,7 +262,7 @@ feature	nno_Latn	rule/space-variants@1	36	40
 feature	npi_Deva	rule/space-variants@1	2	2
 feature	npi_Deva	exempt/invisibles@1/virama-joiner	66	69
 feature	nus_Latn	rule/space-variants@1	1	2
-feature	ory_Orya	exempt/invisibles@1/virama-joiner	249	357
+feature	ory_Orya	exempt/invisibles@1/virama-joiner	248	356
 feature	pbt_Arab	exempt/invisibles@1/joining-form-zwj	1	1
 feature	pes_Arab	exempt/invisibles@1/joining-zwnj	1437	3349
 feature	prs_Arab	exempt/invisibles@1/joining-zwnj	49	74
@@ -302,9 +303,17 @@ sequence	I34	mal_Mlym	1
 sequence	I35	tel_Telu	17
 sequence	I36	sat_Olck	2
 sequence	I37	sat_Olck	1
+sequence	I38	kan_Knda	103
+sequence	I39	mal_Mlym	36
 sequence	I4	hne_Deva	8
 sequence	I4	mar_Deva	44
 sequence	I4	npi_Deva	57
+sequence	I40	ory_Orya	54
+sequence	I41	tel_Telu	16
+sequence	I42	mal_Mlym	5
+sequence	I43	sin_Sinh	2
+sequence	I44	sat_Olck	3
+sequence	I46	tel_Telu	1
 sequence	I7	ben_Beng	5
 sequence	P1	pes_Arab	26
 sequence	P1	prs_Arab	1

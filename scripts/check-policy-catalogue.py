@@ -68,6 +68,8 @@ REASON_IDS = [
     "repertoire:ideographic_space_context",
     "repair_conflict:still_matches",
     "repair_conflict:changes_grapheme_segmentation",
+    # The explanation of that conflict for a character a line-end trim would attach to another.
+    "repair_conflict:attached_after_whitespace",
     "limit:max",
     "limit:min",
     "invalid_encoding:invalid_utf8",
@@ -79,9 +81,18 @@ REASON_IDS = [
     "resource:storage",
     # A finding's explanation for a rule's match of U+FEFF at the start of the input.
     "signature:byte_order_mark",
+    # And for its match of U+FEFF anywhere else, inside the text.
+    "signature:byte_order_mark_inside_text",
     # A finding's explanation for invisibles@1's two contextual match kinds.
     "match:mark_after_joiner",
     "match:repeated_word_break",
+    # And for the joiners and zero-width spaces of spellings whose purpose is unresolved.
+    "match:final_virama_non_joiner",
+    "match:virama_joiner_pair",
+    "match:chillu_non_joiner",
+    "match:virama_zero_width_space",
+    "match:ol_chiki_non_joiner",
+    "match:sinhala_vowel_sign_non_joiner",
 ]
 # Checks in the order admission runs them, and units in the order of a policy string's limits.
 CHECK_IDS = ["repairs", "rules", "normalization", "limits"]
