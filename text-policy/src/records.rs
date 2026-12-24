@@ -388,9 +388,11 @@ pub(crate) fn diagnostic(
     out.write_char('}')
 }
 
-/// `{"at":{...},"counts":[{"count":N,"subject":{...}},...],"diagnostic":{...},
+/// `{"at":{...},"counts":[{"count":N,"subject":{...}},...],"diagnostic":{...},"ingress":{...},
 /// "violations":{"items":[...],"total":N,"truncated":false}}`. The counts are exact and list
-/// each subject with a violation, in catalogue order; `diagnostic` is present only when kept.
+/// each subject with a violation, in catalogue order; `diagnostic` is present only when kept;
+/// `ingress` names the input's form, in whose units every violation's location counts, so a
+/// stored refusal reads alone.
 pub(crate) fn refusal(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -400,11 +402,12 @@ pub(crate) fn refusal(
 }
 
 /// The experimental findings of a refusal, one per location among the kept violations:
-/// `{"at":{...},"checks_not_run":["limits",...],"items":[{"edited":{"location":{...},
-/// "name":"...","scalar":N}|null,"location":{...},"name":"..."|null,"reasons":[{"id":"...",
+/// `{"at":{...},"checks_not_run":["limits",...],"ingress":{...},"items":[{"edited":{"location":
+/// {...},"name":"...","scalar":N}|null,"location":{...},"name":"..."|null,"reasons":[{"id":"...",
 /// "reason":{...}},...],"scalar":N|null},...],"total":N,"truncated":false}`. `checks_not_run`
-/// lists the checks whose bit `1 << n` (the `n`th of `Check::ALL`) is set in `checks`; `total`
-/// counts every violation, and each reason's `id` is its catalogue ID.
+/// lists the checks whose bit `1 << n` (the `n`th of `Check::ALL`) is set in `checks`; `ingress`
+/// names the input's form, as in the refusal record; `total` counts every violation, and each
+/// reason's `id` is its catalogue ID.
 pub(crate) fn findings(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -424,7 +427,9 @@ pub(crate) fn findings(
             write!(out, "\"{}\"", check.id())?;
         }
     }
-    out.write_str("],\"items\":[")?;
+    out.write_str("],\"ingress\":")?;
+    ingress(out, refused.ingress())?;
+    out.write_str(",\"items\":[")?;
     let found = refused.findings(style.edition);
     for (i, finding) in found.iter().enumerate() {
         if i > 0 {
@@ -613,6 +618,8 @@ pub(crate) fn refusal_kept(
         out.write_str(",\"diagnostic\":")?;
         self::diagnostic(out, style, kept)?;
     }
+    out.write_str(",\"ingress\":")?;
+    ingress(out, refused.ingress())?;
     out.write_str(",\"violations\":")?;
     let truncated = u64::try_from(violations.len()).map_or(true, |len| len < refused.total());
     detail(out, violations, refused.total(), truncated, |out, item| {
