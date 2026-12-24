@@ -427,7 +427,9 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
         Mode::Text(path) => {
             let bytes = read_file(path, to_usize(options.caps.input_bytes()))?;
             let outcome = plan.inspect(Input::utf8_bytes(&bytes), options.caps);
-            write_result(&mut out, &plan, None, None, &outcome).map_err(output_error)?;
+            let name = path.to_string_lossy();
+            write_result(&mut out, &plan, Some(&name), None, None, &outcome)
+                .map_err(output_error)?;
             match outcome {
                 Ok(InspectionOutcome::Complete(_)) => 0,
                 Ok(InspectionOutcome::InvalidEncoding(_)) => 1,
@@ -653,7 +655,8 @@ fn run_samples(
         let outcome = plan.inspect(text, options.caps);
         incomplete |= outcome.is_err();
         if let Some(results) = results.as_deref_mut() {
-            write_result(results, plan, Some(id), Some(stratum), &outcome).map_err(output_error)?;
+            write_result(results, plan, None, Some(id), Some(stratum), &outcome)
+                .map_err(output_error)?;
         }
         summary.observe(plan, id, stratum, &outcome);
     }
@@ -665,9 +668,11 @@ fn run_samples(
     Ok(incomplete)
 }
 
+/// One text's result; `path` names the file `facts FILE` read, every outcome included.
 fn write_result(
     out: &mut impl Write,
     plan: &Plan,
+    path: Option<&str>,
     id: Option<&str>,
     stratum: Option<&str>,
     outcome: &Result<InspectionOutcome, OperationError>,
@@ -676,6 +681,10 @@ fn write_result(
     json_string(out, RESULT_FORMAT)?;
     write!(out, ",\"feature_digest\":")?;
     json_string(out, plan.feature_digest())?;
+    if let Some(path) = path {
+        write!(out, ",\"path\":")?;
+        json_string(out, path)?;
+    }
     if let Some(id) = id {
         write!(out, ",\"id\":")?;
         json_string(out, id)?;

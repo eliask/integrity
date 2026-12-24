@@ -45,9 +45,27 @@ pub(crate) enum Stop {
     Op(OperationError),
     /// The report needed more than `--report-bytes`.
     Report { limit: u64 },
+    /// The engine needed more working storage than `--storage-bytes`; `enough` is the default
+    /// cap for an input of this length, which is enough.
+    Storage { limit: u64, enough: u64 },
 }
 
 impl Stop {
+    /// Why an operation on an input of `len` bytes stopped.
+    pub(super) fn new(error: OperationError, len: usize) -> Self {
+        match error {
+            OperationError::Capacity {
+                resource: Resource::Storage,
+                limit,
+            } => Self::Storage {
+                limit,
+                enough: Options::for_max_input(u64::try_from(len).unwrap_or(u64::MAX))
+                    .storage_bytes(),
+            },
+            other => Self::Op(other),
+        }
+    }
+
     /// `not-evaluated` for an input over its cap, otherwise `stopped`.
     pub(super) const fn outcome_id(self) -> &'static str {
         match self {
@@ -67,7 +85,8 @@ impl Stop {
             Self::Op(OperationError::Capacity {
                 resource: Resource::Storage,
                 ..
-            }) => "storage_capacity",
+            })
+            | Self::Storage { .. } => "storage_capacity",
             Self::Report { .. } => "report_capacity",
             Self::Op(OperationError::AllocationFailed) => "allocation_failed",
             Self::Op(OperationError::Internal) => "internal",
@@ -88,7 +107,8 @@ impl Stop {
             Self::Op(OperationError::Capacity {
                 resource: Resource::Storage,
                 limit,
-            }) => Some(("storage", limit, "--storage-bytes")),
+            })
+            | Self::Storage { limit, .. } => Some(("storage", limit, "--storage-bytes")),
             Self::Report { limit } => Some(("report", limit, "--report-bytes")),
             Self::Op(_) => None,
         }
@@ -114,8 +134,8 @@ impl Stop {
                 limit,
             }) => write!(
                 out,
-                "the accepted text is longer than the {limit}-byte output cap; raise \
-                 --output-bytes"
+                "the accepted text, or a text the check makes on the way to it, is longer than the \
+                 {limit}-byte output cap; raise --output-bytes"
             ),
             Self::Op(OperationError::Capacity {
                 resource: Resource::Storage,
@@ -128,6 +148,11 @@ impl Stop {
             Self::Report { limit } => write!(
                 out,
                 "the report does not fit the {limit}-byte report cap; raise --report-bytes"
+            ),
+            Self::Storage { limit, enough } => write!(
+                out,
+                "needs more working storage than the {limit}-byte storage cap; raise \
+                 --storage-bytes, to at most {enough}, the default for an input of this length"
             ),
             Self::Op(other) => write!(out, "{other}"),
         }
@@ -589,7 +614,6 @@ fn verdict(
     head: Head<'_>,
     encoding: super::InputEncoding,
 ) -> fmt::Result {
-    let explain = head.operation == "explain";
     // A file check that fails a check that otherwise passed leads the headline, which then never
     // reads as a pass: the exit status is 1.
     if head.file_finding && matches!(head.status, Status::Pass | Status::Clear) {
@@ -612,21 +636,18 @@ fn verdict(
             "compare" => "identical bytes",
             "anatomy" => "complete",
             "target" => "nothing to flag",
-            "explain" => "PASS",
+            "explain" => "pass",
             _ => "pass",
         },
-        Status::Refuse if explain => "REFUSE",
         Status::Refuse => "refused",
         Status::Different => "bytes differ",
         Status::Attention => "attention needed",
         Status::Invalid if head.operation == "anatomy" => "decode failed",
         Status::Invalid => return write!(out, "malformed {}", encoding.name()),
         Status::Stopped(stop) => {
-            let word = match (stop.outcome_id(), explain) {
-                ("not-evaluated", false) => "not evaluated",
-                ("not-evaluated", true) => "NOT EVALUATED",
-                (_, false) => "stopped",
-                (_, true) => "STOPPED",
+            let word = match stop.outcome_id() {
+                "not-evaluated" => "not evaluated",
+                _ => "stopped",
             };
             write!(out, "{word}: ")?;
             let over_cap = matches!(stop, Stop::Op(OperationError::InputTooLarge { .. }));
@@ -685,7 +706,7 @@ pub(super) fn s(count: impl TryInto<u64>) -> &'static str {
 pub(super) fn human_counts(out: &mut impl Write, counts: &Counts) -> fmt::Result {
     write!(
         out,
-        "{} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{}",
+        "{} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme{}",
         counts.bytes,
         s(counts.bytes),
         counts.scalars,
@@ -977,7 +998,7 @@ fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (Stri
             };
             (
                 "limit".to_owned(),
-                format!("{}: {actual}, {bound_word} {bound}", unit.id()),
+                format!("{}: {actual}, {bound_word} {bound}", unit_name(unit)),
             )
         }
         Reason::InvalidEncoding(kind) => ("encoding".to_owned(), kind.to_string()),
@@ -987,6 +1008,34 @@ fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (Stri
             (id, other.describe(edition).to_string())
         }
     }
+}
+
+/// A length unit as every report names it: bytes, scalars, UTF-16 units or graphemes.
+pub(super) const fn unit_name(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Bytes => "bytes",
+        Unit::Scalars => "scalars",
+        Unit::Utf16Units => "UTF-16 units",
+        _ => "graphemes",
+    }
+}
+
+/// The length of `text` in `unit`, under `edition`.
+fn length_in(edition: Edition, text: &str, unit: Unit) -> u64 {
+    let count = match unit {
+        Unit::Bytes => text.len(),
+        Unit::Scalars => text.chars().count(),
+        Unit::Utf16Units => text.chars().map(char::len_utf16).sum(),
+        _ => {
+            let mut clusters = 0;
+            let _ = edition.unicode().grapheme_clusters(text, true, |_, _| {
+                clusters += 1;
+                Ok::<(), bounded_unicode::grapheme::InvalidCluster>(())
+            });
+            clusters
+        }
+    };
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 /// The unit of original locations, as a reader names it.
@@ -1052,18 +1101,22 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
         Subject::Limit {
             unit,
             direction: Direction::Min,
-        } => write!(out, "{} minimum", unit.id()),
-        Subject::Limit { unit, .. } => write!(out, "{} maximum", unit.id()),
+        } => write!(out, "{} minimum", unit_name(unit)),
+        Subject::Limit { unit, .. } => write!(out, "{} maximum", unit_name(unit)),
         Subject::Encoding => out.write_str("encoding"),
         _ => out.write_str("unknown"),
     }
 }
 
-/// `the candidate check: 2 violations (controls@1 1; bidi-controls@1 1)`: where admission
+/// ` at ingress: 2 violations (controls@1 1; bidi-controls@1 1)`: where admission
 /// failed, and the exact count of violations per subject. A length limit gives the measured
 /// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
-    stage_words(out, refused.at())?;
+    // The rules are checked at the candidate check, so only another stage is named.
+    if refused.at() != CheckPoint::Candidate {
+        out.write_str(" at ")?;
+        stage_words(out, refused.at())?;
+    }
     refusal_counts(out, refused)
 }
 
@@ -1102,8 +1155,8 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
                     _ => None,
                 });
         match measured {
-            Some((actual, limit)) => write!(out, "{}: {actual}, {bound} {limit}", unit.id())?,
-            None => write!(out, "{}: outside the {bound}", unit.id())?,
+            Some((actual, limit)) => write!(out, "{}: {actual}, {bound} {limit}", unit_name(unit))?,
+            None => write!(out, "{}: outside the {bound}", unit_name(unit))?,
         }
     }
     out.write_char(')')
@@ -1172,8 +1225,8 @@ fn refusal_places(
                     _ => None,
                 });
         limits.push(match measured {
-            Some((actual, limit)) => format!("{}: {actual}, {bound} {limit}", unit.id()),
-            None => format!("{}: outside the {bound}", unit.id()),
+            Some((actual, limit)) => format!("{}: {actual}, {bound} {limit}", unit_name(unit)),
+            None => format!("{}: outside the {bound}", unit_name(unit)),
         });
     }
     let only_repeats = matched.len() == 1
@@ -2036,9 +2089,15 @@ fn odd_letter_words(
         scripts.join(", ")
     );
     if let Some(majority) = majority {
-        let _ = write!(words, " in a {} word", majority.name());
+        let _ = write!(words, " in {} word", article(majority.name()));
     }
     words
+}
+
+/// `a Latin` or `an Arabic`: a script's name after the article it takes.
+fn article(name: &str) -> String {
+    let vowel = name.starts_with(['A', 'E', 'I', 'O', 'U']);
+    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 /// The most hidden tag text a line quotes.
@@ -2178,7 +2237,37 @@ fn grouped_violations(
         // Limits share the whole text as their location; each says what it measured.
         if matches!(primary.reason(), Reason::Limit { .. }) {
             for member in &members {
-                let (id, message) = violation_words(edition, member.reason(), naming.detail);
+                let (id, mut message) = violation_words(edition, member.reason(), naming.detail);
+                // A repair, such as NFC, can make a text longer than the input it came from.
+                if let Reason::Limit {
+                    unit,
+                    direction: Direction::Max,
+                    actual,
+                    ..
+                } = *member.reason()
+                {
+                    let len = match naming.text {
+                        Input::Str(text) => text.len(),
+                        Input::Utf8Bytes(raw)
+                        | Input::Utf16LeBytes(raw)
+                        | Input::Utf16BeBytes(raw) => raw.len(),
+                        Input::Utf16Units(units) => units.len(),
+                        _ => 0,
+                    };
+                    let text: String = naming.chars(0..len).into_iter().collect();
+                    let before = length_in(edition, &text, unit);
+                    if actual > before && !text.is_empty() {
+                        let _ = write!(
+                            message,
+                            "; the repairs made the text longer, from {before} {}",
+                            if before == 1 {
+                                unit_name(unit).trim_end_matches('s')
+                            } else {
+                                unit_name(unit)
+                            }
+                        );
+                    }
+                }
                 groups.push(Grouped {
                     range: None,
                     places: 1,
@@ -2660,6 +2749,12 @@ fn human_pass(
             (_, Some(0)) if head.file_finding => out.write_str("the cleaning changes nothing")?,
             (_, Some(0)) => out.write_str("requirements met; the cleaning changes nothing")?,
             _ if head.file_finding => out.write_str("the cleaning leaves nothing else to fix")?,
+            // As a check says how many repairs it made, a cleaning says how many changes.
+            (_, Some(n)) => write!(
+                out,
+                "accepted after cleaning: {n} change{} (the output differs)",
+                s(n)
+            )?,
             _ => out.write_str("accepted after cleaning")?,
         }
     } else if head.file_finding {
@@ -2982,7 +3077,7 @@ pub(super) fn review(
                 let lines = Locator::new(args.encoding, input).lines();
                 write!(
                     out,
-                    "  {}, {} character{}, {lines} line{}",
+                    "  {}, {} grapheme{}, {lines} line{}",
                     args.encoding.name(),
                     counts.graphemes,
                     s(counts.graphemes),
@@ -3309,16 +3404,15 @@ fn location_sample(
         return Ok(());
     }
     if let Some(bytes) = location.possible_bytes() {
-        write!(
-            out,
-            "{} selector{}; possible byte encoding:",
-            bytes.length(),
-            s(bytes.length())
-        )?;
+        write!(out, "{} selector{}", bytes.length(), s(bytes.length()))?;
+        // A run that encodes no byte has no encoding to show.
+        if !bytes.bytes().is_empty() {
+            out.write_str("; possible byte encoding:")?;
+        }
         for byte in bytes.bytes() {
             write!(out, " {byte:02x}")?;
         }
-        if let Some(text) = bytes.text().filter(|_| decoded) {
+        if let Some(text) = bytes.text().filter(|text| decoded && !text.is_empty()) {
             write!(
                 out,
                 "; as text (do not follow): \"{}\"",
@@ -3339,7 +3433,7 @@ fn location_sample(
             scripts.join(", ")
         )?;
         if let Some(majority) = word.majority() {
-            write!(out, " in a {} word", majority.name())?;
+            write!(out, " in {} word", article(majority.name()))?;
         }
         return Ok(());
     }

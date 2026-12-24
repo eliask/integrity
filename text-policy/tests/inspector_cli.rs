@@ -269,10 +269,8 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 10);
-    assert_eq!(
-        report.field("label").text(),
-        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin-text@1, 2 to 5 graphemes)"
-    );
+    // A policy file is named by its file.
+    assert_eq!(report.field("label").text(), path_str);
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
     assert_eq!(report.field("accepted").field("repairs").list().len(), 2);
@@ -305,7 +303,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "label@1 (latin-text@1)");
+    assert_eq!(report.field("label").text(), path_str);
 
     // Modifiers change a policy file's policy after it is read, whatever their order, and the
     // label says it was modified.
@@ -820,7 +818,7 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(clear.status.code(), Some(0));
     assert_eq!(
         text(&clear),
-        "<stdin>: no inspection warnings\n  UTF-8, 11 characters, 1 line; pasted at a shell \
+        "<stdin>: no inspection warnings\n  UTF-8, 11 graphemes, 1 line; pasted at a shell \
          prompt, each line break runs a line (text-inspect target terminal-paste says what a paste \
          would do)\n"
     );
@@ -828,7 +826,7 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     let one = pipe(&[], b"plain text");
     assert_eq!(
         text(&one),
-        "<stdin>: no inspection warnings\n  UTF-8, 10 characters, 1 line\n"
+        "<stdin>: no inspection warnings\n  UTF-8, 10 graphemes, 1 line\n"
     );
 }
 
@@ -1137,8 +1135,8 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
         let stderr = std::str::from_utf8(&output.stderr).unwrap();
         assert!(
             stderr.contains(
-                "stopped: the accepted text is longer than the 3-byte output cap; raise \
-                 --output-bytes"
+                "stopped: the accepted text, or a text the check makes on the way to it, is longer \
+                 than the 3-byte output cap; raise --output-bytes"
             ),
             "{stderr}"
         );
@@ -2074,7 +2072,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     );
     assert!(
         text(&output)
-            .contains(": refused: 2 places (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
+            .contains(": refused: 2 places (scalars: 2, maximum 1; UTF-16 units: 2, maximum 1)\n"),
         "{}",
         text(&output)
     );
@@ -2103,9 +2101,9 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         &["--repair", "non-nfc@1", "--detail", "-"],
         "e\u{0301}".as_bytes(),
     );
-    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster | edition "));
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme | edition "));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 grapheme, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -2185,7 +2183,7 @@ fn utf16_input_gets_a_hint_and_explain_names_its_units() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output).contains("  UTF-16LE, "), "{}", text(&output));
     assert!(
-        text(&output).contains(" characters, 1 line; pasted at a shell prompt"),
+        text(&output).contains(" graphemes, 1 line; pasted at a shell prompt"),
         "{}",
         text(&output)
     );
@@ -2815,8 +2813,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(
         text(&human),
-        "explain: PASS | Selected checks (repairs non-nfc@1)\n\
-         \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
+        "explain: pass | Selected checks (repairs non-nfc@1)\n\
+         \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
          \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
@@ -2883,9 +2881,9 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(!ref_out.stdout.contains(&0x07));
     assert_eq!(
         text(&ref_out),
-        "explain: REFUSE (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
+        "explain: refused (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
          controls@1)\n\
-         \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
+         \x20 refused: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
          \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
          \x20          original hex: E2 80 AE\n\
@@ -2951,8 +2949,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(stop_out.status.code(), Some(3));
     assert_eq!(
         text(&stop_out),
-        "explain: STOPPED: needs more working storage than the 0-byte storage cap; raise \
-         --storage-bytes\n"
+        "explain: stopped: needs more working storage than the 0-byte storage cap; raise \
+         --storage-bytes, to at most 66400, the default for an input of this length\n"
     );
 
     let stop_json = pipe(
@@ -2996,7 +2994,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let ib_stdout = text(&ib_out);
     assert!(
         ib_stdout.contains(
-            "explain: NOT EVALUATED: standard input is longer than the 2-byte input cap; to \
+            "explain: not evaluated: standard input is longer than the 2-byte input cap; to \
              check it, raise --input-bytes"
         ),
         "{ib_stdout}"
@@ -3085,7 +3083,7 @@ fn explain_gives_the_refused_value_only_with_detail() {
     assert!(capped.stderr.is_empty());
     assert_eq!(
         text(&capped),
-        "explain: STOPPED: the report does not fit the 16-byte report cap; raise --report-bytes\n"
+        "explain: stopped: the report does not fit the 16-byte report cap; raise --report-bytes\n"
     );
 }
 
@@ -3178,7 +3176,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     );
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.starts_with("explain: REFUSE"), "{stdout}");
+    assert!(stdout.starts_with("explain: refused"), "{stdout}");
     assert!(
         stdout
             .lines()
@@ -3877,7 +3875,7 @@ fn caps_each_mean_one_thing_and_a_check_is_not_charged_for_a_copy() {
     );
     assert_eq!(output.status.code(), Some(3));
     assert!(
-        text(&output).contains("stopped: the accepted text is longer than the 2-byte output cap"),
+        text(&output).contains("stopped: the accepted text, or a text the check makes on the way to it, is longer than the 2-byte output cap"),
         "{}",
         text(&output)
     );
@@ -6142,5 +6140,104 @@ fn io_messages_leave_the_platform_number_to_json() {
             .text()
             .contains("os error")
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn messages_name_what_they_mean_in_one_form() {
+    let dir = scratch(
+        "messages",
+        &[("ok.txt", b"ok\n"), ("pdf.txt", b"a\x03b\x0cc\n")],
+    );
+    let run = |args: &[&str], stdin: &[u8]| {
+        let mut child = command()
+            .current_dir(&dir)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(stdin);
+        child.wait_with_output().unwrap()
+    };
+    let error = |args: &[&str]| String::from_utf8(run(args, b"").stderr).unwrap();
+    // A kind line names each character of its kind.
+    assert!(text(&run(&["pdf.txt"], b"")).contains(
+        "pdf.txt:1:2: warning[control]: U+0003 END OF TEXT, also U+000C FORM FEED (FF) (2 locations)\n"
+    ));
+    assert!(
+        error(&["-qh"]).contains("short options do not combine; give each on its own, as -q -h")
+    );
+    assert!(error(&["-ofile.txt"]).contains("give the path after a space, as -o file.txt"));
+    assert_eq!(run(&["help", "help"], b"").status.code(), Some(0));
+    assert!(
+        error(&["clean", "--policy", "prose@1", "--remove"])
+            .contains("--remove requires a selector")
+    );
+    assert!(
+        error(&[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "controls+U+0041",
+            "ok.txt"
+        ])
+        .contains("controls is a named selector, which + cannot join to others")
+    );
+    let lower = run(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace",
+            "u+0003=space",
+            "-",
+        ],
+        b"a\x03b\n",
+    );
+    assert_eq!(
+        lower.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&lower.stderr)
+    );
+    assert!(error(&["notes"]).starts_with(
+        "text-inspect: cannot read \"notes\" (No such file or directory), and it is not an operation either"
+    ));
+    // A cleaning counts its changes as a check counts its repairs.
+    assert!(text(&lower).contains(": accepted after cleaning: 1 change (the output differs)\n"));
+    // Units have one name, and a limit says when repairs lengthened the text.
+    let grown = run(
+        &["--policy", "prose@1", "--limit", "scalars=..1", "-"],
+        "\u{0958}".as_bytes(),
+    );
+    assert!(
+        text(&grown).contains(
+            "error[limit]: scalars: 2, maximum 1; the repairs made the text longer, from 1 scalar\n"
+        ),
+        "{}",
+        text(&grown)
+    );
+    let clear = run(&["-"], b"ok\n");
+    assert!(
+        text(&clear).contains("  UTF-8, 3 graphemes, 1 line"),
+        "{}",
+        text(&clear)
+    );
+    // A mixed-script word takes the article its script's name needs.
+    let arabic = run(
+        &["--policy", "label@1", "-"],
+        "\u{0628}\u{0627}a\u{0628}".as_bytes(),
+    );
+    assert!(
+        text(&arabic).contains(" in an Arabic word"),
+        "{}",
+        text(&arabic)
+    );
+    // facts names the file it read.
+    let facts = run(&["facts", "ok.txt"], b"");
+    assert!(String::from_utf8_lossy(&facts.stdout).contains("\"path\":\"ok.txt\""));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -711,6 +711,26 @@ fn did_you_mean<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -
 }
 
 fn unknown_option(arg: &OsStr) -> String {
+    // Short options do not combine, as -qh, or take their value joined, as -ofile.
+    if let Some(letters) = arg
+        .to_str()
+        .and_then(|text| text.strip_prefix('-'))
+        .filter(|rest| rest.len() > 1 && !rest.starts_with('-'))
+    {
+        let first = format!("-{}", letters.chars().next().unwrap_or('-'));
+        if SHORT.iter().any(|&(short, _)| short == first) && !Path::new(arg).exists() {
+            let advice = if first == "-o" {
+                format!("give the path after a space, as -o {}", &letters[1..])
+            } else {
+                let each: Vec<String> = letters.chars().map(|c| format!("-{c}")).collect();
+                format!("give each on its own, as {}", each.join(" "))
+            };
+            return format!(
+                "unknown option {}: short options do not combine; {advice}",
+                quote(arg)
+            );
+        }
+    }
     // A file whose name starts with a dash reads as an option unless -- comes first.
     if Path::new(arg).exists() {
         return format!(
@@ -750,6 +770,8 @@ fn missing_value(option: &str) -> String {
         "--reject" | "--repair" | "--permit" => "a rule ID",
         "--limit" => "UNIT=BOUND",
         "--bom" => "text or strip-encoded-signature",
+        "--remove" => "a selector, such as U+0003 or controls",
+        "--replace" => "SELECTOR=WITH, such as U+2028=LF",
         _ => "a number",
     };
     format!("{option} requires {what}")
@@ -888,6 +910,7 @@ fn requested_page(args: &[OsString]) -> Result<Option<Operation>, String> {
     if first == Some("help") {
         let topic = match words.get(1) {
             None => Topic::Reference,
+            Some(name) if *name == "help" => Topic::Reference,
             Some(name) => name.to_str().and_then(Topic::named).ok_or_else(|| {
                 format!(
                     "no help page for {} (pages: {})",
@@ -1161,6 +1184,19 @@ impl PolicySelectors {
             ));
         }
         let edition = || select_edition(self.edition.as_deref());
+        // A policy file is named by its file, which says more to its reader than a list of rules;
+        // changed by modifiers, it is a policy of its own, labelled by what it checks.
+        let modified = !self.actions.is_empty()
+            || self.packs.is_some()
+            || !self.limits.is_empty()
+            || self.bom.is_some();
+        let file_label = match &self.base {
+            Some(Base::File(path)) if path != "-" && !modified => Some(diagnostic::display_name(
+                path.as_encoded_bytes(),
+                shown::Shown::TERMINAL,
+            )),
+            _ => None,
+        };
         let mut builder = match self.base {
             None => PolicyBuilder::new(edition()?),
             Some(Base::Preset(preset)) => PolicyBuilder::new(edition()?).preset(preset),
@@ -1194,7 +1230,7 @@ impl PolicySelectors {
             .build()
             .map_err(|error| CliError::policy(error.to_string()))?;
         Ok(Selected {
-            label: render::policy_label(&policy),
+            label: file_label.unwrap_or_else(|| render::policy_label(&policy)),
             policy: Box::new(policy),
         })
     }
@@ -2002,8 +2038,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 }
                 let suggestion = did_you_mean(word, OPERATIONS.iter().copied());
                 return Err(format!(
-                    "unknown operation {}{suggestion} (operations: {}); a file of that name does \
-                     not exist either",
+                    "cannot read {} (No such file or directory), and it is not an operation \
+                     either{suggestion} (operations: {})",
                     quote(first),
                     OPERATIONS.join(", ")
                 )
@@ -2305,6 +2341,7 @@ fn stop(
     head: Head<'_>,
     paths: &[(&str, &OsStr)],
     error: OperationError,
+    len: usize,
 ) -> Result<Status, Failure> {
     // A report that names no input in its headline names the one over the cap: the first unless
     // the caller named another.
@@ -2315,7 +2352,7 @@ fn stop(
     let status = render::stopped(
         out,
         args,
-        head.with_status(Status::Stopped(Stop::Op(error))),
+        head.with_status(Status::Stopped(Stop::new(error, len))),
         paths,
     )?;
     Ok(status)
@@ -2560,7 +2597,14 @@ fn run_admission(
     };
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let stopped = |out: &mut render::Output, error: OperationError| {
-        let status = stop(out, args, head, &source.paths(), source.measured(error))?;
+        let status = stop(
+            out,
+            args,
+            head,
+            &source.paths(),
+            source.measured(error),
+            input.len(),
+        )?;
         Ok(Checked {
             status,
             file_finding: false,
@@ -2698,7 +2742,13 @@ fn run_admission(
                         line.push_str("final-newline check failed; ");
                     }
                     match (recipe.is_some(), file_finding) {
-                        (true, false) => line.push_str("accepted after cleaning"),
+                        (true, false) => match net.as_ref().map(Changes::len) {
+                            Some(n) => line.push_str(&format!(
+                                "accepted after cleaning: {n} change{} (the output differs)",
+                                render::s(n)
+                            )),
+                            None => line.push_str("accepted after cleaning"),
+                        },
                         (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
                         (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
                         (false, true) => line.push_str(&format!(
@@ -2973,7 +3023,14 @@ fn run_review(
         }
         Err(error) => {
             return Ok(Checked {
-                status: stop(out, args, head, &source.paths(), source.measured(error))?,
+                status: stop(
+                    out,
+                    args,
+                    head,
+                    &source.paths(),
+                    source.measured(error),
+                    input.len(),
+                )?,
                 file_finding: false,
                 other: 0,
             });
@@ -3007,7 +3064,16 @@ fn run_measure(
             let head = head.with_status(Status::Invalid);
             render::measure(out, args, head, edition, source, &input, Err(&failure))?
         }
-        Err(error) => return stop(out, args, head, &source.paths(), source.measured(error)),
+        Err(error) => {
+            return stop(
+                out,
+                args,
+                head,
+                &source.paths(),
+                source.measured(error),
+                input.len(),
+            );
+        }
     };
     Ok(status)
 }
@@ -3030,7 +3096,14 @@ fn run_target(
                 out, args, head, edition, source, &bytes, &check,
             )?)
         }
-        Err(error) => stop(out, args, head, &source.paths(), source.measured(error)),
+        Err(error) => stop(
+            out,
+            args,
+            head,
+            &source.paths(),
+            source.measured(error),
+            bytes.len(),
+        ),
     }
 }
 
@@ -3513,7 +3586,14 @@ fn run_compare(
                 aligned.as_ref(),
             )?)
         }
-        Some((error, subject)) => stop(out, args, head.with_subject(subject), &paths, error),
+        Some((error, subject)) => stop(
+            out,
+            args,
+            head.with_subject(subject),
+            &paths,
+            error,
+            a.len().max(b.len()),
+        ),
     }
 }
 

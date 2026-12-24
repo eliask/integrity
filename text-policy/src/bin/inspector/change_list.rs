@@ -419,9 +419,10 @@ pub(super) fn operation(option: &str, value: &str) -> Result<Operation, String> 
                 "expected SELECTOR=REPLACEMENT, such as U+2028=LF; to delete, use --remove"
                     .to_owned()
             })?;
+            // LF and SPACE, like U+XXXX, are read in either case.
             let replacement = match replacement {
-                "LF" => "\n".to_owned(),
-                "SPACE" => " ".to_owned(),
+                _ if replacement.eq_ignore_ascii_case("LF") => "\n".to_owned(),
+                _ if replacement.eq_ignore_ascii_case("SPACE") => " ".to_owned(),
                 "" => return Err("an empty replacement deletes: use --remove".to_owned()),
                 scalars => parse_scalars(scalars)?.into_iter().collect(),
             };
@@ -437,6 +438,16 @@ pub(super) fn operation(option: &str, value: &str) -> Result<Operation, String> 
 fn selector(value: &str) -> Result<Selector, String> {
     if let Some(selector) = Selector::from_name(value) {
         return Ok(selector);
+    }
+    // A named selector stands alone; + joins scalars only.
+    if let Some(name) = value
+        .split('+')
+        .find(|piece| Selector::from_name(piece).is_some())
+    {
+        return Err(format!(
+            "{name} is a named selector, which + cannot join to others; give each its own option, \
+             as --remove {name} --remove U+0041"
+        ));
     }
     let scalars = parse_scalars(value).map_err(|_| {
         format!(
