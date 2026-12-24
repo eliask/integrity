@@ -18,6 +18,9 @@ The examples below write `text-inspect` for `target/release/text-inspect`.
 - **Repertoire**: the characters a policy allows. It is unrestricted unless you allow writing-system **packs**, such as `latin-text@1`.
 - **Edition**: the Unicode data a check used, such as `u18.0.0-e18.0-cldr49-r1`; JSON reports name it, and `--detail` adds it to a human report.
 - **`tp1:` string** (pinned string): one exact policy with its edition and a checksum, for storing. A **short form**, such as `label@1:latin-text@1`, leaves out the edition and the checksum, for typing.
+- **`@1`**: the version of an ID, as in `prose@1`. What an ID checks never changes; a change gets a new ID, such as `prose@2`.
+- **Warning** and **note**: a warning deserves a look and makes `inspect` exit 1; a note only describes, as the **Typography** class (direction marks outside words, superscripts, emoji, text not in NFC) and the **Layout** class (TAB, CR line endings, repeated, outer and line-end spaces) do.
+- **NFC**: the composed form of a text, in which `e` and a combining accent are written as the one character `é`. `non-nfc@1` repairs a text into it.
 - **Admission**: checking a text against a policy. It refuses at the first check that fails: decoding (ingress), a repair, the **candidate check** of the repaired text before NFC normalization, or the **output check** of the text it would accept.
 
 ## Read a report
@@ -179,7 +182,7 @@ Each input is checked on its own with its own caps. An input that cannot be read
 | `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster, then each cluster of several scalars, or with `--detail` every cluster |
 | `clean POLICY [TRANSFORM...] FILE...` | Transform the text, then check it against the policy: a preview of each change, or the accepted text written with `-o`, `--in-place` or `--write` |
 | `compare BEFORE AFTER` | Byte equality, malformed UTF-8 included, the first differing offset, which input ended there when one is a prefix of the other, and each place they differ as a removal, an addition or a replacement with its line and column in both; past 512 edits, one region from the first difference to the last; `--detail` shows both around the first difference |
-| `target terminal-output FILE...` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. |
+| `target terminal-output FILE...` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. A file with nothing to flag gets a pointer to `text-inspect FILE` for hidden characters, which do not act on a terminal. |
 | `target terminal-paste FILE...` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
 | `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
 

@@ -5,6 +5,6 @@ pdf.input:1:9: warning[interrupt]: Ctrl+C: interrupts the program reading the pa
 pdf.input:1:10: warning[line-break]: A line break: pasted at a shell prompt, it runs the line before it.
     echo one\u{0003}[[\u{000A}]]
       LF or CR submits the line at an unbracketed prompt; an editor that recognizes the paste inserts it instead
-pdf.input:2:9: warning[line-break]: A final line break: pasted at a shell prompt, it runs the last line at once.
+pdf.input:2:9: warning[line-break]: The text ends with a line break: pasted at a shell prompt, it runs the last line as soon as it is pasted, before you can read or edit it; copy the text without it to look first.
     echo two[[\u{000A}]]
       LF or CR submits the line at an unbracketed prompt; an editor that recognizes the paste inserts it instead

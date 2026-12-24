@@ -477,7 +477,9 @@ fn parse_scalars(value: &str) -> Result<Vec<char>, String> {
                 .ok()
                 .filter(|_| (4..=6).contains(&hex.len()))
                 .and_then(char::from_u32)
-                .ok_or_else(|| "expected U+XXXX scalars, LF or SPACE".to_owned())
+                .ok_or_else(|| {
+                    "expected LF, SPACE or U+XXXX scalars joined by +, as U+005D+U+0020".to_owned()
+                })
         })
         .collect()
 }

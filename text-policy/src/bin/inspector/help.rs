@@ -195,12 +195,17 @@ Usage: text-inspect clean POLICY [TRANSFORM...] [-o PATH [--overwrite] | --in-pl
                           [--require-unchanged] [--detail] [--format FORMAT] [FILE...]
 TRANSFORM, run in the order given, each once over the text the previous one left:
   --remove SELECTOR            delete what SELECTOR matches
-  --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars) in place of each match
+  --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars joined by +, as
+                               U+005D+U+0020) in place of each match
   --collapse-spaces            turn each run of two or more spaces into one
-  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC;
-                               U+3000 IDEOGRAPHIC SPACE stays
+  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC,
+                               as U+FF21 to A and U+FF5E FULLWIDTH TILDE to ~; U+3000
+                               IDEOGRAPHIC SPACE stays
   --nfkc                       every compatibility mapping, then NFC: ligatures to letters,
-                               but also superscripts to digits and NO-BREAK SPACE to a space
+                               but also superscripts to digits, NO-BREAK SPACE to a space,
+                               U+2026 to ..., U+2011 to U+2010 and a Hangul compatibility jamo
+                               such as U+314B to its conjoining form, which joins the letters
+                               beside it into syllables
   --ascii-punctuation          curly quotes to ' and \", en dashes to -, em dashes to --, the
                                ellipsis to ...
 SELECTOR is U+XXXX scalars joined by + (such as U+0003+U+000C), controls,
@@ -317,7 +322,10 @@ reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag.
+what a reader sees as one character, such as a letter with its accent or a flag. The @1 in an
+ID such as prose@1 is its version: what it checks never changes, and a change gets @2. A
+warning deserves a look and fails inspect (exit 1); a note, typography or layout, only
+describes. NFC is the composed form of a text, as e with its accent written as one character.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
@@ -394,29 +402,7 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
     let storage = Options::for_max_input(DEFAULT_INPUT_BYTES).storage_bytes();
     let report = DEFAULT_INPUT_BYTES * REPORT_BYTES_PER_INPUT_BYTE;
     let overview = OVERVIEW.replace("{SCHEMA}", &SCHEMA.to_string());
-    write!(
-        out,
-        "{overview}
-Caps, each per input:
-  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
-  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
-                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
-                use none and do not take it
-  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
-                byte by default
-  --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
-  --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
-                violations
-When a cap stops a check, the report names the file, the resource, its amount and the option
-that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
-(texts, the decoded policy, edition versions), then list entries beyond a refusal's first
-violation, and says it was cut; when even that does not fit, in any format, the report is
-the error report_capacity, which always fits a small allowance beyond the cap, so every
-format gives the same outcome.
-
-{POLICY_REFERENCE}
-"
-    )?;
+    write!(out, "{overview}\n{POLICY_REFERENCE}\n")?;
     let catalogue = Catalogue::new();
     writeln!(out, "Rules (* marks a rule that can repair)")?;
     let width = RuleId::ALL
@@ -442,6 +428,27 @@ format gives the same outcome.
     for pack in PackId::ALL {
         catalogue.entry(out, " ", pack.as_str(), width)?;
     }
+    write!(
+        out,
+        "
+Caps, each per input:
+  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
+  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
+                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
+                use none and do not take it
+  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
+                byte by default
+  --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
+  --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
+                violations
+When a cap stops a check, the report names the file, the resource, its amount and the option
+that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
+(texts, the decoded policy, edition versions), then list entries beyond a refusal's first
+violation, and says it was cut; when even that does not fit, in any format, the report is
+the error report_capacity, which always fits a small allowance beyond the cap, so every
+format gives the same outcome.
+"
+    )?;
     Ok(())
 }
 

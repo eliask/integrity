@@ -3570,6 +3570,15 @@ pub(super) fn terminal(
         if !text(args) {
             return Ok(());
         }
+        // Nothing acts on a terminal, which says nothing of hidden text: inspect reads that.
+        if head.status == Status::Pass && head.label == Some("terminal-output") {
+            writeln!(
+                out,
+                "  terminal-output checks what can act on a terminal; for hidden characters, run \
+                 text-inspect {}",
+                change_list::shell_line(&[source.path.as_encoded_bytes()])
+            )?;
+        }
         if args.detail {
             further(out, kept, check.total, "finding")?;
         } else if check.kinds.len() > 1 || check.total > 1 {

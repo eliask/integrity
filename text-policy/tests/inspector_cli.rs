@@ -1881,6 +1881,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
     let listing: Vec<Vec<&str>> = reference
         .lines()
         .skip_while(|line| !line.starts_with("Rules"))
+        .take_while(|line| !line.starts_with("Caps"))
         .filter(|line| line.starts_with(' '))
         .map(|line| {
             line.split_whitespace()
