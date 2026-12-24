@@ -48,7 +48,7 @@ use records::Style;
 pub const TP_ABI_VERSION_MAJOR: u32 = 1;
 /// The stable admission ABI's minor version: a later minor only adds symbols, constants, struct
 /// members at the end and record members.
-pub const TP_ABI_VERSION_MINOR: u32 = 2;
+pub const TP_ABI_VERSION_MINOR: u32 = 1;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
@@ -911,9 +911,9 @@ pub unsafe extern "C" fn tp_explain(
     })
 }
 
-/// Write the name of `scalar` under the installed edition the `edition_len` bytes at `edition_ptr`
-/// name: its Unicode name, a label such as `PRIVATE USE` for a scalar without one, or `U+XXXX` in
-/// a build without names. Writes `out_buf` as far as it fits and the whole length to `*out_len`.
+/// Experimental: write the name of `scalar` under the installed edition the `edition_len` bytes
+/// at `edition_ptr` name: its Unicode name, a label such as `PRIVATE USE` for a scalar without
+/// one, or `U+XXXX` in a build without names. Writes `out_buf` as far as it fits and the whole length to `*out_len`.
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.

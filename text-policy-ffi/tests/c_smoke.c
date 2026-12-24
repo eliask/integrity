@@ -90,9 +90,9 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
-    check(TP_ABI_VERSION == ((1u << 16) | 2u), "abi version 1.2");
+    check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
     {
-        /* Since 1.2: a scalar's name, which tells U+00E9 from e and U+0301. */
+        /* Experimental: a scalar's name, which tells U+00E9 from e and U+0301. */
         const char *edition = "u18.0.0-e18.0-cldr49-r1";
         uint8_t name[128];
         size_t name_len = 0;

@@ -394,9 +394,9 @@ fn inspect_both(
 
 #[test]
 fn abi_version_and_null_fail_closed_defaults() {
-    // ABI 1.2: the major version in the high 16 bits, the minor in the low.
-    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0002, 0x1_0002));
-    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 2));
+    // ABI 1.1: the major version in the high 16 bits, the minor in the low.
+    assert_eq!((tp_abi_version(), TP_ABI_VERSION), (0x1_0001, 0x1_0001));
+    assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
         (6, 6)

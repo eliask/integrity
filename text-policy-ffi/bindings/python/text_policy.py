@@ -38,7 +38,7 @@ from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
-ABI_VERSION_MINOR = 2
+ABI_VERSION_MINOR = 1
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
 EXPERIMENTAL_ABI_VERSION = 6
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
@@ -1064,7 +1064,6 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare(
         "tp_explain", u32, u8_ptr, size, ctypes.POINTER(u8_ptr), size_ptr, ctypes.POINTER(u8_ptr), size_ptr
     )
-    declare("tp_scalar_name", u32, u8_ptr, size, u32, u8_ptr, size, size_ptr)
 
     declare(
         "tp_policy_parse",
@@ -1151,6 +1150,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_clean_utf16", u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, *tail)
     declare("tp_check_bytes", u32, _TpPolicyPtr, u32, u8_ptr, size, options_ptr, u8_ptr, size, size_ptr)
     declare("tp_check_utf16", u32, _TpPolicyPtr, u16_ptr, size, options_ptr, u8_ptr, size, size_ptr)
+    declare("tp_scalar_name", u32, u8_ptr, size, u32, u8_ptr, size, size_ptr)
     declare("tp_cleaning_free", None, _TpCleaningPtr)
     declare("tp_cleaning_outcome", u32, _TpCleaningPtr)
     declare("tp_cleaning_proposed_utf8", u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)
@@ -2091,12 +2091,14 @@ def scalar_labels(edition: str, text: str, lib_path: str | os.PathLike[str] | No
     such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for `"e\u0301"`:
     a way to show a change whose removed and replacement texts look alike. A scalar without a name
     gets a label such as `PRIVATE USE`, and a surrogate, or any scalar in a build without names,
-    only its `U+XXXX`."""
+    only its `U+XXXX`. Experimental: raises `UNSUPPORTED` when the library's experimental version
+    is not this binding's."""
     if not isinstance(edition, str):
         raise TypeError(f"edition must be a str, got {type(edition).__name__}")
     if not isinstance(text, str):
         raise TypeError(f"text must be a str, got {type(text).__name__}")
     lib = _get_library(lib_path)
+    _check_experimental(lib)
     edition_arg = _bytes_arg(edition.encode("utf-8", "surrogatepass"))
     buf, out_len = (ctypes.c_uint8 * 128)(), ctypes.c_size_t()
     labels = []

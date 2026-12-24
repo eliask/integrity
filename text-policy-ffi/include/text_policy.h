@@ -21,7 +21,7 @@ extern "C" {
  * Two interfaces with separate versions:
  *
  * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
- *   (1.2): parse or build a pinned policy, admit a text under it, and read the
+ *   (1.1): parse or build a pinned policy, admit a text under it, and read the
  *   accepted text, the refusal or the repair ledger. A minor release only adds:
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
@@ -195,7 +195,7 @@ extern "C" {
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
-#define TP_ABI_VERSION_MINOR UINT32_C(2)
+#define TP_ABI_VERSION_MINOR UINT32_C(1)
 /* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
 #define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
 /* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
@@ -437,27 +437,6 @@ tp_status_t tp_explain(
     size_t *out_explanation_len,
     const uint8_t **out_next_step,
     size_t *out_next_step_len
-);
-
-/*
- * Write the name of `scalar` under the installed edition named by the
- * `edition_len` bytes at `edition_ptr`, such as `LATIN SMALL LETTER E WITH
- * ACUTE` for U+00E9: its Unicode name (a control's Unicode 1.0 name), a label
- * such as `PRIVATE USE` for a scalar without one, or `U+XXXX` in a build
- * without names. Writes `out_buf` as far as it fits, and the whole length,
- * at most 128 bytes, to `*out_len`. Names show which characters a change
- * removed and replaced when the two look alike, such as U+00E9 and U+0065
- * U+0301. Returns `TP_STATUS_UNSUPPORTED` for an edition this library does not
- * install and `TP_STATUS_INVALID_ARGUMENT` for a surrogate or a value above
- * U+10FFFF. Since 1.2.
- */
-tp_status_t tp_scalar_name(
-    const uint8_t *edition_ptr,
-    size_t edition_len,
-    uint32_t scalar,
-    uint8_t *out_buf,
-    size_t out_cap,
-    size_t *out_len
 );
 
 /*
@@ -1328,6 +1307,27 @@ tp_status_t tp_check_utf16(
     const uint16_t *units_ptr,
     size_t units_len,
     const tp_options_t *options,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Experimental: write the name of `scalar` under the installed edition named by the
+ * `edition_len` bytes at `edition_ptr`, such as `LATIN SMALL LETTER E WITH
+ * ACUTE` for U+00E9: its Unicode name (a control's Unicode 1.0 name), a label
+ * such as `PRIVATE USE` for a scalar without one, or `U+XXXX` in a build
+ * without names. Writes `out_buf` as far as it fits, and the whole length,
+ * at most 128 bytes, to `*out_len`. Names show which characters a change
+ * removed and replaced when the two look alike, such as U+00E9 and U+0065
+ * U+0301. Returns `TP_STATUS_UNSUPPORTED` for an edition this library does not
+ * install and `TP_STATUS_INVALID_ARGUMENT` for a surrogate or a value above
+ * U+10FFFF.
+ */
+tp_status_t tp_scalar_name(
+    const uint8_t *edition_ptr,
+    size_t edition_len,
+    uint32_t scalar,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len

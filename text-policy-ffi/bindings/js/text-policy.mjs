@@ -29,7 +29,7 @@
 /** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
-export const ABI_VERSION_MINOR = 2;
+export const ABI_VERSION_MINOR = 1;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
 export const EXPERIMENTAL_ABI_VERSION = 6;
 /** The inspection result format this binding reads, which every inspection result carries. */
@@ -849,6 +849,7 @@ class WasmRuntime {
 
   /** Each code point of `text` as `U+XXXX NAME`, named under the installed `edition`. */
   scalarLabels(edition, text) {
+    this.checkExperimental();
     if (typeof text !== "string") {
       throw new TypeError(`the text must be a string, got ${describe(text)}`);
     }
@@ -1690,8 +1691,8 @@ export async function loadTextPolicy(wasmSource) {
      * such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for "e\u0301": a
      * way to show a change whose removed and replacement texts look alike. A scalar without a
      * name gets a label such as `PRIVATE USE`, and a lone surrogate, or any scalar in a module
-     * without names, only its `U+XXXX`. Throws STATUS_UNSUPPORTED for an edition the module does
-     * not install.
+     * without names, only its `U+XXXX`. Experimental. Throws STATUS_UNSUPPORTED for an edition the
+     * module does not install, or a module whose experimental version is not this binding's.
      */
     scalarLabels(edition, text) {
       return rt.scalarLabels(edition, text);

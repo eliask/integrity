@@ -3,7 +3,7 @@
 // checks that it declares every export and every member of the API object and of a policy.
 
 export declare const ABI_VERSION_MAJOR: 1;
-export declare const ABI_VERSION_MINOR: 2;
+export declare const ABI_VERSION_MINOR: 1;
 export declare const EXPERIMENTAL_ABI_VERSION: 6;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
