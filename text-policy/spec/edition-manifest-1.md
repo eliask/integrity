@@ -4,9 +4,14 @@ An edition ID names one immutable set of Unicode, Emoji and CLDR data and algori
 
 ## Edition registry
 
-| Edition ID | Manifest digest | Required capabilities | Definitions available | Introduced | Status | Earliest removal | Final supporting release |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `u18.0.0-e18.0-cldr49-r1` | `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` | Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy` | Every rule, pack and preset of the first release's catalogue: 32 rules, 4 packs, 3 presets | First release | Supported, newest | Three years after its successor ships | None yet |
+- **`u18.0.0-e18.0-cldr49-r1`**
+  - **Manifest digest.** `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`
+  - **Required capabilities.** Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy`
+  - **Definitions available.** Every rule, pack and preset of the first release's catalogue: 32 rules, 4 packs, 3 presets
+  - **Introduced.** First release
+  - **Status.** Supported, newest
+  - **Earliest removal.** Three years after its successor ships
+  - **Final supporting release.** None yet
 
 The registry lists editions oldest first, and that order, not a comparison of version numbers, decides which installed edition is newest. In this release every catalogue definition is available under the installed edition; a later edition's row says which definitions it supports. [Policy catalogue](../docs/policies.md)
 
@@ -26,13 +31,16 @@ To check an installation from outside, list its editions (`Edition::installed`, 
 
 An edition is unavailable to a build when the build does not install it: it was never built in, its Cargo feature is off, or it has been retired. An edition whose tables fail an installation check cannot be built in at all. Every entry point refuses an unavailable edition, and none substitutes another.
 
-| Entry point | Result for an unavailable edition |
-| --- | --- |
-| Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files) | `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature; in C, Python and JavaScript, the policy error status with that kind. Either means the pin is unavailable, not invalid. [Unavailable or invalid](policy-string-1.md#unavailable-or-invalid) |
-| `Edition::from_id` | `None` |
-| Starting a C, Python or JavaScript builder, or inspecting, under an edition ID | The unsupported status (`TP_STATUS_UNSUPPORTED` in C) |
-| `text-inspect --edition ID`, `--policy` or `--policy-string` | Exit status 4, naming the installed editions or the policy string error; a JSON error document under `--format json` |
-| Debugger links | An `unsupported-edition` error; the link does not open under another edition |
+- Reading a `tp1:` string (`Policy::parse`, `tp_policy_parse`, Python and JavaScript `Policy.parse`, policy files)
+  - **Result for an unavailable edition.** `UnsupportedEdition` over the edition ID, or `FeatureDisabled` when the build knows the edition but leaves out its feature; in C, Python and JavaScript, the policy error status with that kind. Either means the pin is unavailable, not invalid. [Unavailable or invalid](policy-string-1.md#unavailable-or-invalid)
+- `Edition::from_id`
+  - **Result for an unavailable edition.** `None`
+- Starting a C, Python or JavaScript builder, or inspecting, under an edition ID
+  - **Result for an unavailable edition.** The unsupported status (`TP_STATUS_UNSUPPORTED` in C)
+- `text-inspect --edition ID`, `--policy` or `--policy-string`
+  - **Result for an unavailable edition.** Exit status 4, naming the installed editions or the policy string error; a JSON error document under `--format json`
+- Debugger links
+  - **Result for an unavailable edition.** An `unsupported-edition` error; the link does not open under another edition
 
 A short form names no edition, and `text-inspect` and debugger links expand it under the newest installed one, so installing a newer edition can change what a newly typed short form means. It never changes what a stored `tp1:` string means. [Short forms](policy-string-1.md#short-forms)
 
@@ -79,13 +87,11 @@ Rule, pack and preset IDs follow the same notice, migration and removal steps. A
 
 Version 1 has exactly the members below.
 
-| Member | Type and semantics |
-| --- | --- |
-| `manifest_schema` | Integer `1`. |
-| `id` | Edition ID. |
-| `unicode`, `emoji`, `cldr` | Version strings. Each must equal the corresponding component of `id`. |
-| `algorithms` | Object with four keys `grapheme`, `normalization`, `script_extensions` and `emoji_sequences`. Each value has exactly `standard` (an `algorithm-standard` string), `revision` (positive integer) and `tailorings` (an array of distinct `tailoring-id` strings sorted in ASCII order). An empty tailoring set is an explicit `[]`. The edition fixes the standard, revision and tailorings for each key. |
-| `files` | Object mapping each upstream snapshot's `input-file` filename to its lowercase `sha256-hex` content digest. Use pinned snapshot filenames, case preserved, without directory prefixes. Each name is unique. Canonical filename order follows JCS object key order. |
+- **`manifest_schema`**: Integer `1`.
+- **`id`**: Edition ID.
+- **`unicode`, `emoji`, `cldr`**: Version strings. Each must equal the corresponding component of `id`.
+- **`algorithms`**: Object with four keys `grapheme`, `normalization`, `script_extensions` and `emoji_sequences`. Each value has exactly `standard` (an `algorithm-standard` string), `revision` (positive integer) and `tailorings` (an array of distinct `tailoring-id` strings sorted in ASCII order). An empty tailoring set is an explicit `[]`. The edition fixes the standard, revision and tailorings for each key.
+- **`files`**: Object mapping each upstream snapshot's `input-file` filename to its lowercase `sha256-hex` content digest. Use pinned snapshot filenames, case preserved, without directory prefixes. Each name is unique. Canonical filename order follows JCS object key order.
 
 ## Identifier grammars
 

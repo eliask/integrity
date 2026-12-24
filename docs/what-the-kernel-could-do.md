@@ -10,12 +10,18 @@ Terms. The **tty** is the kernel's terminal device; a **pty** is its pseudo-term
 
 ## The four proposals
 
-| Proposal | Achieved with existing primitives (our userspace builds and designs) | What only the kernel would add |
-| --- | --- | --- |
-| Property store: the tty owns terminal modes (paste, mouse, focus) | A userspace service on the output path: correct state at the first painted frame | Writer identity for unchanged writers whose request the service reads after the foreground changed (the shell's hand-off, measured; other writers, open) |
-| Foreground generation: drop a paste if the foreground changed since it was sent | A proposed design, not a deployed mechanism: a private endpoint per instance plus validation by the application; no wrong effect in 115 runs | Protection for bytes already queued in the kernel, for a reader that takes no endpoint (deduced) |
-| Record input: a paste is one framed unit in the tty | A `SOCK_SEQPACKET` socket and a short adapter gave most clauses; empty and oversized records need handling | Reach to a reader with only its tty; order between typed keys and records on separate channels (unmeasured) |
-| Literal input: the kernel inserts pasted bytes as data | VLNEXT or EXTPROC for the one paste: the prototype's outcome in all 180 reader and paste cells, 142 of them literal | Over five queue levels, 127 of 5,130 held cells literal that the best existing sender missed, for 882 refused that it delivered literally (this prototype's contract, measured). Holding the paste until there is room instead: 471 gained, 20 lost, none refused (measured) |
+- **Property store: the tty owns terminal modes (paste, mouse, focus)**
+  - **Achieved with existing primitives (our userspace builds and designs).** A userspace service on the output path: correct state at the first painted frame
+  - **What only the kernel would add.** Writer identity for unchanged writers whose request the service reads after the foreground changed (the shell's hand-off, measured; other writers, open)
+- **Foreground generation: drop a paste if the foreground changed since it was sent**
+  - **Achieved with existing primitives (our userspace builds and designs).** A proposed design, not a deployed mechanism: a private endpoint per instance plus validation by the application; no wrong effect in 115 runs
+  - **What only the kernel would add.** Protection for bytes already queued in the kernel, for a reader that takes no endpoint (deduced)
+- **Record input: a paste is one framed unit in the tty**
+  - **Achieved with existing primitives (our userspace builds and designs).** A `SOCK_SEQPACKET` socket and a short adapter gave most clauses; empty and oversized records need handling
+  - **What only the kernel would add.** Reach to a reader with only its tty; order between typed keys and records on separate channels (unmeasured)
+- **Literal input: the kernel inserts pasted bytes as data**
+  - **Achieved with existing primitives (our userspace builds and designs).** VLNEXT or EXTPROC for the one paste: the prototype's outcome in all 180 reader and paste cells, 142 of them literal
+  - **What only the kernel would add.** Over five queue levels, 127 of 5,130 held cells literal that the best existing sender missed, for 882 refused that it delivered literally (this prototype's contract, measured). Holding the paste until there is room instead: 471 gained, 20 lost, none refused (measured)
 
 ### Property store
 
@@ -136,12 +142,18 @@ The literal-insertion row is xterm's STTY set, and only if the terminal accepts 
 
 Silently stripping a byte is not refusal under any contract, and refusing everything is safe trivially, so refusals are counted beside work retired. In the incident that started this, refusing a paste with a stray U+0003 (Ctrl+C) protects the user, but the copied text still does not arrive.
 
-| Contract | Requires | Literal input, held delivery |
-| --- | --- | --- |
-| Safe | Explicit refusal is permitted | Not met by insertion alone: the held variant leaves 126 unsafe cells of 5,130 (best existing sender 150), in readers that act on a delivered byte (Python readline, zsh `read`) and in six split-newline cells. Refusing every control byte and newlines for line readers would meet it (deduced; the measured refusal let LF through and left 5 unsafe cells) |
-| Faithful | Accepted content arrives unchanged | At the full queue the held variant is literal in 828 of 1,026 cells; the rest are the reader's own interpretation |
-| Available | Legitimate requests normally succeed | Not met behind a full queue by the prototype's immediate refusal (551 of 1,026 cells; 1,403 of 5,130 over five levels); met by the held variant, which refused none. Refusing C0 controls except TAB and LF, and DEL refuses 135 of 180 matrix cells and 810 of 1,026 held |
-| Literal | Any supported content is deliverable as data | Met where accepted: a pasted `^S` arrived literally in all 77 accepted cells (the pre-build prediction said stall) |
+- **Safe**
+  - **Requires.** Explicit refusal is permitted
+  - **Literal input, held delivery.** Not met by insertion alone: the held variant leaves 126 unsafe cells of 5,130 (best existing sender 150), in readers that act on a delivered byte (Python readline, zsh `read`) and in six split-newline cells. Refusing every control byte and newlines for line readers would meet it (deduced; the measured refusal let LF through and left 5 unsafe cells)
+- **Faithful**
+  - **Requires.** Accepted content arrives unchanged
+  - **Literal input, held delivery.** At the full queue the held variant is literal in 828 of 1,026 cells; the rest are the reader's own interpretation
+- **Available**
+  - **Requires.** Legitimate requests normally succeed
+  - **Literal input, held delivery.** Not met behind a full queue by the prototype's immediate refusal (551 of 1,026 cells; 1,403 of 5,130 over five levels); met by the held variant, which refused none. Refusing C0 controls except TAB and LF, and DEL refuses 135 of 180 matrix cells and 810 of 1,026 held
+- **Literal**
+  - **Requires.** Any supported content is deliverable as data
+  - **Literal input, held delivery.** Met where accepted: a pasted `^S` arrived literally in all 77 accepted cells (the pre-build prediction said stall)
 
 ## What would change the answer
 
