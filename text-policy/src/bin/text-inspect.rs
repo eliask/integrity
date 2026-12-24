@@ -2250,23 +2250,25 @@ pub(crate) struct Stdout {
 
 /// Whether standard output was closed at start. The Rust runtime opens `/dev/null` read-write
 /// on a standard descriptor that is closed when a program starts, so that no file it opens
-/// takes that number; a shell's `> /dev/null` opens it write-only.
-#[cfg(target_os = "linux")]
+/// takes that number; a shell's `> /dev/null` opens it write-only. So standard output was closed
+/// when it is `/dev/null` and reads: a write-only descriptor refuses a read, on Linux and macOS
+/// alike, and reading `/dev/null` takes nothing from anyone.
+#[cfg(unix)]
 fn closed_at_start() -> bool {
-    let null =
-        std::fs::read_link("/proc/self/fd/1").is_ok_and(|path| path == Path::new("/dev/null"));
-    let read_write = std::fs::read_to_string("/proc/self/fdinfo/1")
-        .ok()
-        .and_then(|info| {
-            info.lines()
-                .find_map(|line| line.strip_prefix("flags:"))
-                .and_then(|flags| u32::from_str_radix(flags.trim(), 8).ok())
-        })
-        .is_some_and(|flags| flags & 0o3 == 0o2);
-    null && read_write
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let Ok(descriptor) = io::stdout().as_fd().try_clone_to_owned() else {
+        return false;
+    };
+    let mut stdout = File::from(descriptor);
+    let null = match (stdout.metadata(), std::fs::metadata("/dev/null")) {
+        (Ok(out), Ok(null)) => out.file_type().is_char_device() && out.rdev() == null.rdev(),
+        _ => false,
+    };
+    null && stdout.read(&mut [0u8; 1]).is_ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 const fn closed_at_start() -> bool {
     false
 }
