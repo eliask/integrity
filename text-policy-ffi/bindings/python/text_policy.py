@@ -40,7 +40,7 @@ from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
 
 ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
-ABI_VERSION_MINOR = 1
+ABI_VERSION_MINOR = 0
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
 EXPERIMENTAL_ABI_VERSION = 7
 """The experimental tier this binding uses: the table `tp_experimental_api(7)` returns."""
@@ -964,7 +964,7 @@ class _tp_diagnostic_t(ctypes.Structure):
 
 
 class _tp_violation_t(ctypes.Structure):
-    """`tp_violation_t` of ABI 1.1, for the signatures of the experimental table."""
+    """`tp_violation_t` of ABI 1.0, for the signatures of the experimental table."""
 
     _fields_ = [
         ("size", ctypes.c_uint32),

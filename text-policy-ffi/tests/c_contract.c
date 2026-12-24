@@ -4,10 +4,14 @@
  * - every text writer, the diagnostics included, writes all or nothing at capacities 0, one
  *   short, exact and oversized, into sentinel-filled buffers, through texts with multibyte
  *   characters, and a diagnostic never replaces the call's own status;
+ * - every failure of a writer, a NULL handle included, leaves the buffer unchanged and
+ *   `*out_len` 0, and a finding with no name has no name result, as its JSON's null says;
  * - a refusal is enumerated by its count, a missing initializer is an error and never the end of
  *   the list, and 120 violations keep 64 with a total of 120;
  * - the refusal information names each stage as the record's `at` does, and the input's units;
- * - a struct of the 1.0 size is written within that size, one byte less is refused;
+ * - a consumed byte-order mark's length is in the refusal information, in the input's units, and
+ *   every location counts it, in each encoding;
+ * - a struct one byte below its first published size is refused and left unwritten;
  * - an empty accepted text is read by its length.
  *
  * Built and run by check_c.py, with and without AddressSanitizer.
@@ -127,6 +131,18 @@ static tp_status_t findings_json(const writer *w, uint8_t *buf, size_t cap, size
 }
 static tp_status_t scalar_name(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
     return x->scalar_name(TP_STR(EDITION), (uint32_t)w->index, buf, cap, len);
+}
+static tp_status_t inspection_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->inspection_json(w->handle, buf, cap, len);
+}
+static tp_status_t review_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->review_json(w->handle, buf, cap, len);
+}
+static tp_status_t cleaning_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->cleaning_json(w->handle, buf, cap, len);
+}
+static tp_status_t scalar_name_elsewhere(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->scalar_name(TP_STR("u99.0.0-e99.0-cldr99-r1"), (uint32_t)w->index, buf, cap, len);
 }
 static tp_status_t check_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
     tp_options_t options = TP_OPTIONS_INIT;
@@ -267,6 +283,70 @@ int main(void) {
     for (size_t i = 0; i < sizeof writers / sizeof writers[0]; i++) {
         check_writer(&writers[i], multibyte[i]);
     }
+    /* A failed writer, given a NULL handle or what it cannot name, leaves the buffer unchanged
+       and `*out_len` 0, whatever the capacity. */
+    {
+        static const struct {
+            writer w;
+            tp_status_t status;
+        } failing[] = {
+            {{"tp_admission_json", admission_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"tp_policy_settings_json", settings_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"tp_policy_builder_message", builder_message, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_finding_name", finding_name, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_finding_describe", finding_describe, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_findings_json", findings_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"inspection_json", inspection_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"review_json", review_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"cleaning_json", cleaning_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"check_bytes", check_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"scalar_name of a surrogate", scalar_name, NULL, 0xD800}, TP_STATUS_INVALID_ARGUMENT},
+            {{"scalar_name under a missing edition", scalar_name_elsewhere, NULL, 0x41}, TP_STATUS_UNSUPPORTED},
+        };
+        for (size_t i = 0; i < sizeof failing / sizeof failing[0]; i++) {
+            for (size_t cap = 0; cap <= 64; cap += 64) {
+                uint8_t buf[64];
+                char what[160];
+                memset(buf, SENTINEL, sizeof buf);
+                size_t len = 12345;
+                tp_status_t status = failing[i].w.call(&failing[i].w, cap == 0 ? NULL : buf, cap, &len);
+                snprintf(what, sizeof what, "%s fails at capacity %zu with its status, the buffer unchanged and length 0",
+                         failing[i].w.name, cap);
+                check(status == failing[i].status && len == 0 && all_sentinel(buf, 0, sizeof buf), what);
+            }
+        }
+    }
+    /* A finding with no name, a malformed input's or a length limit's, is UNSUPPORTED with length
+       0, as `"name":null` in its JSON; a named one is OK. */
+    {
+        TpPolicy *short_field = build(NULL, 3);
+        static const struct {
+            const char *input;
+            size_t len;
+            tp_status_t status;
+            const char *json;
+        } named[] = {
+            {"ok\xff", 3, TP_STATUS_UNSUPPORTED, "\"name\":null"},
+            {"abcdef", 6, TP_STATUS_UNSUPPORTED, "\"name\":null"},
+            {"\xe2\x80\xae", 3, TP_STATUS_OK, "\"name\":\"RIGHT-TO-LEFT OVERRIDE\""},
+        };
+        for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) {
+            TpAdmission *a = admit(i == 1 ? short_field : prose, TP_ENCODING_UTF8, named[i].input, named[i].len);
+            uint8_t buf[64];
+            char json[2048];
+            size_t len = 12345, json_len = 0;
+            memset(buf, SENTINEL, sizeof buf);
+            tp_status_t status = x->admission_finding_name(a, 0, buf, sizeof buf, &len);
+            check(x->admission_findings_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
+                  "findings json");
+            json[json_len] = '\0';
+            check(status == named[i].status && strstr(json, named[i].json) != NULL
+                      && (status == TP_STATUS_OK ? len > 0 : len == 0 && all_sentinel(buf, 0, sizeof buf)),
+                  "a finding's name result agrees with its JSON name");
+            tp_admission_free(a);
+        }
+        tp_policy_free(short_field);
+    }
     TpPolicyBuilder *builder = NULL;
     tp_policy_builder_new(TP_STR(EDITION), &builder);
     check(tp_policy_builder_action(builder, TP_STR("emoji@9"), TP_ACTION_REJECT) == TP_STATUS_UNSUPPORTED, "setter");
@@ -378,21 +458,72 @@ int main(void) {
         tp_policy_free(short_field);
     }
 
-    /* The 1.0 prefix of a violation: written within it, guard bytes untouched; one less refused. */
+    /* A consumed signature: its length in the input's units, which every location counts, as the
+       record's `consumed_signature` says. */
+    {
+        TpPolicyBuilder *b = NULL;
+        TpPolicy *strip = NULL;
+        tp_policy_builder_new(TP_STR(EDITION), &b);
+        tp_policy_builder_preset(b, TP_STR("prose@1"));
+        tp_policy_builder_bom(b, TP_BOM_STRIP);
+        check(tp_policy_builder_build(b, &strip) == TP_STATUS_OK, "a policy that strips a signature");
+        tp_policy_builder_free(b);
+        tp_options_t options = TP_OPTIONS_INIT;
+        tp_options_for_max_input(64, &options);
+        /* 'a' then U+202E, with and without a signature. */
+        static const struct {
+            tp_encoding_t encoding;
+            const char *bytes;
+            size_t len;
+            uint64_t signature, start;
+            const char *record;
+        } cases[] = {
+            {TP_ENCODING_UTF8, "\xef\xbb\xbf" "a\xe2\x80\xae", 7, 3, 4, "\"consumed_signature\":[0,3]"},
+            {TP_ENCODING_UTF8, "a\xe2\x80\xae", 4, 0, 1, "\"consumed_signature\":null"},
+            {TP_ENCODING_UTF16_LE, "\xff\xfe" "a\0\x2e\x20", 6, 2, 4, "\"consumed_signature\":[0,2]"},
+            {TP_ENCODING_UTF16_BE, "\xfe\xff" "\0a\x20\x2e", 6, 2, 4, "\"consumed_signature\":[0,2]"},
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            TpAdmission *a = NULL;
+            tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+            tp_violation_t v = TP_VIOLATION_INIT;
+            char json[2048];
+            size_t json_len = 0;
+            check(tp_admit_bytes(strip, cases[i].encoding, (const uint8_t *)cases[i].bytes, cases[i].len, &options, 0, &a)
+                          == TP_STATUS_OK
+                      && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && tp_admission_violation(a, 0, &v) == TP_STATUS_OK
+                      && tp_admission_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
+                  "a refusal with or without a signature");
+            json[json_len] = '\0';
+            check(info.signature_len == cases[i].signature && v.start == cases[i].start
+                      && strstr(json, cases[i].record) != NULL,
+                  "the signature's length, counted by every location, as the record says");
+            tp_admission_free(a);
+        }
+        const uint16_t units[] = {0xFEFF, 'a', 0x202E};
+        TpAdmission *a = NULL;
+        tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+        tp_violation_t v = TP_VIOLATION_INIT;
+        check(tp_admit_utf16(strip, units, 3, &options, 0, &a) == TP_STATUS_OK
+                  && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && tp_admission_violation(a, 0, &v) == TP_STATUS_OK
+                  && info.offset_unit == TP_OFFSET_UNIT_UTF16 && info.signature_len == 0 && v.start == 2,
+              "native code units have no signature: a leading U+FEFF is text");
+        tp_admission_free(a);
+        tp_policy_free(strip);
+    }
+
+    /* A struct one byte below its first published size, which is this header's: refused, and
+       nothing past its size field written. */
     {
         union {
             tp_violation_t violation;
             uint8_t bytes[sizeof(tp_violation_t)];
         } u;
         memset(&u, SENTINEL, sizeof u);
-        u.violation.size = (uint32_t)TP_VIOLATION_V1_0_SIZE;
-        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_OK, "a 1.0 struct is read");
-        check(u.violation.size == TP_VIOLATION_V1_0_SIZE && u.violation.reason == TP_REASON_RULE,
-              "a 1.0 struct gets the 1.0 members");
-        check(all_sentinel(u.bytes, TP_VIOLATION_V1_0_SIZE, sizeof u), "nothing written past the 1.0 size");
-        u.violation.size = (uint32_t)TP_VIOLATION_V1_0_SIZE - 1;
-        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_INVALID_ARGUMENT,
-              "one byte below the 1.0 size is refused");
+        u.violation.size = (uint32_t)sizeof u.violation - 1;
+        check(tp_admission_violation(refused, 0, &u.violation) == TP_STATUS_INVALID_ARGUMENT
+                  && all_sentinel(u.bytes, sizeof u.violation.size, sizeof u),
+              "one byte below the first published size is refused, unwritten");
         tp_violation_t current = TP_VIOLATION_INIT;
         check(tp_admission_violation(refused, 0, &current) == TP_STATUS_OK && current.size == sizeof current,
               "the current size");

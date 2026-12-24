@@ -30,7 +30,7 @@
 /** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
-export const ABI_VERSION_MINOR = 1;
+export const ABI_VERSION_MINOR = 0;
 /** The experimental tier whose layouts and calls this binding uses: `tp_experimental_api(7)`. */
 export const EXPERIMENTAL_ABI_VERSION = 7;
 /** The inspection result format this binding reads, which every inspection result carries. */

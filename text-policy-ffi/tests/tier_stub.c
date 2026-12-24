@@ -3,9 +3,9 @@
  * in front of a copy of the real library, it overrides a few stable calls and gets every other
  * one from the copy, so stable admission works as it does in the real library.
  *
- *   -DTIER=8        ABI 1.2 whose experimental tier 8 replaced tier 7, with tier 8's own calls
- *   -DTIER=0        ABI 1.2 with no experimental tier
- *   -DODD_OUTCOME   every admission reports an outcome no 1.1 header knows
+ *   -DTIER=8        ABI 1.1 whose experimental tier 8 replaced tier 7, with tier 8's own calls
+ *   -DTIER=0        ABI 1.1 with no experimental tier
+ *   -DODD_OUTCOME   every admission reports an outcome no 1.0 header knows
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -14,7 +14,7 @@
 #error "define TIER"
 #endif
 
-uint32_t tp_abi_version(void) { return (UINT32_C(1) << 16) | UINT32_C(2); }
+uint32_t tp_abi_version(void) { return (UINT32_C(1) << 16) | UINT32_C(1); }
 
 static const uint32_t tier_table[4];
 

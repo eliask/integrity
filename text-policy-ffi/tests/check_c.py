@@ -7,7 +7,7 @@ in scripts/package-release.py. Each program is linked against it as libtext_poli
 packaged SONAME, and runs from that name:
 
 - c_contract.c, plain and under AddressSanitizer and UndefinedBehaviorSanitizer: the text writers
-  and diagnostics, refusal enumeration, refusal information and the 1.0 struct prefix;
+  and diagnostics, refusal enumeration, refusal information and the struct-size rule;
 - the eager-binding replacement test: c_eager.c, linked with -Wl,-z,now, imports no experimental
   function and runs unchanged against the library and against tier_stub.c stand-ins with the same
   SONAME, which put a later compatible ABI in front of a copy of the library: a replaced tier, no
@@ -132,8 +132,8 @@ def check(library: Path, scratch: Path) -> None:
     if not imported or not imported <= stable:
         sys.exit(f"c_eager imports functions that are not stable exports: {sorted(imported - stable)}")
     print(f"ok: c_eager binds eagerly and imports {len(imported)} stable functions and nothing experimental")
-    described = {"library": "the library", "replaced": "ABI 1.2 with tier 8 in place of tier 7",
-                 "tierless": "ABI 1.2 with no experimental tier", "odd": "an unknown outcome"}
+    described = {"library": "the library", "replaced": "ABI 1.1 with tier 8 in place of tier 7",
+                 "tierless": "ABI 1.1 with no experimental tier", "odd": "an unknown outcome"}
     for place, want in EAGER.items():
         expect(f"c_eager against {described[place]}", run([str(eager)], cwd=scratch, env=env(place)), want)
 

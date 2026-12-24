@@ -117,7 +117,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 1, 7, "inspection-experimental-3"),
+            (1, 0, 7, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
@@ -1640,15 +1640,15 @@ class TestCompatibility(unittest.TestCase):
                 )
 
     def test_a_library_of_another_abi_is_refused_before_any_other_lookup(self) -> None:
-        # Another major version, older or newer, the ABI numbers before major and minor, or an earlier
-        # minor version.
-        for version, shown in ((0x2_0000, "2.0"), (0x2_0005, "2.5"), (5, "0.5"), (0, "0.0"), (0x1_0000, "1.0")):
+        # Another major version, older or newer, or the ABI numbers before major and minor. No
+        # minor version is earlier than 1.0, the first publication.
+        for version, shown in ((0x2_0000, "2.0"), (0x2_0005, "2.5"), (5, "0.5"), (0, "0.0")):
             with self.subTest(version=version), self.assertRaises(tp.TextPolicyError) as ctx:
                 tp._configure_library(_OtherAbiLibrary(version))  # type: ignore[arg-type]
             self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
             self.assertEqual(
                 str(ctx.exception),
-                f"the library implements text-policy ABI {shown}; this binding needs ABI 1.1 or a later 1.x",
+                f"the library implements text-policy ABI {shown}; this binding needs ABI 1.0 or a later 1.x",
             )
         # Loading goes through the same check, and caches nothing it refused.
         stand_in = Path(__file__)

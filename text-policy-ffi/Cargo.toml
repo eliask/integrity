@@ -12,7 +12,7 @@ license = "MIT AND Unicode-3.0"
 workspace = true
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["edition-u18"]

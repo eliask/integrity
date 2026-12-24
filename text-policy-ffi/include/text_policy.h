@@ -21,7 +21,7 @@ extern "C" {
  * Two interfaces with separate versions:
  *
  * - Admission, the stable ABI, version `TP_ABI_VERSION_MAJOR`.`TP_ABI_VERSION_MINOR`
- *   (1.1): parse or build a pinned policy, admit a text under it, and read the
+ *   (1.0): parse or build a pinned policy, admit a text under it, and read the
  *   accepted text, the refusal or the repair ledger. A minor release only adds:
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
@@ -42,10 +42,13 @@ extern "C" {
  *     const tp_experimental_v7_t *x = tp_experimental_v7();  // NULL: no tier 7
  *
  * The library must have the same major version and a minor version at least
- * the one the caller needs. This header needs 1.1, for
- * `tp_admission_refusal_info()`, `tp_experimental_api()` and the limit members
- * of `tp_violation_t`; a program that uses none of them can pass minor 0, but
- * links only against a library that exports what it calls. Without a tier,
+ * the one the caller needs, this header's. The check protects struct members:
+ * a program built for an earlier minor version runs on a later library, and
+ * one built for a later minor version refuses an earlier library before it
+ * reads a member that library does not write. It cannot protect functions: a
+ * program that calls a function added in 1.N needs a library of at least 1.N
+ * to load at all, since the dynamic loader refuses a library without that
+ * function before the program runs. Without a tier,
  * present a refusal from the stable violations, and decline review or cleaning
  * as unavailable: never treat a missing experimental call as admission or skip
  * a check the program requires.
@@ -54,14 +57,11 @@ extern "C" {
  * version, so two majors can be installed side by side and a program never
  * loads one it was not built for. On Linux the package's file is
  * `libtext_policy_ffi.so.1`, its SONAME, with `libtext_policy_ffi.so` a link
- * to it for the linker. It is the recommended artifact. The static archive
- * also holds the Rust standard library and compiler support objects with
- * global symbols, so link it only into a program with no other Rust static
- * library; with several Rust components, link the shared library. A plain
- * `cargo build` library has no SONAME and loads by its own name,
- * `libtext_policy_ffi.so`. The plan for macOS is `libtext_policy_ffi.1.dylib`
- * with that install name, and for Windows `text_policy_ffi-1.dll` with its
- * import library.
+ * to it for the linker. There is no static library, whose Rust runtime
+ * symbols could collide with a program's own. A plain `cargo build` library
+ * has no SONAME and loads by its own name, `libtext_policy_ffi.so`. The plan
+ * for macOS is `libtext_policy_ffi.1.dylib` with that install name, and for
+ * Windows `text_policy_ffi-1.dll` with its import library.
  *
  * Writing text: every call that writes text into a buffer you own, a JSON
  * record, a name, a description, a builder's message or a diagnostic, takes
@@ -99,8 +99,7 @@ extern "C" {
  * with `TP_STATUS_UNSUPPORTED`, since it cannot honor it. A struct the library
  * writes keeps the caller's values past what the library knows. A `size` below
  * the struct's first published size is `TP_STATUS_INVALID_ARGUMENT`, so a
- * zeroed struct is refused. `tp_violation_t`'s 1.0 size is
- * `TP_VIOLATION_V1_0_SIZE`. Structs have the natural C layout of the target:
+ * zeroed struct is refused. Structs have the natural C layout of the target:
  * use `sizeof` and `offsetof`, never a packed copy, and never store anything in
  * their padding, which a later member can never occupy either: a member added
  * later starts after the previous published size. Experimental structs
@@ -114,9 +113,16 @@ extern "C" {
  * publish nothing; an unknown policy error kind is invalid unless
  * `tp_policy_error_is_unavailable()` returns 1; an unknown stage, reason or
  * location kind still belongs to a refusal, so show its range and its
- * `reason_id` as given. A pinned policy string never produces a value its
- * reader's library does not know, so unknown values come only from strings
- * that name a newer edition or definition.
+ * `reason_id` as given; an unknown `tp_encoding_t` or `tp_offset_unit_t` in
+ * `tp_refusal_info_t` is an input form you cannot name, so show its ranges as
+ * given rather than convert them; an unknown `tp_unit_t` of a limit violation
+ * is a unit you cannot name, so show its numbers with the `unit` the record's
+ * JSON spells; and an unknown `TP_CHECK_` bit is a check you cannot name, so
+ * say that checks remain unrun. A value you pass that this library does not
+ * know, such as a later version's encoding, is `TP_STATUS_INVALID_ARGUMENT`.
+ * A pinned policy string never produces a value its reader's library does not
+ * know, so unknown values come only from strings that name a newer edition or
+ * definition, or from calls a later version adds.
  *
  * Ownership and lifetimes:
  *
@@ -192,8 +198,9 @@ extern "C" {
  *                                needs data the build lacks; and what a pass
  *                                does not have: accepted text of a refusal,
  *                                refusal information, violations and findings
- *                                of a pass. An unavailable experimental tier is
- *                                not a status: its table is `NULL`
+ *                                of a pass, and the name of a finding that has
+ *                                none. An unavailable experimental tier is not
+ *                                a status: its table is `NULL`
  *   TP_STATUS_INPUT_TOO_LARGE    the input, in bytes (two per UTF-16 code unit),
  *                                is longer than the effective input cap; it was
  *                                not read, and the caller knows its exact size
@@ -213,9 +220,9 @@ extern "C" {
  * `TP_OUTCOME_REFUSE` is a refusal; any other status or outcome means no
  * decision: withhold the text. A failed admission leaves no handle. Never
  * retry a capacity failure with automatically growing caps: size the caps
- * from what the application accepts. A cap above 4294967295 counts as
- * 4294967295; for an inexact capacity failure, the cap plus one is a lower
- * bound on what was needed.
+ * from what the application accepts. An input or output cap above 4294967295
+ * counts as 4294967295, and the storage cap counts as given; for an inexact
+ * capacity failure, the cap plus one is a lower bound on what was needed.
  *
  * Zero is never a valid discriminant: an outcome of 0 is invalid, a zero
  * action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`, and a
@@ -226,8 +233,11 @@ extern "C" {
  * code unit), output (the UTF-8 length of each text the call produces) and
  * working storage. Input and output caps above 4294967295 count as 4294967295,
  * the most this implementation addresses; a larger input is refused before it
- * is read. `tp_options_for_max_input(M)` with `B = min(M, 4294967295)` gives
- * input `B`, output `min(4B, 4294967295)` and storage `72B + 65536`;
+ * is read. The storage cap is never clamped. Every call that takes a
+ * `tp_options_t *` needs one: `NULL` is `TP_STATUS_INVALID_ARGUMENT`, since no
+ * caps are a default. `tp_options_for_max_input(M)` with
+ * `B = min(M, 4294967295)` gives input `B`, output `min(4B, 4294967295)` and
+ * storage `72B + 65536`;
  * `tp_policy_options_for_input()` lowers the output cap for a policy that
  * repairs nothing. A cap is not part of a policy: any caps that let a call
  * finish give the same result.
@@ -237,26 +247,30 @@ extern "C" {
  * FFI guide gives the complete grammar. Every range is half-open,
  * `[start,end)`, written in JSON as the array `[start,end]`. Input locations
  * count in the input's own units, bytes of a byte input or UTF-16 code units
- * of `tp_admit_utf16()`, which every record names in its `ingress`, so a
- * stored record reads alone. Within one major version an admission record
- * keeps every member, type and value listed here; a reader must ignore
- * members it does not know, which a later release may add. A pinned policy
- * string's record never changes: a value the reader's documentation does not
- * list can come only from a policy string naming an edition or definition
- * newer than the reader, and the outcome and accepted text stay valid. Show
- * it as given.
+ * of `tp_admit_utf16()`, from the first unit passed, a consumed byte-order
+ * mark included, which every record names in its `ingress`, so a stored
+ * record reads alone. A `TP_LOCATION_DISJOINT` violation's separate spans are
+ * only in the JSON; `tp_violation_t` gives the range covering them. Within one
+ * major version an admission record keeps every member, type and value listed
+ * here; a reader must ignore members it does not know, which a later release
+ * may add. A pinned policy string's record never changes: a value the reader's
+ * documentation does not list can come only from a policy string naming an
+ * edition or definition newer than the reader, and the outcome and accepted
+ * text stay valid. Show it as given.
  *
- * WebAssembly: `tp_wasm_alloc()` returns 8-byte aligned memory (a non-null
- * aligned sentinel for size 0) or `NULL`; free it with `tp_wasm_dealloc()` and
- * the same size. Re-read linear-memory views after any call, since a call can
- * grow memory. A WebAssembly module also exports the experimental calls by
- * their `tp_` names, for JavaScript; it exports them exactly when
- * `tp_experimental_api(7)` is not `NULL`. On WebAssembly `size_t` and pointers
- * are 4 bytes, so `TP_VIOLATION_V1_0_SIZE` is 48 there and 64 on LP64.
+ * WebAssembly: a module, and only a module, exports `tp_wasm_alloc()`, which
+ * returns 8-byte aligned memory (a non-null aligned sentinel for size 0) or
+ * `NULL`, and `tp_wasm_dealloc()`, which frees it given the same size; this
+ * header declares them only when compiling for WebAssembly. Re-read
+ * linear-memory views after any call, since a call can grow memory. A
+ * WebAssembly module also exports the experimental calls by their `tp_`
+ * names, for JavaScript; it exports them exactly when `tp_experimental_api(7)`
+ * is not `NULL`. On WebAssembly `size_t` and pointers are 4 bytes, so struct
+ * sizes differ from LP64: use `sizeof`.
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
-#define TP_ABI_VERSION_MINOR UINT32_C(1)
+#define TP_ABI_VERSION_MINOR UINT32_C(0)
 /* The version `tp_abi_version()` returns: the major version in the high 16 bits, the minor in the low. */
 #define TP_ABI_VERSION ((TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR)
 /* Nonzero when a library reporting `version` serves a caller that needs `major`.`minor`. */
@@ -291,14 +305,14 @@ typedef uint32_t tp_encoding_t;
 #define TP_ENCODING_UTF16_LE UINT32_C(3)
 #define TP_ENCODING_UTF16_BE UINT32_C(4)
 
-/* The unit a refusal's input locations count, in `tp_refusal_info_t` (since 1.1). */
+/* The unit a refusal's input locations count, in `tp_refusal_info_t`. */
 typedef uint32_t tp_offset_unit_t;
 /* Bytes of the input as passed, any consumed byte-order mark included. */
 #define TP_OFFSET_UNIT_BYTES UINT32_C(1)
 /* Native UTF-16 code units, for `tp_admit_utf16()`. */
 #define TP_OFFSET_UNIT_UTF16 UINT32_C(2)
 
-/* The stage a refusal failed at, in the order admission runs them (since 1.1). */
+/* The stage a refusal failed at, in the order admission runs them. */
 typedef uint32_t tp_stage_t;
 /* Strict decoding of the input. */
 #define TP_STAGE_INGRESS UINT32_C(1)
@@ -428,16 +442,11 @@ typedef uint32_t tp_reason_kind_t;
  * IDs are borrowed from the library. Report a violation by its `reason_id`,
  * which every violation has; `rule` is absent for some reasons.
  *
- * Since 1.1, a `TP_REASON_LIMIT` violation also gives the limit's `unit` (a
- * `TP_UNIT_` constant), the policy's `bound` and the `actual` length of the
- * repaired text in that unit, so "at most 80, found 81" needs no JSON; the
- * three are 0 for every other reason. Whether the bound is a maximum or a
- * minimum is in `reason_id`: `limit:max` or `limit:min`. A 1.0 library leaves
- * these members as the caller set them, so check `tp_abi_version()` first. The
- * record's JSON has the rest.
- *
- * A program built against the 1.0 header passes `size` 64 on LP64 (48 on
- * WebAssembly), `TP_VIOLATION_V1_0_SIZE`, and gets the members before `unit`.
+ * A `TP_REASON_LIMIT` violation also gives the limit's `unit` (a `TP_UNIT_`
+ * constant), the policy's `bound` and the `actual` length of the repaired text
+ * in that unit, so "at most 80, found 81" needs no JSON; the three are 0 for
+ * every other reason. Whether the bound is a maximum or a minimum is in
+ * `reason_id`: `limit:max` or `limit:min`. The record's JSON has the rest.
  */
 typedef struct tp_violation_t {
     uint32_t size;
@@ -450,14 +459,11 @@ typedef struct tp_violation_t {
     size_t rule_len;
     const uint8_t *reason_id;
     size_t reason_id_len;
-    /* Since 1.1. */
     tp_unit_t unit;
     uint64_t bound;
     uint64_t actual;
 } tp_violation_t;
 #define TP_VIOLATION_INIT {sizeof(tp_violation_t), 0, 0, TP_SCALAR_NONE, 0, 0, NULL, 0, NULL, 0, 0, 0, 0}
-/* The size of `tp_violation_t` in ABI 1.0, the smallest `size` a library takes. */
-#define TP_VIOLATION_V1_0_SIZE offsetof(tp_violation_t, unit)
 
 /*
  * An optional diagnostic: set `buf` and `cap` to a buffer you own after
@@ -481,13 +487,18 @@ typedef struct tp_diagnostic_t {
 #define TP_DIAGNOSTIC_INIT {sizeof(tp_diagnostic_t), 0, NULL, 0, 0}
 
 /*
- * What a refusal is, without JSON, as `tp_admission_refusal_info()` writes it
- * (since 1.1): `kept`, how many violations `tp_admission_violation()` reads,
+ * What a refusal is, without JSON, as `tp_admission_refusal_info()` writes it:
+ * `kept`, how many violations `tp_admission_violation()` reads,
  * from 0 to `kept - 1`; `total`, how many there are in all, so `total > kept`
  * says the list was cut (a refusal keeps its first 64); the `stage` that
  * failed, with the repair pass's rule ID for `TP_STAGE_REPAIR` (`NULL` and 0
- * otherwise, borrowed from the library); and the input's `encoding` and the
- * `offset_unit` every location counts in.
+ * otherwise, borrowed from the library); the input's `encoding` and the
+ * `offset_unit` every location counts in; and `signature_len`, the length in
+ * those units of the byte-order mark that `TP_BOM_STRIP` consumed at the start
+ * of the input: 3 bytes of UTF-8, 2 of UTF-16LE or UTF-16BE, and otherwise 0,
+ * always for native code units, whose leading U+FEFF is text. Locations count
+ * from the first unit passed, the signature included: subtract `signature_len`
+ * to index a copy of the text without it.
  */
 typedef struct tp_refusal_info_t {
     uint32_t size;
@@ -498,8 +509,9 @@ typedef struct tp_refusal_info_t {
     size_t repair_rule_len;
     tp_encoding_t encoding;
     tp_offset_unit_t offset_unit;
+    uint64_t signature_len;
 } tp_refusal_info_t;
-#define TP_REFUSAL_INFO_INIT {sizeof(tp_refusal_info_t), 0, 0, 0, NULL, 0, 0, 0}
+#define TP_REFUSAL_INFO_INIT {sizeof(tp_refusal_info_t), 0, 0, 0, NULL, 0, 0, 0, 0}
 
 typedef struct TpPolicy TpPolicy;
 typedef struct TpPolicyBuilder TpPolicyBuilder;
@@ -575,13 +587,14 @@ tp_status_t tp_explain(
  * short form such as `prose@1:any`; build a policy with `tp_policy_builder_*`
  * instead.
  *
- * On success, writes an owned handle to `*out_policy`, zeroes `*out_error`
- * (if non-null) and returns `TP_STATUS_OK`. On a refused string, sets
- * `*out_policy = NULL`, writes the kind of defect and its byte range in the
- * input to `*out_error` (when non-null) and the words to `*diagnostic` (when
- * non-null), and returns `TP_STATUS_POLICY_ERROR`. The words name the defect
- * and end with its byte range, `(bytes START..END)`; for an unknown ID or
- * edition they name the ID, and for an edition the installed editions too.
+ * On success, writes an owned handle to `*out_policy`, clears `*out_error`
+ * (if non-null) to kind 0 and empty ranges, keeping its `size`, and returns
+ * `TP_STATUS_OK`. On a refused string, sets `*out_policy = NULL`, writes the
+ * kind of defect and its byte range in the input to `*out_error` (when
+ * non-null) and the words to `*diagnostic` (when non-null), and returns
+ * `TP_STATUS_POLICY_ERROR`. The words name the defect and end with its byte
+ * range, `(bytes START..END)`; for an unknown ID or edition they name the ID,
+ * and for an edition the installed editions too.
  */
 tp_status_t tp_policy_parse(
     const uint8_t *str_ptr,
@@ -773,9 +786,9 @@ void tp_policy_builder_free(TpPolicyBuilder *builder);
  * returns `TP_STATUS_UNSUPPORTED`; use `tp_admit_utf16()` for native code units.
  *
  * `input_ptr` may be `NULL` only when `input_len == 0`. `options` caps the
- * call. `diagnostic` nonzero asks a refusal at the candidate or the output to
- * keep the refused text at that stage in its JSON; one longer than the output
- * cap is left out. It is never accepted text.
+ * call. `keep_refused_text` nonzero asks a refusal at the candidate or the
+ * output to keep the refused text at that stage as its record's `diagnostic`;
+ * one longer than the output cap is left out. It is never accepted text.
  * On success, `*out_admission` receives an owned handle whose outcome is
  * `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`. A cap the call needs more than
  * returns its status (`TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY`
@@ -787,7 +800,7 @@ tp_status_t tp_admit_bytes(
     const uint8_t *input_ptr,
     size_t input_len,
     const tp_options_t *options,
-    uint8_t diagnostic,
+    uint8_t keep_refused_text,
     TpAdmission **out_admission
 );
 
@@ -802,7 +815,7 @@ tp_status_t tp_admit_utf16(
     const uint16_t *units_ptr,
     size_t units_len,
     const tp_options_t *options,
-    uint8_t diagnostic,
+    uint8_t keep_refused_text,
     TpAdmission **out_admission
 );
 
@@ -834,7 +847,7 @@ tp_status_t tp_admission_accepted_utf8(
  * initialized with `TP_VIOLATION_INIT`, so a caller can show where and why
  * without reading JSON. Check each call's status. Returns
  * `TP_STATUS_INVALID_ARGUMENT` for a `NULL` argument, a struct `size` below
- * `TP_VIOLATION_V1_0_SIZE` or an `index` at or past `kept`, and
+ * its first published size or an `index` at or past `kept`, and
  * `TP_STATUS_UNSUPPORTED` for a pass.
  */
 tp_status_t tp_admission_violation(
@@ -844,7 +857,7 @@ tp_status_t tp_admission_violation(
 );
 
 /*
- * Since 1.1: write what the refusal is to `*out_info`, initialized with
+ * Write what the refusal is to `*out_info`, initialized with
  * `TP_REFUSAL_INFO_INIT`: how many violations it keeps and has, the stage that
  * failed and the units its locations count in. Enumerate a refusal this way:
  *
@@ -858,7 +871,7 @@ tp_status_t tp_admission_violation(
  *     if (info.total > info.kept) say_more_were_found();
  *
  * Returns `TP_STATUS_UNSUPPORTED` for a pass and `TP_STATUS_INVALID_ARGUMENT`
- * for a `NULL` argument or a struct `size` below its 1.1 size.
+ * for a `NULL` argument or a struct `size` below its first published size.
  */
 tp_status_t tp_admission_refusal_info(
     const TpAdmission *admission,
@@ -1073,7 +1086,9 @@ typedef struct tp_experimental_v7_t {
     /*
      * Write the name of finding `index`'s character, such as `ZERO WIDTH SPACE`
      * (`U+XXXX` in a build without names), or for a finding with no single
-     * character what its primary reason matched.
+     * character what its primary reason matched. A finding with neither, a
+     * malformed input's or a length limit's, has no name: `TP_STATUS_UNSUPPORTED`
+     * with `*out_len` 0, as `"name":null` in the findings JSON.
      */
     tp_status_t (*admission_finding_name)(
         const TpAdmission *admission, size_t index, uint8_t *out_buf, size_t out_cap, size_t *out_len);
@@ -1332,8 +1347,8 @@ typedef struct tp_experimental_v7_t {
  * Return the experimental function table of `requested_version` when this
  * library implements exactly that tier, or `NULL`. The table is complete,
  * immutable, needs no release and stays valid until the library is unloaded.
- * This function itself is stable: every library of major version 1 from 1.1
- * on exports it, even one with no experimental tier. Call it through the typed
+ * This function itself is stable: every library of major version 1 exports
+ * it, even one with no experimental tier. Call it through the typed
  * helper of the tier you use, such as `tp_experimental_v7()`.
  */
 const void *tp_experimental_api(uint32_t requested_version);
@@ -1343,8 +1358,10 @@ static inline const tp_experimental_v7_t *tp_experimental_v7(void) {
     return (const tp_experimental_v7_t *)tp_experimental_api(UINT32_C(7));
 }
 
+#if defined(__wasm__)
 /*
- * WebAssembly linear-memory allocator with 8-byte alignment.
+ * WebAssembly linear-memory allocator with 8-byte alignment, which a native
+ * library does not export.
  * For `size == 0`, returns a valid non-null 8-byte aligned sentinel pointer.
  * Returns `NULL` on overflow or allocation failure without aborting.
  */
@@ -1355,6 +1372,7 @@ uint8_t *tp_wasm_alloc(size_t size);
  * Safe no-op when `ptr == NULL` or `size == 0`.
  */
 void tp_wasm_dealloc(uint8_t *ptr, size_t size);
+#endif
 
 #ifdef __cplusplus
 }

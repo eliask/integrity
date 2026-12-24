@@ -87,7 +87,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 1, 7, "inspection-experimental-3"],
+    [1, 0, 7, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -1221,12 +1221,12 @@ const unsupported = (message) => (err) =>
 const NO_TIER = `the module does not implement experimental tier ${EXPERIMENTAL_ABI_VERSION}, which this binding uses`;
 
 test("a module of another ABI is refused when it loads", async () => {
-  // Another major version, older or newer, the ABI numbers before major and minor, or an earlier
-  // minor version.
-  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"], [0x1_0000, "1.0"]]) {
+  // Another major version, older or newer, or the ABI numbers before major and minor. No minor
+  // version is earlier than 1.0, the first publication.
+  for (const [abi, shown] of [[0x2_0000, "2.0"], [0x2_0005, "2.5"], [5, "0.5"], [0, "0.0"]]) {
     await assert.rejects(
       loadTextPolicy(stubLibrary(abi, true, INSPECTION_FORMAT)),
-      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.1 or a later 1.x`),
+      unsupported(`the module implements text-policy ABI ${shown}; this binding needs ABI 1.0 or a later 1.x`),
     );
   }
   // A later minor version of the same major loads.

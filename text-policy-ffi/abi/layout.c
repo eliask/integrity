@@ -1,8 +1,7 @@
 /*
  * Print the size of every stable struct of text_policy.h and the offset and size of each member,
- * one line each, for check_abi.py to compare with layout.txt, and the smallest size the header
- * publishes for a struct that grew. A member added to the header must be added here too; the
- * struct's changed size shows a member left out.
+ * one line each, for check_abi.py to compare with layout.txt. A member added to the header must be
+ * added here too; the struct's changed size shows a member left out.
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -42,7 +41,6 @@ int main(void) {
     MEMBER(tp_violation_t, unit);
     MEMBER(tp_violation_t, bound);
     MEMBER(tp_violation_t, actual);
-    printf("tp_violation_t first 0 %zu\n", (size_t)TP_VIOLATION_V1_0_SIZE);
 
     SIZE(tp_diagnostic_t);
     MEMBER(tp_diagnostic_t, size);
@@ -60,5 +58,6 @@ int main(void) {
     MEMBER(tp_refusal_info_t, repair_rule_len);
     MEMBER(tp_refusal_info_t, encoding);
     MEMBER(tp_refusal_info_t, offset_unit);
+    MEMBER(tp_refusal_info_t, signature_len);
     return 0;
 }

@@ -1,7 +1,6 @@
 # The digest of each frozen version's entries in symbols.txt, declarations.txt and layout.txt
 # (check_abi.py `digest`). A frozen version is the baseline later versions only add to: its entries
-# never change, and an addition takes a newer minor version. The first publication is ABI 1.1, with
-# 1.0 the prefix a program built for it may need; nothing is released yet, so changing either before
-# that publication means recording its new digest here, on purpose.
-1.0 5d0b522d0a60effdb093b773cc41f609ce1f9c8c8abd9938bb13e06f20263ef8
-1.1 0e980670ab6e9ce54fd986fea202ee3c56779021b2e37bc8af1b34fc9ca11f2d
+# never change, and an addition takes a newer minor version. The first publication is ABI 1.0;
+# nothing is released yet, so changing it before that publication means recording its new digest
+# here, on purpose.
+1.0 14a299b4123d153b4d1d479bbe9c0e1e9fbe1c1cc604605f53db802b80b9a15e
