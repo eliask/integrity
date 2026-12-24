@@ -98,7 +98,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("label").text(),
-        "prose@1 (latin-text@1, at most 2 scalars)"
+        "prose@1, modified (latin-text@1, at most 2 scalars)"
     );
     assert_eq!(report.field("outcome").text(), "refuse");
     assert_eq!(
@@ -3185,7 +3185,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             .lines()
             .next()
             .unwrap()
-            .ends_with("| label@1 (at most 3 graphemes) | strips a byte-order mark"),
+            .ends_with("| label@1, modified (at most 3 graphemes) | strips a byte-order mark"),
         "{stdout}"
     );
     assert!(output.stderr.is_empty());
@@ -5447,5 +5447,101 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
         ),
         "{}",
         text(&both)
+    );
+}
+
+/// Text that looks like UTF-16 read as UTF-8 says so, as the next step a refusal gives; an empty
+/// accepted value says how to require one; inspect --detail says how text after a direction
+/// override displays, escaped, and what to do.
+#[test]
+fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
+    let le = pipe(&["-"], b"a\0b\0c\0\n\0");
+    assert!(
+        text(&le).contains(
+            "  looks like UTF-16LE without a byte-order mark; check it with --encoding utf16le\n"
+        ),
+        "{}",
+        text(&le)
+    );
+    let be = text(&pipe(&["--policy", "prose@1", "-"], b"\0a\0b\0c\0\n")).to_owned();
+    assert!(
+        be.ends_with(
+            "  looks like UTF-16BE without a byte-order mark; check it with --encoding utf16be\n"
+        ),
+        "{be}"
+    );
+    assert!(!be.contains("to preview a cleaning"), "{be}");
+
+    let empty = pipe(&["--policy", "label@1", "-"], b"   ");
+    assert_eq!(empty.status.code(), Some(0));
+    assert!(
+        text(&empty).ends_with(
+            "  the accepted text is empty; add --limit graphemes=1.. to require a value\n"
+        ),
+        "{}",
+        text(&empty)
+    );
+    let required = pipe(
+        &["--policy", "label@1", "--limit", "graphemes=1..", "-"],
+        b"   ",
+    );
+    assert_eq!(required.status.code(), Some(1));
+
+    let detail = pipe(&["--detail", "-"], "invoice\u{202E}fdp.exe\n".as_bytes());
+    assert!(
+        text(&detail).contains(
+            "    invoice\\u{202E}fdp.exe\n           ^\n    stored as \"fdp.exe\", displays as \
+             \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
+             stored.\n"
+        ),
+        "{}",
+        text(&detail)
+    );
+}
+
+/// A near miss of a rule, pack or action names the one meant; length limits label a preset
+/// modified; anatomy lists a cluster only where it holds several scalars, unless --detail.
+#[test]
+fn near_misses_get_a_suggestion_and_labels_and_anatomy_say_only_what_adds() {
+    for (args, wanted) in [
+        (
+            &["--reject", "mixed-script@1"][..],
+            "did you mean mixed-script-words@1?",
+        ),
+        (&["--allow", "latin@1"][..], "did you mean latin-text@1?"),
+        (
+            &["--policy-string", "label@1:any:emoji@1=rejet"][..],
+            "did you mean reject?",
+        ),
+    ] {
+        let stderr = usage_error(&[args, &["-"]].concat());
+        assert!(stderr.contains(wanted), "{args:?}: {stderr}");
+    }
+    let limited = pipe(&["--policy", "label@1", "--limit", "utf16=..4", "-"], b"ab");
+    assert!(
+        text(&limited).starts_with("<stdin>: label@1, modified (at most 4 UTF-16 units): "),
+        "{}",
+        text(&limited)
+    );
+    let anatomy = text(&pipe(&["anatomy", "-"], "e\u{0301}x".as_bytes())).to_owned();
+    let clusters: Vec<&str> = anatomy
+        .lines()
+        .filter(|line| line.contains("grapheme #"))
+        .collect();
+    assert_eq!(
+        clusters,
+        ["  grapheme #0  [0..3) u16[0..2)  scalars 0..2  \"e\\u{0301}\""]
+    );
+    let every = text(&pipe(
+        &["anatomy", "--detail", "-"],
+        "e\u{0301}x".as_bytes(),
+    ))
+    .to_owned();
+    assert_eq!(
+        every
+            .lines()
+            .filter(|line| line.contains("grapheme #"))
+            .count(),
+        2
     );
 }

@@ -1281,6 +1281,38 @@ pub(super) fn utf16_hint(
     )
 }
 
+/// `looks like UTF-16LE without a byte-order mark; check it with --encoding utf16le`, for input
+/// read as UTF-8 in which NUL bytes alternate with ASCII characters, as UTF-16 text of ASCII
+/// letters is stored: at least three pairs in four, and at least two of them.
+pub(super) fn utf16_without_signature(
+    input: &[u8],
+    encoding: super::InputEncoding,
+) -> Option<String> {
+    if encoding != super::InputEncoding::Utf8 || input.len() < 4 {
+        return None;
+    }
+    let ascii = |b: u8| (1..0x80).contains(&b);
+    let pairs = input.len() / 2;
+    let count = |low_first: bool| {
+        input
+            .chunks_exact(2)
+            .filter(|pair| match *pair {
+                [a, b] if low_first => ascii(*a) && *b == 0,
+                [a, b] => *a == 0 && ascii(*b),
+                _ => false,
+            })
+            .count()
+    };
+    let (name, id) = match (count(true), count(false)) {
+        (le, _) if le >= 2 && le * 4 >= pairs * 3 => ("UTF-16LE", "utf16le"),
+        (_, be) if be >= 2 && be * 4 >= pairs * 3 => ("UTF-16BE", "utf16be"),
+        _ => return None,
+    };
+    Some(format!(
+        "looks like {name} without a byte-order mark; check it with --encoding {id}"
+    ))
+}
+
 /// The refused value at the failing stage, which `--full-source` asks for. It is never
 /// accepted text.
 pub(super) fn human_diagnostic(out: &mut impl Write, refused: &Refused) -> fmt::Result {
@@ -2114,6 +2146,16 @@ pub(super) fn admission(
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
+                // An empty value is accepted when the policy sets no minimum, which a reader may
+                // not expect of a field that needs a value.
+                let no_minimum =
+                    policy_limits(policy).all(|(_, bounds)| bounds.min.is_none_or(|min| min == 0));
+                if text(args) && accepted.as_str().is_empty() && no_minimum {
+                    out.write_str(
+                        "  the accepted text is empty; add --limit graphemes=1.. to require a \
+                         value\n",
+                    )?;
+                }
             }
             Admission::Refuse(refused) => {
                 let violations = refused.violations();
@@ -2199,7 +2241,11 @@ pub(super) fn admission(
                     if refused.at() == CheckPoint::Ingress {
                         utf16_hint(out, input, args.encoding)?;
                     }
-                    if let Some(hint) = report_of.hint {
+                    // Text that looks like UTF-16 read as UTF-8 needs its encoding, not a
+                    // cleaning: that is the one next step.
+                    if let Some(line) = utf16_without_signature(input, args.encoding) {
+                        writeln!(out, "  {line}")?;
+                    } else if let Some(hint) = report_of.hint {
                         hint_lines(out, args, &mut locator, edition, hint)?;
                     }
                 }
@@ -2624,6 +2670,9 @@ pub(super) fn review(
             });
             for location in ordered {
                 review_location(out, args, &mut locator, source, edition, location)?;
+                if args.detail && text(args) && location.class().is_warning() {
+                    review_advice(out, args, input, location)?;
+                }
             }
             listed
         } else {
@@ -2690,6 +2739,9 @@ pub(super) fn review(
         }
         // The kind lines count every location, so only a list of locations says what it left
         // out.
+        if let Some(line) = utf16_without_signature(input, args.encoding) {
+            writeln!(out, "  {line}")?;
+        }
         let rest = warnings.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
         if args.detail && rest > 0 {
             writeln!(
@@ -2760,6 +2812,50 @@ fn review_rows(
         )?;
     }
     Ok(shown)
+}
+
+/// The most characters a `displays as` line shows, as the browser extension does.
+const DISPLAYS_AS_SHOWN: usize = 60;
+
+/// For `--detail`, under a warning location's excerpt: how text after a direction override
+/// displays, reversed, and what to do, in the words of the catalogue the browser extension shows.
+/// Both forms are escaped, so nothing reorders the report itself.
+fn review_advice(
+    out: &mut impl Write,
+    args: &Args,
+    input: &[u8],
+    location: &ReviewLocation,
+) -> fmt::Result {
+    if location.reason() == ReviewReason::DirectionOverride {
+        let end = location.location().end;
+        let after: String = change_list::located_chars(args.encoding, input)
+            .into_iter()
+            .filter(|&(at, _)| at >= end)
+            .map(|(_, c)| c)
+            .take_while(|&c| !matches!(c, '\n' | '\r'))
+            .collect();
+        let shown: Vec<char> = after.trim().chars().take(DISPLAYS_AS_SHOWN).collect();
+        let stored: String = shown.iter().collect();
+        let displayed: String = shown.iter().rev().collect();
+        if stored != displayed {
+            let cut = if after.trim().chars().count() > shown.len() {
+                "..."
+            } else {
+                ""
+            };
+            writeln!(
+                out,
+                "    stored as \"{}{cut}\", displays as \"{cut}{}\"",
+                escape(stored.as_bytes()),
+                escape(displayed.as_bytes())
+            )?;
+        }
+    }
+    writeln!(
+        out,
+        "    what to do: {}",
+        catalogue::review_reason(location.reason()).next_step
+    )
 }
 
 /// `PATH:4:18: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (also: ...)`, a

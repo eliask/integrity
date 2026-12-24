@@ -720,7 +720,14 @@ fn human_anatomy(
             s(scalars.1)
         )?;
     }
-    for g in report.graphemes.iter().take(graphemes.0) {
+    // Each scalar line names its cluster, so the cluster list adds only the clusters of several
+    // scalars, unless --detail asks for every one.
+    for g in report
+        .graphemes
+        .iter()
+        .take(graphemes.0)
+        .filter(|g| args.detail || g.scalar_end - g.scalar_start > 1)
+    {
         writeln!(
             out,
             "  grapheme #{}  [{}..{}) u16[{}..{})  scalars {}..{}  \"{}\"",

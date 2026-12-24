@@ -87,8 +87,10 @@ lookalikes, blank substitutes, direction marks between letters) and other unusua
 warnings, and describes typography and layout without warning. Each kind of warning gets one
 line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location, in
 the order of the text; then come the described kinds. Counts are exact. --detail lists every
-location kept, in position order, up to --findings, with what else was found there and an
-excerpt of its line. A leading U+FEFF is read as the file's signature.
+location kept, in position order, up to --findings, with what else was found there, an
+excerpt of its line and, for a warning, what to do, and how text after a direction override
+displays. A leading U+FEFF is read as the file's signature; NUL bytes between ASCII letters
+get a hint to read the file as UTF-16.
 Exit 0 means no warning (clear), 1 a warning (attention) or malformed text (invalid), and 3
 that the file was not read whole or the review could not finish. To decide whether a field
 accepts the text, check it against a policy instead (text-inspect help policy).
@@ -114,8 +116,8 @@ const ANATOMY: &str = "\
 Usage: text-inspect anatomy [--range START..END] [--encoding utf8|utf16le|utf16be]
                             [--detail] [--format json] [--findings N] [--edition ID] [FILE|-]
 
-List every scalar with its byte range, UTF-16 range, hex and Unicode properties, then every
-grapheme cluster. Decoding stops at the first malformed byte or unpaired UTF-16 surrogate and
+List every scalar with its byte range, UTF-16 range, hex and Unicode properties, then each
+grapheme cluster of several scalars. Decoding stops at the first malformed byte or unpaired UTF-16 surrogate and
 lists the scalars before it. --range lists only what overlaps a half-open byte range of the
 file. Each scalar line shows:
   gc=   General_Category, such as Ll (lowercase letter) or Cf (format character)
@@ -123,7 +125,7 @@ file. Each scalar line shows:
   sc=   Script, such as Latn, or Zyyy (Common) and Zinh (Inherited)
   scx=  Script_Extensions, the scripts the character is used with
   G3:start  the first scalar of grapheme cluster 3; G3:cont a later scalar of that cluster
---detail adds the category and script names.
+--detail adds the category and script names and lists every grapheme cluster.
 
 Examples:
   text-inspect anatomy name.txt

@@ -595,10 +595,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
 fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let word = word.to_ascii_lowercase();
     let letters = word.trim_start_matches('-').len();
+    // An ID without its version: `mixed-script@1` names the start of `mixed-script-words@1`.
+    let stem = |id: &str| id.split('@').next().unwrap_or(id).to_owned();
+    let word_stem = stem(&word);
     candidates
         .into_iter()
         .filter_map(|candidate| {
-            let distance = if letters >= 3 && candidate.starts_with(word.as_str()) {
+            let prefix = candidate.starts_with(word.as_str())
+                || (word.contains('@') && stem(candidate).starts_with(word_stem.as_str()));
+            let distance = if letters >= 3 && prefix {
                 0
             } else {
                 edit_distance(&word, candidate)
@@ -680,7 +685,12 @@ fn parse_pack(value: &OsStr) -> Result<PackId, String> {
         .and_then(|id| id.parse::<PackId>().ok())
         .ok_or_else(|| {
             let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
-            invalid_value("--allow", value, format!("expected {}", list_or(&ids)))
+            let suggestion = did_you_mean(&value.to_string_lossy(), ids.iter().copied());
+            invalid_value(
+                "--allow",
+                value,
+                format!("expected {}{suggestion}", list_or(&ids)),
+            )
         })
 }
 
@@ -897,6 +907,16 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 "invalid {what}: {kind} (bytes {}..{})",
                 span.start, span.end
             )
+        }
+        // A misspelled action, as `emoji@1=rejet`.
+        kind @ PolicyStringErrorKind::InvalidSyntax { expected }
+            if expected.contains("reject") && !token.is_empty() =>
+        {
+            let suggestion = did_you_mean(
+                &String::from_utf8_lossy(token),
+                ["reject", "repair", "permit"],
+            );
+            format!("invalid {what}: {kind} {}{suggestion}", at(token))
         }
         PolicyStringErrorKind::UnknownId => {
             let ids = PresetId::ALL

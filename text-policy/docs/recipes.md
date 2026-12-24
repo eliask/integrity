@@ -52,7 +52,7 @@ printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --wr
 `label@1` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
 
 ```text
-<stdin>: label@1 (1 to 64 graphemes): refused: 1 place; length limits not checked
+<stdin>: label@1, modified (1 to 64 graphemes): refused: 1 place; length limits not checked
 <stdin>:1:1: error[mixed-script-words@1]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
 ```
 
