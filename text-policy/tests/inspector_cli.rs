@@ -80,7 +80,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let output = pipe(&args, "Hyvää päivää!".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("outcome").text(), "pass");
@@ -268,7 +268,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(
         report.field("label").text(),
         "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin-text@1, 2 to 5 graphemes)"
@@ -368,7 +368,7 @@ fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap()
     let output = pipe(&["measure", "--format=json"], "Cafe\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "measure");
     assert!(report.get("label").is_none());
     assert_eq!(report.field("outcome").text(), "pass");
@@ -760,7 +760,7 @@ fn reports_name_the_operation_and_the_label_once() {
     ] {
         let json = pipe(&[args, &["--format=json"]].concat(), b"Hello");
         let report = Json::parse(&json.stdout);
-        assert_eq!(report.field("schema").num(), 9, "{args:?}");
+        assert_eq!(report.field("schema").num(), 10, "{args:?}");
         assert_eq!(report.field("operation").text(), operation, "{args:?}");
         assert_eq!(report.get("label").map(Json::text), label, "{args:?}");
 
@@ -2589,7 +2589,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
     let json_out = pipe(&["anatomy", "--format=json"], input);
     assert_eq!(json_out.status.code(), Some(0));
     let report = Json::parse(&json_out.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "anatomy");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("decode_status").text(), "complete");
@@ -2826,7 +2826,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let json = pipe(&["explain", "--repair", "non-nfc@1", "--format=json"], nfd);
     assert_eq!(json.status.code(), Some(0));
     let report = Json::parse(&json.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "explain");
     assert_eq!(
         report.field("label").text(),
@@ -3421,7 +3421,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
         let output = run(&args, list);
         assert_eq!(output.status.code(), Some(1));
         let envelope = Json::parse(&output.stdout);
-        assert_eq!(envelope.field("schema").num(), 9);
+        assert_eq!(envelope.field("schema").num(), 10);
         assert_eq!(envelope.field("inputs").num(), 3);
         assert_eq!(envelope.field("exit").num(), 1);
         assert_eq!(envelope.field("outcomes").field("pass").num(), 2);
@@ -3698,7 +3698,7 @@ fn every_error_is_a_json_document_under_json_formats() {
         assert_eq!(output.status.code(), Some(exit), "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}");
         let report = Json::parse(&output.stdout);
-        assert_eq!(report.field("schema").num(), 9);
+        assert_eq!(report.field("schema").num(), 10);
         assert_eq!(report.field("outcome").text(), "error", "{args:?}");
         assert_eq!(
             Some(report.field("exit").num()),
@@ -6070,4 +6070,48 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
             == Some(2)
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn policy_json_counts_places_in_its_own_view_with_their_script() {
+    // One override is two rule matches in the proof record and one place in the view.
+    let trojan = pipe(
+        &["--policy", "source@1", "--format", "json", "-"],
+        "let a = \"x\u{202E}y\";\n".as_bytes(),
+    );
+    let report = Json::parse(&trojan.stdout);
+    assert_eq!(violations(&report).len(), 2);
+    let places = report.field("places");
+    assert_eq!(places.field("total").num(), 1);
+    let place = &places.field("items").list()[0];
+    assert_eq!(place.field("line").num(), 1);
+    assert_eq!(place.field("column").num(), 11);
+    let rules: Vec<&str> = place.field("rules").list().iter().map(Json::text).collect();
+    assert_eq!(rules, ["bidi-controls@1", "invisibles@1"]);
+    assert_eq!(
+        place.field("message").text(),
+        "U+202E RIGHT-TO-LEFT OVERRIDE"
+    );
+    // Characters outside the repertoire are one place each, with their script.
+    let hindi = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--allow",
+            "latin-text@1",
+            "--format",
+            "json",
+            "-",
+        ],
+        "ok \u{0928}\u{092E}".as_bytes(),
+    );
+    let report = Json::parse(&hindi.stdout);
+    let items = report.field("places").field("items").list();
+    assert_eq!(items.len(), 2);
+    assert!(
+        items
+            .iter()
+            .all(|item| item.field("script").text() == "Devanagari")
+    );
+    assert_eq!(report.field("schema").num(), 10);
 }

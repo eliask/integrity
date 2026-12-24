@@ -72,7 +72,7 @@ mod write;
 type ByteSpan = Range<usize>;
 
 /// The version of the JSON report format.
-const SCHEMA: u32 = 9;
+const SCHEMA: u32 = 10;
 
 const DEFAULT_FINDINGS: usize = 100;
 

@@ -1480,9 +1480,101 @@ fn json_accepted(
     out.write_str("]}")
 }
 
+/// `,"places":{"items":[...],"total":N,"truncated":B}`: a refusal grouped by place, as the text
+/// report lists it, so a program counts places here rather than rule matches in the record. Each
+/// place gives its `line` and `column`, its `location`, the `rules` that matched there, the
+/// `message` that names its characters, the `script` of its first character and, with
+/// `--changed-lines`, whether it is on a `changed` line. `total` counts the places among the
+/// matches the refusal kept, and `truncated` says the list or the refusal left some out.
+fn json_places(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    edition: Edition,
+    refused: &Refused,
+    input: &[u8],
+    changed: Option<&ChangedFile>,
+) -> fmt::Result {
+    let naming = Naming {
+        edition,
+        text: args.encoding.to_input(input),
+        detail: false,
+        annotation: true,
+    };
+    let lines = changed.map(|file| LineFilter::new(file, args.encoding, input));
+    let mut locator = Locator::new(args.encoding, input);
+    let findings = refused.findings(edition);
+    let places: Vec<_> = findings
+        .iter()
+        .filter_map(|found| {
+            let primary = found.violations().next()?;
+            Some((found, primary))
+        })
+        .collect();
+    let kept = cut.keep(places.len(), args.findings_cap, 1);
+    out.write_str(",\"places\":{\"items\":[")?;
+    for (i, (found, primary)) in places.iter().take(kept).enumerate() {
+        comma(out, i)?;
+        let range = location_range(&found.location());
+        out.write_char('{')?;
+        if let Some(range) = &range {
+            let Position { line, column } = locator.at(range.start);
+            write!(out, "\"column\":{column},\"line\":{line},")?;
+        }
+        if let Some(lines) = &lines {
+            write!(out, "\"changed\":{},", lines.touches(range.as_ref()))?;
+        }
+        out.write_str("\"location\":")?;
+        records::location(out, &found.location())?;
+        let mut message = naming.words(found, primary.reason(), range.clone());
+        if let Some((scalar, _)) = found.edited() {
+            let words = found
+                .explanation()
+                .unwrap_or_else(|| catalogue::reason(primary.reason()));
+            message = format!(
+                "U+{:04X} {}: {}",
+                u32::from(scalar),
+                names::name(edition, scalar),
+                words.explanation
+            );
+        }
+        out.write_str(",\"message\":")?;
+        records::string(out, &message, true)?;
+        out.write_str(",\"rules\":[")?;
+        let mut ids: Vec<String> = Vec::new();
+        for member in found.violations() {
+            let (id, _) = violation_words(edition, member.reason(), false);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        for (j, id) in ids.iter().enumerate() {
+            comma(out, j)?;
+            records::string(out, id, true)?;
+        }
+        out.write_str("],\"script\":")?;
+        let script = range
+            .and_then(|range| naming.chars(range).first().copied())
+            .and_then(|c| edition.unicode().raw_script(c));
+        match script {
+            Some(script) => records::string(out, script.name(), true)?,
+            None => out.write_str("null")?,
+        }
+        out.write_char('}')?;
+    }
+    write!(
+        out,
+        "],\"total\":{},\"truncated\":{}}}",
+        places.len(),
+        kept < places.len() || refused.is_truncated()
+    )
+}
+
 /// The JSON fields of an admission: the policy, then the number of repairs and the accepted
-/// record, or the ingress and the refusal. With `output`, the accepted text and the refused
-/// value follow as optional detail.
+/// record, or the ingress and the refusal and, with `places`, its places and the diff's file for
+/// `--changed-lines`. With `output`, the accepted text and the refused value follow as optional
+/// detail.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn json_admission(
     out: &mut impl Write,
     args: &Args,
@@ -1491,6 +1583,7 @@ pub(super) fn json_admission(
     admission: &Admission<'_>,
     input: &[u8],
     output: bool,
+    places: Option<Option<&ChangedFile>>,
 ) -> fmt::Result {
     let style = Style {
         edition: policy.edition(),
@@ -1523,6 +1616,9 @@ pub(super) fn json_admission(
                 output && cut.detail(),
                 &mut locator,
             )?;
+            if let Some(changed) = places {
+                json_places(out, args, cut, policy.edition(), refused, input, changed)?;
+            }
         }
     }
     Ok(())
@@ -2294,7 +2390,17 @@ pub(super) fn admission(
     report(out, args, head, &source.paths(), |out, args, cut| {
         let mut locator = Locator::new(args.encoding, input);
         if args.format.json() {
-            json_admission(out, args, cut, policy, admission, input, args.detail)?;
+            json_admission(
+                out,
+                args,
+                cut,
+                policy,
+                admission,
+                input,
+                args.detail,
+                // A refused cleaning's places are in its proposed text.
+                recipe.is_none().then_some(source.changed),
+            )?;
             if let Some(changed) = report_of.changed {
                 write!(
                     out,
