@@ -6400,3 +6400,36 @@ fn refusal_lines_name_characters_as_describe_does() {
     assert!(compared >= 15, "compared {compared}");
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// The help's repair order is the engine's: its preliminary passes, from `profile.rs`, then
+/// `non-nfc@1`, which always runs last. A rule added to the passes fails this until the help
+/// lists it.
+#[test]
+fn help_lists_the_repair_order_the_engine_runs() {
+    let profile = include_str!("../src/profile.rs");
+    let start = profile
+        .find("PRELIMINARY_REPAIR_ORDER: [RuleId;")
+        .expect("the repair order in profile.rs");
+    let body = &profile[start..];
+    let body = &body[body.find('[').unwrap() + 1..];
+    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
+    let mut engine: Vec<String> = body
+        .split(',')
+        .filter_map(|item| item.trim().strip_prefix("RuleId::"))
+        .map(|constant| {
+            let (name, version) = constant.rsplit_once("_V").unwrap();
+            format!("{}@{version}", name.to_ascii_lowercase().replace('_', "-"))
+        })
+        .collect();
+    engine.push("non-nfc@1".to_owned());
+    let reference = text(&command().arg("--help").output().unwrap()).to_owned();
+    let listed = reference
+        .split("Repairs run in fixed core@1 order: ")
+        .nth(1)
+        .unwrap();
+    let listed: Vec<String> = listed[..listed.find('.').unwrap()]
+        .split(',')
+        .map(|id| id.split_whitespace().collect::<String>())
+        .collect();
+    assert_eq!(listed, engine);
+}
