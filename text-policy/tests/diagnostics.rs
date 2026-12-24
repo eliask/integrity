@@ -378,3 +378,37 @@ fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
         explanation.next_step
     );
 }
+
+#[test]
+fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() {
+    // Trimming the space at the end would attach the skin-tone swatch to the a; the refusal
+    // names the swatch at its place, not the a, and the decision stays a refusal.
+    let policy = PolicyBuilder::new(edition())
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    let text = "a \u{1F3FB}";
+    let refused = refuse(&policy, text);
+    let findings = refused.findings(policy.edition());
+    let finding = findings.get(0).unwrap();
+    assert!(matches!(
+        finding.primary(),
+        Some(Reason::RepairConflict {
+            id: RuleId::LINE_END_WHITESPACE_V1,
+            ..
+        })
+    ));
+    let (scalar, at) = finding.edited().expect("the attached character");
+    assert_eq!(scalar, '\u{1F3FB}');
+    assert_eq!(at, Location::Exact(2..6));
+    let explanation = finding.explanation().unwrap();
+    assert_eq!(explanation.id, "repair_conflict:attached_after_whitespace");
+    let words = finding.describe(policy.edition(), Input::str(text)).unwrap();
+    assert!(words.contains("U+1F3FB EMOJI MODIFIER FITZPATRICK TYPE-1-2"), "{words}");
+    assert!(words.ends_with("after 'a '"), "{words}");
+    // A combining mark after the space is named the same way.
+    let refused = refuse(&policy, "ok\nx \u{0301}\nend");
+    let findings = refused.findings(policy.edition());
+    let (scalar, at) = findings.get(0).unwrap().edited().unwrap();
+    assert_eq!((scalar, at), ('\u{0301}', Location::Exact(5..7)));
+}

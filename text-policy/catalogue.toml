@@ -1812,6 +1812,16 @@ next_step = "Remove the character yourself and check the letters beside it."
 noun = "a character that cannot be removed automatically"
 found = "contains a character that cannot be removed without changing the letters beside it"
 
+# Not a reason of its own: the explanation of that conflict when trimming white space at the end
+# of a line would attach the character after it, such as a skin-tone swatch after a space, to the
+# character before the white space.
+[[reasons]]
+id = "repair_conflict:attached_after_whitespace"
+explanation = "Removing the white space before this character would attach it to the character before the white space, which would change what was written."
+next_step = "Remove the character, or the white space before it, yourself."
+noun = "a character that trimming white space would attach to another"
+found = "contains a character that removing the white space before it would attach to another"
+
 [[reasons]]
 id = "limit:max"
 explanation = "The text is longer than this field allows."

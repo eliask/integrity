@@ -260,10 +260,10 @@ fn check_line_end_marks(
     let mut found = false;
     for (at, scalar) in input.char_indices() {
         if is_line_break(scalar)
-            && let Some((preceding, start)) = conflict.take()
+            && let Some((preceding, start, attached)) = conflict.take()
         {
             found = true;
-            if !report_line_end_conflict(preceding, start, at, acct, conflicts)? {
+            if !report_line_end_conflict(preceding, start, at, attached, acct, conflicts)? {
                 return Err(Failure::Conflict);
             }
         }
@@ -280,19 +280,20 @@ fn check_line_end_marks(
             // If the run began inside a cluster, a prepend character still
             // holds the marks in that cluster. Otherwise the marks either
             // join the preceding cluster or start a cluster of their own.
+            let attached = at..at + scalar.len_utf8();
             conflict = Some(if before_run.starts_cluster(scalar) {
-                (None, cluster_start)
+                (None, cluster_start, attached)
             } else {
-                (Some(preceding..start), at)
+                (Some(preceding..start), at, attached)
             });
         }
         if boundary {
             cluster_start = at;
         }
     }
-    if let Some((preceding, start)) = conflict {
+    if let Some((preceding, start, attached)) = conflict {
         found = true;
-        report_line_end_conflict(preceding, start, input.len(), acct, conflicts)?;
+        report_line_end_conflict(preceding, start, input.len(), attached, acct, conflicts)?;
     }
     if found {
         return Err(Failure::Conflict);
@@ -301,15 +302,21 @@ fn check_line_end_marks(
 }
 
 /// Report the line-end conflict of the final cluster `start..end`, with the cluster before its
-/// whitespace when the marks join that one.
+/// whitespace when the marks join that one. `attached` is the first scalar that trimming would
+/// leave attached to something else, such as a skin-tone swatch after a space: the conflict
+/// names it and its place, rather than the first letter of the evidence.
 fn report_line_end_conflict(
     preceding: Option<Range<usize>>,
     start: usize,
     end: usize,
+    attached: Range<usize>,
     acct: &mut Accounting<'_>,
     conflicts: &mut ConflictSink<'_>,
 ) -> Result<bool, Failure> {
     let mut sources = ConflictSources::new();
+    let a_start = Offset::try_from(attached.start).map_err(|_| Exhaustion::Internal)?;
+    let a_end = Offset::try_from(attached.end).map_err(|_| Exhaustion::Internal)?;
+    sources.edited = Some(a_start..a_end);
     if let Some(preceding) = preceding {
         let p_start = Offset::try_from(preceding.start).map_err(|_| Exhaustion::Internal)?;
         let p_end = Offset::try_from(preceding.end).map_err(|_| Exhaustion::Internal)?;

@@ -68,6 +68,8 @@ REASON_IDS = [
     "repertoire:ideographic_space_context",
     "repair_conflict:still_matches",
     "repair_conflict:changes_grapheme_segmentation",
+    # The explanation of that conflict for a character a line-end trim would attach to another.
+    "repair_conflict:attached_after_whitespace",
     "limit:max",
     "limit:min",
     "invalid_encoding:invalid_utf8",

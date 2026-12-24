@@ -220,6 +220,14 @@ pub fn byte_order_mark() -> &'static Explanation {
     &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK]
 }
 
+/// The explanation of a line-end trim's conflict over a character after the white space, which
+/// trimming would attach to the character before it, such as a skin-tone swatch after a space:
+/// what [`Finding::explanation`](crate::Finding::explanation) gives instead of the conflict's own.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn attached_after_whitespace() -> &'static Explanation {
+    &text::REASONS[text::REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE]
+}
+
 /// The explanation of a U+FEFF anywhere but at the very start of an input, which a rule matched:
 /// an old spelling of a word joiner, or the signature of a file joined onto another. What
 /// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.

@@ -9,7 +9,10 @@ use std::borrow::Cow;
 
 use crate::admission::{Edited, location_of};
 use crate::catalogue::{self, Explanation};
-use crate::{CheckPoint, Edition, Location, Policy, Reason, Refused, Unit, Violation, WITNESSES};
+use crate::{
+    CheckPoint, Class, ConflictCause, Edition, Location, Policy, Reason, Refused, RuleId, Unit,
+    Violation, WITNESSES,
+};
 
 /// A check of admission, in the order admission runs them. A refusal stops at the first stage
 /// that fails, so the checks after it are not run.
@@ -311,7 +314,9 @@ impl<'a> Finding<'a> {
 
     /// For a repair that would change grapheme segmentation, the character whose removal or
     /// replacement causes it and where it is in the original; [`Finding::location`] gives the
-    /// neighbors whose clusters would change.
+    /// neighbors whose clusters would change. For white space that `line-end-whitespace@1` would
+    /// trim before a character attached to it, such as a skin-tone swatch after a space, it is
+    /// that attached character, which the trim would attach to the character before the space.
     pub fn edited(&self) -> Option<(char, Location<'a>)> {
         let edited: &'a Edited = self.primary_violation()?.edited.as_ref()?;
         Some((edited.scalar, location_of(&edited.location)))
@@ -343,6 +348,16 @@ impl<'a> Finding<'a> {
         }
         if let Some(explanation) = primary.kind().and_then(catalogue::match_kind) {
             return Some(*explanation);
+        }
+        if let Reason::RepairConflict {
+            id: RuleId::LINE_END_WHITESPACE_V1,
+            cause: ConflictCause::ChangesGraphemeSegmentation,
+        } = primary
+            && self.edited().is_some_and(|(scalar, _)| {
+                !self.edition.classes(scalar).contains(Class::WhiteSpace)
+            })
+        {
+            return Some(*catalogue::attached_after_whitespace());
         }
         Some(catalogue::reason(primary))
     }

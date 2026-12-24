@@ -414,7 +414,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 19] = [
+pub(crate) static REASONS: [Explanation; 20] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -456,6 +456,13 @@ pub(crate) static REASONS: [Explanation; 19] = [
         next_step: "Remove the character yourself and check the letters beside it.",
         noun: "a character that cannot be removed automatically",
         found: "contains a character that cannot be removed without changing the letters beside it",
+    },
+    Explanation {
+        id: "repair_conflict:attached_after_whitespace",
+        explanation: "Removing the white space before this character would attach it to the character before the white space, which would change what was written.",
+        next_step: "Remove the character, or the white space before it, yourself.",
+        noun: "a character that trimming white space would attach to another",
+        found: "contains a character that removing the white space before it would attach to another",
     },
     Explanation {
         id: "limit:max",
@@ -556,19 +563,20 @@ pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 2;
 pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 3;
 pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 4;
 pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 5;
-pub(crate) const LIMIT_MAX: usize = 6;
-pub(crate) const LIMIT_MIN: usize = 7;
-pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 8;
-pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 9;
-pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 10;
-pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 11;
-pub(crate) const RESOURCE_INPUT: usize = 12;
-pub(crate) const RESOURCE_OUTPUT: usize = 13;
-pub(crate) const RESOURCE_STORAGE: usize = 14;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 16;
-pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 17;
-pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 18;
+pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 6;
+pub(crate) const LIMIT_MAX: usize = 7;
+pub(crate) const LIMIT_MIN: usize = 8;
+pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 9;
+pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 10;
+pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 11;
+pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 12;
+pub(crate) const RESOURCE_INPUT: usize = 13;
+pub(crate) const RESOURCE_OUTPUT: usize = 14;
+pub(crate) const RESOURCE_STORAGE: usize = 15;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
 
 /// In `review::Reason::ALL` order.
 pub(crate) static REVIEW_REASONS: [Explanation; 40] = [
