@@ -10,7 +10,7 @@ npx text-inspect FILE
 
 To fix the version, write `uvx text-inspect@0.1.0` or `npx text-inspect@0.1.0`.
 
-Packages exist for Linux on x86_64 and arm64 (any distribution: the binary is static and needs no C library) and for macOS on Apple silicon (macOS 11 or newer).
+Packages exist for Linux on x86_64 and arm64 (any distribution: the binary is static and needs no C library), for macOS on Intel (10.12 or newer) and Apple silicon (11 or newer), and for Windows on x64 (the binary carries its C runtime, so no Visual C++ redistributable is needed).
 
 ## Why installing runs no code
 
@@ -47,7 +47,7 @@ That works on any of these files, from the release page or from a registry, beca
 
 ## How the release builds them
 
-[release.yml](../.github/workflows/release.yml) runs on a version tag. For each target it builds the binary, packs the archive, checks that the Linux binaries are static and that the macOS binary runs on macOS 11, as the wheel tags promise, and then runs:
+[release.yml](../.github/workflows/release.yml) runs on a version tag. For each target it builds the binary, packs the archive, checks what the wheel tags promise (the Linux binaries are static, the macOS binaries need no newer macOS than their tag, and the Windows binary imports only Windows' own DLLs), and then runs:
 
 ```sh
 python3 -I packaging/build.py platform text-inspect-vVERSION-TARGET.tar.gz dist
@@ -121,4 +121,3 @@ uv run --offline --no-project python -I packaging/test.py target/debug/text-insp
 
 - The npm scope of the platform packages: `NPM_SCOPE` in [build.py](build.py) is the placeholder `@placeholder`.
 - The registry names `text-inspect` on PyPI and npm, and the accounts that own them.
-- More targets: Windows and macOS on Intel need a build matrix entry, a wheel tag and an npm `os`/`cpu` pair each, and Windows needs `text-inspect.exe` in the launcher.

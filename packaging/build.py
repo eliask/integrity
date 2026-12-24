@@ -54,13 +54,16 @@ NPM_TIME = 499162500  # the fixed mtime npm pack writes
 
 # Release target: npm os, npm cpu, wheel platform tags. The Linux binaries are static (no
 # interpreter, no shared libraries; release.yml checks), so they run on any glibc or musl system.
-# The macOS tag is the oldest release Rust 1.95 supports for arm64 (release.yml checks minos).
+# The macOS tags are the oldest releases Rust 1.95 supports, 10.12 on Intel and 11.0 on arm64, and
+# the Windows binary links the C runtime statically (release.yml checks both).
 TARGETS = {
     "x86_64-unknown-linux-musl": ("linux", "x64",
                                   ["manylinux_2_17_x86_64", "manylinux2014_x86_64", "musllinux_1_1_x86_64"]),
     "aarch64-unknown-linux-musl": ("linux", "arm64",
                                    ["manylinux_2_17_aarch64", "manylinux2014_aarch64", "musllinux_1_1_aarch64"]),
+    "x86_64-apple-darwin": ("darwin", "x64", ["macosx_10_12_x86_64"]),
     "aarch64-apple-darwin": ("darwin", "arm64", ["macosx_11_0_arm64"]),
+    "x86_64-pc-windows-msvc": ("win32", "x64", ["win_amd64"]),
 }
 ARCHIVE_NAME = re.compile(r"text-inspect-v(\d+\.\d+\.\d+)-([a-z0-9_-]+)\.tar\.gz")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -68,6 +71,10 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 def npm_name(os_name: str, cpu: str) -> str:
     return f"{NPM_SCOPE}/text-inspect-{os_name}-{cpu}"
+
+
+def executable(os_name: str) -> str:
+    return "text-inspect.exe" if os_name == "win32" else "text-inspect"
 
 
 def npm_file(name: str, version: str) -> str:
@@ -80,8 +87,8 @@ def repository() -> dict[str, str]:
     return {"type": "git", "url": f"git+{SOURCE_URL}.git"}
 
 
-def read_archive(archive: Path) -> tuple[bytes, dict[str, bytes]]:
-    """The binary and the notices (by archive path) in a release archive."""
+def read_archive(archive: Path, program: str) -> tuple[bytes, dict[str, bytes]]:
+    """The binary `program` and the notices (by archive path) in a release archive."""
     binary = None
     notices: dict[str, bytes] = {}
     with tarfile.open(archive, "r:gz") as tar:
@@ -89,12 +96,12 @@ def read_archive(archive: Path) -> tuple[bytes, dict[str, bytes]]:
             if not member.isfile() or member.name.startswith("/") or ".." in member.name.split("/"):
                 sys.exit(f"{archive.name}: unexpected entry {member.name!r}")
             data = tar.extractfile(member).read()
-            if member.name == "text-inspect":
+            if member.name == program:
                 binary = data
             else:
                 notices[member.name] = data
     if binary is None or "LICENSE" not in notices:
-        sys.exit(f"{archive.name} must hold text-inspect and LICENSE")
+        sys.exit(f"{archive.name} must hold {program} and LICENSE")
     return binary, notices
 
 
@@ -102,7 +109,8 @@ def record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
 
 
-def write_wheel(out: Path, version: str, tags: list[str], binary: bytes, notices: dict[str, bytes]) -> Path:
+def write_wheel(out: Path, version: str, tags: list[str], program: str, binary: bytes,
+                notices: dict[str, bytes]) -> Path:
     # The binary goes in the wheel's scripts directory, which installers put on PATH as is.
     dist = f"text_inspect-{version}.dist-info"
     metadata = "".join(
@@ -123,7 +131,7 @@ def write_wheel(out: Path, version: str, tags: list[str], binary: bytes, notices
         f"Tag: py3-none-{tag}\n" for tag in tags
     )
     files = [
-        (f"text_inspect-{version}.data/scripts/text-inspect", binary, 0o755),
+        (f"text_inspect-{version}.data/scripts/{program}", binary, 0o755),
         *[(f"{dist}/licenses/{name}", data, 0o644) for name, data in notices.items()],
         (f"{dist}/METADATA", metadata.encode("utf-8"), 0o644),
         (f"{dist}/WHEEL", wheel.encode("utf-8"), 0o644),
@@ -163,7 +171,8 @@ def platform(archive: Path, out: Path) -> None:
         sys.exit(f"{archive.name}: expected text-inspect-vVERSION-TARGET.tar.gz with TARGET in {sorted(TARGETS)}")
     version, target = found[1], found[2]
     os_name, cpu, tags = TARGETS[target]
-    binary, notices = read_archive(archive)
+    program = executable(os_name)
+    binary, notices = read_archive(archive, program)
     name = npm_name(os_name, cpu)
     package = {
         "name": name,
@@ -176,14 +185,14 @@ def platform(archive: Path, out: Path) -> None:
         "preferUnplugged": True,
     }
     out.mkdir(parents=True, exist_ok=True)
-    wheel = write_wheel(out, version, tags, binary, notices)
+    wheel = write_wheel(out, version, tags, program, binary, notices)
     npm = write_npm(out, name, version, [
         ("package.json", manifest(package), 0o644),
-        ("bin/text-inspect", binary, 0o755),
+        (f"bin/{program}", binary, 0o755),
         *[(path, data, 0o644) for path, data in notices.items()],
     ])
-    verify_wheel(wheel, version, binary)
-    verify_npm(npm, binary)
+    verify_wheel(wheel, f"text_inspect-{version}.data/scripts/{program}", binary)
+    verify_npm(npm, f"package/bin/{program}", binary)
     print(f"{wheel}\n{npm}")
 
 
@@ -209,11 +218,10 @@ def main(version: str, out: Path) -> None:
     ]))
 
 
-def verify_wheel(path: Path, version: str, binary: bytes) -> None:
-    """Every file matches its RECORD line, and the executable is the archive's binary."""
-    script = f"text_inspect-{version}.data/scripts/text-inspect"
+def verify_wheel(path: Path, script: str, binary: bytes) -> None:
+    """Every file matches its RECORD line, and the executable `script` is the archive's binary."""
     with zipfile.ZipFile(path) as wheel:
-        record = wheel.read(f"text_inspect-{version}.dist-info/RECORD").decode("utf-8")
+        record = wheel.read(next(name for name in wheel.namelist() if name.endswith(".dist-info/RECORD"))).decode("utf-8")
         listed = {}
         for line in record.splitlines():
             name, digest, size = line.rsplit(",", 2)
@@ -226,11 +234,11 @@ def verify_wheel(path: Path, version: str, binary: bytes) -> None:
             sys.exit(f"{path.name}: {script} is not the archive's binary with mode 755")
 
 
-def verify_npm(path: Path, binary: bytes) -> None:
+def verify_npm(path: Path, entry: str, binary: bytes) -> None:
     with tarfile.open(path, "r:gz") as npm:
-        member = npm.getmember("package/bin/text-inspect")
+        member = npm.getmember(entry)
         if npm.extractfile(member).read() != binary or member.mode != 0o755:
-            sys.exit(f"{path.name}: bin/text-inspect is not the archive's binary with mode 755")
+            sys.exit(f"{path.name}: {entry} is not the archive's binary with mode 755")
 
 
 if __name__ == "__main__":
