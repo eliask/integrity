@@ -247,8 +247,11 @@ pub(super) fn suggested_operations(
             Location::Exact(span) | Location::Covering(span) => Some(span.start),
             _ => None,
         };
+        // Read as the file's signature, a byte-order mark is accepted, but before #! it stops a
+        // script from running: what to do there is to save the file without it, which the
+        // report says on its own line.
         if scalar == Some('\u{FEFF}') && start == Some(0) {
-            suggestion.strip_signature = true;
+            suggestion.strip_signature = !before_shebang(text);
             continue;
         }
         match *id {
@@ -361,6 +364,11 @@ pub(super) fn suggested_operations(
     }
     suggestion.in_line.sort_by_key(|(_, span)| span.start);
     Some(suggestion)
+}
+
+/// Whether `text`, the input's characters, starts with a byte-order mark directly before `#!`.
+pub(super) fn before_shebang(text: &[(usize, char)]) -> bool {
+    matches!(text, [(_, '\u{FEFF}'), (_, '#'), (_, '!'), ..])
 }
 
 /// `words` as one shell command line that a terminal shows safely: each word bare when it is

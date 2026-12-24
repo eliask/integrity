@@ -257,6 +257,7 @@ reasons! {
     ExcessiveMarks => UnusualText, "excessive-marks", "Excessive combining marks";
     Unassigned => UnusualText, "unassigned", "Unassigned character";
     Separator => UnusualText, "separator", "Nonstandard separator";
+    BomBeforeShebang => UnusualText, "bom-before-shebang", "Byte-order mark before #!";
     DirectionMark => Typography, "direction-mark", "Direction mark";
     Typography => Typography, "typography", "Compatibility character";
     Emoji => Typography, "emoji", "Emoji";
@@ -1139,6 +1140,11 @@ impl Classifier<'_> {
             '\u{1B}' => Reason::Escape,
             '\u{2800}' if !self.inside_braille(at) => Reason::BlankSubstitute,
             '\u{FFFC}' => Reason::ObjectPlaceholder,
+            // A script's first two bytes must be #! for the system to run the interpreter it
+            // names, so a signature before them stops the script from running as one.
+            '\u{FEFF}' if at == 0 && self.text.get(3..).is_some_and(|rest| rest.starts_with("#!")) => {
+                Reason::BomBeforeShebang
+            }
             '\u{FEFF}' if at == 0 => match self.medium {
                 Medium::File => Reason::FileSignature,
                 Medium::String => Reason::Invisible,

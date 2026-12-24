@@ -1965,6 +1965,13 @@ noun = "a nonstandard separator"
 found = "contains a nonstandard separator"
 
 [[review_reasons]]
+id = "bom-before-shebang"
+explanation = "A byte-order mark before the #! that starts a script, so the system cannot see the #! and does not run the interpreter it names."
+next_step = "Save the file without the byte-order mark, as UTF-8 without a signature."
+noun = "a byte-order mark before #!"
+found = "starts with a byte-order mark before #!"
+
+[[review_reasons]]
 id = "direction-mark"
 explanation = "An invisible direction mark. Names and quotations use it; it can change how nearby right-to-left text displays."
 next_step = "Usually nothing. Remove it if nobody put it there on purpose."

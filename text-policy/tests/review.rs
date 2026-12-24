@@ -375,6 +375,26 @@ fn the_medium_decides_a_leading_byte_order_mark() {
     assert_eq!(reasons(&run(Medium::File, "a\u{FEFF}b")), [Reason::Joiner]);
 }
 
+/// A byte-order mark directly before the #! that starts a script stops the system from running
+/// the interpreter it names, so it warns in a file as in a string; a #! later in the text or
+/// after a space is no script's first line.
+#[test]
+fn a_byte_order_mark_before_a_shebang_warns() {
+    for medium in [Medium::File, Medium::String] {
+        let script = run(medium, "\u{FEFF}#!/bin/sh\necho hi\n");
+        assert_eq!(script.outcome(), Outcome::Attention, "{medium:?}");
+        assert_eq!(reasons(&script), [Reason::BomBeforeShebang], "{medium:?}");
+    }
+    assert_eq!(
+        reasons(&run(Medium::File, "\u{FEFF} #!/bin/sh\n")),
+        [Reason::FileSignature]
+    );
+    assert_eq!(
+        reasons(&run(Medium::File, "\u{FEFF}#/bin/sh\n")),
+        [Reason::FileSignature]
+    );
+}
+
 /// The scalars of the direction-mark, Braille-blank and placeholder rules get their reason from
 /// scalar facts, whichever rules match them.
 #[test]

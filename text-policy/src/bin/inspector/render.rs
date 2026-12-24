@@ -2297,10 +2297,17 @@ fn grouped_violations(
         let mut range = location_range(&found.location());
         let mut message = naming.words(&found, primary.reason(), range.clone());
         // The finding's own explanation, which for a byte-order mark at the start says to strip
-        // it as the encoding signature.
-        let words = found
-            .explanation()
-            .unwrap_or_else(|| catalogue::reason(primary.reason()));
+        // it as the encoding signature, except before the #! of a script, which it stops.
+        let words = if found.scalar() == Some('\u{FEFF}')
+            && location_range(&found.location()).is_some_and(|range| range.start == 0)
+            && naming_before_shebang(&naming)
+        {
+            *catalogue::review_reason(ReviewReason::BomBeforeShebang)
+        } else {
+            found
+                .explanation()
+                .unwrap_or_else(|| catalogue::reason(primary.reason()))
+        };
         if let Some((scalar, at)) = found.edited() {
             range = location_range(&at);
             message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
@@ -2667,6 +2674,18 @@ pub(super) fn admission(
                     } else if let Some(hint) = report_of.hint {
                         hint_lines(out, args, &mut locator, edition, hint)?;
                     }
+                    if signature_at_start(refused)
+                        && change_list::before_shebang(&change_list::located_chars(
+                            args.encoding,
+                            input,
+                        ))
+                    {
+                        writeln!(
+                            out,
+                            "  the byte-order mark stands before #!, where it stops the script \
+                             from running: save the file without it, as UTF-8 without a signature"
+                        )?;
+                    }
                 }
             }
         }
@@ -2810,6 +2829,26 @@ fn limited_counts(out: &mut impl Write, policy: &Policy, counts: &Counts) -> fmt
         }
     }
     Ok(())
+}
+
+/// Whether a rule refused U+FEFF at the very start of the input.
+fn signature_at_start(refused: &Refused) -> bool {
+    refused.violations().iter().any(|violation| {
+        violation.reason().kind().and_then(MatchKind::scalar) == Some('\u{FEFF}')
+            && location_range(&violation.location()).is_some_and(|range| range.start == 0)
+    })
+}
+
+/// Whether the text a report names starts with a byte-order mark directly before `#!`.
+fn naming_before_shebang(naming: &Naming<'_>) -> bool {
+    let len = match naming.text {
+        Input::Str(text) => text.len(),
+        Input::Utf8Bytes(raw) | Input::Utf16LeBytes(raw) | Input::Utf16BeBytes(raw) => raw.len(),
+        Input::Utf16Units(units) => units.len(),
+        _ => 0,
+    };
+    let start: String = naming.chars(0..len.min(12)).into_iter().take(3).collect();
+    start == "\u{FEFF}#!"
 }
 
 /// A refusal's next step: the command, each control inside a line it replaces with a space and

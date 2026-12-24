@@ -525,7 +525,7 @@ pub(crate) const RESOURCE_STORAGE: usize = 14;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 38] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -672,6 +672,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
         next_step: "Replace it with an ordinary space or line break.",
         noun: "a nonstandard separator",
         found: "contains a nonstandard separator",
+    },
+    Explanation {
+        id: "bom-before-shebang",
+        explanation: "A byte-order mark before the #! that starts a script, so the system cannot see the #! and does not run the interpreter it names.",
+        next_step: "Save the file without the byte-order mark, as UTF-8 without a signature.",
+        noun: "a byte-order mark before #!",
+        found: "starts with a byte-order mark before #!",
     },
     Explanation {
         id: "direction-mark",
