@@ -362,6 +362,8 @@ pub enum DecompositionTag {
     Sub,
     Circle,
     Square,
+    /// `<compat>`, which the Roman numerals U+2160 to U+217F carry.
+    Compat,
 }
 
 impl DecompositionTag {
@@ -372,6 +374,7 @@ impl DecompositionTag {
             Self::Sub => "<sub>",
             Self::Circle => "<circle>",
             Self::Square => "<square>",
+            Self::Compat => "<compat>",
         }
     }
 }

@@ -39,6 +39,7 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
 | No-break and typographic spaces | Passes | Replaced by a space | Passes | `space-variants@1=reject` |
 | Fullwidth letters and digits, halfwidth katakana | Passes | Passes | Passes | `width-forms@1=reject`, for identifier-like fields |
 | Superscripts and styled letters, such as m² and ℝ | Passes | Refused | Passes | `styled-alphanumerics@1=reject` |
+| Roman numeral characters, such as U+2167 for VIII | Passes | Refused | Passes | `styled-alphanumerics@1=reject` |
 | A direction mark (U+200E, U+200F, U+061C) | Passes | Removed | Refused | `direction-marks@1=reject` |
 
 Fullwidth forms are everyday Japanese and Chinese writing: 103 of 997 Japanese corpus sentences contain them, and 40 of 54 Japanese display names written for the field trials contained one other than the ideographic space. [Width forms](#width-forms)
@@ -225,7 +226,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `controls@1` | All Unicode control scalars (General_Category=Cc), including tab, LF, and CR | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF | Each matched scalar. For example, `"a\rb"` at `[1,2)`. |  | Unicode 18.0.0 |
 | `controls-except-lf@1` | Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C | Each matched scalar. For example, `"a\tb"` at `[1,2)`. |  | Unicode 18.0.0 |
-| `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> | Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`. |  | Unicode 18.0.0 |
+| `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, and the Roman numerals U+2160 to U+217F | Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`. |  | Unicode 18.0.0 |
 | `width-forms@1` | Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE | Each matched scalar. For example, `"a\u{FF41}"` at `[1,4)`. |  | Unicode 18.0.0 |
 | `private-use@1` | Unicode Private_Use scalars (General_Category=Co) | Each matched scalar. For example, `"a\u{E000}"` at `[1,4)`. |  | Unicode 18.0.0 |
 | `unassigned@1` | Unassigned scalars (General_Category=Cn), including Unicode noncharacters | Each matched scalar. For example, `"a\u{0378}"` at `[1,3)`. |  | Unicode 18.0.0 |
@@ -366,7 +367,7 @@ Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing
 
 ## Styled alphanumerics
 
-`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. `label@1` selects it; `prose@1` does not, because mathematics, units and phonetic text use these characters. Add it to prose fields that can give them up. `source@1` does not select it either, so a mathematical bold small a (U+1D41A) passes in source; Python reads identifiers in NFKC, so there it names the same variable as `a` while a reviewer sees two names. Add `styled-alphanumerics@1` to `source@1` for Python source, or compare identifiers in NFKC. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [PEP 3131, identifier normalization](https://peps.python.org/pep-3131/)
+`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit, and the Roman numerals U+2160 to U+217F, whose tag is `<compat>`: U+2167 ROMAN NUMERAL EIGHT reads as the letters VIII but compares as one other character. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. A name with a regnal number, such as Henry VIII, passes when it is written with letters. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. `label@1` selects it; `prose@1` does not, because mathematics, units and phonetic text use these characters. Add it to prose fields that can give them up. `source@1` does not select it either, so a mathematical bold small a (U+1D41A) passes in source; Python reads identifiers in NFKC, so there it names the same variable as `a` while a reviewer sees two names. Add `styled-alphanumerics@1` to `source@1` for Python source, or compare identifiers in NFKC. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [PEP 3131, identifier normalization](https://peps.python.org/pep-3131/)
 
 ## Width forms
 

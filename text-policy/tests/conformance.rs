@@ -309,6 +309,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             "<sub>" => DecompositionTag::Sub,
             "<circle>" => DecompositionTag::Circle,
             "<square>" => DecompositionTag::Square,
+            "<compat>" if (0x2160..=0x217F).contains(&cp) => DecompositionTag::Compat,
             _ => continue,
         };
         if !matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)

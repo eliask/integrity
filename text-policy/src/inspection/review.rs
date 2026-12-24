@@ -1286,12 +1286,15 @@ impl Classifier<'_> {
     }
 
     /// Whether a styled character is ordinary typography: a superscript or subscript number, as
-    /// in m² and CO₂, or a styled letter with no letter beside it, as ℝ or a mathematical
+    /// in m² and CO₂, a Roman numeral, or a styled letter with no letter beside it, as ℝ or a mathematical
     /// italic x in a formula. A styled letter beside another letter, such as a bold a in
     /// "paypal", is not.
     fn ordinary_typography(&self, scalar: char, tag: DecompositionTag, span: Range<usize>) -> bool {
         match self.edition.unicode().major_category(scalar) {
-            MajorCategory::Number => matches!(tag, DecompositionTag::Super | DecompositionTag::Sub),
+            MajorCategory::Number => matches!(
+                tag,
+                DecompositionTag::Super | DecompositionTag::Sub | DecompositionTag::Compat
+            ),
             MajorCategory::Letter => !self.letter_beside(span),
             _ => false,
         }

@@ -71,7 +71,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
-| `rule/styled-alphanumerics@1` | 2,107 | 125 | Ll 505, So 505, Lu 467, Lm 325 |
+| `rule/styled-alphanumerics@1` | 2,139 | 126 | Ll 505, So 505, Lu 467, Lm 325 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
@@ -154,7 +154,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/Noncharacter_Code_Point@1` | 66 | rule | `unassigned@1` | subset |  |
 | `prop/gc/So@1` | 7,561 | rule | `emoji@1` | overlap |  |
 | `rule/emoji@1` | 1,202 | rule | `emoji@1` | conditional: [emoji-sequences](#mechanisms) |  |
-| `rule/styled-alphanumerics@1` | 2,107 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags; ordinary superscripts in units match. |
+| `rule/styled-alphanumerics@1` | 2,139 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match. |
 | `rule/non-nfc@1` | 1,120 | rule | `non-nfc@1` | conditional: [nfc-segments](#mechanisms) |  |
 | `prop/gc/Mn@1` | 2,090 | rule | `detached-marks@1` | subset |  |
 | `prop/gc/Mc@1` | 477 | rule | `detached-marks@1` | subset |  |

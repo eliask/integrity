@@ -295,7 +295,7 @@ predicate = "rule/styled-alphanumerics@1"
 kind = "rule"
 definition = "styled-alphanumerics@1"
 relation = "exact"
-note = "Defined by compatibility decomposition tags; ordinary superscripts in units match."
+note = "Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match."
 
 [[disposition]]
 predicate = "rule/non-nfc@1"

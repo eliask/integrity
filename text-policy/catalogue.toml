@@ -740,7 +740,7 @@ summary = "Letters and digits in encoded styles, such as bold A or circled 1, wh
 next_step = "Replace the styled letters and digits with ordinary ones."
 noun = "a styled letter or digit"
 found = "contains a styled letter or digit"
-description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>"
+description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, and the Roman numerals U+2160 to U+217F"
 location = "Each matched scalar"
 witness = '\u{1D400}b'
 witness_span = [0, 4]
@@ -766,6 +766,17 @@ expect_refusal = "rule"
 expect_rule = "styled-alphanumerics@1"
 expect_span = [0, 4]
 note = "Refuses styled math bold U+1D400."
+
+[[rules.examples]]
+id = "styled-roman-numeral-refuse"
+label = "Negative: a Roman numeral in a name"
+kind = "negative"
+text = "Henry \u2167"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "styled-alphanumerics@1"
+expect_span = [6, 9]
+note = "Refuses U+2167 ROMAN NUMERAL EIGHT, which reads as the letters VIII; write the letters."
 
 [[rules]]
 id = "width-forms@1"

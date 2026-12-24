@@ -502,7 +502,7 @@ A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"...
 
 - `classes` comes with kind `scalar` and no other, always, empty when the scalar has none of the classes (U+2010 under `hyphen-variants@1`). It lists them in this order: `Cc`, `Cf`, `White_Space`, `Bidi_Control`, `Join_Control`, `Variation_Selector`, `Default_Ignorable_Code_Point`, `Tag_Payload`, `Language_Tag`, `Cancel_Tag`, `Co`, `Noncharacter_Code_Point`, `Cn`.
 - `scalar`, the code point, comes with kinds `scalar`, `styled_compatibility`, `hard_break`, `cr`, `ideographic_space_context` and `outside_repertoire`. `name` is then the scalar's Unicode name (a control's Unicode 1.0 name), a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` in a build without names. For the other kinds `name` describes the match, such as `CRLF` or `word with incompatible scripts`. `name` is display text that a release may reword: decide on `kind`, `scalar`, `tag` and `classes`.
-- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`.
+- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F).
 - `K` is one of `scalar`, `styled_compatibility`, `hard_break`, `cr`, `crlf`, `ideographic_space_context`, `outside_repertoire`, `unsupported_spelling`, `tag_payload`, `emoji`, `non_nfc`, `line_end_whitespace`, `outer_whitespace`, `repeated_spaces`, `invalid_mark_sequence`, `excessive_marks`, `blank_field` and `mixed_script_word`.
 
 [Refusals](../text-policy/spec/core-1.md#refusals) · [Match kinds, with the rules that produce each](../text-policy/spec/core-1.md#match-kinds)

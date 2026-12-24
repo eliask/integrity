@@ -1765,6 +1765,9 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         .build()
         .unwrap();
     assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
+    // The other letterlike compatibility forms tagged <compat> stay outside the rule: the numero
+    // and Celsius signs, a parenthesized letter, a Kangxi radical and the long s.
+    assert!(passes(&profile, "\u{2116} \u{2103} \u{249C} \u{2F00} \u{017F}"));
 
     for (text, scalar, tag) in [
         ("𝐀", '𝐀', DecompositionTag::Font),
@@ -1773,6 +1776,8 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         ("₀", '₀', DecompositionTag::Sub),
         ("㊩", '㊩', DecompositionTag::Circle),
         ("㎞", '㎞', DecompositionTag::Square),
+        ("\u{2160}", '\u{2160}', DecompositionTag::Compat),
+        ("\u{217F}", '\u{217F}', DecompositionTag::Compat),
     ] {
         let draft = format!("é{text}");
         let refused = refuse(&profile, draft.as_str());

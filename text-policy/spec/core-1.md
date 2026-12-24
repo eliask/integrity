@@ -54,7 +54,7 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
 | `kind` | Members besides `kind` and `name` | Produced by | `name`, as this release writes it |
 | --- | --- | --- | --- |
 | `scalar` | `classes`, `scalar` | `bidi-controls`, `direction-marks`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `width-forms`, `private-use`, `unassigned`, `object-replacements`, `soft-hyphens`, `paste-debris`, `space-variants`, `hyphen-variants`, `latin-ligatures`, `blank-substitutes`, and `nonstandard-separators` for U+2028, U+2029 and U+1680 | The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names. |
-| `styled_compatibility` | `scalar`, `tag` | `styled-alphanumerics` | The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`. |
+| `styled_compatibility` | `scalar`, `tag` | `styled-alphanumerics` | The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F). |
 | `hard_break` | `scalar` | `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029 | The scalar's name. |
 | `cr` | `scalar` | `cr`, `line-breaks`, for a CR not followed by LF | The scalar's name. |
 | `crlf` | none | `cr`, `line-breaks`, for a CR LF pair | `CRLF` |

@@ -304,7 +304,7 @@ class Match(_MatchKindAndName, total=False):
 
     classes: list[str]
     scalar: int
-    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>"]
+    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>", "<compat>"]
 
 
 class RuleReason(TypedDict):
