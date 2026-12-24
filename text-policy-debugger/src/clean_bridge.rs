@@ -16,7 +16,7 @@ use crate::codec::{
     write_buffer_ref, write_str,
 };
 use crate::ops::{
-    EngineReply, OutboundBuffer, grouped, operation_error, write_checks_not_run,
+    EngineReply, OutboundBuffer, grouped, operation_error, write_checks_not_run, write_described,
     write_interpretation_json, write_ok_envelope_prefix,
 };
 use crate::records::{self, Style};
@@ -148,6 +148,16 @@ pub(crate) fn clean_reply(
         match cleaned.transformed().consumed_signature() {
             Some(range) => write!(out, "[{},{}]", range.start, range.end)?,
             None => out.write_str("null")?,
+        }
+        // The refusal's findings in the library's words, quoting the cleaned text it read.
+        if let Some(refused) = cleaned.refused() {
+            out.write_str(",\"described\":")?;
+            write_described(
+                &mut out,
+                style,
+                refused,
+                Input::Str(cleaned.transformed().as_str()),
+            )?;
         }
         out.write_str(",\"kind\":")?;
         out.write_str(if cleaned.accepted().is_some() {

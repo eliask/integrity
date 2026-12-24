@@ -399,7 +399,7 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 1));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
-        (5, 5)
+        (6, 6)
     );
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);
@@ -3287,6 +3287,94 @@ fn explain(id: &str) -> Option<(String, String)> {
             text(next_step, next_step_len),
         ))
     }
+}
+
+/// The name `tp_scalar_name` writes for `scalar` under `edition`, or its status.
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
+fn scalar_name(edition: &str, scalar: u32) -> Result<String, TpStatus> {
+    let mut buf = [0u8; 128];
+    let mut len = 99usize;
+    // SAFETY: `edition` outlives the call and `buf` and `len` are on the stack.
+    let status = unsafe {
+        tp_scalar_name(
+            edition.as_ptr(),
+            edition.len(),
+            scalar,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &raw mut len,
+        )
+    };
+    if status != TP_STATUS_OK {
+        assert_eq!(len, 0);
+        return Err(status);
+    }
+    assert!(len <= buf.len(), "U+{scalar:04X} has a name of {len} bytes");
+    Ok(String::from_utf8(buf[..len].to_vec()).expect("names are ASCII"))
+}
+
+/// Names tell apart characters that look alike, such as a composed letter and its decomposition,
+/// every scalar's name fits the 128 bytes the header promises, and only scalars have one.
+#[test]
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
+fn every_scalar_has_a_name_that_tells_lookalikes_apart() {
+    let names = |scalars: &[u32]| -> Vec<String> {
+        scalars
+            .iter()
+            .map(|&s| scalar_name(EDITION, s).expect("a scalar"))
+            .collect()
+    };
+    assert_eq!(names(&[0xE9]), ["LATIN SMALL LETTER E WITH ACUTE"]);
+    assert_eq!(
+        names(&[0x65, 0x301]),
+        ["LATIN SMALL LETTER E", "COMBINING ACUTE ACCENT"]
+    );
+    assert_eq!(
+        names(&[0x0, 0xE000, 0x378]),
+        ["NULL", "PRIVATE USE", "UNASSIGNED"]
+    );
+    for scalar in (0..=0x10_FFFF).filter(|s| !(0xD800..=0xDFFF).contains(s)) {
+        scalar_name(EDITION, scalar).expect("every scalar has a name or a label");
+    }
+    assert_eq!(
+        scalar_name(EDITION, 0xD800),
+        Err(TP_STATUS_INVALID_ARGUMENT)
+    );
+    assert_eq!(
+        scalar_name(EDITION, 0x11_0000),
+        Err(TP_STATUS_INVALID_ARGUMENT)
+    );
+    assert_eq!(
+        scalar_name("u99.0.0-e99.0-cldr99-r1", 0xE9),
+        Err(TP_STATUS_UNSUPPORTED)
+    );
+
+    // A short buffer gets what fits and the whole length.
+    let (mut buf, mut len) = ([0u8; 4], 0usize);
+    // SAFETY: as in `scalar_name`.
+    let status = unsafe {
+        tp_scalar_name(
+            EDITION.as_ptr(),
+            EDITION.len(),
+            0xE9,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &raw mut len,
+        )
+    };
+    assert_eq!((status, &buf, len), (TP_STATUS_OK, b"LATI", 31));
+    // SAFETY: a null `out_len` is refused before anything is written.
+    let status = unsafe {
+        tp_scalar_name(
+            EDITION.as_ptr(),
+            EDITION.len(),
+            0xE9,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, TP_STATUS_INVALID_ARGUMENT);
 }
 
 /// A policy handle is shared by several threads admitting at once, as the threading table says,

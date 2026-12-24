@@ -13,6 +13,7 @@ import {
   describeMultiScalarCluster,
   describeScalarForDisplay,
   findOddLetters,
+  characterLabel,
   formatCodePointHex,
   formatExampleSnippet,
   formatListPlain,
@@ -32,7 +33,7 @@ import {
   violationSpan,
 } from "./present.mjs";
 import { buildCleaningView, DEFAULT_CLEANING_STEPS } from "./cleaning.mjs";
-import { buildReviewView } from "./review.mjs";
+import { acceptedHeading, buildReviewView, nothingLeft, warningsLeft } from "./review.mjs";
 import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
 
 /** The engine's label for a policy that checks only that the text decodes. */
@@ -141,6 +142,7 @@ export function createInitialState(initial = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     // The cleaning steps the reader chose, which stay as the text and policy change; the engine's
     // cleaning of the current text with them, null until it arrives; and `cleanSeq`, bumped by
     // each change of steps so an older cleaning never shows.
@@ -280,6 +282,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    acceptedReview: null,
     clean: null,
     cleanCopied: false,
     selectedViolation: 0,
@@ -333,6 +336,7 @@ export function reduce(state, action) {
         evaluationVm: action.evaluationVm,
         anatomyFrame: action.anatomyFrame ?? null,
         acceptedText: action.acceptedText ?? null,
+        acceptedReview: action.acceptedReview ?? null,
         selectedViolation: 0,
         errorMessage: null,
       });
@@ -350,6 +354,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
@@ -362,6 +367,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: action.message || "Could not open this input.",
       });
 
@@ -427,6 +433,7 @@ export function reduce(state, action) {
         policyLinkError: null,
         evaluationVm: null,
         acceptedText: null,
+        acceptedReview: null,
         errorMessage: null,
       });
 
@@ -480,6 +487,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        acceptedReview: null,
         selectedMarkerId: null,
         errorMessage: null,
       });
@@ -674,6 +682,7 @@ function buildMarkerDetails({
   nativeEnd,
   sourceMap,
   anatomyItems,
+  characterNames,
 }) {
   const rawOverlapping = findOverlappingItems(anatomyItems, nativeStart, nativeEnd);
   const firstIdx =
@@ -742,7 +751,8 @@ function buildMarkerDetails({
           nativeEnd,
           isInvisible: Boolean(special),
           glyphOrToken: special?.token ?? rawSlice,
-          plainName: special?.shortName ?? "Marked character",
+          // Outside the anatomy window, the inspection's name: the one the engine gives everywhere.
+          plainName: characterLabel(firstCp, characterNames?.get(firstCp) ?? null),
           gloss: special?.gloss ?? null,
           unicodeName: null,
         },
@@ -870,6 +880,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
   const { vm, refusal, characters } = deriveReportCompleteness(state);
+  // The engine's name of each marked character, from the inspection, for a marker the anatomy
+  // window does not reach.
+  const characterNames = new Map(characters.items.map((c) => [c.scalar, c.name]));
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
   const foldedRanges = sourceMap.foldedClusters ?? [];
@@ -1165,6 +1178,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeEnd: seed.nativeEnd,
       sourceMap,
       anatomyItems,
+      characterNames,
     });
     const info = details.primaryInfo;
     const matchingRuleTitles = seed.matchingRuleIds.map(
@@ -1186,15 +1200,6 @@ function buildMarkers({ state, repairs, sourceMap }) {
         : details.constituents.length > 1
           ? details.constituents.map((c) => c.codePointHex).filter(Boolean).join(" ")
           : info.codePointHex;
-
-    const mixedScripts = [];
-    for (const c of details.constituents) {
-      if (c.scriptLabel && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh") {
-        if (!mixedScripts.includes(c.scriptLabel)) {
-          mixedScripts.push(c.scriptLabel);
-        }
-      }
-    }
 
     const isMixedScriptWord =
       seed.matchingRuleIds.includes("mixed-script-words@1") || Boolean(seed.reviewMixedScript);
@@ -1374,8 +1379,6 @@ function buildMarkers({ state, repairs, sourceMap }) {
       showUtf16: Boolean(info.showUtf16),
       showScript,
       showCategory,
-      mixedScripts: Object.freeze(mixedScripts),
-      oddLetters: odd?.letters ?? Object.freeze([]),
       markedWord: odd?.marked ?? null,
       hiddenTagCount,
       rawSlice,
@@ -1592,7 +1595,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       lineNumber: refLine?.lineNumber ?? 1,
       totalLines: sourceMap.lines.length,
       catalogueRules: state.catalogueRules,
-      mixedScripts: refMarker?.mixedScripts ?? null,
       rawSlice: refMarker?.rawSlice ?? null,
       markerLabel: refMarker?.label ?? null,
       markerToken: refMarker?.token ?? null,
@@ -1601,8 +1603,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       foldedCluster: refMarker?.foldedCluster ?? null,
       foldedMarkName: refMarker?.foldedMarkName ?? null,
       hiddenTagCount: refMarker?.hiddenTagCount ?? 0,
-      oddLetters: refMarker?.oddLetters ?? null,
-      markedWord: refMarker?.markedWord ?? null,
+      engineWords: selected.words ?? null,
       prevNeighbor,
       nextNeighbor,
       matchingRuleCount: matchTitles.length,
@@ -1651,7 +1652,9 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
 
     return named({
       kind: "refuse",
-      heading: "Refused",
+      // The verdict is on the text as pasted; the cleaning card below judges a cleaned copy.
+      heading: "Refused as pasted",
+      gloss: "A field with this policy would not store the text as pasted. Clean a copy, below, checks a cleaned version.",
       summary: refExplain.headline,
       orderNote: refExplain.orderNote,
       nextStep: refusalNextStep(selected.reason, state.catalogueRules, state.catalogueReasons),
@@ -1687,8 +1690,8 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     } else {
       summary =
         m.beforeContext && m.afterContext
-          ? `Removed a ${m.label.toLowerCase()} between "${m.beforeContext}" and "${m.afterContext}".`
-          : `Removed a ${m.label.toLowerCase()}.`;
+          ? `Removed ${m.label} between "${m.beforeContext}" and "${m.afterContext}".`
+          : `Removed ${m.label}.`;
     }
   } else {
     summary = `Applied ${repairCount} policy ${repairCount === 1 ? "repair" : "repairs"}.`;
@@ -1698,10 +1701,13 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     ? buildChangedLineDiffPreview(sourceMap, repairs, acceptedText)
     : { beforeSegments: Object.freeze([]), afterPreview: acceptedText };
   const beforeSegments = Object.freeze(diffPreview.beforeSegments);
-  const heading =
-    repairCount === 0
-      ? "Accepted unchanged"
-      : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`;
+  // The review of the text the field would store, so an acceptance never reads as all clear
+  // beside a warning.
+  const left = warningsLeft(state.acceptedReview);
+  const heading = acceptedHeading(
+    repairCount === 0 ? "Accepted unchanged" : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`,
+    left,
+  );
 
   // Accepted text has no rule matches to list, so only the character markers can fall short.
   const passIncompleteNotice = obsNotice;
@@ -1710,6 +1716,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     kind: "pass",
     // A repair changes what is stored, so it is shown as a change, never as plain acceptance.
     repaired: changed,
+    clear: nothingLeft(left),
     heading,
     summary,
     orderNote: null,
@@ -1771,7 +1778,6 @@ const BOM_MODE_TEXT = Object.freeze({
 function buildAppliedPolicy(policy, state) {
   // An incomplete selection has no policy: what the engine last applied is not shown as current.
   if (!policy || state.policyLinkError || state.policyDraftError || !fieldPolicyActive(state)) return null;
-  const isPreset = Object.hasOwn(state.catalogueFields, policy.label);
   const packLabels = (policy.repertoire.packs ?? []).map(
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
   );
@@ -1860,9 +1866,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const catalogueReady = state.catalogueRuleOrder.length > 0;
   // Length limits and BOM handling come only from a link; the applied policy lists them.
   const hasLimitsOrBom = Object.keys(state.limits ?? {}).length > 0 || state.bom !== "text";
+  // Limits or BOM handling alone are named as the engine labels the policy, so a length limit
+  // reads "Single-line label, modified", as text-inspect says.
   const diffSummary = catalogueReady
     ? (formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg) ??
-      (hasLimitsOrBom ? fieldPres.name : null))
+      (hasLimitsOrBom ? (state.policy ? readerPolicyLabel(state.policy.label, state) : fieldPres.name) : null))
     : null;
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
@@ -2213,8 +2221,8 @@ export function deriveFirstScreenViewModel(state) {
     utf16End: curLine.displayEnd,
     label:
       sourceMap.lines.length > 1
-        ? `Line ${curLine.lineNumber} (logical order)`
-        : "Logical order",
+        ? `Line ${curLine.lineNumber} (logical order, as stored)`
+        : "Logical order (as stored)",
     segments: buildLogicalLineSegments(sourceMap, curLine, lineMarkers),
   });
 

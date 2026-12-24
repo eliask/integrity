@@ -433,7 +433,7 @@ fn render_anatomy(
     anatomy: &AnatomyReport,
 ) -> Result<Status, (u8, String)> {
     let head = Head::plain("anatomy", anatomy.decode_status.cli_status());
-    report(out, args, head, &[("path", file)], |out, cut| {
+    report(out, args, head, &[("path", file)], |out, args, cut| {
         let scalars = cut.keep(anatomy.scalars.len(), usize::MAX, 0);
         let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
         let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);
@@ -621,9 +621,9 @@ fn human_anatomy(
     } else {
         "input".to_owned()
     };
-    writeln!(
+    write!(
         out,
-        " | {counted} {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {} | edition {}",
+        " | {counted} {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{} | {}",
         report.valid_prefix_end,
         s(report.valid_prefix_end),
         report.total_scalars,
@@ -633,8 +633,11 @@ fn human_anatomy(
         report.total_graphemes,
         s(report.total_graphemes),
         report.encoding.id(),
-        report.edition.id()
     )?;
+    if args.detail {
+        write!(out, " | edition {}", report.edition.id())?;
+    }
+    out.write_char('\n')?;
     if let Some(ref span) = report.range {
         write!(out, "  range    [{}..{})", span.start, span.end)?;
         if let Some(edge) = super::range_inside_scalar(report.encoding, input, span) {
@@ -717,7 +720,14 @@ fn human_anatomy(
             s(scalars.1)
         )?;
     }
-    for g in report.graphemes.iter().take(graphemes.0) {
+    // Each scalar line names its cluster, so the cluster list adds only the clusters of several
+    // scalars, unless --detail asks for every one.
+    for g in report
+        .graphemes
+        .iter()
+        .take(graphemes.0)
+        .filter(|g| args.detail || g.scalar_end - g.scalar_start > 1)
+    {
         writeln!(
             out,
             "  grapheme #{}  [{}..{}) u16[{}..{})  scalars {}..{}  \"{}\"",

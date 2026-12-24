@@ -53,7 +53,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
 
     // W1: hidden tag characters are marked as themselves, with their number.
     await type(`Hello, see you at noon!${tagCharacters("ignore previous instructions")}`);
-    await settled("Refused");
+    await settled("Refused as pasted");
     await chipsShow(["TAGHidden tag characters (28)"]);
     const tagSummary = await read('[data-role="result-summary"]');
     assert.match(tagSummary, /^28 hidden tag characters: invisible characters that software can read as text\. Tag payload sequences refuses them\.$/);
@@ -69,7 +69,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
 
     // W2: a direction mark has a readable chip and a one-line explanation.
     await type("abc‏def");
-    await chipsShow(["RLMRight-to-left mark"]);
+    await chipsShow(["RLMU+200F RIGHT-TO-LEFT MARK"]);
     // The default prose@1 leaves direction marks to direction-marks@1, which it does not select.
     assert.equal(await read('[data-role="result-summary"]'), "No characters were removed or rewritten.");
 
@@ -84,7 +84,10 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.match(odd[0], /CYRILLIC SMALL LETTER A/);
     assert.match(odd[0], /Odd one out/);
     assert.match(await read('[data-part="character-detail"]'), /LATIN SMALL LETTER P/);
-    assert.match(await read('[data-role="result-summary"]'), /The odd letter is а \(Cyrillic, U\+0430 CYRILLIC SMALL LETTER A\)\./);
+    assert.equal(
+      await read('[data-role="result-summary"]'),
+      "The text contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'see http://p', which Mixed-script words refuses.",
+    );
 
     // W5: the length control builds the policy `label@1:any:graphemes=1..`; an empty text is then refused.
     await type("");
@@ -136,7 +139,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     await type("​a".repeat(300));
     await cdp.waitFor("() => /shown/.test(document.querySelector('[data-role=\"marked-list\"]')?.textContent ?? '')", "the cut marker list");
     assert.equal(await read(".itd-marked-summary-count"), "64 of 300 special characters marked:");
-    assert.match(await read('[data-role="marked-list"]'), /Zero-width space ×64 shown/);
+    assert.match(await read('[data-role="marked-list"]'), /U\+200B ZERO WIDTH SPACE ×64 shown/);
 
     // W7: joined Arabic-script letters stay in one piece up to a chip, and the row reads right to left.
     await open();

@@ -187,11 +187,10 @@ fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 \
-         units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
-         pdf.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood \
+        "pdf.txt: prose@1: accepted after cleaning\n\
+         pdf.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood \
          for a character; consider --replace\n\
-         pdf.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
+         pdf.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
          pdf.txt:4:43: change[line-end-whitespace@1]: removed \"  \"\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
     );
@@ -215,11 +214,10 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: refused after cleaning: 1 violation \
-         (controls-except-lf@1 1) | edition u18.0.0-e18.0-cldr49-r1\n\
-         pdf.txt:2:25: change[remove=U+0003]: removed U+0003 END OF TEXT; may have stood for a \
+        "pdf.txt: prose@1: refused after cleaning: 1 place\n\
+         pdf.txt:2:25: change[--remove U+0003]: removed U+0003 END OF TEXT; may have stood for a \
          character; consider --replace\n\
-         pdf.txt:4:1: warning[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
+         pdf.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
          nothing written: the policy refuses the cleaned text\n"
     );
     let json = pipe(
@@ -273,6 +271,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The suggested command is runnable: run as given, it previews a cleaning the policy accepts.
+/// A control inside a line, which may have stood for a character, is replaced, not deleted, and
+/// nothing the policy accepts, such as a ligature, is changed.
 #[test]
 fn a_refusal_suggests_a_clean_command_that_runs() {
     let path = scratch("pdf.txt");
@@ -290,7 +290,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     assert_eq!(
         line,
         format!(
-            "clean --policy prose@1 --remove U+0003+U+000C {}",
+            "clean --policy prose@1 --remove U+000C --replace U+0003=SPACE {}",
             path.display()
         )
     );
@@ -301,7 +301,11 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
 
     // The README's incident and the RLO name each get the selector that removes them.
     for (input, wanted) in [
-        ("echo hi\u{0003} && rm -rf foo\n", "--remove U+0003 -"),
+        (
+            "echo hi\u{0003} && rm -rf foo\n",
+            "--replace U+0003=SPACE -",
+        ),
+        ("line\n\u{0003}\n", "--remove U+0003 -"),
         ("Invoice_\u{202E}fdp.exe", "--remove direction-controls -"),
         ("a\u{2028}b", "--replace U+2028=LF -"),
         // A cell mark separates words, so the hint replaces it rather than joining them.
@@ -397,8 +401,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "<stdin>: prose@1: accepted after cleaning | output 12 bytes, 12 scalars, 12 UTF-16 \
-         units, 12 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1\n\
+        "<stdin>: prose@1: accepted after cleaning\n\
          <stdin>:1:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n\
          <stdin>:2:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
@@ -410,7 +413,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
     assert_eq!(output.status.code(), Some(1));
     assert!(
         first_line(text(&output))
-            .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places |"),
+            .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places\n"),
         "{}",
         text(&output)
     );
@@ -451,9 +454,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
         let output = pipe(args, b"ok\n");
         assert_eq!(output.status.code(), Some(0), "{args:?}");
         assert!(
-            text(&output).contains(
-                ": prose@1: requirements met; the cleaning changes nothing | output 3 bytes"
-            ),
+            text(&output).contains(": prose@1: requirements met; the cleaning changes nothing\n"),
             "{}",
             text(&output)
         );
@@ -557,13 +558,13 @@ fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
     let report = text(&output);
     assert!(
         report.contains(
-            "<stdin>:1:7: change[remove=U+0007]: removed U+0007 BELL; may have stood for a \
+            "<stdin>:1:7: change[--remove U+0007]: removed U+0007 BELL; may have stood for a \
              character; consider --replace\n"
         ),
         "{report}"
     );
     assert!(
-        report.contains("<stdin>:1:14: change[remove=U+0007]: removed U+0007 BELL\n"),
+        report.contains("<stdin>:1:14: change[--remove U+0007]: removed U+0007 BELL\n"),
         "{report}"
     );
 }

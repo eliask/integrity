@@ -4,7 +4,9 @@
 //! [`Finding::describe`] completes a sentence whose subject is the field, as in "Your display
 //! name contains an invisible character (ZERO WIDTH SPACE, U+200B) after 'Jo'.": the catalogue's
 //! `found` phrase for the primary reason, the character's name and code point when the finding has
-//! one, and where it is. Where it is: the text before it on its line, at most
+//! one, and where it is. A word that mixes writing systems names its first letter outside the
+//! script most of its letters share, that letter's scripts and the word's script, and is placed
+//! at that letter. Where it is: the text before it on its line, at most
 //! [`CONTEXT_GRAPHEMES`] graphemes and [`CONTEXT_SCALARS`] scalars, cut at a grapheme boundary of
 //! the edition so no letter, emoji or flag is split, with the line number after the first line;
 //! "at the start"; or a length limit's numbers. A character in the quoted text that a reader could
@@ -15,10 +17,16 @@
 //! the reason's catalogue ID, never by these sentences.
 
 use std::fmt::{self, Write as _};
+use std::ops::Range;
 use std::slice;
 use std::str;
 
-use crate::{Class, Direction, Edition, Finding, Input, Location, Reason, catalogue};
+use crate::admission::ORIGINAL_SOURCE;
+use crate::execution::Exhaustion;
+use crate::inspection::review::{WordLetters, word_letters};
+use crate::{
+    Class, Direction, Edition, Finding, Input, Location, MatchKind, Reason, Span, catalogue,
+};
 
 /// The most graphemes of text quoted before a finding.
 pub const CONTEXT_GRAPHEMES: usize = 12;
@@ -64,19 +72,121 @@ impl Finding<'_> {
         let Some(reason) = self.primary() else {
             return Ok(words);
         };
-        let before = context_end(self)
-            .map(|end| Prefix::new(input, end))
-            .transpose()?;
+        let letters = self.word_letters(edition, input)?;
+        let odd = letters
+            .as_ref()
+            .and_then(|letters| letters.odd().items().first().copied());
+        let end = match odd {
+            Some(letter) => Some(letter.location().start),
+            None => context_end(self),
+        };
+        let before = end.map(|end| Prefix::new(input, end)).transpose()?;
         let description = Description {
             finding: self,
             reason,
             edition,
             before,
+            letters: letters.as_ref(),
         };
         // Within the capacity reserved above, so the writes do not allocate.
         write!(words, "{description}").map_err(|_| DescribeError::AllocationFailed)?;
         Ok(words)
     }
+}
+
+impl Finding<'_> {
+    /// Experimental: for a word that mixes writing systems, the script most of its letters can
+    /// belong to and the letters that cannot, as [`crate::inspection::review`] names them for
+    /// the same word; `None` for any other finding. Pass the edition and the input as for
+    /// [`Finding::describe`]. The letters are located in the input, in its units.
+    pub fn word_letters(
+        &self,
+        edition: Edition,
+        input: Input<'_>,
+    ) -> Result<Option<WordLetters>, DescribeError> {
+        let (Some(Reason::Rule { kind, .. }), Location::Exact(span)) =
+            (self.primary(), self.location())
+        else {
+            return Ok(None);
+        };
+        if *kind != MatchKind::MixedScriptWord {
+            return Ok(None);
+        }
+        let (word, starts) = decode_range(input, span)?;
+        let at = |offset: usize| {
+            starts
+                .iter()
+                .find(|&&(utf8, _)| utf8 == offset)
+                .map(|&(_, unit)| unit)
+        };
+        let letters = word_letters(edition, &word, |letter: Range<usize>| {
+            let (Some(start), Some(end)) = (at(letter.start), at(letter.end)) else {
+                return Err(Exhaustion::Internal);
+            };
+            let (Ok(start), Ok(end)) = (u64::try_from(start), u64::try_from(end)) else {
+                return Err(Exhaustion::Internal);
+            };
+            Span::new(ORIGINAL_SOURCE, start, end).ok_or(Exhaustion::Internal)
+        })
+        .map_err(|error| match error {
+            Exhaustion::AllocationFailed => DescribeError::AllocationFailed,
+            _ => DescribeError::NotTheInput,
+        })?;
+        Ok(Some(letters))
+    }
+}
+
+/// The text of `input` in `range`, in its units, and where each of its characters starts and the
+/// last ends: an offset of the text paired with one of the input.
+fn decode_range(
+    input: Input<'_>,
+    range: Range<usize>,
+) -> Result<(String, Vec<(usize, usize)>), DescribeError> {
+    let wrong = || DescribeError::NotTheInput;
+    let chars: Vec<(char, usize)> = match input {
+        Input::Str(text) => text
+            .get(range.clone())
+            .ok_or_else(wrong)?
+            .chars()
+            .map(|c| (c, c.len_utf8()))
+            .collect(),
+        Input::Utf8Bytes(raw) => str::from_utf8(raw.get(range.clone()).ok_or_else(wrong)?)
+            .map_err(|_| wrong())?
+            .chars()
+            .map(|c| (c, c.len_utf8()))
+            .collect(),
+        Input::Utf16LeBytes(raw) | Input::Utf16BeBytes(raw) => {
+            let bytes = raw.get(range.clone()).ok_or_else(wrong)?;
+            if bytes.len() % 2 != 0 {
+                return Err(wrong());
+            }
+            let units = match input {
+                Input::Utf16LeBytes(_) => Units::Le(bytes.chunks_exact(2)),
+                _ => Units::Be(bytes.chunks_exact(2)),
+            };
+            units
+                .decode()
+                .map(|c| c.map(|c| (c, 2 * c.len_utf16())).map_err(|_| wrong()))
+                .collect::<Result<_, _>>()?
+        }
+        Input::Utf16Units(all) => Units::Native(all.get(range.clone()).ok_or_else(wrong)?.iter())
+            .decode()
+            .map(|c| c.map(|c| (c, c.len_utf16())).map_err(|_| wrong()))
+            .collect::<Result<_, _>>()?,
+    };
+    let mut text = String::new();
+    let mut starts = Vec::new();
+    text.try_reserve(chars.len() * 4)
+        .and_then(|()| starts.try_reserve(chars.len() + 1))
+        .map_err(|_| DescribeError::AllocationFailed)?;
+    let mut unit = range.start;
+    for (c, width) in chars {
+        starts.push((text.len(), unit));
+        text.push(c);
+        unit += width;
+    }
+    starts.push((text.len(), unit));
+    Ok((text, starts))
 }
 
 /// Where the quoted text ends, in the input's units: before the character a repair would edit,
@@ -199,6 +309,8 @@ struct Description<'f, 'a> {
     edition: Edition,
     /// The input before the finding; `None` for a whole-field finding.
     before: Option<Prefix<'f>>,
+    /// A mixed-script word's letters.
+    letters: Option<&'f WordLetters>,
 }
 
 impl fmt::Display for Description<'_, '_> {
@@ -210,7 +322,30 @@ impl fmt::Display for Description<'_, '_> {
             .explanation()
             .map_or(catalogue::reason(self.reason).found, |words| words.found);
         out.write_str(found)?;
-        if let Some(scalar) = self.finding.scalar() {
+        if let Some(letter) = self
+            .letters
+            .and_then(|letters| letters.odd().items().first())
+        {
+            // `(CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word)`.
+            let scalar = letter.scalar();
+            out.write_str(" (")?;
+            if self
+                .edition
+                .unicode()
+                .write_scalar_display_name(scalar, out)?
+            {
+                out.write_str(", ")?;
+            }
+            write!(out, "U+{:04X}", u32::from(scalar))?;
+            for (i, script) in letter.scripts().iter().enumerate() {
+                out.write_str(if i == 0 { ", " } else { " or " })?;
+                out.write_str(script.name())?;
+            }
+            if let Some(majority) = self.letters.and_then(WordLetters::majority) {
+                write!(out, ", in a {} word", majority.name())?;
+            }
+            out.write_char(')')?;
+        } else if let Some(scalar) = self.finding.scalar() {
             out.write_str(" (")?;
             if self
                 .edition
@@ -418,6 +553,27 @@ mod tests {
                 .unwrap()
                 .starts_with(found("invisibles@1"))
         );
+    }
+
+    #[test]
+    fn a_mixed_script_word_names_its_odd_letter_in_every_input_form() {
+        let text = "Pay p\u{0430}ypal";
+        let want = format!(
+            "{} (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Pay p'",
+            found("mixed-script-words@1")
+        );
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let le: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        let be: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+        for input in [
+            Input::str(text),
+            Input::utf8_bytes(text.as_bytes()),
+            Input::Utf16Units(&units),
+            Input::utf16_le_bytes(&le),
+            Input::utf16_be_bytes(&be),
+        ] {
+            assert_eq!(words(input), [Ok(want.clone())], "{input:?}");
+        }
     }
 
     #[test]

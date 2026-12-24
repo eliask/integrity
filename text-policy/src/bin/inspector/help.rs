@@ -85,11 +85,12 @@ controls and other control characters, hidden content (tag characters, unexplain
 selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
 lookalikes, blank substitutes, direction marks between letters) and other unusual text as
 warnings, and describes typography and layout without warning. Each kind of warning gets one
-line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location; then
-come the described kinds, and \"K of N warning locations shown\" when it showed fewer than it
-counted. Counts are exact. --detail lists every location kept, up to --findings, with what
-else was found there and an excerpt of its line. A leading U+FEFF is read as the file's
-signature.
+line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location, in
+the order of the text; then come the described kinds. Counts are exact. --detail lists every
+location kept, in position order, up to --findings, with what else was found there, an
+excerpt of its line and, for a warning, what to do, and how text after a direction override
+displays. A leading U+FEFF is read as the file's signature; NUL bytes between ASCII letters
+get a hint to read the file as UTF-16.
 Exit 0 means no warning (clear), 1 a warning (attention) or malformed text (invalid), and 3
 that the file was not read whole or the review could not finish. To decide whether a field
 accepts the text, check it against a policy instead (text-inspect help policy).
@@ -115,8 +116,8 @@ const ANATOMY: &str = "\
 Usage: text-inspect anatomy [--range START..END] [--encoding utf8|utf16le|utf16be]
                             [--detail] [--format json] [--findings N] [--edition ID] [FILE|-]
 
-List every scalar with its byte range, UTF-16 range, hex and Unicode properties, then every
-grapheme cluster. Decoding stops at the first malformed byte or unpaired UTF-16 surrogate and
+List every scalar with its byte range, UTF-16 range, hex and Unicode properties, then each
+grapheme cluster of several scalars. Decoding stops at the first malformed byte or unpaired UTF-16 surrogate and
 lists the scalars before it. --range lists only what overlaps a half-open byte range of the
 file. Each scalar line shows:
   gc=   General_Category, such as Ll (lowercase letter) or Cf (format character)
@@ -124,7 +125,7 @@ file. Each scalar line shows:
   sc=   Script, such as Latn, or Zyyy (Common) and Zinh (Inherited)
   scx=  Script_Extensions, the scripts the character is used with
   G3:start  the first scalar of grapheme cluster 3; G3:cont a later scalar of that cluster
---detail adds the category and script names.
+--detail adds the category and script names and lists every grapheme cluster.
 
 Examples:
   text-inspect anatomy name.txt
@@ -157,17 +158,22 @@ points and control characters other than tab, LF and CRLF; it changes nothing. E
 gets a headline that names the policy by what it checks (a preset, \"prose@1, modified
 (...)\", \"Selected checks (...)\", \"Writing systems only (...)\", \"Length only (...)\" or
 \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
-output differs)\" or \"refused\" with the exact count per rule, and the check that failed
-when it came before or after the rules, such as \"refused at ingress\" for malformed text. A
-repaired text gets one line per change, in position order: PATH:LINE:COL: change[RULE]:
-removed U+200B ZERO WIDTH SPACE. A refusal gets one line per violation kept, PATH:LINE:COL:
-warning[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
-runnable text-inspect clean line to preview it. --require-unchanged refuses a text the
+output differs)\" or \"refused\" with the number of places and the matches per rule, and the
+check that failed when it came before or after the rules, such as \"refused at ingress\" for
+malformed text. A pass gives the output's length in each unit a --limit bounds, such as
+\"12 of 64 graphemes\"; --detail gives all four counts and the Unicode edition. A repaired
+text gets one line per change, in position order: PATH:LINE:COL: change[RULE]: removed U+200B
+ZERO WIDTH SPACE. A refusal gets one line per place, in position order, PATH:LINE:COL:
+error[RULE]: U+XXXX NAME, and where a cleaning would remove or replace what it names, a
+runnable text-inspect clean line to preview it, tried first: it replaces a control inside a
+line, which may have stood for a character, instead of deleting it, reads a leading U+FEFF as
+the file's signature, and says what it cannot fix. --require-unchanged refuses a text the
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
 accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
 one, never the input); --in-place replaces the input file atomically; --write puts the bytes
-alone on standard output. Nothing is written for a refusal. Never redirect onto the input
-(text-inspect ... f > f): the shell empties f before text-inspect reads it.
+alone on standard output, and the headline and change lines on standard error. Nothing is
+written for a refusal. Never redirect onto the input (text-inspect ... f > f): the shell
+empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 
 Examples:
@@ -200,8 +206,8 @@ variation sequences stay).
 Transform each file as you choose, then check the whole result against POLICY (text-inspect
 help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
 --write nothing is written: the report is a preview, one line per change in position order,
-PATH:LINE:COL: change[WHO]: what changed, naming the transform or the policy's repair that made
-it. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
+PATH:LINE:COL: change[WHO]: what changed, naming the transform as typed, such as
+change[--remove U+0003], or the policy's repair that made it, such as change[cr@1]. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
 refuses gets its violations and nothing is written. --require-unchanged makes a preview that
 would change the text fail (outcome changed, exit 1), for CI checks. Malformed input is
 refused before any transform.
@@ -301,8 +307,7 @@ reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag; an edition,
-such as u18.0.0-e18.0-cldr49-r1, names the Unicode data a check used.
+what a reader sees as one character, such as a letter with its accent or a flag.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
@@ -310,15 +315,16 @@ located by its byte offset too.
 \"results\"), jsonl (one document per input, per line) or github (workflow annotations,
 ::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
 error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
-the exit status is the answer. --detail adds an excerpt of the line around each finding and
-lists more; --full-source adds the whole input escaped.
+the exit status is the answer. --detail adds an excerpt of the line around each finding, lists
+more and names the Unicode edition; --full-source adds the whole input escaped.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.
 --final-newline=one|optional|none checks how each file ends, beside inspect or a policy:
 exactly one LF or CRLF, at most one (the default for --final-newline alone), or none. A
 missing ending, extra endings (blank lines at the end) and an unusual one (CR, VT, FF, NEL,
-U+2028, U+2029) are distinct findings, warning[final-newline], and fail the check (exit 1).
+U+2028, U+2029) are distinct findings, warning[final-newline], and fail the check (exit 1):
+the headline then starts \"final-newline check failed\".
 ";
 
 const POLICY_REFERENCE: &str = "\
@@ -386,8 +392,9 @@ Caps, each per input:
 When a cap stops a check, the report names the file, the resource, its amount and the option
 that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
 (texts, the decoded policy, edition versions), then list entries beyond a refusal's first
-violation, and says it was cut; when even that does not fit, the report is the error
-report_capacity, which always fits a small allowance beyond the cap.
+violation, and says it was cut; when even that does not fit, in any format, the report is
+the error report_capacity, which always fits a small allowance beyond the cap, so every
+format gives the same outcome.
 
 {POLICY_REFERENCE}
 "

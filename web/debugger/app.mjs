@@ -229,6 +229,9 @@ export function mountDebuggerPage(rootEl, options = {}) {
   renderVm(session.getViewModel());
   // The first action on a fresh page is a paste, so the editor has the focus.
   if (options.editable !== false) markedText.getTextInput()?.focus({ preventScroll: true });
+  // The policy controls come before the editor in tab order; the skip link passes them. It is a
+  // button, since a #-link would replace the policy the page link names.
+  rootEl.querySelector("[data-skip-to-text]")?.addEventListener("click", () => markedText.getTextInput()?.focus());
 
   return {
     session,

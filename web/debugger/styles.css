@@ -101,6 +101,32 @@ body.itd-page {
   gap: 0.75rem;
 }
 
+/* Clipped to nothing until it has the keyboard focus. */
+.itd-skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  font: inherit;
+  font-weight: 600;
+  color: var(--itd-accent);
+  background: var(--itd-surface);
+  border: 2px solid var(--itd-accent);
+  border-radius: 4px;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+}
+
+.itd-skip-link:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
 .itd-back-link {
   color: var(--itd-accent);
   font-weight: 600;
@@ -150,9 +176,10 @@ body.itd-page {
     padding: 0 0.75rem;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
+    /* The policy picker first, as in the source order, so a narrow page and the tab order agree. */
     grid-template-areas:
-      "main"
       "policy-head"
+      "main"
       "policy-rules"
       "policy-string";
     gap: 0.75rem;
@@ -243,9 +270,10 @@ body.itd-page {
   border-color: var(--itd-accent);
 }
 
+/* Chip text is never below 12 px, the smallest size the browser tests allow for it. */
 .itd-part .itd-code-chip {
   font-family: var(--itd-mono);
-  font-size: 0.82em;
+  font-size: max(12px, 0.82em);
   font-weight: 700;
   padding: 0.05rem 0.32rem;
   border-radius: 0.25rem;
@@ -677,12 +705,12 @@ body.itd-page {
 
 .itd-marked-text .itd-text-marker-pip.is-count {
   width: auto;
-  min-width: 14px;
-  height: 14px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 3px;
   border-radius: 999px;
   font-family: var(--itd-sans);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   color: #fff;
@@ -808,7 +836,7 @@ body.itd-page {
 
 .itd-marked-text button.itd-reveal-token {
   font-family: var(--itd-mono);
-  font-size: 0.82em;
+  font-size: max(12px, 0.82em);
   font-weight: 700;
   padding: 0.06rem 0.34rem;
   border-radius: 0.28rem;
@@ -840,6 +868,8 @@ body.itd-page {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  /* A detail scrolled into view on opening keeps a margin from the window's edge. */
+  scroll-margin: 0.75rem;
 }
 
 .itd-character-detail .itd-detail-header {
@@ -1025,7 +1055,7 @@ body.itd-page {
   border: 1px solid var(--itd-mark-border);
 }
 
-.itd-decision .itd-verdict-pill.is-checking {
+.itd-decision .itd-verdict-pill:is(.is-checking, .is-neutral) {
   background: var(--itd-surface-subtle);
   color: var(--itd-muted);
   border: 1px solid var(--itd-border);
@@ -1535,7 +1565,7 @@ body.itd-page {
 }
 
 .itd-part .itd-ex-outcome {
-  font-size: 0.72rem;
+  font-size: max(12px, 0.72rem);
   font-weight: 700;
   padding: 0.05rem 0.36rem;
   border-radius: 999px;
@@ -1748,12 +1778,12 @@ body.itd-page {
   border-color: var(--itd-mark-border);
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-shown, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
+.itd-review :is(.itd-review-detail, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
   margin: 0;
   font-size: 0.9rem;
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-shown) {
+.itd-review .itd-review-detail {
   color: var(--itd-muted);
 }
 

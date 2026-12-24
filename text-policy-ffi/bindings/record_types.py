@@ -77,6 +77,7 @@ RECORDS = [
     "Finding",
     "Findings",
     "Change",
+    "CheckMessage",
     "TransformEdit",
     "TransformStep",
     "TransformHistory",

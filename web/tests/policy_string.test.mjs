@@ -36,7 +36,7 @@ async function startClient() {
   });
 }
 
-test("a draft starts from a preset, and only the rules decide its label", async () => {
+test("a draft starts from a preset, and its rules and limits decide its label", async () => {
   const client = await startClient();
   const compile = async (draft) => {
     const compiled = await compilePolicyDraft(client, draft);
@@ -49,14 +49,15 @@ test("a draft starts from a preset, and only the rules decide its label", async 
   assert.equal(policy.label, "prose@1");
   assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
 
-  // Limits, BOM handling and the repertoire are not rules: the label stays.
+  // A length limit changes the preset, as text-inspect says; BOM handling and the repertoire,
+  // which the page shows beside the label, leave its name.
   policy = await compile({
     preset: "prose@1",
     repertoire: latin,
     limits: { graphemes: { max: 80 } },
     bom: "strip-encoded-signature",
   });
-  assert.equal(policy.label, "prose@1");
+  assert.equal(policy.label, "prose@1, modified");
   assert.deepEqual(policy.limits, { graphemes: { max: 80 } });
   assert.equal(policy.bom, "strip-encoded-signature");
 
@@ -103,7 +104,7 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
   assert.deepEqual(
     { ...vm.policyPanel.applied },
     {
-      label: "Single-line label",
+      label: "Single-line label, modified",
       labelNote: null,
       repertoire: "Greek text and Latin text",
       length: "At most 80 grapheme clusters",
@@ -226,7 +227,7 @@ test("with no field policy the page answers with the review and names no policy"
   // Choosing a field adds its verdict, named by its policy, below the review.
   vm = await session.selectFieldProfile("label@1");
   assert.equal(vm.review.outcome, "attention");
-  assert.equal(vm.decision.heading, "Refused");
+  assert.equal(vm.decision.heading, "Refused as pasted");
   assert.equal(vm.decision.policyName, "Single-line label");
   assert.equal(vm.policyPanel.fieldActive, true);
 
@@ -243,5 +244,5 @@ test("with no field policy the page answers with the review and names no policy"
   vm = await session.setRuleAction("bidi-controls@1", "reject");
   assert.equal(vm.policyPanel.applied.label, "Selected checks (1 rule)");
   assert.equal(vm.decision.policyName, "Selected checks (1 rule)");
-  assert.equal(vm.decision.heading, "Accepted unchanged");
+  assert.equal(vm.decision.heading, "Accepted unchanged; the review still warns: 1");
 });

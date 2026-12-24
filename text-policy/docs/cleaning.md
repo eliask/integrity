@@ -8,14 +8,14 @@ text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
 ```
 
 ```text
-draft.txt: prose@1: accepted after cleaning | output 160 bytes, 150 scalars, 150 UTF-16 units, 150 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
-draft.txt:2:25: change[remove=U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character; consider --replace
-draft.txt:4:1: change[remove=U+0003+U+000C]: removed U+000C FORM FEED (FF)
+draft.txt: prose@1: accepted after cleaning
+draft.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character; consider --replace
+draft.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)
 draft.txt:4:43: change[line-end-whitespace@1]: removed "  "
   preview only: nothing written; add -o PATH or --in-place to write the accepted text
 ```
 
-Each line names who made the change: the transform you asked for, written as the recipe spells it, or the policy's own repair. A removed control that stood inside a line, such as the END OF TEXT above, which stood for a `]`, says it may have stood for a character; replace it with what it stood for instead, as `--replace U+0003=U+005D`. The transforms run in the order you give them, except `collapse-spaces`, which runs last, and the policy's repairs run after them. A recipe with no operations previews the policy's own repairs. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
+Each line names who made the change: the transform you asked for, as you typed it, or the policy's own repair. A removed control that stood inside a line, such as the END OF TEXT above, which stood for a `]`, says it may have stood for a character; replace it with what it stood for instead, as `--replace U+0003=U+005D`. The transforms run in the order you give them, except `--collapse-spaces`, which runs last, and the policy's repairs run after them. A recipe with no operations previews the policy's own repairs. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
 
 ```rust
 use text_policy::changes::cleaned_changes;

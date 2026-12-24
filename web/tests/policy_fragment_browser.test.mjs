@@ -161,7 +161,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(restored.hash, `#${label.string}`);
     assert.equal(restored.policyString, label.string);
     assert.equal(restored.field, "label@1");
-    assert.equal(restored.label, "Single-line label");
+    assert.equal(restored.label, "Single-line label, modified");
     assert.deepEqual(restored.packs, ["greek-text@1", "latin-text@1"]);
     assert.equal(restored.repertoire, "Greek text and Latin text");
     assert.equal(restored.limits, "At most 80 grapheme clusters");

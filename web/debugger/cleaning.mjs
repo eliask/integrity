@@ -18,7 +18,9 @@ import {
   presentReason,
   presentRule,
   quoted,
+  withEngineWords,
 } from "./present.mjs";
+import { acceptedHeading, nothingLeft, warningsLeft } from "./review.mjs";
 
 /**
  * The steps, in the order they run. Removals come first; the folds then see only the text that
@@ -197,7 +199,15 @@ export function readCleanReply(settled, recipe, sourceMap) {
     changes: Object.freeze(changes),
     total: result.changes.total,
     names: new Map(result.names.map((n) => [n.scalar, n.name])),
-    refusal: result.refusal ?? null,
+    refusal: result.refusal
+      ? Object.freeze({
+          ...result.refusal,
+          violations: Object.freeze({
+            ...result.refusal.violations,
+            items: withEngineWords(result.refusal.violations.items, result.described),
+          }),
+        })
+      : null,
     checksNotRun: Object.freeze([...(result.checks_not_run ?? [])]),
   });
 }
@@ -281,26 +291,15 @@ function presentChange(change, { names, steps, catalogueRules, markerAt }) {
 const REASONS_SHOWN = 3;
 
 /**
- * The review's warnings that no change touches: what the chosen steps cannot fix, each kind once
- * with the catalogue's next step. Judged on the places the review lists, so a kind whose places
- * the review cut off is left out rather than guessed.
+ * The review's warnings that the changes leave: what the chosen steps cannot fix, each kind once
+ * with the catalogue's next step.
  */
-function unfixedWarnings(review, changes, catalogueReviewReasons) {
-  if (!review || review.outcome !== "attention") return [];
-  const touched = (span) => changes.some((c) => c.nativeStart < span[1] && span[0] < c.nativeEnd);
-  const kinds = [];
-  for (const reason of review.reasons) {
-    if (reason.class > 4) continue;
-    const places = review.locations.items.filter((item) => item.reason === reason.reason);
-    if (places.length === 0 || places.every((item) => touched(item.span))) continue;
-    kinds.push(
-      Object.freeze({
-        label: reason.label,
-        nextStep: catalogueReviewReasons?.[reason.reason]?.nextStep ?? null,
-      }),
-    );
-  }
-  return Object.freeze(kinds);
+function unfixedWarnings(left, catalogueReviewReasons) {
+  return Object.freeze(
+    (left?.kinds ?? []).map((kind) =>
+      Object.freeze({ label: kind.label, nextStep: catalogueReviewReasons?.[kind.reason]?.nextStep ?? null }),
+    ),
+  );
 }
 
 /**
@@ -365,7 +364,9 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
         ? `${plural(clean.total, "change")}; the first ${count(changes.length)} are listed, in text order:`
         : `${plural(clean.total, "change")}, in text order:`;
 
-  const unfixed = unfixedWarnings(state.review, clean.changes, state.catalogueReviewReasons);
+  // The review of the cleaned text: what the steps and the field's repairs leave in it.
+  const left = warningsLeft(clean.review);
+  const unfixed = unfixedWarnings(left, state.catalogueReviewReasons);
   // What the steps leave in the text is said above the copy. When they change nothing there is
   // no cleaned copy to offer, and the card says what the steps cannot do.
   const unchanged = clean.total === 0;
@@ -391,7 +392,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       return status("nothing", "Nothing to clean", "The chosen steps change nothing in this text.");
     }
     const items = refused ? clean.refusal.violations.items : [];
-    const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
+    const reasons = [...new Set(items.map((v) => presentReason(v, state.catalogueRules)))];
     return status(
       "cannot-clean",
       "Cannot be cleaned automatically",
@@ -407,7 +408,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   }
   if (clean.kind === "refused" && fieldActive) {
     const items = clean.refusal.violations.items;
-    const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
+    const reasons = [...new Set(items.map((v) => presentReason(v, state.catalogueRules)))];
     const shown = reasons.slice(0, REASONS_SHOWN);
     return status(
       "refused",
@@ -440,12 +441,23 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       },
     );
   }
-  return status(
-    "accepted",
-    clean.total === 0 ? "Accepted" : "Accepted after cleaning",
-    clean.total === 0
-      ? "Nothing to clean: the field accepts the text as it is."
-      : "The field accepts the cleaned text.",
-    { changes, changesNote: clean.total === 0 ? null : changesNote, preview },
-  );
+  // Green only when the review leaves nothing; a copy only when the steps changed the text.
+  const heading = acceptedHeading(unchanged ? "Accepted" : "Accepted after cleaning", left);
+  if (unchanged) {
+    return status(
+      nothingLeft(left) ? "accepted" : "accepted-unclear",
+      heading,
+      unfixed.length > 0
+        ? "The chosen steps change nothing in this text, and the field accepts it as it is."
+        : "Nothing to clean: the field accepts the text as it is.",
+      { unfixed, unfixedHeading: unfixed.length > 0 ? "The steps cannot fix what the review found:" : null },
+    );
+  }
+  return status(nothingLeft(left) ? "accepted" : "accepted-unclear", heading, "The field accepts the cleaned text.", {
+    changes,
+    changesNote,
+    preview,
+    unfixed,
+    unfixedHeading: unfixed.length > 0 ? "Still in the cleaned text:" : null,
+  });
 }

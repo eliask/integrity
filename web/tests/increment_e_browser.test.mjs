@@ -546,7 +546,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(rcCheck.badgeHidden, true, `Unexpected typed source badge: ${rcCheck.badgeText}`);
     assert.match(
       rcCheck.text,
-      /Removing the zero-width space \(U\+200B\) would attach the combining acute accent \(U\+0301\) to e, giving é \(U\+00E9\), a different character from what was written\. The policy refuses instead of guessing\./,
+      /Removing U\+200B ZERO WIDTH SPACE would attach U\+0301 COMBINING ACUTE ACCENT to e, giving é \(U\+00E9\), a different character from what was written\. The policy refuses instead of guessing\./,
     );
     await checkInvariants("Repair conflict 1280x800");
     await capture("increment-e-repair-conflict-1280x800");
@@ -614,7 +614,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(emojiCheck.stemCount, 0, "Emoji boxes must not render vertical stem strikethroughs");
     assert.equal(emojiCheck.boxCount, 3);
     assert.equal(emojiCheck.pipCount, 3);
-    assert.match(emojiCheck.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
+    assert.match(emojiCheck.decText, /😀 U\+1F600 GRINNING FACE is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiCheck.decText, /Rejected by Emoji\./);
     assert.equal(emojiCheck.diffText, "Multiline prose, plus Emoji set to Refuse");
     assert.equal(
@@ -659,7 +659,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(latinEmojiCheck.pipCount, 3);
     assert.match(latinEmojiCheck.markedText, /3 marked:/);
     assert.doesNotMatch(latinEmojiCheck.markedText, /Zero-width joiner|Regional indicator|\bWoman\b/);
-    assert.ok(latinEmojiCheck.btnTexts.some((t) => /Grinning face/.test(t)));
+    assert.ok(latinEmojiCheck.btnTexts.some((t) => /U\+1F600 GRINNING FACE/.test(t)));
     assert.ok(latinEmojiCheck.btnTexts.some((t) => /Family emoji \(woman, woman, girl, boy\)/.test(t)));
     assert.ok(latinEmojiCheck.btnTexts.some((t) => /Flag emoji \(FI\)/.test(t)));
     assert.match(latinEmojiCheck.revealText, /ZWJ/);
@@ -844,7 +844,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     // Click grouped count-2 boundary stem -> selects first mark at boundary (ZWSP)
     await cdp.evaluate("document.querySelector('[data-boundary-count=\"2\"]').click()");
     await cdp.waitFor(
-      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-role=\"detail-title\"]')?.textContent?.includes('Zero-width space')",
+      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-role=\"detail-title\"]')?.textContent?.includes('U+200B ZERO WIDTH SPACE')",
       "Clicking grouped boundary stem selects first mark (ZWSP)",
     );
 
@@ -857,13 +857,13 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event("click", { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order, as stored)')",
       "Caret click moves exploded line to Line 4",
     );
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order, as stored)')",
       "ArrowUp moves exploded line to Line 3",
     );
     await cdp.evaluate(`(() => {
@@ -894,7 +894,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       stage.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false, clientX: r.left + 20, clientY: r.top + 12 }));
     })()`);
     const hoverReveal = await cdp.evaluate("document.querySelector('.itd-active-line-label').textContent");
-    assert.equal(hoverReveal, "Line 3 (logical order)", "Plain text hover must not change active line");
+    assert.equal(hoverReveal, "Line 3 (logical order, as stored)", "Plain text hover must not change active line");
 
     // Read-only stage click on multiline malformed upload switches exploded line cleanly
     await uploadBytes(
@@ -902,7 +902,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "multiline-bad.bin",
     );
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"malformed-text\"]')?.textContent?.includes('a[FF]b') && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 1 (logical order)')",
+      "() => document.querySelector('[data-role=\"malformed-text\"]')?.textContent?.includes('a[FF]b') && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 1 (logical order, as stored)')",
       "Multiline malformed upload ready",
     );
     await cdp.evaluate(`(() => {
@@ -912,7 +912,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + 24, clientY: r.top + lh * 1.4 }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 2 (logical order)')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 2 (logical order, as stored)')",
       "Clicking line 2 in read-only stage moves exploded line to Line 2",
     );
 

@@ -764,7 +764,8 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
             "rules"
         ]
     );
-    assert_eq!(label_of(&res), "label@1");
+    // A length limit changes the preset, as text-inspect labels it.
+    assert_eq!(label_of(&res), "label@1, modified");
     assert_eq!(
         at(policy, &["repertoire"]).to_canonical_string(),
         r#"{"mode":"packs","packs":["greek-text@1","latin-text@1"]}"#
@@ -2469,6 +2470,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
             "changes",
             "checks_not_run",
             "consumed_signature",
+            "described",
             "kind",
             "names",
             "refusal",
@@ -2494,6 +2496,29 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
         .map(|c| c.as_str().unwrap())
         .collect();
     assert_eq!(listed, expected);
+    // Each finding in the library's own words, which name the odd letter, keyed by its place.
+    let words: Vec<String> = refused
+        .findings(Edition::U18_0_2026)
+        .iter()
+        .map(|finding| {
+            finding
+                .describe(Edition::U18_0_2026, text_policy::Input::Str("p\u{430}ypal"))
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'p'"
+        ]
+    );
+    let described: Vec<&str> = at(&result, &["described"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| at(d, &["words"]).as_str().unwrap())
+        .collect();
+    assert_eq!(described, words);
     assert_eq!(
         at(&result, &["refusal", "violations", "items"])
             .as_array()
@@ -2566,7 +2591,7 @@ fn a_refusal_lists_the_checks_it_did_not_run() {
     let core = at(&core, &["core", "value"]);
     assert_eq!(
         members(core),
-        ["checks_not_run", "ingress", "kind", "refusal"]
+        ["checks_not_run", "described", "ingress", "kind", "refusal"]
     );
     let listed: Vec<&str> = at(core, &["checks_not_run"])
         .as_array()
