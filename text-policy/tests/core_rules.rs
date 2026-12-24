@@ -4085,3 +4085,65 @@ fn documented_indic_joiners_pass_and_their_near_misses_are_refused() {
         }
     }
 }
+
+/// Southeast Asian word breaks after the U+FEFF and virama decisions: a zero-width space after a
+/// Khmer coeng, a Myanmar virama or a Thai phinthu, all `Canonical_Combining_Class=9`, before a
+/// letter of the script is still a word break that every preset keeps, never the unresolved
+/// virama boundary; word joiners in a run go and one break stays; a U+FEFF that starts the text
+/// goes, and one inside a run ends it and is refused.
+#[test]
+fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
+    let policy = |preset| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap()
+    };
+    let (prose, label, source) = (
+        policy(PresetId::PROSE_V1),
+        policy(PresetId::LABEL_V1),
+        policy(PresetId::SOURCE_V1),
+    );
+    for text in [
+        "\u{1780}\u{17D2}\u{200B}\u{1781}",
+        "\u{1000}\u{1039}\u{200B}\u{1001}",
+        "\u{0E01}\u{0E3A}\u{200B}\u{0E02}",
+    ] {
+        for policy in [&prose, &label, &source] {
+            assert_eq!(accept(policy, text).as_str(), text, "{policy}: {text:?}");
+        }
+    }
+    for (text, repaired) in [
+        (
+            "\u{0E9E}\u{2060}\u{200B}\u{200B}\u{0EA5}",
+            "\u{0E9E}\u{200B}\u{0EA5}",
+        ),
+        (
+            "\u{FEFF}\u{0E01}\u{200B}\u{0E02}",
+            "\u{0E01}\u{200B}\u{0E02}",
+        ),
+        (
+            "\u{FEFF}\u{1780}\u{200B}\u{200B}\u{1781}",
+            "\u{1780}\u{200B}\u{1781}",
+        ),
+    ] {
+        assert_eq!(accept(&prose, text).as_str(), repaired, "{text:?}");
+        assert_eq!(accept(&label, text).as_str(), repaired, "{text:?}");
+        assert!(!passes(&source, text), "{text:?}");
+    }
+    for text in [
+        "\u{0E01}\u{200B}\u{FEFF}\u{0E02}",
+        "\u{1780}\u{FEFF}\u{200B}\u{1781}",
+        "\u{1000}\u{200B}\u{FEFF}\u{200B}\u{1001}",
+    ] {
+        for policy in [&prose, &label, &source] {
+            assert!(
+                witnesses(&refuse(policy, text))
+                    .iter()
+                    .any(|w| w.starts_with("invisibles@1")),
+                "{policy}: {text:?}"
+            );
+        }
+    }
+}

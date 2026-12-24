@@ -1,15 +1,16 @@
 """Independent-source check for contested Indic and Ol Chiki joiner spellings.
 
-For each construction defined in constructions.py, finds every word spelling in FLORES-200
+For each construction defined below, finds every word spelling in FLORES-200
 dev+devtest and in pinned clones of localization, locale-data, prose and wordlist repositories,
 and counts the same-word matches with FLORES per source and per independent lineage. Offline:
 it reads the clones with `git grep` at their HEAD commit (no checkout, no code from them runs)
-and records the commit it read. Literal controls and the escapes backslash-u XXXX, backslash-u{XXXX}, &#xXXXX; and
-&#NNNN; are decoded before matching. Invisible characters are printed as U+XXXX.
+and records the commit it read. Literal controls and the escapes backslash-u XXXX,
+backslash-u{XXXX}, &#xXXXX; and &#NNNN; are decoded before matching. Invisible characters are
+printed as U+XXXX.
 
 Usage: indic_sources.py CORPORA_DIR OUT_DIR
-Counts are leads, not a verdict: a same-word match in two lineages never
-promotes a spelling to established practice on its own ."""
+Counts are leads, not a verdict: a same-word match in two lineages never promotes a spelling to
+established practice on its own."""
 import bz2, collections, json, pathlib, re, subprocess, sys, unicodedata
 
 # The constructions: a control run is a maximal run of U+200B, U+200C, U+200D, U+2060 and
