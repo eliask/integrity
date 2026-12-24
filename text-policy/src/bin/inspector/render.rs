@@ -858,7 +858,8 @@ fn policy_limits(policy: &Policy) -> impl Iterator<Item = (Unit, LimitBounds)> +
 }
 
 /// The policy of a human report: its label, which names its packs and limits, the edition and
-/// BOM handling.
+/// BOM handling where it differs from the preset's: `source@1` strips a file's signature, so only
+/// keeping it as text is news there, and stripping it is news anywhere else.
 pub(super) fn write_policy_human(
     out: &mut impl Write,
     args: &Args,
@@ -867,8 +868,13 @@ pub(super) fn write_policy_human(
 ) -> fmt::Result {
     write!(out, " | {label}")?;
     human_edition(out, args, policy.edition())?;
-    if policy.bom() == BomMode::StripEncodedSignature {
-        out.write_str(" | strips a byte-order mark")?;
+    let usual = policy.preset().map_or(BomMode::Text, |preset| preset.bom());
+    if policy.bom() != usual {
+        out.write_str(if policy.bom() == BomMode::StripEncodedSignature {
+            " | strips a byte-order mark"
+        } else {
+            " | reads a byte-order mark as text"
+        })?;
     }
     Ok(())
 }

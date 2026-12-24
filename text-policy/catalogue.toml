@@ -165,7 +165,7 @@ kind = "negative"
 text = "status = ok\rstatus = failed"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf@1"
+expect_rule = "source-controls@1"
 expect_span = [11, 12]
 note = "A lone carriage return lets a terminal print the second half over the first."
 
@@ -187,7 +187,7 @@ kind = "negative"
 text = "print(\"\u001B[31mred\")"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf@1"
+expect_rule = "source-controls@1"
 expect_span = [7, 8]
 note = "Refuses ESC, which a terminal treats as the start of a command."
 
