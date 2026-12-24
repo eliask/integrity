@@ -50,13 +50,13 @@ jobs:
           cmp -s target/text-policy-debugger-offline.zip target/text-policy-debugger-offline-verify.zip
           rm -rf target/debugger-site-verify target/text-policy-debugger-offline-verify.zip
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72edd16d5ed # v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@56afc609e74216ef4930e4c46ade66313f8cfef3 # v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: target/debugger-site
       - name: Upload offline debugger ZIP artifact
-        uses: actions/upload-artifact@834a144ee9954ad04b110eafb3b426ec04c55136 # v4.3.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: text-policy-debugger-offline
           path: target/text-policy-debugger-offline.zip
@@ -73,4 +73,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5346e01292025178d8a7c2c9d7d2d # v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
