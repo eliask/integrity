@@ -3383,7 +3383,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
-        "text-inspect: cannot read \"missing.rs\" (No such file or directory (os error 2))\n"
+        "text-inspect: cannot read \"missing.rs\" (No such file or directory)\n"
     );
     let output = run(
         &[
@@ -3531,7 +3531,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         text(&output),
         "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
-         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
+         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory)\n\
          checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n"
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log.
@@ -6112,4 +6112,35 @@ fn policy_json_counts_places_in_its_own_view_with_their_script() {
             .all(|item| item.field("script").text() == "Devanagari")
     );
     assert_eq!(report.field("schema").num(), 10);
+}
+
+#[test]
+fn io_messages_leave_the_platform_number_to_json() {
+    let dir = scratch("os-error", &[("ok.txt", b"ok\n")]);
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let text_run = run(&["ok.txt", "missing.txt"]);
+    let errors = String::from_utf8(text_run.stderr).unwrap();
+    assert!(
+        errors.contains("cannot read \"missing.txt\" (No such file or directory)\n"),
+        "{errors}"
+    );
+    assert!(!errors.contains("os error"), "{errors}");
+    let json = run(&["--format", "json", "ok.txt", "missing.txt"]);
+    let doc = Json::parse(&json.stdout);
+    let error = doc.field("results").list()[1].field("error");
+    assert_eq!(
+        error.field("message").text(),
+        "cannot read \"missing.txt\" (No such file or directory)"
+    );
+    assert!(error.field("os_error").num() > 0);
+    let list = run(&["--format", "json", "--files-from", "nolist"]);
+    let doc = Json::parse(&list.stdout);
+    assert!(doc.field("error").field("os_error").num() > 0);
+    assert!(
+        !doc.field("error")
+            .field("message")
+            .text()
+            .contains("os error")
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

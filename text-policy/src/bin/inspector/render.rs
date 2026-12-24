@@ -3798,8 +3798,9 @@ pub(super) fn input_error(
     args: &Args,
     check: &super::Check,
     source: &Source<'_>,
-    message: &str,
+    problem: &super::Problem,
 ) {
+    let message = problem.message.as_str();
     let _ = match args.format {
         Format::Text => Ok(()),
         Format::Github => diagnostic::github_error(out, Some(&source.display), message),
@@ -3820,6 +3821,9 @@ pub(super) fn input_error(
                 ",\"outcome\":\"error\",\"exit\":2,\"error\":{\"kind\":\"io\",\"message\":",
             )?;
             records::string(out, message, true)?;
+            if let Some(code) = problem.os_error {
+                write!(out, ",\"os_error\":{code}")?;
+            }
             out.write_char('}')?;
             write_paths(out, args, &source.paths())?;
             out.write_str("}\n")
@@ -4009,6 +4013,9 @@ pub(super) fn error_field(out: &mut impl Write, error: &CliError) -> fmt::Result
         message = message.get(..end).unwrap_or_default();
     }
     records::string(out, message, true)?;
+    if let Some(code) = error.os_error {
+        write!(out, ",\"os_error\":{code}")?;
+    }
     if let Some(requested) = &error.requested_edition {
         out.write_str(",\"requested_edition\":")?;
         records::string(out, requested, true)?;

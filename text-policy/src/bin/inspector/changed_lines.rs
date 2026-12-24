@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::ops::Range;
 
-use super::{CliError, quote};
+use super::{CliError, Problem, quote};
 
 /// One file of the diff with at least one added line, and the lines added, as half-open ranges
 /// of one-based line numbers in the file after the change, in order and never adjacent.
@@ -56,9 +56,9 @@ pub(super) fn read(diff: &OsStr) -> Result<Vec<ChangedFile>, CliError> {
         })?)
     };
     parse(BufReader::new(reader)).map_err(|why| match why {
-        Malformed::Io(error) => CliError::io(format!(
-            "cannot read --changed-lines {} ({error})",
-            quote(diff)
+        Malformed::Io(error) => CliError::from(Problem::io(
+            format_args!("cannot read --changed-lines {}", quote(diff)),
+            &error,
         )),
         Malformed::At(line, what) => CliError::usage(format!(
             "--changed-lines {}: line {line}: {what}; give the output of git diff, such as git \

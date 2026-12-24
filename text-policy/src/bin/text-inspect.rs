@@ -205,6 +205,8 @@ struct CliError {
     message: String,
     /// The edition asked for, when it is not installed.
     requested_edition: Option<String>,
+    /// The platform's number for an I/O failure, which JSON gives as `os_error`.
+    os_error: Option<i32>,
 }
 
 impl CliError {
@@ -214,6 +216,7 @@ impl CliError {
             kind: "usage",
             message: message.into(),
             requested_edition: None,
+            os_error: None,
         }
     }
 
@@ -237,7 +240,55 @@ impl CliError {
             kind: "edition_unavailable",
             message: message.into(),
             requested_edition: Some(requested.to_owned()),
+            os_error: None,
         }
+    }
+}
+
+/// A message for a person about a file or stream that failed, and the platform's number for the
+/// failure, which differs between systems and means nothing to a reader, so only JSON gives it,
+/// as `os_error`.
+#[derive(Debug)]
+pub(crate) struct Problem {
+    pub(crate) message: String,
+    pub(crate) os_error: Option<i32>,
+}
+
+impl Problem {
+    pub(crate) fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            os_error: None,
+        }
+    }
+
+    /// `WHAT (REASON)`, as `cannot read "x.txt" (No such file or directory)`.
+    pub(crate) fn io(what: impl std::fmt::Display, error: &io::Error) -> Self {
+        Self {
+            message: format!("{what} ({})", io_words(error)),
+            os_error: error.raw_os_error(),
+        }
+    }
+}
+
+impl From<Problem> for CliError {
+    fn from(problem: Problem) -> Self {
+        Self {
+            os_error: problem.os_error,
+            ..Self::io(problem.message)
+        }
+    }
+}
+
+/// What an I/O error says, without the platform's number: `No such file or directory`, not
+/// `No such file or directory (os error 2)`.
+pub(crate) fn io_words(error: &io::Error) -> String {
+    let text = error.to_string();
+    match error.raw_os_error() {
+        Some(code) => text
+            .strip_suffix(&format!(" (os error {code})"))
+            .map_or_else(|| text.clone(), str::to_owned),
+        None => text,
     }
 }
 
@@ -258,7 +309,7 @@ enum Failure {
     /// The run stops: a usage error found late, or output that cannot be written.
     Fatal(CliError),
     /// This input could not be read; the others are still checked.
-    Input(String),
+    Input(Problem),
     /// `--skip-binary` skipped this input, which is not text, for the reason given.
     Skipped(String),
 }
@@ -267,7 +318,8 @@ impl Failure {
     /// The failure as one that ends the run: for an operation on a single input.
     fn fatal(self) -> Self {
         match self {
-            Self::Input(message) | Self::Skipped(message) => Self::Fatal(CliError::io(message)),
+            Self::Input(problem) => Self::Fatal(problem.into()),
+            Self::Skipped(message) => Self::Fatal(CliError::io(message)),
             fatal @ Self::Fatal(_) => fatal,
         }
     }
@@ -280,6 +332,7 @@ impl From<(u8, String)> for Failure {
             kind: "internal",
             message,
             requested_edition: None,
+            os_error: None,
         })
     }
 }
@@ -1149,8 +1202,12 @@ impl PolicySelectors {
 
 /// The pinned policy of a policy file.
 fn read_policy_file(path: &OsStr) -> Result<Policy, CliError> {
-    let bytes = read_input(path, POLICY_FILE_BYTES)
-        .map_err(|error| CliError::io(format!("cannot read {} ({error})", quote(path))))?;
+    let bytes = read_input(path, POLICY_FILE_BYTES).map_err(|error| {
+        CliError::from(Problem::io(
+            format_args!("cannot read {}", quote(path)),
+            &error,
+        ))
+    })?;
     if bytes.len() > POLICY_FILE_BYTES {
         return Err(CliError::policy(format!(
             "policy file {} exceeds {POLICY_FILE_BYTES} bytes",
@@ -2118,12 +2175,16 @@ fn input_cap(caps: Options) -> usize {
 }
 
 fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, Failure> {
-    read_input(path, limit)
-        .map_err(|error| Failure::Input(format!("cannot read {} ({error})", quote(path))))
+    read_input(path, limit).map_err(|error| {
+        Failure::Input(Problem::io(
+            format_args!("cannot read {}", quote(path)),
+            &error,
+        ))
+    })
 }
 
 fn output_error(error: io::Error) -> Failure {
-    Failure::Fatal(CliError::io(format!("cannot write output ({error})")))
+    Failure::Fatal(Problem::io("cannot write output", &error).into())
 }
 
 /// Write `line` to standard error. A standard error that cannot be written has no reader to
@@ -2392,15 +2453,16 @@ impl<'a> Source<'a> {
             } else {
                 "add --skip-binary to skip what is not a file"
             };
-            return Err(Failure::Input(format!(
+            return Err(Failure::Input(Problem::plain(format!(
                 "cannot read {} ({what}); {advice}",
                 quote(path)
-            )));
+            ))));
         }
         let bytes = match read_input(path, limit) {
             Ok(bytes) => bytes,
             Err(error) => {
-                let mut message = format!("cannot read {} ({error})", quote(path));
+                let mut problem = Problem::io(format_args!("cannot read {}", quote(path)), &error);
+                let message = &mut problem.message;
                 if error.kind() == io::ErrorKind::NotFound && self.changed.is_some() {
                     message.push_str(
                         "; git diff names each file from the top of the repository, so run \
@@ -2412,7 +2474,7 @@ impl<'a> Source<'a> {
                          names deleted files unless given --diff-filter=d",
                     );
                 }
-                return Err(Failure::Input(message));
+                return Err(Failure::Input(problem));
             }
         };
         if self.skip_binary {
@@ -2685,7 +2747,7 @@ fn run_admission(
             }
             Writing::File { path, overwrite } => {
                 write::to_file(path, bytes, *overwrite)
-                    .map_err(|message| Failure::Fatal(CliError::io(message)))?;
+                    .map_err(|problem| Failure::Fatal(problem.into()))?;
                 written = render::Written::File(path, bytes.len());
             }
             Writing::InPlace if bytes == input.as_slice() => {
@@ -2694,7 +2756,7 @@ fn run_admission(
             Writing::InPlace => {
                 let identity = identity.ok_or_else(|| CliError::io("lost the input's identity"))?;
                 write::in_place(source.path, &input, identity, bytes)
-                    .map_err(|message| Failure::Fatal(CliError::io(message)))?;
+                    .map_err(|problem| Failure::Fatal(problem.into()))?;
                 written = render::Written::File(source.name, bytes.len());
             }
         }
@@ -3057,9 +3119,9 @@ impl<'a> Paths<'a> {
                     Box::new(BufReader::new(io::stdin()))
                 } else {
                     Box::new(BufReader::new(File::open(path).map_err(|error| {
-                        CliError::io(format!(
-                            "cannot read --files-from {} ({error})",
-                            quote(path)
+                        CliError::from(Problem::io(
+                            format_args!("cannot read --files-from {}", quote(path)),
+                            &error,
                         ))
                     })?))
                 };
@@ -3103,9 +3165,9 @@ impl<'a> Paths<'a> {
                     }
                 }
                 Err(error) => {
-                    return Some(Err(CliError::io(format!(
-                        "cannot read --files-from {} ({error})",
-                        quote(name)
+                    return Some(Err(CliError::from(Problem::io(
+                        format_args!("cannot read --files-from {}", quote(name)),
+                        &error,
                     ))));
                 }
             }
@@ -3150,7 +3212,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     let mut tally = Tally::default();
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
+        Failure::Input(problem) => problem.into(),
+        Failure::Skipped(message) => CliError::io(message),
     };
     if envelope {
         stdout
@@ -3206,11 +3269,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 render::skipped(&mut out, args, check, &source, &reason);
                 ("skipped", 0, false)
             }
-            Err(Failure::Input(message)) => {
+            Err(Failure::Input(problem)) => {
                 out = render::Output::new(usize::MAX);
-                render::input_error(&mut out, args, check, &source, &message);
+                render::input_error(&mut out, args, check, &source, &problem);
                 if args.format == Format::Text {
-                    warn(format_args!("text-inspect: {message}"));
+                    warn(format_args!("text-inspect: {}", problem.message));
                 }
                 ("error", 2, false)
             }
@@ -3335,7 +3398,8 @@ fn output_onto_input(_: &Args, _: &Stdout) -> Option<String> {
 fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
-        Failure::Input(message) | Failure::Skipped(message) => CliError::io(message),
+        Failure::Input(problem) => problem.into(),
+        Failure::Skipped(message) => CliError::io(message),
     };
     if let Some(input) = output_onto_input(args, stdout) {
         let write = if args.writing == Writing::Stdout {
@@ -3485,7 +3549,8 @@ fn main() -> ExitCode {
         Ok(stdout) => stdout,
         Err(error) => {
             warn(format_args!(
-                "text-inspect: cannot use standard output ({error})"
+                "text-inspect: cannot use standard output ({})",
+                io_words(&error)
             ));
             return ExitCode::from(2);
         }

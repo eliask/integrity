@@ -204,7 +204,10 @@ fn usage(message: impl Into<String>) -> (u8, String) {
 }
 
 fn output_error(error: io::Error) -> (u8, String) {
-    (2, format!("cannot write output ({error})"))
+    (
+        2,
+        format!("cannot write output ({})", super::io_words(&error)),
+    )
 }
 
 /// A JSON string with every non-ASCII character escaped.
@@ -446,7 +449,16 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
                         .truncate(true)
                         .create_new(!overwrite)
                         .open(path)
-                        .map_err(|error| (2, format!("cannot create {} ({error})", quote(path))))?;
+                        .map_err(|error| {
+                            (
+                                2,
+                                format!(
+                                    "cannot create {} ({})",
+                                    quote(path),
+                                    super::io_words(&error)
+                                ),
+                            )
+                        })?;
                     Some(BufWriter::new(file))
                 }
                 None => None,
@@ -532,7 +544,12 @@ fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
     } else {
         File::open(Path::new(path)).and_then(|mut file| read(&mut file))
     };
-    result.map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
+    result.map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({})", quote(path), super::io_words(&error)),
+        )
+    })
 }
 
 /// Inspect each record of a JSON Lines file. Returns whether any text was not inspected or
@@ -545,8 +562,12 @@ fn run_samples(
     summary: &mut Summary,
     mut results: Option<&mut BufWriter<File>>,
 ) -> CliResult<bool> {
-    let file = File::open(Path::new(path))
-        .map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))?;
+    let file = File::open(Path::new(path)).map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({})", quote(path), super::io_words(&error)),
+        )
+    })?;
     let mut reader = BufReader::new(file);
     // A JSON escape spells a scalar in at most 12 bytes.
     let bounds = options.bounds;
@@ -566,7 +587,12 @@ fn run_samples(
         let read = (&mut reader)
             .take(u64::try_from(max_line.saturating_add(2)).unwrap_or(u64::MAX))
             .read_until(b'\n', &mut line)
-            .map_err(|error| (2, format!("cannot read samples ({error})")))?;
+            .map_err(|error| {
+                (
+                    2,
+                    format!("cannot read samples ({})", super::io_words(&error)),
+                )
+            })?;
         if read == 0 {
             break;
         }
