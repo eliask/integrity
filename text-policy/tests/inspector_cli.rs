@@ -1591,7 +1591,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["--format", "xml", file][..],
-            "expected text, json, jsonl or github",
+            "expected text, json, jsonl, github or sarif",
         ),
         (&["--null", file][..], "--null applies only to --files-from"),
         (
@@ -4547,7 +4547,7 @@ mod hostile {
         }
     }
 
-    const FORMATS: [&str; 4] = ["text", "json", "jsonl", "github"];
+    const FORMATS: [&str; 5] = ["text", "json", "jsonl", "github", "sarif"];
 
     /// The operations each input goes through, before the input and the format.
     fn checks() -> Vec<Vec<&'static [u8]>> {
@@ -4636,6 +4636,13 @@ mod hostile {
             groups.push(
                 formats
                     .iter()
+                    // SARIF results come from the operations that check many inputs.
+                    .filter(|format| {
+                        **format != "sarif"
+                            || !base.first().is_some_and(|op| {
+                                op == "compare" || op == "anatomy" || op == "explain"
+                            })
+                    })
                     .map(|format| {
                         let mut args = vec![OsString::from("--format"), OsString::from(format)];
                         args.extend(base.iter().cloned());
@@ -4887,8 +4894,33 @@ mod hostile {
                 group(&dir, base, b"", &FORMATS);
             }
         }
-        // Raw letters in the text format: the safety set stays escaped.
+        // Raw letters in the text format: the safety set stays escaped. Colour adds only the
+        // sequences of its table.
         for base in [
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--detail"]),
+                name.clone(),
+                os(&[b"bad.txt"]),
+            ],
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--input-bytes"]),
+                os(&[b"4"]),
+                name.clone(),
+            ],
             vec![
                 os(&[b"--raw-unicode"]),
                 os(&[b"--detail"]),
@@ -4922,6 +4954,14 @@ mod hostile {
                 os(&[b"U+0003"]),
                 os(&[b"--write"]),
                 name.clone(),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--line-endings"]),
+                os(&[b"crlf"]),
+                os(&[b"--write"]),
+                os(&[b"repair.txt"]),
             ],
         ] {
             group(&dir, base, b"", &FORMATS[..1]);
@@ -4963,9 +5003,20 @@ mod hostile {
             // A text report and every standard error reach a terminal.
             let text_format = one.args.get(1).is_some_and(|format| format == "text")
                 && !one.args.iter().any(|arg| arg == "--raw-unicode");
+            let coloured = one
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "--color" && pair[1] == "always");
             for (stream, bytes, checked) in streams {
                 let terminal = stream == "stderr" || text_format;
-                if let (true, Some(found)) = (checked, raw_hazard(bytes, terminal)) {
+                // With --color always, the only escape sequences are those of its table.
+                let mut bytes = bytes.clone();
+                if coloured {
+                    for code in SGR {
+                        bytes = replace(&bytes, code.as_bytes());
+                    }
+                }
+                if let (true, Some(found)) = (checked, raw_hazard(&bytes, terminal)) {
                     leaks.push(format!("{:?} {stream}: {found}", one.args));
                 }
             }
@@ -4978,6 +5029,24 @@ mod hostile {
             leaks.len(),
             leaks.join("\n")
         );
+    }
+
+    /// The colour codes of --color, the only escape sequences a report may write.
+    const SGR: [&str; 5] = ["\x1b[1;31m", "\x1b[33m", "\x1b[36m", "\x1b[32m", "\x1b[0m"];
+
+    /// `bytes` without each occurrence of `code`.
+    fn replace(bytes: &[u8], code: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if rest.starts_with(code) {
+                rest = &rest[code.len()..];
+            } else {
+                out.push(rest[0]);
+                rest = &rest[1..];
+            }
+        }
+        out
     }
 
     /// The exit statuses the documented table holds.
@@ -5009,6 +5078,29 @@ mod hostile {
                 if !code.is_some_and(|code| EXITS.contains(&code)) {
                     faults.push(format!("{:?}: exit {code:?}", one.args));
                     continue;
+                }
+                // A SARIF log is one document whose invocation carries the exit status.
+                if one.args.get(1).is_some_and(|f| f == "sarif")
+                    && !one.output.stdout.is_empty()
+                    && !one
+                        .args
+                        .iter()
+                        .any(|arg| arg == "--help" || arg == "help" || arg == "--version")
+                {
+                    match std::panic::catch_unwind(|| Json::parse(&one.output.stdout)) {
+                        Ok(log) => {
+                            let invocation =
+                                &log.field("runs").list()[0].field("invocations").list()[0];
+                            let logged = invocation.field("exitCode").num();
+                            if Some(i32::try_from(logged).unwrap()) != code {
+                                faults.push(format!(
+                                    "{:?}: SARIF exitCode {logged}, exit {code:?}",
+                                    one.args
+                                ));
+                            }
+                        }
+                        Err(_) => faults.push(format!("{:?}: not a SARIF document", one.args)),
+                    }
                 }
                 let json = one.args.get(1).is_some_and(|f| f == "json" || f == "jsonl")
                     || one.args.first().is_some_and(|f| f == "facts");
@@ -5878,4 +5970,104 @@ fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
         "{}",
         text(&named)
     );
+}
+
+#[test]
+fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
+    let dir = scratch(
+        "serializations",
+        &[
+            ("bidi.rs", "a\u{202E}b\n".as_bytes()),
+            ("ok.rs", b"ok\n"),
+            ("crlf.txt", b"a\r\nb  \nc\n"),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let sarif = run(&[
+        "--format", "sarif", "--policy", "source@1", "bidi.rs", "ok.rs",
+    ]);
+    assert_eq!(sarif.status.code(), Some(1));
+    let log = Json::parse(&sarif.stdout);
+    assert_eq!(log.field("version").text(), "2.1.0");
+    let runs = log.field("runs").list();
+    assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
+    let results = runs[0].field("results").list();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
+    assert_eq!(results[0].field("level").text(), "error");
+    assert_eq!(
+        results[0].field("message").field("text").text(),
+        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles@1)"
+    );
+    let location = &results[0].field("locations").list()[0].field("physicalLocation");
+    assert_eq!(
+        location.field("artifactLocation").field("uri").text(),
+        "bidi.rs"
+    );
+    assert_eq!(location.field("region").field("startColumn").num(), 2);
+    let invocation = &runs[0].field("invocations").list()[0];
+    assert_eq!(invocation.field("exitCode").num(), 1);
+    assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(true));
+    let usage = run(&["--format", "sarif", "--bogus"]);
+    assert_eq!(usage.status.code(), Some(2));
+    let log = Json::parse(&usage.stdout);
+    let invocation = &log.field("runs").list()[0].field("invocations").list()[0];
+    assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(false));
+    assert!(
+        run(&["--format", "sarif", "compare", "ok.rs", "bidi.rs"])
+            .status
+            .code()
+            == Some(2)
+    );
+
+    let colour = run(&["--color", "always", "--policy", "source@1", "bidi.rs"]);
+    assert!(
+        text(&colour).starts_with(
+            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+             bidi.rs:1:2: \x1b[1;31merror\x1b[0m[bidi-controls@1, invisibles@1]:"
+        ),
+        "{}",
+        text(&colour)
+    );
+    // Standard output is a pipe here, so auto leaves colour out.
+    assert!(!text(&run(&["--policy", "source@1", "bidi.rs"])).contains('\x1b'));
+
+    let written = run(&[
+        "--policy",
+        "prose@1",
+        "--line-endings",
+        "crlf",
+        "-o",
+        "out.txt",
+        "crlf.txt",
+    ]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read(dir.join("out.txt")).unwrap(),
+        b"a\r\nb\r\nc\r\n"
+    );
+    assert!(text(&written).ends_with(
+        "  wrote 9 bytes to \"out.txt\", the accepted text with each line ending written as CR LF\n"
+    ));
+    let json = run(&[
+        "--policy",
+        "prose@1",
+        "--line-endings",
+        "crlf",
+        "--format",
+        "json",
+        "-o",
+        "out2.txt",
+        "crlf.txt",
+    ]);
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("written").field("line_endings").text(), "crlf");
+    assert_eq!(report.field("written").field("bytes").num(), 9);
+    assert!(
+        run(&["--policy", "prose@1", "--line-endings", "crlf", "crlf.txt"])
+            .status
+            .code()
+            == Some(2)
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -172,7 +172,8 @@ policy would repair (outcome changed), for CI checks that must not rewrite. Writ
 accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
 one, never the input); --in-place replaces the input file atomically; --write puts the bytes
 alone on standard output, and the headline and change lines on standard error. Nothing is
-written for a refusal. Never redirect onto the input (text-inspect ... f > f): the shell
+written for a refusal. --line-endings crlf writes each line ending of the accepted text as CR LF;
+lf, the default, writes it as accepted. Never redirect onto the input (text-inspect ... f > f): the shell
 empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 --changed-lines DIFF takes the inputs from a unified diff (git diff -U0 BASE...HEAD, or - for
@@ -242,7 +243,7 @@ Examples:
 ";
 
 const COMPARE: &str = "\
-Usage: text-inspect compare [--detail] [--full-source] [--format json] [--input-bytes N]
+Usage: text-inspect compare [--detail] [--full-source] [--format json|github] [--input-bytes N]
                             BEFORE AFTER
 
 Compare two inputs byte for byte, malformed UTF-8 included: identical bytes (exit 0), or the
@@ -318,9 +319,12 @@ Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line) or github (workflow annotations,
-::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
-error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
+\"results\"), jsonl (one document per input, per line), github (workflow annotations,
+::warning, or ::error with --github-level error) or sarif (one SARIF 2.1.0 log, for code
+scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a JSON document,
+a github ::error command or a SARIF log too. --color auto|always|never colours severities and
+verdicts in the text format; auto, the default, when standard output is a terminal and
+NO_COLOR is unset. --quiet prints nothing but errors:
 the exit status is the answer. --detail adds an excerpt of the line around each finding, marked
 [[...]], lists more and names the Unicode edition; --full-source adds the whole input. Reports
 always escape what acts on a terminal or hides, as \\u{202E}; the text format also escapes

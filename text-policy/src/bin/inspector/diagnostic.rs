@@ -269,8 +269,13 @@ pub(super) fn github_name(name: &[u8]) -> String {
 pub(super) enum Style {
     /// `PATH:LINE:COL: warning[ID]: MESSAGE`
     Text,
+    /// The text style with the severity in colour, from [`SGR`].
+    Colour,
     /// `::warning file=PATH,line=LINE,col=COL,title=ID::MESSAGE`
     Github,
+    /// A SARIF 2.1.0 result object, after a comma, on a line of its own: `PATH` is the
+    /// artifact's URI.
+    Sarif,
 }
 
 /// One diagnostic line, with `severity` `warning` or `note`. `position` is absent for a finding about the whole text.
@@ -284,13 +289,16 @@ pub(super) fn line(
     message: &str,
 ) -> fmt::Result {
     match style {
-        Style::Text => {
+        Style::Text | Style::Colour => {
             out.write_str(name)?;
             if let Some(Position { line, column }) = position {
                 write!(out, ":{line}:{column}")?;
             }
-            writeln!(out, ": {severity}[{id}]: {message}")
+            out.write_str(": ")?;
+            paint(out, style == Style::Colour, colour(severity), severity)?;
+            writeln!(out, "[{id}]: {message}")
         }
+        Style::Sarif => sarif_result(out, name, severity, position, id, message),
         Style::Github => {
             write!(out, "::{severity} file=")?;
             github_property(out, name)?;
@@ -304,6 +312,79 @@ pub(super) fn line(
             out.write_char('\n')
         }
     }
+}
+
+/// Every escape sequence a report writes: SGR colours, from this fixed table only, and only
+/// around words the report itself chose, never around bytes of the input.
+pub(super) const SGR: [&str; 5] = ["\x1b[1;31m", "\x1b[33m", "\x1b[36m", "\x1b[32m", "\x1b[0m"];
+
+/// The colour of a severity or verdict: red for an error or a refusal, yellow for a warning,
+/// cyan for a note, green for a change or a pass.
+pub(super) fn colour(word: &str) -> &'static str {
+    let [red, yellow, cyan, green, _] = SGR;
+    match word {
+        "error" | "refused" | "stopped" | "not evaluated" => red,
+        "warning" | "review recommended" | "attention needed" => yellow,
+        "note" => cyan,
+        "change" | "no inspection warnings" | "nothing to flag" => green,
+        _ if word.starts_with("refused") || word.starts_with("malformed") => red,
+        _ if word.starts_with("stopped") || word.starts_with("not evaluated") => red,
+        _ => "",
+    }
+}
+
+/// `text`, wrapped in `code` and the reset when `on` and the code is not empty.
+pub(super) fn paint(out: &mut impl Write, on: bool, code: &str, text: &str) -> fmt::Result {
+    if on && !code.is_empty() {
+        write!(out, "{code}{text}{}", SGR[4])
+    } else {
+        out.write_str(text)
+    }
+}
+
+/// `,{"level":...,"locations":[...],"message":{"text":...},"ruleId":...}`: one SARIF result,
+/// with `severity` `error`, `warning` or `note` as its level, and the place as a region whose
+/// columns count Unicode scalars, as the run's `columnKind` says.
+pub(super) fn sarif_result(
+    out: &mut impl Write,
+    uri: &str,
+    severity: &str,
+    position: Option<Position>,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    write!(
+        out,
+        ",{{\"level\":\"{severity}\",\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":"
+    )?;
+    super::records::string(out, uri, true)?;
+    out.write_char('}')?;
+    if let Some(Position { line, column }) = position {
+        write!(
+            out,
+            ",\"region\":{{\"startColumn\":{column},\"startLine\":{line}}}"
+        )?;
+    }
+    out.write_str("}}],\"message\":{\"text\":")?;
+    super::records::string(out, message, true)?;
+    out.write_str("},\"ruleId\":")?;
+    super::records::string(out, id, true)?;
+    out.write_str("}\n")
+}
+
+/// A file name as a SARIF artifact URI: a relative reference with every byte outside the
+/// unreserved characters and `/` percent-encoded, so any name, even one that is not UTF-8, is a
+/// valid URI that names it.
+pub(super) fn sarif_uri(name: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in name {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 /// A GitHub `::error` line for an input that has no result, such as one that cannot be read.

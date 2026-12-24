@@ -156,6 +156,8 @@ enum Format {
     Jsonl,
     /// GitHub workflow commands that annotate each finding.
     Github,
+    /// One SARIF 2.1.0 log for the whole run, with a result per finding, for code scanning.
+    Sarif,
 }
 
 impl Format {
@@ -165,12 +167,18 @@ impl Format {
             "json" => Some(Self::Json),
             "jsonl" => Some(Self::Jsonl),
             "github" => Some(Self::Github),
+            "sarif" => Some(Self::Sarif),
             _ => None,
         }
     }
 
     const fn json(self) -> bool {
         matches!(self, Self::Json | Self::Jsonl)
+    }
+
+    /// Whether the format annotates each finding for a CI system: GitHub commands or SARIF.
+    const fn annotates(self) -> bool {
+        matches!(self, Self::Github | Self::Sarif)
     }
 }
 
@@ -317,6 +325,10 @@ struct Args {
     /// `--raw-unicode`: the text format shows combining marks, emoji and right-to-left letters
     /// as they are.
     raw_unicode: bool,
+    /// `--color`, resolved: whether a text report colours its severities and verdicts.
+    color: bool,
+    /// `--line-endings crlf`: the written text ends each line in CR LF.
+    crlf: bool,
 }
 
 /// What each input is checked by.
@@ -517,6 +529,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--null", false),
     ("--skip-binary", false),
     ("--raw-unicode", false),
+    ("--color", true),
+    ("--line-endings", true),
     ("--stdin-filename", true),
     ("--range", true),
     ("--encoding", true),
@@ -666,8 +680,10 @@ fn unknown_option(arg: &OsStr) -> String {
 /// What a value-taking `option` is missing.
 fn missing_value(option: &str) -> String {
     let what = match option {
-        "--format" => "text, json, jsonl or github",
+        "--format" => "text, json, jsonl, github or sarif",
         "--github-level" => "warning or error",
+        "--color" => "auto, always or never",
+        "--line-endings" => "lf or crlf",
         "--output" => "a path",
         "--files-from" => "a path, or - for standard input",
         "--changed-lines" => "a diff file, or - for standard input",
@@ -1209,6 +1225,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         skip_binary: false,
         changed_lines: None,
         raw_unicode: false,
+        color: false,
+        crlf: false,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1225,6 +1243,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut findings: Option<u64> = None;
     let mut format: Option<Format> = None;
     let mut github_level: Option<&'static str> = None;
+    let mut color: Option<&'static str> = None;
+    let mut line_endings: Option<&'static str> = None;
     let mut write = false;
     let mut output: Option<OsString> = None;
     let (mut overwrite, mut in_place, mut null) = (false, false, false);
@@ -1312,7 +1332,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             "--format" => {
                 once(format.is_some())?;
                 format = Some(value.to_str().and_then(Format::parse).ok_or_else(|| {
-                    invalid_value(option, &value, "expected text, json, jsonl or github")
+                    invalid_value(
+                        option,
+                        &value,
+                        "expected text, json, jsonl, github or sarif",
+                    )
                 })?);
             }
             "--github-level" => {
@@ -1325,6 +1349,30 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                             invalid_value(option, &value, "expected warning or error").into()
                         );
                     }
+                });
+            }
+            "--color" => {
+                once(color.is_some())?;
+                color = Some(match value.to_str() {
+                    Some("auto") => "auto",
+                    Some("always") => "always",
+                    Some("never") => "never",
+                    _ => {
+                        return Err(invalid_value(
+                            option,
+                            &value,
+                            "expected auto, always or never",
+                        )
+                        .into());
+                    }
+                });
+            }
+            "--line-endings" => {
+                once(line_endings.is_some())?;
+                line_endings = Some(match value.to_str() {
+                    Some("lf") => "lf",
+                    Some("crlf") => "crlf",
+                    _ => return Err(invalid_value(option, &value, "expected lf or crlf").into()),
                 });
             }
             "--detail" => options.detail = true,
@@ -1544,6 +1592,24 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     options.report_bytes =
         usize::try_from(report_bytes.unwrap_or_else(|| default_report_bytes(input_bytes)))
             .unwrap_or(usize::MAX);
+    // Colour only when asked, or by default when standard output is a terminal and NO_COLOR is
+    // unset or empty. It is resolved here, the same for every format, so a report cap stops a
+    // coloured report where it stops the others.
+    options.color = match color {
+        Some("always") => true,
+        Some("never") => false,
+        _ => {
+            io::IsTerminal::is_terminal(&io::stdout())
+                && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        }
+    };
+    if line_endings.is_some() && !writes {
+        return Err(
+            "--line-endings sets the line endings of the text --write, -o or --in-place writes"
+                .into(),
+        );
+    }
+    options.crlf = line_endings == Some("crlf");
     if options.raw_unicode && options.format != Format::Text {
         return Err(
             "--raw-unicode changes how the text format shows the input; JSON escapes \
@@ -1558,6 +1624,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         let report = [
             (options.format.json(), "--format json"),
             (options.format == Format::Github, "--format github"),
+            (options.format == Format::Sarif, "--format sarif"),
             (options.detail, "--detail"),
             (options.full_source, "--full-source"),
         ];
@@ -1708,6 +1775,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     if options.final_newline.is_some() && !matches!(operation, "" | "inspect") {
         return Err(format!(
             "--final-newline applies to inspect and policy checks, not {operation}"
+        )
+        .into());
+    }
+    if options.format == Format::Sarif && matches!(operation, "anatomy" | "explain" | "compare") {
+        return Err(format!(
+            "{operation} writes no SARIF results; --format sarif applies to inspect, measure, \
+             target, policy checks and clean"
         )
         .into());
     }
@@ -2268,10 +2342,14 @@ impl<'a> Source<'a> {
             Some(stdin_name) if stdin => stdin_name,
             _ => path,
         };
-        let display = if stdin && name == "-" {
+        let display = if stdin && name == "-" && format == Format::Sarif {
+            diagnostic::sarif_uri(b"<stdin>")
+        } else if stdin && name == "-" {
             "<stdin>".to_owned()
         } else if format == Format::Github {
             diagnostic::github_name(name.as_encoded_bytes())
+        } else if format == Format::Sarif {
+            diagnostic::sarif_uri(name.as_encoded_bytes())
         } else {
             diagnostic::display_name(name.as_encoded_bytes(), shown::Shown { raw: raw_unicode })
         };
@@ -2522,7 +2600,24 @@ fn run_admission(
     if status == Status::Pass
         && let Admission::Pass(accepted) = admission
     {
-        let bytes = accepted.as_str().as_bytes();
+        // --line-endings crlf: the accepted text with each line ending written as CR LF, after
+        // acceptance, within the output cap.
+        let converted;
+        let bytes = if args.crlf {
+            converted = with_crlf(accepted.as_str());
+            if u64::try_from(converted.len()).map_or(true, |len| len > args.caps.output_bytes()) {
+                return stopped(
+                    out,
+                    OperationError::Capacity {
+                        resource: text_policy::Resource::Output,
+                        limit: args.caps.output_bytes(),
+                    },
+                );
+            }
+            converted.as_bytes()
+        } else {
+            accepted.as_str().as_bytes()
+        };
         match &args.writing {
             Writing::None => {}
             Writing::Stdout => {
@@ -2553,9 +2648,14 @@ fn run_admission(
                         }
                     }
                     let line = format!(
-                        "{line} | wrote {} byte{} to standard output",
+                        "{line} | wrote {} byte{} to standard output{}",
                         bytes.len(),
-                        render::s(bytes.len())
+                        render::s(bytes.len()),
+                        if args.crlf {
+                            ", with each line ending written as CR LF"
+                        } else {
+                            ""
+                        }
                     );
                     // Standard output carries the accepted bytes, so the change lines that -o
                     // prints go to standard error with the headline.
@@ -2632,6 +2732,21 @@ fn run_admission(
         file_finding,
         other,
     })
+}
+
+/// `text` with each LF that does not follow a CR written as CR LF: a serialization after
+/// acceptance, which changes nothing else.
+fn with_crlf(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 16);
+    let mut previous = '\0';
+    for c in text.chars() {
+        if c == '\n' && previous != '\r' {
+            out.push('\r');
+        }
+        out.push(c);
+        previous = c;
+    }
+    out
 }
 
 /// The next step a refusal suggests, as a command to run as it stands: a cleaning preview with
@@ -3000,6 +3115,9 @@ fn entry_path(entry: Vec<u8>) -> Result<OsString, Vec<u8>> {
 /// exit status.
 fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliError> {
     let envelope = args.format == Format::Json && args.is_batch();
+    // A SARIF log is one document whatever the number of inputs; its results start empty.
+    let sarif = args.format == Format::Sarif;
+    let mut results_written = false;
     let changed = match &args.changed_lines {
         Some(diff) => Some(changed_lines::read(diff)?),
         None => None,
@@ -3015,6 +3133,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         stdout
             .send(format!("{{\"schema\":{SCHEMA},\"results\":[").as_bytes())
             .map_err(fatal)?;
+    }
+    if sarif {
+        let mut head = String::new();
+        let _ = render::sarif_head(&mut head);
+        stdout.send(head.as_bytes()).map_err(fatal)?;
     }
     let mut stopped: Option<CliError> = None;
     loop {
@@ -3090,6 +3213,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             let bytes = out.as_bytes();
             let bytes = if envelope {
                 bytes.strip_suffix(b"\n").unwrap_or(bytes)
+            } else if sarif && !results_written && !bytes.is_empty() {
+                // Each result starts with a comma but the first.
+                results_written = true;
+                bytes.strip_prefix(b",").unwrap_or(bytes)
             } else {
                 bytes
             };
@@ -3108,6 +3235,23 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             let _ = render::error_field(&mut end, error);
         }
         end.push_str("}\n");
+        stdout.send(end.as_bytes()).map_err(fatal)?;
+        if let Some(error) = stopped {
+            return Err(CliError {
+                message: String::new(),
+                ..error
+            });
+        }
+    } else if sarif {
+        let mut end = String::new();
+        let exit = stopped
+            .as_ref()
+            .map_or_else(|| tally.exit(), |error| error.exit);
+        let _ = render::sarif_end(
+            &mut end,
+            exit,
+            stopped.as_ref().map(|error| error.message.as_str()),
+        );
         stdout.send(end.as_bytes()).map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
@@ -3298,6 +3442,9 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
         let mut doc = String::new();
         let _ = if format.json() {
             render::error_document(&mut doc, error)
+        } else if format == Format::Sarif {
+            render::sarif_head(&mut doc)
+                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message)))
         } else {
             diagnostic::github_error(&mut doc, None, &format!("text-inspect: {}", error.message))
         };

@@ -315,10 +315,19 @@ const fn text(args: &Args) -> bool {
     matches!(args.format, Format::Text)
 }
 
+/// The style of a diagnostic line in a text report: with `--color`, its severity in colour.
+const fn text_style(args: &Args) -> diagnostic::Style {
+    if args.color {
+        diagnostic::Style::Colour
+    } else {
+        diagnostic::Style::Text
+    }
+}
+
 /// How the report shows the input's characters to its reader.
 pub(super) const fn reader_shown(args: &Args) -> Shown {
     match args.format {
-        Format::Github => Shown::BROWSER,
+        Format::Github | Format::Sarif => Shown::BROWSER,
         _ => Shown {
             raw: args.raw_unicode,
         },
@@ -371,7 +380,7 @@ pub(super) fn report(
     // that no format passes where another stops.
     let mut every_format_fits = true;
     if out.cap < MANDATORY_BOUND {
-        for format in [Format::Text, Format::Json, Format::Github] {
+        for format in [Format::Text, Format::Json, Format::Github, Format::Sarif] {
             if format == args.format || (format.json() && args.format.json()) {
                 continue;
             }
@@ -460,13 +469,30 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(name) = head.name {
                 write!(out, "{name}: ")?;
             }
-            verdict(out, head, args.encoding)
+            let mut words = String::new();
+            verdict(&mut words, head, args.encoding)?;
+            diagnostic::paint(out, args.color, diagnostic::colour(&words), &words)
         }
         Format::Github => {
             if let Status::Stopped(_) = head.status {
                 let mut message = String::new();
                 verdict(&mut message, head, args.encoding)?;
                 diagnostic::github_error(out, head.display, &message)?;
+            }
+            Ok(())
+        }
+        Format::Sarif => {
+            if let Status::Stopped(_) = head.status {
+                let mut message = String::new();
+                verdict(&mut message, head, args.encoding)?;
+                diagnostic::sarif_result(
+                    out,
+                    head.display.unwrap_or_default(),
+                    "error",
+                    None,
+                    "text-inspect",
+                    &message,
+                )?;
             }
             Ok(())
         }
@@ -1234,19 +1260,21 @@ pub(super) fn github_further(
     why: &str,
 ) -> fmt::Result {
     let rest = total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
-    if args.format != Format::Github || rest == 0 {
+    if !args.format.annotates() || rest == 0 {
         return Ok(());
     }
     let message = format!("{rest} further {item}{} not listed ({why})", s(rest));
-    diagnostic::line(
-        out,
-        diagnostic::Style::Github,
-        name,
-        args.github_level,
-        None,
-        "text-inspect",
-        &message,
-    )
+    annotation(out, args, name, &message)
+}
+
+/// An annotation about a report as a whole, such as what a cut list left out: a GitHub command
+/// at the annotation level, or a SARIF note.
+fn annotation(out: &mut impl Write, args: &Args, name: &str, message: &str) -> fmt::Result {
+    let (style, level) = match args.format {
+        Format::Sarif => (diagnostic::Style::Sarif, "note"),
+        _ => (diagnostic::Style::Github, args.github_level),
+    };
+    diagnostic::line(out, style, name, level, None, "text-inspect", message)
 }
 
 /// How to list more of a list that kept `kept` of the `listed` entries `--findings` allowed.
@@ -2182,12 +2210,15 @@ fn finding(
 ) -> fmt::Result {
     let position = range.map(|range| locator.at(range.start));
     let (style, severity) = match args.format {
-        Format::Github if !matches!(severity, "warning" | "error") => return Ok(()),
+        Format::Github | Format::Sarif if !matches!(severity, "warning" | "error") => {
+            return Ok(());
+        }
         Format::Github => (diagnostic::Style::Github, args.github_level),
-        _ => (diagnostic::Style::Text, severity),
+        Format::Sarif => (diagnostic::Style::Sarif, severity),
+        _ => (text_style(args), severity),
     };
     diagnostic::line(out, style, name, severity, position, id, message)?;
-    if let (Some(range), true, diagnostic::Style::Text) = (range, args.detail, style) {
+    if let (Some(range), true, true) = (range, args.detail, text(args)) {
         locator.excerpt(out, "    ", range, reader_shown(args))?;
     }
     Ok(())
@@ -2277,7 +2308,11 @@ pub(super) fn admission(
                 out.write_str(",\"written\":")?;
                 match written {
                     Written::File(path, bytes) => {
-                        write!(out, "{{\"bytes\":{bytes},\"path\":")?;
+                        write!(
+                            out,
+                            "{{\"bytes\":{bytes},\"line_endings\":\"{}\",\"path\":",
+                            if args.crlf { "crlf" } else { "lf" }
+                        )?;
                         records::string(out, &path.to_string_lossy(), true)?;
                         out.write_char('}')?;
                     }
@@ -2324,7 +2359,7 @@ pub(super) fn admission(
                     edition,
                     text: located,
                     detail: args.detail,
-                    annotation: args.format == Format::Github,
+                    annotation: args.format.annotates(),
                 };
                 let lines = source
                     .changed
@@ -2371,13 +2406,19 @@ pub(super) fn admission(
                         &source.display,
                         "error",
                         range.as_ref(),
-                        // A GitHub title would percent-encode a comma.
-                        &group.ids.join(if args.format == Format::Github {
-                            " "
-                        } else {
-                            ", "
-                        }),
-                        &group.message,
+                        // A GitHub title would percent-encode a comma; a SARIF result has one
+                        // rule, and the message names the others.
+                        &match args.format {
+                            Format::Github => group.ids.join(" "),
+                            Format::Sarif => group.ids.first().cloned().unwrap_or_default(),
+                            _ => group.ids.join(", "),
+                        },
+                        &match (args.format, group.ids.get(1..)) {
+                            (Format::Sarif, Some(rest)) if !rest.is_empty() => {
+                                format!("{} (also {})", group.message, rest.join(", "))
+                            }
+                            _ => group.message.clone(),
+                        },
                     )?;
                     if args.detail && text(args) {
                         writeln!(out, "    what to do: {}", group.next_step)?;
@@ -2397,16 +2438,8 @@ pub(super) fn admission(
                 for message in left_out {
                     if text(args) {
                         writeln!(out, "  {message}")?;
-                    } else if args.format == Format::Github {
-                        diagnostic::line(
-                            out,
-                            diagnostic::Style::Github,
-                            &source.display,
-                            args.github_level,
-                            None,
-                            "text-inspect",
-                            &message,
-                        )?;
+                    } else if args.format.annotates() {
+                        annotation(out, args, &source.display, &message)?;
                     }
                 }
                 if text(args) {
@@ -2431,9 +2464,14 @@ pub(super) fn admission(
             Written::File(path, bytes) => {
                 writeln!(
                     out,
-                    "  wrote {bytes} byte{} to {}",
+                    "  wrote {bytes} byte{} to {}{}",
                     s(bytes),
-                    super::quote(path)
+                    super::quote(path),
+                    if args.crlf {
+                        ", the accepted text with each line ending written as CR LF"
+                    } else {
+                        ""
+                    }
                 )?;
             }
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
@@ -2844,7 +2882,7 @@ pub(super) fn review(
         let items = review.locations().items();
         let kept = cut.keep(items.len(), usize::MAX, 0);
         let items = items.get(..kept).unwrap_or(items);
-        let shown = if args.detail || args.format == Format::Github {
+        let shown = if args.detail || args.format.annotates() {
             let listed = items.iter().filter(|l| l.class().is_warning()).count();
             // The review keeps its best-ranked locations; they are listed in position order.
             let mut ordered: Vec<&ReviewLocation> = items.iter().collect();
@@ -2860,7 +2898,7 @@ pub(super) fn review(
             }
             listed
         } else {
-            review_rows(out, source, edition, review, items)?
+            review_rows(out, args, source, edition, review, items)?
         };
         file_checks(out, args, edition, &source.display, &mut locator, checks)?;
         github_further(
@@ -2951,6 +2989,7 @@ pub(super) fn review(
 /// how many locations have it. Returns how many locations the lines show.
 fn review_rows(
     out: &mut impl Write,
+    args: &Args,
     source: &Source<'_>,
     edition: Edition,
     review: &Review,
@@ -2987,7 +3026,7 @@ fn review_rows(
         });
         diagnostic::line(
             out,
-            diagnostic::Style::Text,
+            text_style(args),
             &source.display,
             "warning",
             position,
@@ -3053,12 +3092,7 @@ fn review_location(
     location: &ReviewLocation,
 ) -> fmt::Result {
     let mut message = String::new();
-    location_sample(
-        &mut message,
-        edition,
-        location,
-        args.format != Format::Github,
-    )?;
+    location_sample(&mut message, edition, location, !args.format.annotates())?;
     let secondary: Vec<&str> = location.secondary().iter().map(ReviewReason::id).collect();
     if !secondary.is_empty() {
         write!(message, " (also: {})", secondary.join(", "))?;
@@ -3237,8 +3271,7 @@ pub(super) fn terminal(
                 .iter()
                 .find(|f| f.kind == *kind && f.source == *span)
         });
-        let listed: Vec<&super::terminal::Finding> = if args.detail || args.format == Format::Github
-        {
+        let listed: Vec<&super::terminal::Finding> = if args.detail || args.format.annotates() {
             check.findings.iter().take(kept).collect()
         } else {
             worst.into_iter().collect()
@@ -3608,6 +3641,9 @@ pub(super) fn input_error(
     let _ = match args.format {
         Format::Text => Ok(()),
         Format::Github => diagnostic::github_error(out, Some(&source.display), message),
+        Format::Sarif => {
+            diagnostic::sarif_result(out, &source.display, "error", None, "text-inspect", message)
+        }
         Format::Json | Format::Jsonl => (|| {
             write!(
                 out,
@@ -3642,6 +3678,9 @@ pub(super) fn skipped(
     let _ = match args.format {
         Format::Text => writeln!(out, "{}: {message}", source.display),
         Format::Github => diagnostic::github_notice(out, &source.display, &message),
+        Format::Sarif => {
+            diagnostic::sarif_result(out, &source.display, "note", None, "text-inspect", &message)
+        }
         Format::Json | Format::Jsonl => (|| {
             write!(
                 out,
@@ -3722,6 +3761,45 @@ pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tal
         }
         _ => writeln!(out, "{message}"),
     }
+}
+
+/// The start of a SARIF log, up to its results: one run of text-inspect, whose columns count
+/// Unicode scalars.
+pub(super) fn sarif_head(out: &mut impl Write) -> fmt::Result {
+    write!(
+        out,
+        "{{\"$schema\":\"https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json\",\
+         \"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"text-inspect\",\
+         \"informationUri\":\"https://github.com/eliask/integrity\",\"version\":\"{}\"}}}},\
+         \"columnKind\":\"unicodeCodePoints\",\"results\":[",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// The end of a SARIF log: the invocation, with the run's exit status and, for a run that ended
+/// in an error, its message. A run that only found something succeeded.
+pub(super) fn sarif_end(out: &mut impl Write, exit: u8, error: Option<&str>) -> fmt::Result {
+    write!(
+        out,
+        "],\"invocations\":[{{\"executionSuccessful\":{},\"exitCode\":{exit}",
+        exit <= 1
+    )?;
+    if let Some(message) = error.filter(|message| !message.is_empty()) {
+        out.write_str(
+            ",\"toolExecutionNotifications\":[{\"level\":\"error\",\"message\":{\"text\":",
+        )?;
+        let mut message = message;
+        if message.len() > super::ERROR_MESSAGE_BYTES {
+            let mut end = super::ERROR_MESSAGE_BYTES;
+            while !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message = message.get(..end).unwrap_or_default();
+        }
+        records::string(out, &format!("text-inspect: {message}"), true)?;
+        out.write_str("}}]")?;
+    }
+    out.write_str("}]}]}\n")
 }
 
 /// `checked 3 inputs: 2 passed, 1 refused`: the last line of a batch's text report.
