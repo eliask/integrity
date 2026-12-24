@@ -168,7 +168,7 @@ pub(super) fn run_explain(
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         let error = super::with_size(error, super::file_size(file));
-        return super::stop(out, args, head, &[("path", file)], error);
+        return super::stop(out, args, head, &[("path", file)], error, input.len());
     }
     if let Some(span) = &range
         && span.end > input.len()
@@ -183,7 +183,7 @@ pub(super) fn run_explain(
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let admission = match policy.admit(encoding.to_input(&input), &options) {
         Ok(admission) => admission,
-        Err(error) => return super::stop(out, args, head, &[("path", file)], error),
+        Err(error) => return super::stop(out, args, head, &[("path", file)], error, input.len()),
     };
     let status = match &admission {
         Admission::Pass(_) => Status::Pass,
@@ -234,6 +234,7 @@ impl Explained<'_> {
             self.admission,
             self.input,
             true,
+            Some(None),
         )?;
         if let Some(range) = self.range
             && let Some(slice) = self.input.get(range.clone())
@@ -280,7 +281,7 @@ impl Explained<'_> {
                 if refused.at() == CheckPoint::Ingress {
                     utf16_hint(out, self.input, self.encoding)?;
                 }
-                out.write_str("  refused  at ")?;
+                out.write_str("  refused")?;
                 human_refusal_counts(out, refused)?;
                 out.write_char('\n')?;
             }
@@ -363,7 +364,7 @@ impl Explained<'_> {
                 }
                 further_violations(out, kept, refused, self.args.findings_cap)?;
                 if self.args.full_source && cut.detail() {
-                    human_diagnostic(out, refused)?;
+                    human_diagnostic(out, self.args, refused)?;
                 }
             }
         }

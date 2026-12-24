@@ -1,0 +1,59 @@
+# A composite action for the pull-request check in ../text-inspect.yml, for repositories that
+# would rather call one step. The caller checks out with fetch-depth: 0 first:
+#
+#   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+#     with:
+#       fetch-depth: 0
+#       persist-credentials: false
+#   - uses: eliask/integrity/examples/github/text-inspect-action@COMMIT
+#
+# Inputs reach the shell through env, never through ${{ }} inside run, so no input value can
+# become a command.
+name: text-inspect
+description: Fail a pull request that adds hidden characters, direction controls or terminal controls.
+inputs:
+  policy:
+    description: A preset or a policy file. Empty means .text-policy when the repository has one, else source@1.
+    default: ''
+  base:
+    description: The commit to compare with. Empty means the pull request's base.
+    default: ''
+  exclude:
+    description: Paths to leave out, one git pathspec per line, such as tests/fixtures.
+    default: ''
+  ref:
+    description: The branch or commit of eliask/integrity to build text-inspect from.
+    default: master
+runs:
+  using: composite
+  steps:
+    - name: Install text-inspect
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: |
+        rustup toolchain install 1.95.0 --profile minimal --no-self-update
+        if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then from=(--rev "$REF"); else from=(--branch "$REF"); fi
+        cargo +1.95.0 install --locked --git https://github.com/eliask/integrity "${from[@]}" text-policy --bin text-inspect
+    - name: Check the lines this pull request adds
+      shell: bash
+      env:
+        POLICY: ${{ inputs.policy }}
+        BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+        EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        policy=$POLICY
+        if [ -z "$policy" ]; then
+          policy=source@1
+          if [ -f .text-policy ]; then policy=.text-policy; fi
+        fi
+        pathspecs=(.)
+        while IFS= read -r path; do
+          if [ -n "$path" ]; then pathspecs+=(":(exclude)$path"); fi
+        done <<< "$EXCLUDE"
+        git diff -U0 --no-color "$BASE"...HEAD -- "${pathspecs[@]}" > "$RUNNER_TEMP/change.diff"
+        status=0
+        text-inspect --policy "$policy" --skip-binary --changed-lines "$RUNNER_TEMP/change.diff" \
+          --format github | tee "$RUNNER_TEMP/text-inspect.log" || status=$?
+        { echo '### text-inspect'; grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true; } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

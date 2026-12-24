@@ -1,0 +1,46 @@
+# Fail a pull request that adds hidden characters, direction controls or terminal controls.
+# Copy this file to .github/workflows/text-inspect.yml. Each finding on a line the pull request
+# adds is annotated on that line; findings on lines it did not touch are counted in one notice
+# and do not fail the check. The policy is .text-policy when the repository has one, else
+# source@1. Guide: text-policy/docs/recipes.md#check-a-pull-request in eliask/integrity.
+name: text-inspect
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  text-inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Until a release ships text-inspect, build it from source. Pin a commit with --rev
+      # instead of --branch for a check that cannot change under you. Once a release exists,
+      # download text-inspect-TAG-x86_64-unknown-linux-musl.tar.gz from it and check the
+      # .sha256 file beside it with sha256sum -c instead.
+      - name: Install text-inspect
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cargo +1.95.0 install --locked --git https://github.com/eliask/integrity --branch master text-policy --bin text-inspect
+      - name: Check the lines this pull request adds
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          policy=source@1
+          if [ -f .text-policy ]; then policy=.text-policy; fi
+          # Leave out files that hold such characters on purpose; see the guide's pathspecs.
+          git diff -U0 --no-color "$BASE"...HEAD -- . \
+            ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' \
+            > "$RUNNER_TEMP/change.diff"
+          status=0
+          text-inspect --policy "$policy" --skip-binary --changed-lines "$RUNNER_TEMP/change.diff" \
+            --format github | tee "$RUNNER_TEMP/text-inspect.log" || status=$?
+          # The summary lines name no file and quote no text, so they are safe as Markdown.
+          { echo '### text-inspect'; grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -80,7 +80,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let output = pipe(&args, "Hyvää päivää!".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(report.field("label").text(), "prose@1 (latin-text@1)");
     assert_eq!(report.field("outcome").text(), "pass");
@@ -268,11 +268,9 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     );
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
-    assert_eq!(
-        report.field("label").text(),
-        "Selected checks (rejects controls-except-tab-lf@1, repairs cr@1, repairs non-nfc@1, latin-text@1, 2 to 5 graphemes)"
-    );
+    assert_eq!(report.field("schema").num(), 10);
+    // A policy file is named by its file.
+    assert_eq!(report.field("label").text(), path_str);
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
     assert_eq!(report.field("accepted").field("repairs").list().len(), 2);
@@ -305,7 +303,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "admit");
-    assert_eq!(report.field("label").text(), "label@1 (latin-text@1)");
+    assert_eq!(report.field("label").text(), path_str);
 
     // Modifiers change a policy file's policy after it is read, whatever their order, and the
     // label says it was modified.
@@ -368,7 +366,7 @@ fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap()
     let output = pipe(&["measure", "--format=json"], "Cafe\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "measure");
     assert!(report.get("label").is_none());
     assert_eq!(report.field("outcome").text(), "pass");
@@ -483,7 +481,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         text(&human),
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
-         replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
 
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
@@ -495,8 +493,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 \
-         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let quiet = pipe(&["--repair", "non-nfc@1", "--write", "--quiet"], input);
     assert_eq!(quiet.stdout, "Café".as_bytes());
@@ -760,7 +757,7 @@ fn reports_name_the_operation_and_the_label_once() {
     ] {
         let json = pipe(&[args, &["--format=json"]].concat(), b"Hello");
         let report = Json::parse(&json.stdout);
-        assert_eq!(report.field("schema").num(), 9, "{args:?}");
+        assert_eq!(report.field("schema").num(), 10, "{args:?}");
         assert_eq!(report.field("operation").text(), operation, "{args:?}");
         assert_eq!(report.get("label").map(Json::text), label, "{args:?}");
 
@@ -821,7 +818,7 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(clear.status.code(), Some(0));
     assert_eq!(
         text(&clear),
-        "<stdin>: no inspection warnings\n  UTF-8, 11 characters, 1 line; pasted at a shell \
+        "<stdin>: no inspection warnings\n  UTF-8, 11 graphemes, 1 line; pasted at a shell \
          prompt, each line break runs a line (text-inspect target terminal-paste says what a paste \
          would do)\n"
     );
@@ -829,7 +826,7 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     let one = pipe(&[], b"plain text");
     assert_eq!(
         text(&one),
-        "<stdin>: no inspection warnings\n  UTF-8, 10 characters, 1 line\n"
+        "<stdin>: no inspection warnings\n  UTF-8, 10 graphemes, 1 line\n"
     );
 }
 
@@ -934,8 +931,8 @@ fn compare_reports_a_length_difference_with_source_detail() {
     assert_eq!(
         text(&output),
         "compare: bytes differ at byte 4 (before ends there; after is 6 bytes) | 1 difference: 1 \
-         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd\n  \
-         \x20           ^\n  After   abcdef\n              ^\n"
+         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd[[]]\n  After   \
+         abcd[[e]]f\n"
     );
 
     let _ = std::fs::remove_file(a);
@@ -1138,8 +1135,8 @@ fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
         let stderr = std::str::from_utf8(&output.stderr).unwrap();
         assert!(
             stderr.contains(
-                "stopped: the accepted text is longer than the 3-byte output cap; raise \
-                 --output-bytes"
+                "stopped: the accepted text, or a text the check makes on the way to it, is longer \
+                 than the 3-byte output cap; raise --output-bytes"
             ),
             "{stderr}"
         );
@@ -1579,7 +1576,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["-o", "out.txt", "--reject", "cr@1", file, file][..],
-            "--write, -o and --in-place write the result for one input",
+            "--write and -o write the result for one input; --in-place replaces each of several",
         ),
         (
             &["anatomy", file, file][..],
@@ -1591,7 +1588,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["--format", "xml", file][..],
-            "expected text, json, jsonl or github",
+            "expected text, json, jsonl, github or sarif",
         ),
         (&["--null", file][..], "--null applies only to --files-from"),
         (
@@ -1692,7 +1689,7 @@ fn usage_errors_name_the_real_problem() {
                 "any:invisibles@1=reject:tag-payloads@1=reject",
                 file,
             ][..],
-            "a short form is PRESET:REPERTOIRE:SETTINGS in that order",
+            "settings are joined by commas, not colons, but a colon joins two at byte 23",
         ),
         (
             &[
@@ -1884,6 +1881,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
     let listing: Vec<Vec<&str>> = reference
         .lines()
         .skip_while(|line| !line.starts_with("Rules"))
+        .take_while(|line| !line.starts_with("Caps"))
         .filter(|line| line.starts_with(' '))
         .map(|line| {
             line.split_whitespace()
@@ -2075,7 +2073,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     );
     assert!(
         text(&output)
-            .contains(": refused: 2 places (scalars: 2, maximum 1; utf16: 2, maximum 1)\n"),
+            .contains(": refused: 2 places (scalars: 2, maximum 1; UTF-16 units: 2, maximum 1)\n"),
         "{}",
         text(&output)
     );
@@ -2085,7 +2083,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
     assert_eq!(
         text(&output),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let output = pipe(
         &[
@@ -2104,9 +2102,9 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         &["--repair", "non-nfc@1", "--detail", "-"],
         "e\u{0301}".as_bytes(),
     );
-    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster | edition "));
+    assert!(text(&output).starts_with("<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) | output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme | edition "));
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
-    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 character, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
+    assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 grapheme, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
 
     // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
     let many = "\u{202E}".repeat(100);
@@ -2186,7 +2184,7 @@ fn utf16_input_gets_a_hint_and_explain_names_its_units() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output).contains("  UTF-16LE, "), "{}", text(&output));
     assert!(
-        text(&output).contains(" characters, 1 line; pasted at a shell prompt"),
+        text(&output).contains(" graphemes, 1 line; pasted at a shell prompt"),
         "{}",
         text(&output)
     );
@@ -2589,7 +2587,7 @@ fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
     let json_out = pipe(&["anatomy", "--format=json"], input);
     assert_eq!(json_out.status.code(), Some(0));
     let report = Json::parse(&json_out.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "anatomy");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("decode_status").text(), "complete");
@@ -2816,8 +2814,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(
         text(&human),
-        "explain: PASS | Selected checks (repairs non-nfc@1)\n\
-         \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme cluster\n\
+        "explain: pass | Selected checks (repairs non-nfc@1)\n\
+         \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
          \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
@@ -2826,7 +2824,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let json = pipe(&["explain", "--repair", "non-nfc@1", "--format=json"], nfd);
     assert_eq!(json.status.code(), Some(0));
     let report = Json::parse(&json.stdout);
-    assert_eq!(report.field("schema").num(), 9);
+    assert_eq!(report.field("schema").num(), 10);
     assert_eq!(report.field("operation").text(), "explain");
     assert_eq!(
         report.field("label").text(),
@@ -2884,9 +2882,9 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(!ref_out.stdout.contains(&0x07));
     assert_eq!(
         text(&ref_out),
-        "explain: REFUSE (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
+        "explain: refused (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
          controls@1)\n\
-         \x20 refused  at the candidate check: 2 violations (bidi-controls@1 1; controls@1 1)\n\
+         \x20 refused: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
          \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
          \x20          original hex: E2 80 AE\n\
@@ -2952,8 +2950,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(stop_out.status.code(), Some(3));
     assert_eq!(
         text(&stop_out),
-        "explain: STOPPED: needs more working storage than the 0-byte storage cap; raise \
-         --storage-bytes\n"
+        "explain: stopped: needs more working storage than the 0-byte storage cap; raise \
+         --storage-bytes, to at most 66400, the default for an input of this length\n"
     );
 
     let stop_json = pipe(
@@ -2997,7 +2995,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let ib_stdout = text(&ib_out);
     assert!(
         ib_stdout.contains(
-            "explain: NOT EVALUATED: standard input is longer than the 2-byte input cap; to \
+            "explain: not evaluated: standard input is longer than the 2-byte input cap; to \
              check it, raise --input-bytes"
         ),
         "{ib_stdout}"
@@ -3086,7 +3084,7 @@ fn explain_gives_the_refused_value_only_with_detail() {
     assert!(capped.stderr.is_empty());
     assert_eq!(
         text(&capped),
-        "explain: STOPPED: the report does not fit the 16-byte report cap; raise --report-bytes\n"
+        "explain: stopped: the report does not fit the 16-byte report cap; raise --report-bytes\n"
     );
 }
 
@@ -3179,7 +3177,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     );
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.starts_with("explain: REFUSE"), "{stdout}");
+    assert!(stdout.starts_with("explain: refused"), "{stdout}");
     assert!(
         stdout
             .lines()
@@ -3214,8 +3212,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 \
-         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let printed = command()
         .args([
@@ -3381,11 +3378,11 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
-         checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
+         checked 3 inputs: 1 passed, 1 unreadable, 1 refused\n"
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
-        "text-inspect: cannot read \"missing.rs\" (No such file or directory (os error 2))\n"
+        "text-inspect: cannot read \"missing.rs\" (No such file or directory)\n"
     );
     let output = run(
         &[
@@ -3421,7 +3418,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
         let output = run(&args, list);
         assert_eq!(output.status.code(), Some(1));
         let envelope = Json::parse(&output.stdout);
-        assert_eq!(envelope.field("schema").num(), 9);
+        assert_eq!(envelope.field("schema").num(), 10);
         assert_eq!(envelope.field("inputs").num(), 3);
         assert_eq!(envelope.field("exit").num(), 1);
         assert_eq!(envelope.field("outcomes").field("pass").num(), 2);
@@ -3533,8 +3530,8 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         text(&output),
         "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
-         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
-         checked 3 inputs: 1 refuse, 1 pass, 1 error\n"
+         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory)\n\
+         checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n"
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log.
     let output = pipe(
@@ -3551,7 +3548,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     );
     assert_eq!(
         text(&output),
-        "::warning file=evil\\u{001B}[31m\\u{000A}%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
+        "::warning file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
          START OF HEADING\n"
     );
     let _ = std::fs::remove_dir_all(dir);
@@ -3698,7 +3695,7 @@ fn every_error_is_a_json_document_under_json_formats() {
         assert_eq!(output.status.code(), Some(exit), "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}");
         let report = Json::parse(&output.stdout);
-        assert_eq!(report.field("schema").num(), 9);
+        assert_eq!(report.field("schema").num(), 10);
         assert_eq!(report.field("outcome").text(), "error", "{args:?}");
         assert_eq!(
             Some(report.field("exit").num()),
@@ -3879,7 +3876,7 @@ fn caps_each_mean_one_thing_and_a_check_is_not_charged_for_a_copy() {
     );
     assert_eq!(output.status.code(), Some(3));
     assert!(
-        text(&output).contains("stopped: the accepted text is longer than the 2-byte output cap"),
+        text(&output).contains("stopped: the accepted text, or a text the check makes on the way to it, is longer than the 2-byte output cap"),
         "{}",
         text(&output)
     );
@@ -3895,7 +3892,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     let report = text(&detail);
     assert!(
         report.contains(&format!(
-            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
+            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}[[\\u{{202E}}]]{}...\n",
             "a".repeat(60),
             "b".repeat(60)
         )),
@@ -4021,6 +4018,8 @@ fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Replacing a file needs its links and identity, which this platform shows.
+#[cfg(unix)]
 #[test]
 fn writing_to_a_file_never_loses_text() {
     let dir = scratch(
@@ -4272,9 +4271,9 @@ fn reports_group_what_repeats_and_list_every_limit() {
     assert_eq!(
         lines,
         [
-            "  30 changes [line-end-whitespace@1]: removed \"  \"",
-            "  30 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)",
-            "<stdin>:1:5: change[line-end-whitespace@1]: removed \"  \"",
+            "  30 changes [line-end-whitespace@1]: removed 2 x U+0020 SPACE",
+            "  30 changes [cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)",
+            "<stdin>:1:5: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE",
             "  59 further changes not listed",
         ]
     );
@@ -4307,7 +4306,7 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         "{report}"
     );
     assert!(
-        report.ends_with("checked 4 inputs: 1 pass, 2 skipped, 1 refuse\n"),
+        report.ends_with("checked 4 inputs: 1 passed, 2 skipped, 1 refused\n"),
         "{report}"
     );
     let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..3]].concat());
@@ -4466,32 +4465,52 @@ mod hostile {
     /// findings, changes, refusals and cleaning hints.
     const CONTENT: &[u8] = b"ok\tx\x03y a\xe2\x80\x8bb  c\r\n\x1b]0;T\x07 \x1b[31m \xc2\x9b \xe2\x80\xae \
         \xe2\x81\xa6 \x7f \xe2\x80\xa8 \xef\xbb\xbf\n\xf3\xa0\x81\x93\xf3\xa0\x80\x9b\xf3\xa0\x81\x99 \
-        ::error::x %0A p\xd0\xb0ypal\n";
+        ::error::x %0A p\xd0\xb0ypal\ne\xcc\x81 \xf0\x9f\x98\x80 \xd7\xa9\xd7\x9c \xd8\xa7 a\xc2\xa0b \xe2\x80\x9cq\xe2\x80\x9d\n";
 
     fn os(parts: &[&[u8]]) -> OsString {
         OsString::from_vec(parts.concat())
     }
 
-    /// A character that must never reach a terminal or a log raw: a control other than LF, a
-    /// format, surrogate, private-use or unassigned character, or a line or paragraph separator.
+    /// A character that must never reach a terminal or a log raw, the safety set: a control
+    /// other than LF, a format, surrogate, private-use or unassigned character, a separator other
+    /// than U+0020, a default-ignorable character, a variation selector or a noncharacter.
     fn hazard(c: char) -> bool {
-        if c == '\n' {
+        if c == '\n' || c == ' ' {
             return false;
         }
-        let edition = text_policy::Edition::newest().unwrap();
-        edition
-            .unicode()
-            .general_category(c)
-            .is_none_or(|gc| gc.code().starts_with('C') || matches!(gc.code(), "Zl" | "Zp"))
+        let data = text_policy::Edition::newest().unwrap().unicode();
+        let classes = data.scalar_classes(c);
+        [
+            bounded_unicode::ScalarClasses::DEFAULT_IGNORABLE,
+            bounded_unicode::ScalarClasses::VARIATION_SELECTOR,
+            bounded_unicode::ScalarClasses::NONCHARACTER,
+        ]
+        .into_iter()
+        .any(|class| classes.contains(class))
+            || data
+                .general_category(c)
+                .is_none_or(|gc| gc.code().starts_with(['C', 'Z']))
     }
 
-    /// The first raw hazard in `bytes`, if any, with the text around it.
-    fn raw_hazard(bytes: &[u8]) -> Option<String> {
+    /// A character the text format escapes unless --raw-unicode is given: a combining mark, an
+    /// emoji or a letter of a right-to-left script, here the ones the sweep's content holds.
+    fn display_dependent(c: char) -> bool {
+        matches!(
+            c,
+            '\u{0301}' | '\u{1F600}' | '\u{05E9}' | '\u{05DC}' | '\u{0627}'
+        )
+    }
+
+    /// The first raw hazard in `bytes`, if any, with the text around it; for a terminal, a
+    /// character whose display depends on it counts too.
+    fn raw_hazard(bytes: &[u8], terminal: bool) -> Option<String> {
         let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
             Err(error) => return Some(format!("malformed UTF-8 at byte {}", error.valid_up_to())),
         };
-        let (at, c) = text.char_indices().find(|&(_, c)| hazard(c))?;
+        let (at, c) = text
+            .char_indices()
+            .find(|&(_, c)| hazard(c) || (terminal && display_dependent(c)))?;
         let start = text.floor_char_boundary(at.saturating_sub(60));
         Some(format!(
             "U+{:04X} after {:?}",
@@ -4527,7 +4546,7 @@ mod hostile {
         }
     }
 
-    const FORMATS: [&str; 4] = ["text", "json", "jsonl", "github"];
+    const FORMATS: [&str; 5] = ["text", "json", "jsonl", "github", "sarif"];
 
     /// The operations each input goes through, before the input and the format.
     fn checks() -> Vec<Vec<&'static [u8]>> {
@@ -4593,11 +4612,36 @@ mod hostile {
             ],
         );
         std::fs::write(dir.join(&name), CONTENT).unwrap();
+        // A diff that changes the hostile file on its first line and ok.txt, with the name in
+        // git's C quoting.
+        let mut quoted = b"\"b/".to_vec();
+        for &byte in name.as_bytes() {
+            match byte {
+                b'"' | b'\\' => quoted.extend([b'\\', byte]),
+                b' '..=b'~' => quoted.push(byte),
+                _ => quoted.extend(format!("\\{byte:03o}").into_bytes()),
+            }
+        }
+        quoted.push(b'"');
+        let change = [
+            &b"--- a/x\n+++ "[..],
+            &quoted,
+            b"\n@@ -1 +1 @@\n-x\n+y\n--- a/ok.txt\n+++ b/ok.txt\n@@ -1 +1 @@\n-x\n+ok\n",
+        ]
+        .concat();
+        std::fs::write(dir.join("change.diff"), change).unwrap();
         let mut groups: Vec<Vec<Run>> = Vec::new();
         let mut group = |dir: &Path, base: Vec<OsString>, stdin: &[u8], formats: &[&str]| {
             groups.push(
                 formats
                     .iter()
+                    // SARIF results come from the operations that check many inputs.
+                    .filter(|format| {
+                        **format != "sarif"
+                            || !base.first().is_some_and(|op| {
+                                op == "compare" || op == "anatomy" || op == "explain"
+                            })
+                    })
                     .map(|format| {
                         let mut args = vec![OsString::from("--format"), OsString::from(format)];
                         args.extend(base.iter().cloned());
@@ -4641,6 +4685,19 @@ mod hostile {
                 os(&[b"ok.txt"]),
             ],
             vec![os(&[b"--files-from"]), os(&[b"/dev/null"])],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--changed-lines"]),
+                os(&[b"change.diff"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--changed-lines"]),
+                os(&[b"change.diff"]),
+            ],
             vec![
                 os(&[b"--policy"]),
                 os(&[b"source@1"]),
@@ -4836,6 +4893,50 @@ mod hostile {
                 group(&dir, base, b"", &FORMATS);
             }
         }
+        // Raw letters in the text format: the safety set stays escaped. Colour adds only the
+        // sequences of its table.
+        for base in [
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--detail"]),
+                name.clone(),
+                os(&[b"bad.txt"]),
+            ],
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--color"]),
+                os(&[b"always"]),
+                os(&[b"--input-bytes"]),
+                os(&[b"4"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"--raw-unicode"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"--raw-unicode"]),
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+            ],
+        ] {
+            group(&dir, base, b"", &FORMATS[..1]);
+        }
         // Writing: the report goes to standard error beside the accepted bytes.
         for base in [
             vec![
@@ -4852,6 +4953,14 @@ mod hostile {
                 os(&[b"U+0003"]),
                 os(&[b"--write"]),
                 name.clone(),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--line-endings"]),
+                os(&[b"crlf"]),
+                os(&[b"--write"]),
+                os(&[b"repair.txt"]),
             ],
         ] {
             group(&dir, base, b"", &FORMATS[..1]);
@@ -4890,10 +4999,44 @@ mod hostile {
                 ("stdout", &one.output.stdout, !one.writes_bytes),
                 ("stderr", &one.output.stderr, true),
             ];
+            // A text report and every standard error reach a terminal.
+            let text_format = one.args.get(1).is_some_and(|format| format == "text")
+                && !one.args.iter().any(|arg| arg == "--raw-unicode");
+            let coloured = one
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "--color" && pair[1] == "always");
             for (stream, bytes, checked) in streams {
-                if let (true, Some(found)) = (checked, raw_hazard(bytes)) {
+                let terminal = stream == "stderr" || text_format;
+                // With --color always, the only escape sequences are those of its table.
+                let mut bytes = bytes.clone();
+                if coloured {
+                    for code in SGR {
+                        bytes = replace(&bytes, code.as_bytes());
+                    }
+                }
+                if let (true, Some(found)) = (checked, raw_hazard(&bytes, terminal)) {
                     leaks.push(format!("{:?} {stream}: {found}", one.args));
                 }
+            }
+            // The content's U+0430 in `paypal` is a finding of inspect and label@1, so every
+            // excerpt of their reports escapes it, even an excerpt of another finding on its
+            // line, as the line break after it.
+            let arg = |word: &str| one.args.iter().any(|arg| arg == word);
+            let finds_the_letter = arg("label@1")
+                || (!arg("--policy")
+                    && ![
+                        "measure", "anatomy", "target", "compare", "clean", "facts", "help",
+                    ]
+                    .iter()
+                    .any(|op| arg(op)));
+            if text_format
+                && arg("--detail")
+                && !arg("--full-source")
+                && finds_the_letter
+                && String::from_utf8_lossy(&one.output.stdout).contains('\u{0430}')
+            {
+                leaks.push(format!("{:?} stdout: a raw U+0430 in an excerpt", one.args));
             }
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -4904,6 +5047,24 @@ mod hostile {
             leaks.len(),
             leaks.join("\n")
         );
+    }
+
+    /// The colour codes of --color, the only escape sequences a report may write.
+    const SGR: [&str; 5] = ["\x1b[1;31m", "\x1b[33m", "\x1b[36m", "\x1b[32m", "\x1b[0m"];
+
+    /// `bytes` without each occurrence of `code`.
+    fn replace(bytes: &[u8], code: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if rest.starts_with(code) {
+                rest = &rest[code.len()..];
+            } else {
+                out.push(rest[0]);
+                rest = &rest[1..];
+            }
+        }
+        out
     }
 
     /// The exit statuses the documented table holds.
@@ -4936,6 +5097,29 @@ mod hostile {
                     faults.push(format!("{:?}: exit {code:?}", one.args));
                     continue;
                 }
+                // A SARIF log is one document whose invocation carries the exit status.
+                if one.args.get(1).is_some_and(|f| f == "sarif")
+                    && !one.output.stdout.is_empty()
+                    && !one
+                        .args
+                        .iter()
+                        .any(|arg| arg == "--help" || arg == "help" || arg == "--version")
+                {
+                    match std::panic::catch_unwind(|| Json::parse(&one.output.stdout)) {
+                        Ok(log) => {
+                            let invocation =
+                                &log.field("runs").list()[0].field("invocations").list()[0];
+                            let logged = invocation.field("exitCode").num();
+                            if Some(i32::try_from(logged).unwrap()) != code {
+                                faults.push(format!(
+                                    "{:?}: SARIF exitCode {logged}, exit {code:?}",
+                                    one.args
+                                ));
+                            }
+                        }
+                        Err(_) => faults.push(format!("{:?}: not a SARIF document", one.args)),
+                    }
+                }
                 let json = one.args.get(1).is_some_and(|f| f == "json" || f == "jsonl")
                     || one.args.first().is_some_and(|f| f == "facts");
                 // Help and version pages are pages whatever the format.
@@ -4964,7 +5148,11 @@ mod hostile {
                     let mut found = Vec::new();
                     outcomes(&doc, &mut found);
                     for (outcome, exit) in found {
-                        if matches!(outcome, "pass" | "clear" | "skipped") != (exit == 0) {
+                        if matches!(
+                            outcome,
+                            "pass" | "clear" | "skipped" | "pass-on-changed-lines"
+                        ) != (exit == 0)
+                        {
                             faults.push(format!(
                                 "{:?}: outcome {outcome} with exit {exit}",
                                 one.args
@@ -5176,7 +5364,7 @@ fn a_change_line_repeats_the_transform_as_typed() {
         "<stdin>:1:6: change[--ascii-punctuation]: replaced U+2013 EN DASH with U+002D \
          HYPHEN-MINUS\n",
         "<stdin>:1:8: change[--remove controls-except-tab-line-endings]: removed U+0007 BELL\n",
-        "<stdin>:1:11: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n",
+        "<stdin>:1:11: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n",
     ] {
         assert!(report.contains(line), "{line}in\n{report}");
     }
@@ -5508,7 +5696,7 @@ fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
     let detail = pipe(&["--detail", "-"], "invoice\u{202E}fdp.exe\n".as_bytes());
     assert!(
         text(&detail).contains(
-            "    invoice\\u{202E}fdp.exe\n           ^\n    stored as \"fdp.exe\", displays as \
+            "    invoice[[\\u{202E}]]fdp.exe\n    stored as \"fdp.exe\", displays as \
              \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
              stored.\n"
         ),
@@ -5561,5 +5749,719 @@ fn near_misses_get_a_suggestion_and_labels_and_anatomy_say_only_what_adds() {
             .filter(|line| line.contains("grapheme #"))
             .count(),
         2
+    );
+}
+
+/// A diff that adds line 3 of `a.rs` and line 1 of `b.rs`, and touches `c.rs` only on line 2.
+const CHANGE: &[u8] = b"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3 +3 @@\n-x\n+y\n\
+diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+z\n\
+diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+w\n\
+diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-v\n";
+
+#[test]
+fn changed_lines_report_and_fail_only_what_the_diff_adds() {
+    let dir = scratch(
+        "changed-lines",
+        &[
+            ("change.diff", CHANGE),
+            // A zero width space on line 1, which the diff does not touch, and an override on
+            // line 3, which it adds.
+            ("a.rs", "a\u{200B}b\nok\nc\u{202E}d\n".as_bytes()),
+            ("b.rs", "e\u{200B}f\n".as_bytes()),
+            ("c.rs", "g\u{200B}h\nok\n".as_bytes()),
+        ],
+    );
+    let run = |format: &str| {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", "source@1", "--changed-lines", "change.diff"])
+            .args(["--format", format])
+            .output()
+            .unwrap()
+    };
+    let out = run("text");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out),
+        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n\
+         a.rs:3:2: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
+         \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls --remove unexpected-invisibles a.rs\n\
+         b.rs: source@1: refused: 1 place on the changed lines\n\
+         b.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n\
+         \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove unexpected-invisibles b.rs\n\
+         c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
+         2 places in 2 files on lines the diff did not add were not reported; check the whole files to see them\n\
+         checked 3 inputs: 2 refused, 1 passed on the changed lines\n"
+    );
+    let github = run("github");
+    assert_eq!(github.status.code(), Some(1));
+    let lines: Vec<&str> = text(&github).lines().collect();
+    assert_eq!(lines.len(), 4, "{}", text(&github));
+    assert!(lines[0].starts_with("::warning file=a.rs,line=3,col=2,"));
+    assert!(lines[1].starts_with("::warning file=b.rs,line=1,col=2,"));
+    assert!(lines[2].starts_with("::notice title=text-inspect::2 places in 2 files"));
+    let json = run("json");
+    let doc = Json::parse(&json.stdout);
+    let results = doc.field("results").list();
+    let outcomes: Vec<&str> = results
+        .iter()
+        .map(|result| result.field("outcome").text())
+        .collect();
+    assert_eq!(outcomes, ["refuse", "refuse", "pass-on-changed-lines"]);
+    assert_eq!(results[2].field("exit").num(), 0);
+    let changed = results[0].field("changed_lines");
+    assert_eq!(changed.field("reported").num(), 1);
+    assert_eq!(changed.field("other").num(), 1);
+    assert_eq!(doc.field("changed_lines").field("other").num(), 2);
+    assert_eq!(
+        doc.field("changed_lines").field("other_inputs").num(),
+        1 + 1
+    );
+    // The diff from standard input gives the same report.
+    let piped = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "-"])
+        .stdin(std::fs::File::open(dir.join("change.diff")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(piped.stdout, out.stdout);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line() {
+    // 70 zero width spaces on line 1, untouched; the diff adds line 2, which holds nothing the
+    // policy refuses, but the refusal kept only 64 matches, all before it.
+    let many = "\u{200B}".repeat(70);
+    let file = format!("{many}\nok\n");
+    let early = format!("ok\n{many}\n");
+    let diff = b"--- a/f.rs\n+++ b/f.rs\n@@ -2 +2 @@\n-x\n+y\n";
+    let first = b"--- a/f.rs\n+++ b/f.rs\n@@ -1 +1 @@\n-x\n+y\n";
+    let dir = scratch(
+        "changed-lines-cut",
+        &[
+            ("f.rs", file.as_bytes()),
+            ("late.diff", diff),
+            ("first.diff", first),
+        ],
+    );
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "late.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("a refusal keeps its first 64 rule matches, and none is on a changed line, but later ones may be"),
+        "{}",
+        text(&out)
+    );
+    // When the changed line comes before the last kept match, the rest are after it.
+    std::fs::write(dir.join("f.rs"), early).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "first.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
+    let dir = scratch(
+        "lists",
+        &[
+            ("ok.txt", b"ok\n"),
+            ("list", b"ok.txt\r\n\nok.txt\n\ndir\ndangling\ndirlink\n"),
+            ("missing-list", b"missing.txt\n"),
+        ],
+    );
+    std::fs::create_dir(dir.join("dir")).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.join("dangling")).unwrap();
+    std::os::unix::fs::symlink("dir", dir.join("dirlink")).unwrap();
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let skipped = run(&[
+        "--policy",
+        "source@1",
+        "--skip-binary",
+        "--files-from",
+        "list",
+    ]);
+    assert_eq!(skipped.status.code(), Some(0));
+    assert_eq!(
+        text(&skipped),
+        "ok.txt: source@1: requirements met\n\
+         ok.txt: source@1: requirements met\n\
+         dir: skipped: not text (a directory)\n\
+         dangling: skipped: not text (a symbolic link to a file that does not exist)\n\
+         dirlink: skipped: not text (a symbolic link to a directory)\n\
+         checked 5 inputs: 2 passed, 3 skipped\n"
+    );
+    let unread = run(&["--policy", "source@1", "--files-from", "list"]);
+    assert_eq!(unread.status.code(), Some(2));
+    let errors = String::from_utf8(unread.stderr).unwrap();
+    assert!(
+        errors.contains("cannot read \"dir\" (a directory); text-inspect reads files and does not search directories: list the files with git ls-files -z or find -type f -print0"),
+        "{errors}"
+    );
+    assert!(errors.contains("cannot read \"dangling\" (a symbolic link to a file that does not exist); add --skip-binary"), "{errors}");
+    let missing = run(&["--files-from", "missing-list"]);
+    let errors = String::from_utf8(missing.stderr).unwrap();
+    assert!(errors.contains("the list names a file that does not exist, as git diff --name-only names deleted files unless given --diff-filter=d"), "{errors}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn near_miss_arguments_say_what_was_meant() {
+    let dir = scratch("near-miss", &[("-dash.txt", b"ok\n"), ("ok.txt", b"ok\n")]);
+    let error = |args: &[&str]| {
+        let out = command().current_dir(&dir).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert_eq!(
+        error(&["-dash.txt"]),
+        "text-inspect: unknown option \"-dash.txt\"; for the file of that name, put -- before it: text-inspect -- -dash.txt\n"
+    );
+    assert!(error(&["-nofile.txt"]).contains("put -- before a file name that starts with -"));
+    assert_eq!(
+        error(&["prose@1", "ok.txt"]),
+        "text-inspect: \"prose@1\" is a preset, not an operation; give it with --policy: text-inspect --policy prose@1 FILE...\n"
+    );
+    assert!(error(&["--policy", "prose@1", "-o", "-", "ok.txt"]).contains("use --write"));
+    assert!(error(&["--stdin-filename", "", "-"]).contains("its name is empty"));
+    assert!(
+        error(&["--changed-lines", "x.diff"])
+            .contains("--changed-lines needs a policy, since it reports what a policy refuses")
+    );
+    assert!(
+        error(&[
+            "--policy",
+            "source@1",
+            "--changed-lines",
+            "x.diff",
+            "ok.txt"
+        ])
+        .contains("takes its inputs from the diff")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
+    let line =
+        "caf\u{00E9} \u{05E9}\u{05DC} \u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a\u{200B}b\n";
+    let detail = pipe(&["--detail", "-"], line.as_bytes());
+    assert!(
+        text(&detail).contains(
+            "    caf\u{00E9} \\u{05E9}\\u{05DC} \\u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
+        ),
+        "{}",
+        text(&detail)
+    );
+    let raw = pipe(&["--detail", "--raw-unicode", "-"], line.as_bytes());
+    assert!(
+        text(&raw).contains(
+            // The emoji is a note of its own, so it stays escaped in every excerpt.
+            "    caf\u{00E9} \u{05E9}\u{05DC} \\u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
+        ),
+        "{}",
+        text(&raw)
+    );
+    let json = pipe(&["--raw-unicode", "--format", "json", "-"], line.as_bytes());
+    assert_eq!(json.status.code(), Some(2));
+    // A GitHub annotation names the real file: CR and LF in percent escapes, letters raw.
+    let named = pipe(
+        &[
+            "--format",
+            "github",
+            "--reject",
+            "controls@1",
+            "--stdin-filename",
+            "\u{05E9}\nx,\u{200B}.txt",
+            "-",
+        ],
+        b"\x01",
+    );
+    assert!(
+        text(&named).starts_with("::warning file=\u{05E9}%0Ax%2C\\u{200B}.txt,line=1,"),
+        "{}",
+        text(&named)
+    );
+}
+
+#[test]
+fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
+    let dir = scratch(
+        "serializations",
+        &[
+            ("bidi.rs", "a\u{202E}b\n".as_bytes()),
+            ("ok.rs", b"ok\n"),
+            ("crlf.txt", b"a\r\nb  \nc\n"),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let sarif = run(&[
+        "--format", "sarif", "--policy", "source@1", "bidi.rs", "ok.rs",
+    ]);
+    assert_eq!(sarif.status.code(), Some(1));
+    let log = Json::parse(&sarif.stdout);
+    assert_eq!(log.field("version").text(), "2.1.0");
+    let runs = log.field("runs").list();
+    assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
+    let results = runs[0].field("results").list();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
+    assert_eq!(results[0].field("level").text(), "error");
+    assert_eq!(
+        results[0].field("message").field("text").text(),
+        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles@1)"
+    );
+    let location = &results[0].field("locations").list()[0].field("physicalLocation");
+    assert_eq!(
+        location.field("artifactLocation").field("uri").text(),
+        "bidi.rs"
+    );
+    assert_eq!(location.field("region").field("startColumn").num(), 2);
+    let invocation = &runs[0].field("invocations").list()[0];
+    assert_eq!(invocation.field("exitCode").num(), 1);
+    assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(true));
+    let usage = run(&["--format", "sarif", "--bogus"]);
+    assert_eq!(usage.status.code(), Some(2));
+    let log = Json::parse(&usage.stdout);
+    let invocation = &log.field("runs").list()[0].field("invocations").list()[0];
+    assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(false));
+    assert!(
+        run(&["--format", "sarif", "compare", "ok.rs", "bidi.rs"])
+            .status
+            .code()
+            == Some(2)
+    );
+
+    let colour = run(&["--color", "always", "--policy", "source@1", "bidi.rs"]);
+    assert!(
+        text(&colour).starts_with(
+            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+             bidi.rs:1:2: \x1b[1;31merror\x1b[0m[bidi-controls@1, invisibles@1]:"
+        ),
+        "{}",
+        text(&colour)
+    );
+    // Standard output is a pipe here, so auto leaves colour out.
+    assert!(!text(&run(&["--policy", "source@1", "bidi.rs"])).contains('\x1b'));
+
+    let written = run(&[
+        "--policy",
+        "prose@1",
+        "--line-endings",
+        "crlf",
+        "-o",
+        "out.txt",
+        "crlf.txt",
+    ]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read(dir.join("out.txt")).unwrap(),
+        b"a\r\nb\r\nc\r\n"
+    );
+    assert!(text(&written).ends_with(
+        "  wrote 9 bytes to \"out.txt\", the accepted text with each line ending written as CR LF\n"
+    ));
+    let json = run(&[
+        "--policy",
+        "prose@1",
+        "--line-endings",
+        "crlf",
+        "--format",
+        "json",
+        "-o",
+        "out2.txt",
+        "crlf.txt",
+    ]);
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("written").field("line_endings").text(), "crlf");
+    assert_eq!(report.field("written").field("bytes").num(), 9);
+    assert!(
+        run(&["--policy", "prose@1", "--line-endings", "crlf", "crlf.txt"])
+            .status
+            .code()
+            == Some(2)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn policy_json_counts_places_in_its_own_view_with_their_script() {
+    // One override is two rule matches in the proof record and one place in the view.
+    let trojan = pipe(
+        &["--policy", "source@1", "--format", "json", "-"],
+        "let a = \"x\u{202E}y\";\n".as_bytes(),
+    );
+    let report = Json::parse(&trojan.stdout);
+    assert_eq!(violations(&report).len(), 2);
+    let places = report.field("places");
+    assert_eq!(places.field("total").num(), 1);
+    let place = &places.field("items").list()[0];
+    assert_eq!(place.field("line").num(), 1);
+    assert_eq!(place.field("column").num(), 11);
+    let rules: Vec<&str> = place.field("rules").list().iter().map(Json::text).collect();
+    assert_eq!(rules, ["bidi-controls@1", "invisibles@1"]);
+    assert_eq!(
+        place.field("message").text(),
+        "U+202E RIGHT-TO-LEFT OVERRIDE"
+    );
+    // Characters outside the repertoire are one place each, with their script.
+    let hindi = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--allow",
+            "latin-text@1",
+            "--format",
+            "json",
+            "-",
+        ],
+        "ok \u{0928}\u{092E}".as_bytes(),
+    );
+    let report = Json::parse(&hindi.stdout);
+    let items = report.field("places").field("items").list();
+    assert_eq!(items.len(), 2);
+    assert!(
+        items
+            .iter()
+            .all(|item| item.field("script").text() == "Devanagari")
+    );
+    assert_eq!(report.field("schema").num(), 10);
+}
+
+#[test]
+fn io_messages_leave_the_platform_number_to_json() {
+    let dir = scratch("os-error", &[("ok.txt", b"ok\n")]);
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let text_run = run(&["ok.txt", "missing.txt"]);
+    let errors = String::from_utf8(text_run.stderr).unwrap();
+    assert!(
+        errors.contains("cannot read \"missing.txt\" (No such file or directory)\n"),
+        "{errors}"
+    );
+    assert!(!errors.contains("os error"), "{errors}");
+    let json = run(&["--format", "json", "ok.txt", "missing.txt"]);
+    let doc = Json::parse(&json.stdout);
+    let error = doc.field("results").list()[1].field("error");
+    assert_eq!(
+        error.field("message").text(),
+        "cannot read \"missing.txt\" (No such file or directory)"
+    );
+    assert!(error.field("os_error").num() > 0);
+    let list = run(&["--format", "json", "--files-from", "nolist"]);
+    let doc = Json::parse(&list.stdout);
+    assert!(doc.field("error").field("os_error").num() > 0);
+    assert!(
+        !doc.field("error")
+            .field("message")
+            .text()
+            .contains("os error")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn messages_name_what_they_mean_in_one_form() {
+    let dir = scratch(
+        "messages",
+        &[("ok.txt", b"ok\n"), ("pdf.txt", b"a\x03b\x0cc\n")],
+    );
+    let run = |args: &[&str], stdin: &[u8]| {
+        let mut child = command()
+            .current_dir(&dir)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(stdin);
+        child.wait_with_output().unwrap()
+    };
+    let error = |args: &[&str]| String::from_utf8(run(args, b"").stderr).unwrap();
+    // A kind line names each character of its kind.
+    assert!(text(&run(&["pdf.txt"], b"")).contains(
+        "pdf.txt:1:2: warning[control]: U+0003 END OF TEXT, also U+000C FORM FEED (FF) (2 locations)\n"
+    ));
+    assert!(
+        error(&["-qh"]).contains("short options do not combine; give each on its own, as -q -h")
+    );
+    assert!(error(&["-ofile.txt"]).contains("give the path after a space, as -o file.txt"));
+    assert_eq!(run(&["help", "help"], b"").status.code(), Some(0));
+    assert!(
+        error(&["clean", "--policy", "prose@1", "--remove"])
+            .contains("--remove requires a selector")
+    );
+    assert!(
+        error(&[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--remove",
+            "controls+U+0041",
+            "ok.txt"
+        ])
+        .contains("controls is a named selector, which + cannot join to others")
+    );
+    let lower = run(
+        &[
+            "clean",
+            "--policy",
+            "prose@1",
+            "--replace",
+            "u+0003=space",
+            "-",
+        ],
+        b"a\x03b\n",
+    );
+    assert_eq!(
+        lower.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&lower.stderr)
+    );
+    assert!(error(&["notes"]).starts_with(
+        "text-inspect: cannot read \"notes\" (No such file or directory), and it is not an operation either"
+    ));
+    // A cleaning counts its changes as a check counts its repairs.
+    assert!(text(&lower).contains(": accepted after cleaning: 1 change (the output differs)\n"));
+    // Units have one name, and a limit says when repairs lengthened the text.
+    let grown = run(
+        &["--policy", "prose@1", "--limit", "scalars=..1", "-"],
+        "\u{0958}".as_bytes(),
+    );
+    assert!(
+        text(&grown).contains(
+            "error[limit]: scalars: 2, maximum 1; the repairs made the text longer, from 1 scalar\n"
+        ),
+        "{}",
+        text(&grown)
+    );
+    let clear = run(&["-"], b"ok\n");
+    assert!(
+        text(&clear).contains("  UTF-8, 3 graphemes, 1 line"),
+        "{}",
+        text(&clear)
+    );
+    // facts names the file it read.
+    let facts = run(&["facts", "ok.txt"], b"");
+    assert!(String::from_utf8_lossy(&facts.stdout).contains("\"path\":\"ok.txt\""));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_replaces_each_input_on_its_own_and_says_a_file_was_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch(
+        "in-place-many",
+        &[
+            ("a.txt", b"a  \n"),
+            ("b.txt", b"b\x07\n"),
+            ("c.txt", b"c \n"),
+        ],
+    );
+    std::fs::set_permissions(dir.join("c.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let output = command()
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            "prose@1",
+            "--in-place",
+            "a.txt",
+            "b.txt",
+            "c.txt",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"a\n");
+    // A refused file is left as it was.
+    assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"b\x07\n");
+    assert_eq!(std::fs::read(dir.join("c.txt")).unwrap(), b"c\n");
+    let mode = std::fs::metadata(dir.join("c.txt"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o444);
+    assert!(
+        text(&output).contains(
+            "  wrote 2 bytes to \"c.txt\", which is read-only: it was replaced and stays read-only\n"
+        ),
+        "{}",
+        text(&output)
+    );
+    assert!(text(&output).ends_with("checked 3 inputs: 2 passed, 1 refused\n"));
+    std::fs::set_permissions(dir.join("c.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Where a build cannot see a file's other names, it refuses to replace a file rather than
+// replace it unchecked.
+#[cfg(not(unix))]
+#[test]
+fn a_build_that_cannot_check_a_replacement_refuses_it() {
+    let dir = scratch("no-replace", &[("a.txt", b"a  \n"), ("out.txt", b"old\n")]);
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let in_place = run(&["--policy", "prose@1", "--in-place", "a.txt"]);
+    assert_eq!(in_place.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&in_place.stderr).contains("cannot see a file's other names"));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"a  \n");
+    let overwrite = run(&[
+        "--policy",
+        "prose@1",
+        "-o",
+        "out.txt",
+        "--overwrite",
+        "a.txt",
+    ]);
+    assert_eq!(overwrite.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&overwrite.stderr).contains("cannot see a file's other names"));
+    assert_eq!(std::fs::read(dir.join("out.txt")).unwrap(), b"old\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn short_form_errors_say_what_to_write() {
+    let error = |policy: &str| {
+        let out = pipe(&["--policy-string", policy, "-"], b"ok");
+        assert_eq!(out.status.code(), Some(2), "{policy}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert!(
+        error("prose@1:latin-text@1:greek-text@1")
+            .contains("is a second repertoire section; join packs with +")
+    );
+    assert!(error("prose@1:any:cr@1=repair")
+        .contains("the start already has that action, and a short form names a setting only where it changes the start"));
+    assert!(
+        error("any:invisibles@1=reject:emoji@1=reject").contains(
+            "settings are joined by commas, not colons, but a colon joins two at byte 23"
+        )
+    );
+}
+
+/// The CLI names a character as `describe()` does: for each catalogue witness, the label in
+/// `describe()`'s parentheses, `U+0430 CYRILLIC SMALL LETTER A` or a mixed-script word's odd
+/// letter, starts a refusal line's message, so the CLI, the bindings and the debugger give one
+/// phrase for one finding.
+#[test]
+fn refusal_lines_name_characters_as_describe_does() {
+    use text_policy::{
+        Action, Admission, Edition, Input, Options, PackId, PackSet, PolicyBuilder, Repertoire,
+        RuleId,
+    };
+    let edition = Edition::newest().unwrap();
+    let mut compared = 0;
+    let mut faults = Vec::new();
+    for (args, witness) in witnesses() {
+        let mut builder = PolicyBuilder::new(edition);
+        builder = match args[0].as_str() {
+            "--allow" => builder.repertoire(Repertoire::packs(PackSet::single(
+                args[1].parse::<PackId>().unwrap(),
+            ))),
+            _ => builder.action(args[1].parse::<RuleId>().unwrap(), Action::Reject),
+        };
+        let policy = builder.build().unwrap();
+        let Admission::Refuse(refused) = policy
+            .admit(Input::str(&witness), &Options::for_max_input(4096))
+            .unwrap()
+        else {
+            continue;
+        };
+        let mut all: Vec<&str> = args.iter().map(String::as_str).collect();
+        all.push("-");
+        let output = pipe(&all, witness.as_bytes());
+        let messages: Vec<&str> = text(&output)
+            .lines()
+            .filter_map(|line| line.split_once("]: ").map(|(_, message)| message))
+            .collect();
+        for found in refused.findings(edition).iter() {
+            let words = found.describe(edition, Input::str(&witness)).unwrap();
+            // The label is the parenthesised part after what was found, which may hold its own
+            // parentheses, as `(Cyrillic)`.
+            let Some(start) = words.find(" (") else {
+                continue;
+            };
+            let mut depth = 0;
+            let mut end = None;
+            for (at, c) in words[start + 1..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(start + 1 + at);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let label = &words[start + 2..end.unwrap()];
+            if !label.starts_with("U+") {
+                continue;
+            }
+            compared += 1;
+            if !messages.iter().any(|message| message.starts_with(label)) {
+                faults.push(format!(
+                    "{args:?} {witness:?}: describe says {label:?}; the CLI says {messages:?}"
+                ));
+            }
+        }
+    }
+    assert!(compared >= 15, "compared {compared}");
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The help's repair order is the engine's: its preliminary passes, from `profile.rs`, then
+/// `non-nfc@1`, which always runs last. A rule added to the passes fails this until the help
+/// lists it.
+#[test]
+fn help_lists_the_repair_order_the_engine_runs() {
+    let profile = include_str!("../src/profile.rs");
+    let start = profile.find("PRELIMINARY_REPAIR_ORDER: [RuleId;").unwrap();
+    let body = &profile[start..];
+    let body = &body[body.find('[').unwrap() + 1..];
+    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
+    let mut engine: Vec<String> = body
+        .split(',')
+        .filter_map(|item| item.trim().strip_prefix("RuleId::"))
+        .map(|constant| {
+            let (name, version) = constant.rsplit_once("_V").unwrap();
+            format!("{}@{version}", name.to_ascii_lowercase().replace('_', "-"))
+        })
+        .collect();
+    engine.push("non-nfc@1".to_owned());
+    let reference = text(&command().arg("--help").output().unwrap()).to_owned();
+    let listed = reference
+        .split("Repairs run in fixed core@1 order: ")
+        .nth(1)
+        .unwrap();
+    let listed: Vec<String> = listed[..listed.find('.').unwrap()]
+        .split(',')
+        .map(|id| id.split_whitespace().collect::<String>())
+        .collect();
+    assert_eq!(listed, engine);
+}
+
+#[test]
+fn an_excerpt_escapes_the_characters_of_every_finding() {
+    let detail = pipe(
+        &["--policy", "label@1", "--detail", "-"],
+        "Alice\np\u{0430}ypal\nBob".as_bytes(),
+    );
+    // The line break's excerpt shows the Cyrillic letter, another finding, escaped.
+    assert!(
+        text(&detail).contains("    p\\u{0430}ypal[[\\u{000A}]]\n"),
+        "{}",
+        text(&detail)
     );
 }

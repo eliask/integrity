@@ -38,8 +38,6 @@ const MARKDOWN: &[&str] = &[
     "--repair",
     "soft-hyphens@1",
     "--repair",
-    "space-variants@1",
-    "--repair",
     "hyphen-variants@1",
     "--permit",
     "line-end-whitespace@1",
@@ -187,11 +185,12 @@ fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: accepted after cleaning\n\
+        "pdf.txt: prose@1: accepted after cleaning: 3 changes (the output differs)\n\
          pdf.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood \
-         for a character; consider --replace\n\
+         for a character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
+         consider --replace\n\
          pdf.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
-         pdf.txt:4:43: change[line-end-whitespace@1]: removed \"  \"\n  \
+         pdf.txt:4:43: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
     );
 }
@@ -216,8 +215,10 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
         text(&output),
         "pdf.txt: prose@1: refused after cleaning: 1 place\n\
          pdf.txt:2:25: change[--remove U+0003]: removed U+0003 END OF TEXT; may have stood for a \
-         character; consider --replace\n\
+         character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
+         consider --replace\n\
          pdf.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
+         to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003 --remove U+000C -\n  \
          nothing written: the policy refuses the cleaned text\n"
     );
     let json = pipe(
@@ -332,6 +333,8 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     );
 }
 
+// Replacing a file needs its links and identity, which this platform shows.
+#[cfg(unix)]
 #[test]
 fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     let source = scratch("word.txt");
@@ -401,9 +404,9 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "<stdin>: prose@1: accepted after cleaning\n\
-         <stdin>:1:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n\
-         <stdin>:2:6: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n  \
+        "<stdin>: prose@1: accepted after cleaning: 2 changes (the output differs)\n\
+         <stdin>:1:6: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n\
+         <stdin>:2:6: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
     );
     let output = pipe(
@@ -559,7 +562,7 @@ fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
     assert!(
         report.contains(
             "<stdin>:1:7: change[--remove U+0007]: removed U+0007 BELL; may have stood for a \
-             character; consider --replace\n"
+             character, in \"Cell A[[\\u{0007}]]Cell B\\u{0007}\"; consider --replace\n"
         ),
         "{report}"
     );

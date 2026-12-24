@@ -132,9 +132,19 @@ impl fmt::Display for OddLetterLabel<'_> {
         }
         out.write_char(')')?;
         if let Some(majority) = self.letters.majority() {
-            write!(out, " in a {} word", majority.name())?;
+            let name = majority.name();
+            write!(out, " in {} {name} word", indefinite_article(name))?;
         }
         Ok(())
+    }
+}
+
+/// "an" before a script name that starts with a vowel sound (Arabic, Old Italic), "a" otherwise.
+/// A leading U is read as "yoo" (Ugaritic), so it takes "a".
+fn indefinite_article(name: &str) -> &'static str {
+    match name.as_bytes().first() {
+        Some(b'A' | b'E' | b'I' | b'O') => "an",
+        _ => "a",
     }
 }
 
@@ -545,6 +555,21 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use crate::{Action, Admission, Options, PolicyBuilder, RuleId};
+
+    #[test]
+    fn a_script_name_takes_the_article_its_sound_needs() {
+        for (name, article) in [
+            ("Arabic", "an"),
+            ("Old Italic", "an"),
+            ("Ethiopic", "an"),
+            ("Inherited", "an"),
+            ("Latin", "a"),
+            ("Cyrillic", "a"),
+            ("Ugaritic", "a"),
+        ] {
+            assert_eq!(indefinite_article(name), article, "{name}");
+        }
+    }
 
     /// Every finding of `input` under `label@1` with `paste-debris@1` rejected, in words.
     fn words(input: Input<'_>) -> Vec<Result<String, DescribeError>> {
