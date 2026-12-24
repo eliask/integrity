@@ -11,7 +11,7 @@ A field's policy is a preset's rule map plus a repertoire, length limits and any
 - direction controls, which make code read differently from how it compiles, and direction marks anywhere, since a mark at the start of a file can turn its first paragraph around in a viewer;
 - invisible characters that no writing system or emoji sequence needs, soft hyphens and hidden tag text;
 - U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, which end a line in JavaScript and some editors but not in others, and the Ogham and ideographic spaces outside their own scripts;
-- object placeholders (U+FFFC), Braille blanks outside Braille, unassigned code points and noncharacters;
+- object placeholders (U+FFFC), blank characters that are not spaces (such as U+2800 outside Braille), unassigned code points and noncharacters;
 - control characters other than tab and line feed, including a carriage return that no line feed follows, which lets a terminal print one line over another.
 
 Tabs, LF and CRLF line endings, trailing and repeated spaces, typographic spaces and hyphens, decomposed accents and every writing system pass. It repairs nothing, normalizes nothing, trims nothing and sets no repertoire or length, so the accepted text is the input. A byte-order mark at the start of a file, which Windows editors often save, is refused as an invisible character unless the policy strips it as the encoding signature (`text-inspect --bom strip-encoded-signature`), and the refusal's next step says so. A narrower check refuses only direction controls: `any:bidi-controls@1=reject`. Because it refuses every unexplained invisible character, it also refuses a zero-width non-joiner beside a space or punctuation, which Persian keyboards leave in ordinary prose, and stray zero-width spaces: 34 of 997 Persian and 7 of 997 Hindi corpus sentences have one. In code an invisible difference at the end of a string literal is a hiding place, so `source@1` keeps refusing them; check Persian or Hindi prose files in a repository, such as translations and documentation, with `prose@1`, which removes them.
@@ -91,7 +91,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 | `detached-marks@1` | Refuses, prose and labels only | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
 | `excessive-marks@1` | Refuses, prose and labels only | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
 | `blank@1` | Refuses, labels only | Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match. |
-| `blank-substitutes@1` | Refuses, labels and source text only | The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space. |
+| `blank-substitutes@1` | Refuses, labels and source text only | Characters that show as empty space but are neither whitespace nor invisible formatting, such as the blank Braille pattern, used to fake an empty or spaced value. Each passes in the writing that uses it, such as Braille text. |
 | `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. Repair trims them. |
 | `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them. |
 | `line-breaks@1` | Refuses, labels only | Line breaks, which a one-line label cannot show and which can make one entry look like several. |
@@ -100,7 +100,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 | `mixed-script-words@1` | Refuses, labels only | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 <!-- END TABLE: field-rules -->
 
-`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages, direction marks and Braille blanks. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The inspector and debugger then name it `prose@1, modified (rejects mixed-script-words@1)`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
+`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages, direction marks and blank characters that are not spaces. `label@1` refuses them, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The inspector and debugger then name it `prose@1, modified (rejects mixed-script-words@1)`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
 ## Build a policy and pin it
 
@@ -242,8 +242,8 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `repeated-spaces@1` | Runs of two or more consecutive horizontal whitespace characters | Each maximal run of two or more horizontal whitespace scalars. For example, `"a  b"` at `[1,3)`. |  | Unicode 18.0.0 |
 | `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over | From the first mark or extender with no base to the end of its run of marks and extenders. For example, `"\u{0301}\u{0302}a"` at `[0,4)`. |  | Unicode 18.0.0, Emoji 18.0 |
 | `excessive-marks@1` | Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD | The whole run of marks, from the scalar that holds its first mark to the end of the scalar that holds its last, so a precomposed letter whose decomposition starts the run is included. For example, `"a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}"` at `[1,15)`. |  | Unicode 18.0.0 |
-| `blank@1` | Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match | The whole text. For example, `" \u{3000}"` at `[0,4)`. |  | Unicode 18.0.0, fixed list |
-| `blank-substitutes@1` | U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side | Each matched scalar. For example, `"a\u{2800}b"` at `[1,4)`. |  | Fixed scalar set |
+| `blank@1` | Nonempty candidates consisting solely of characters that display blank: White_Space, Default_Ignorable_Code_Point (the Hangul fillers among them) and the blank characters that are not spaces (U+2800, U+1D159, U+13441, U+13442); empty text does not match | The whole text. For example, `" \u{3000}"` at `[0,4)`. |  | Unicode 18.0.0 |
+| `blank-substitutes@1` | The characters the Unicode Standard says display blank that are neither White_Space nor Default_Ignorable_Code_Point: U+2800 BRAILLE PATTERN BLANK, except in a run that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side; U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, except before a combining mark; and U+13441 and U+13442 EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, except in a run that an Egyptian hieroglyph touches on either side | Each matched scalar. For example, `"a\u{2800}b"` at `[1,4)`. |  | The Unicode Standard 18.0, sections 11.4.3, 21.1 and 21.2 |
 | `mixed-script-words@1` | Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too | The whole word. For example, `"p\u{0430}ypal pay"` at `[0,7)`. |  | Unicode 18.0.0 |
 | `repertoire@1` | Scalars and combining sequences outside the selected pack union | Each scalar outside the packs, with the marks attached to it; a combining sequence whose base the packs admit but no pack spells, from its base through its last mark; a mark with no base, through its run of marks; and under `east-asian-text@1` each U+3000 with no CJK character beside it. For example, `"a\u{0430}"` at `[1,3)`. |  | [Writing-system packs](#writing-system-packs) |
 <!-- END TABLE: first-principles-rules -->
@@ -347,9 +347,10 @@ Reject `emoji@1` if the field also refuses emoji.
 | U+00AD SOFT HYPHEN | `soft-hyphens@1` | Refuses |
 | Direction marks U+200E, U+200F and U+061C | `direction-marks@1` | Refuses |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR; U+1680 and U+3000 outside their scripts | `nonstandard-separators@1` | Refuses |
-| U+2800 BRAILLE PATTERN BLANK outside Braille | `blank-substitutes@1` | Refuses |
+| Blank characters that are not spaces, such as U+2800 BRAILLE PATTERN BLANK outside Braille and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD outside music | `blank-substitutes@1` | Refuses |
 | U+FFFC OBJECT REPLACEMENT CHARACTER | `object-replacements@1` | Refuses |
 | Unassigned code points and noncharacters | `unassigned@1` | Refuses |
+| Private-use characters such as U+E000 | `private-use@1` | Passes: icon fonts in source files use them |
 | No-break and width spaces such as U+00A0 and U+2009 | `space-variants@1` | Passes |
 | A variation selector after its registered base, as in `☺` U+FE0E, and one U+FE0E or U+FE0F after any emoji | None: each such pair is a legitimate spelling | Passes |
 
@@ -375,9 +376,15 @@ The rule is reject-only and no preset selects it: fullwidth digits, Latin letter
 
 `object-replacements@1` matches U+FFFC OBJECT REPLACEMENT CHARACTER, which a rich-text editor puts where an image or other embedded object stood. Copied as plain text it stands for an object the text no longer has. Every preset rejects it.
 
-## Braille blanks
+## Blank characters that are not spaces
 
-`blank-substitutes@1` matches U+2800 BRAILLE PATTERN BLANK, which displays as empty space but is not whitespace, so trimming leaves it and a name made of it looks empty. Inside Braille text it is the space between words: a run of U+2800 that a non-blank Braille pattern (U+2801–U+28FF) touches on either side passes. `label@1` and `source@1` reject the rule; `prose@1` leaves it out. `blank@1` also matches a text made only of U+2800.
+`blank-substitutes@1` matches the characters that the Unicode Standard says display as empty space but that are neither whitespace nor default ignorable, so trimming leaves them and a name made of them looks empty. Each passes in the writing that uses it:
+
+- U+2800 BRAILLE PATTERN BLANK is the space between words of Braille text: a run of it that a non-blank Braille pattern (U+2801–U+28FF) touches on either side passes.
+- U+1D159 MUSICAL SYMBOL NULL NOTEHEAD "has no distinct visual appearance of its own"; it passes before a combining mark, such as a stem, which it carries.
+- U+13441 EGYPTIAN HIEROGLYPH FULL BLANK and U+13442 HALF BLANK "are rendered as whitespace"; a run of them that an Egyptian hieroglyph touches on either side passes.
+
+The Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 display blank too, but Unicode makes them default ignorable, so `invisibles@1` refuses them with the other characters that display as nothing. `label@1` and `source@1` reject the rule; `prose@1` leaves it out. `blank@1` matches a text made only of characters that display blank: whitespace, default ignorable code points and the characters above. [Braille and musical symbols, The Unicode Standard 18.0, sections 21.1 and 21.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-21/) · [Egyptian blanks, section 11.4.3](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-11/) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
 ## Private-use and unassigned scalars
 

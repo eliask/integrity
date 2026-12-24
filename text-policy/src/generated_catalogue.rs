@@ -295,7 +295,7 @@ pub(crate) static RULES: [RuleText; 29] = [
         id: "blank@1",
         title: "Blank-only text",
         summary: "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match.",
-        description: "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match",
+        description: "Nonempty candidates consisting solely of characters that display blank: White_Space, Default_Ignorable_Code_Point (the Hangul fillers among them) and the blank characters that are not spaces (U+2800, U+1D159, U+13441, U+13442); empty text does not match",
         content_label: None,
         repair_effect: None,
         next_step: "Enter visible text, or leave the field empty.",
@@ -304,14 +304,14 @@ pub(crate) static RULES: [RuleText; 29] = [
     },
     RuleText {
         id: "blank-substitutes@1",
-        title: "Braille blanks outside Braille",
-        summary: "The blank Braille pattern, which shows as empty space but is not whitespace, used to fake an empty or spaced value. It passes inside Braille text, where it is the space.",
-        description: "U+2800 BRAILLE PATTERN BLANK, except in a run of them that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side",
+        title: "Blank characters that are not spaces",
+        summary: "Characters that show as empty space but are neither whitespace nor invisible formatting, such as the blank Braille pattern, used to fake an empty or spaced value. Each passes in the writing that uses it, such as Braille text.",
+        description: "The characters the Unicode Standard says display blank that are neither White_Space nor Default_Ignorable_Code_Point: U+2800 BRAILLE PATTERN BLANK, except in a run that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side; U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, except before a combining mark; and U+13441 and U+13442 EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, except in a run that an Egyptian hieroglyph touches on either side",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the blank Braille pattern, and put an ordinary space between words.",
-        noun: "a blank Braille pattern",
-        found: "contains a blank Braille pattern",
+        next_step: "Remove the blank character, and put an ordinary space between words.",
+        noun: "a blank character that is not a space",
+        found: "contains a blank character that is not a space",
     },
     RuleText {
         id: "mixed-script-words@1",
@@ -332,7 +332,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, Braille blanks outside Braille and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
@@ -344,7 +344,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; Braille blanks outside Braille; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 

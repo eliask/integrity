@@ -1678,7 +1678,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
     },
     EntryDoc {
         id: "blank-substitutes@1",
-        doc_target: "text-policy/docs/policies.md#braille-blanks",
+        doc_target: "text-policy/docs/policies.md#blank-characters-that-are-not-spaces",
         examples: &[
             ExampleDoc {
                 id: "blank-substitutes-braille-pass",
@@ -1696,6 +1696,21 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_rule: None,
                 expect_span: None,
                 note: "In Braille text the blank pattern is the space between words.",
+            },
+            ExampleDoc {
+                id: "blank-substitutes-null-notehead-refuse",
+                label: "Negative: a musical null notehead between letters",
+                kind: "negative",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "ab\u{1D159}cd",
+                expect_verdict: "refuse",
+                expect_accepted: None,
+                expect_refusal: Some("rule"),
+                expect_rule: Some("blank-substitutes@1"),
+                expect_span: Some([2, 6]),
+                note: "The null notehead has no look of its own; outside music it is a blank that trimming leaves.",
             },
             ExampleDoc {
                 id: "blank-substitutes-name-refuse",

@@ -386,7 +386,11 @@
   },
   {
    "id": "inv/u1D159.txt",
-   "text": "U+0061 U+0062 U+1D159 U+0063 U+0064 U+000A"
+   "text": "U+0061 U+0062 U+1D159 U+0063 U+0064 U+000A",
+   "refuse": [
+    "label",
+    "source"
+   ]
   },
   {
    "id": "inv/u2002.txt",

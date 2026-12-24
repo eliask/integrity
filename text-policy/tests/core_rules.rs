@@ -520,25 +520,57 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         return scalar_findings(|c| c == '\u{FFFC}');
     }
     if rule == RuleId::BLANK_SUBSTITUTES_V1 {
-        let braille = |c: Option<&(usize, char)>| {
-            c.is_some_and(|&(_, c)| ('\u{2801}'..='\u{28FF}').contains(&c))
+        // The blank glyphs, by the writing that uses each: Braille, Egyptian hieroglyphs and
+        // musical notation.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Writing {
+            Braille,
+            Egyptian,
+            Music,
+        }
+        let writing = |c: char| match c {
+            '\u{2800}' => Some(Writing::Braille),
+            '\u{13441}' | '\u{13442}' => Some(Writing::Egyptian),
+            '\u{1D159}' => Some(Writing::Music),
+            _ => None,
+        };
+        let beside = |w: Writing, c: Option<&(usize, char)>| {
+            c.is_some_and(|&(_, c)| match w {
+                Writing::Braille => ('\u{2801}'..='\u{28FF}').contains(&c),
+                Writing::Egyptian => matches!(
+                    c,
+                    '\u{13000}'..='\u{1342F}' | '\u{13443}'..='\u{13446}' | '\u{13460}'..='\u{143FF}'
+                ),
+                Writing::Music => false,
+            })
         };
         let scalars: Vec<_> = input.char_indices().collect();
         let mut out = Vec::new();
-        for run in scalars.chunk_by(|&(_, a), &(_, b)| (a == '\u{2800}') == (b == '\u{2800}')) {
-            let (start, first) = run[0];
-            if first != '\u{2800}' {
+        let mut index = 0;
+        while index < scalars.len() {
+            let Some(w) = writing(scalars[index].1) else {
+                index += 1;
                 continue;
+            };
+            let mut end = index + 1;
+            while w != Writing::Music && end < scalars.len() && writing(scalars[end].1) == Some(w) {
+                end += 1;
             }
-            let index = scalars.iter().position(|&(at, _)| at == start).unwrap();
             let before = index.checked_sub(1).and_then(|i| scalars.get(i));
-            let after = scalars.get(index + run.len());
-            if !braille(before) && !braille(after) {
+            let after = scalars.get(end);
+            let used = if w == Writing::Music {
+                after.is_some_and(|&(_, c)| unicode_normalization::char::is_combining_mark(c))
+            } else {
+                beside(w, before) || beside(w, after)
+            };
+            if !used {
                 out.extend(
-                    run.iter()
+                    scalars[index..end]
+                        .iter()
                         .map(|&(at, c)| (at..at + c.len_utf8(), scalar_kind(c))),
                 );
             }
+            index = end;
         }
         return out;
     }
@@ -3324,6 +3356,10 @@ fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
         "\u{2813}\u{2800}\u{2800}\u{2800}\u{283A}",
         "\u{2800}\u{2813}",
         "\u{2813}\u{2800}",
+        // The null notehead carrying a stem, and blanks inside hieroglyphic text.
+        "\u{1D159}\u{1D165}",
+        "\u{13000}\u{13441}\u{13442}\u{13001}",
+        "\u{13441}\u{13000}",
     ] {
         assert!(passes(&blanks, text), "{text:?}");
     }
@@ -3335,6 +3371,16 @@ fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
             vec!["blank-substitutes@1 E[0,3)", "blank-substitutes@1 E[3,6)"],
         ),
         ("\u{2813} \u{2800}", vec!["blank-substitutes@1 E[4,7)"]),
+        // A null notehead with no mark to carry, and Egyptian blanks outside hieroglyphs.
+        ("ab\u{1D159}cd", vec!["blank-substitutes@1 E[2,6)"]),
+        (
+            "\u{1D159}\u{1D159}\u{1D165}",
+            vec!["blank-substitutes@1 E[0,4)"],
+        ),
+        (
+            "a\u{13441}\u{13442}b",
+            vec!["blank-substitutes@1 E[1,5)", "blank-substitutes@1 E[5,9)"],
+        ),
     ] {
         assert_eq!(witnesses(&refuse(&blanks, text)), spans, "{text:?}");
         assert_eq!(
@@ -3342,6 +3388,30 @@ fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
             spans.len(),
             "{text:?}"
         );
+    }
+}
+
+/// The blank-rendering class is whitespace, the default ignorables and the cited blank glyphs.
+/// The glyphs are neither of the first two, and the only default ignorable letters, the Hangul
+/// fillers, are refused by `invisibles@1`.
+#[test]
+fn the_blank_glyphs_are_neither_whitespace_nor_default_ignorable() {
+    let edition = Edition::U18_0_2026;
+    for glyph in ['\u{2800}', '\u{1D159}', '\u{13441}', '\u{13442}'] {
+        let classes = edition.classes(glyph);
+        assert!(!classes.contains(Class::WhiteSpace), "{glyph:?}");
+        assert!(!classes.contains(Class::DefaultIgnorable), "{glyph:?}");
+    }
+    let invisibles = unrestricted_policy([(RuleId::INVISIBLES_V1, Action::Reject)]);
+    let blank = unrestricted_policy([(RuleId::BLANK_V1, Action::Reject)]);
+    for filler in ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'] {
+        assert!(edition.classes(filler).contains(Class::DefaultIgnorable));
+        let text = format!("a{filler}b");
+        assert!(!passes(&invisibles, text.as_str()), "{text:?}");
+        assert!(!passes(&blank, filler.to_string().as_str()), "{filler:?}");
+    }
+    for text in ["\u{1D159}", "\u{13441} \u{2800}", "\u{2063}\u{FE0F}"] {
+        assert!(!passes(&blank, text), "{text:?}");
     }
 }
 
