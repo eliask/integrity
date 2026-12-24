@@ -1194,15 +1194,6 @@ function buildMarkers({ state, repairs, sourceMap }) {
           ? details.constituents.map((c) => c.codePointHex).filter(Boolean).join(" ")
           : info.codePointHex;
 
-    const mixedScripts = [];
-    for (const c of details.constituents) {
-      if (c.scriptLabel && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh") {
-        if (!mixedScripts.includes(c.scriptLabel)) {
-          mixedScripts.push(c.scriptLabel);
-        }
-      }
-    }
-
     const isMixedScriptWord =
       seed.matchingRuleIds.includes("mixed-script-words@1") || Boolean(seed.reviewMixedScript);
     const showScript = isMixedScriptWord || seed.refusalKind === "repertoire";
@@ -1381,8 +1372,6 @@ function buildMarkers({ state, repairs, sourceMap }) {
       showUtf16: Boolean(info.showUtf16),
       showScript,
       showCategory,
-      mixedScripts: Object.freeze(mixedScripts),
-      oddLetters: odd?.letters ?? Object.freeze([]),
       markedWord: odd?.marked ?? null,
       hiddenTagCount,
       rawSlice,
@@ -1599,7 +1588,6 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       lineNumber: refLine?.lineNumber ?? 1,
       totalLines: sourceMap.lines.length,
       catalogueRules: state.catalogueRules,
-      mixedScripts: refMarker?.mixedScripts ?? null,
       rawSlice: refMarker?.rawSlice ?? null,
       markerLabel: refMarker?.label ?? null,
       markerToken: refMarker?.token ?? null,
@@ -1608,8 +1596,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
       foldedCluster: refMarker?.foldedCluster ?? null,
       foldedMarkName: refMarker?.foldedMarkName ?? null,
       hiddenTagCount: refMarker?.hiddenTagCount ?? 0,
-      oddLetters: refMarker?.oddLetters ?? null,
-      markedWord: refMarker?.markedWord ?? null,
+      engineWords: selected.words ?? null,
       prevNeighbor,
       nextNeighbor,
       matchingRuleCount: matchTitles.length,
@@ -1784,7 +1771,6 @@ const BOM_MODE_TEXT = Object.freeze({
 function buildAppliedPolicy(policy, state) {
   // An incomplete selection has no policy: what the engine last applied is not shown as current.
   if (!policy || state.policyLinkError || state.policyDraftError || !fieldPolicyActive(state)) return null;
-  const isPreset = Object.hasOwn(state.catalogueFields, policy.label);
   const packLabels = (policy.repertoire.packs ?? []).map(
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
   );
@@ -1873,9 +1859,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const catalogueReady = state.catalogueRuleOrder.length > 0;
   // Length limits and BOM handling come only from a link; the applied policy lists them.
   const hasLimitsOrBom = Object.keys(state.limits ?? {}).length > 0 || state.bom !== "text";
+  // Limits or BOM handling alone are named as the engine labels the policy, so a length limit
+  // reads "Single-line label, modified", as text-inspect says.
   const diffSummary = catalogueReady
     ? (formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg) ??
-      (hasLimitsOrBom ? fieldPres.name : null))
+      (hasLimitsOrBom ? (state.policy ? readerPolicyLabel(state.policy.label, state) : fieldPres.name) : null))
     : null;
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||

@@ -1020,18 +1020,41 @@ function describeWhere(location, sourceMap) {
 }
 
 /**
+ * The engine's words for each violation of a refusal, from its `described` findings: each
+ * violation with `words`, the library's description of the finding at its location, such as
+ * "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a
+ * Latin word) after 'Hi p'", or null when the engine gave none for that place.
+ */
+export function withEngineWords(violations, described) {
+  const byLocation = new Map((described ?? []).map((d) => [JSON.stringify(d.location), d.words]));
+  return Object.freeze(
+    violations.map((v) => Object.freeze({ ...v, words: byLocation.get(JSON.stringify(v.location)) ?? null })),
+  );
+}
+
+/** A match the record names by a kind, not by a character: the engine's words say what it is. */
+const namedByKind = (violation) =>
+  (violation.reason.kind === "rule" || violation.reason.kind === "repertoire") &&
+  typeof violation.reason.match?.scalar !== "number" &&
+  typeof violation.words === "string";
+
+/**
  * One violation in a line: what refuses it, what it found and where, such as
- * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)".
+ * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
+ * kind is said in the engine's words, which say where: "Mixed-script words: contains a word that
+ * mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'".
  */
 export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
-  return `${presentReason(violation.reason, catalogueRules)} (${describeWhere(violation.location, sourceMap)})`;
+  const line = presentReason(violation, catalogueRules);
+  return namedByKind(violation) ? line : `${line} (${describeWhere(violation.location, sourceMap)})`;
 }
 
 /**
- * What refuses a text and what it found, such as "Control characters: U+0007 BELL", for a
- * refusal of a text the page does not show, so no place is named.
+ * What refuses a text and what it found, such as "Control characters: U+0007 BELL": a character
+ * by its code point and name, any other match in the engine's words.
  */
-export function presentReason(reason, catalogueRules = null) {
+export function presentReason(violation, catalogueRules = null) {
+  const { reason } = violation;
   let subject;
   let what;
   switch (reason.kind) {
@@ -1040,7 +1063,7 @@ export function presentReason(reason, catalogueRules = null) {
       subject =
         reason.kind === "rule" ? presentRule(reason.rule, catalogueRules).name : "Allowed characters";
       const m = reason.match;
-      what = typeof m.scalar === "number" ? `${formatCodePointHex(m.scalar)} ${m.name}` : m.name;
+      what = typeof m.scalar === "number" ? `${formatCodePointHex(m.scalar)} ${m.name}` : namedByKind(violation) ? violation.words : m.name;
       break;
     }
     case "repair_conflict":
@@ -1091,7 +1114,6 @@ export function presentRefusalExplanation({
   lineNumber,
   totalLines,
   catalogueRules = null,
-  mixedScripts = null,
   rawSlice = null,
   markerLabel = null,
   markerToken = null,
@@ -1100,8 +1122,7 @@ export function presentRefusalExplanation({
   foldedCluster = null,
   foldedMarkName = null,
   hiddenTagCount = 0,
-  oddLetters = null,
-  markedWord = null,
+  engineWords = null,
   prevNeighbor = null,
   nextNeighbor = null,
   matchingRuleCount = 0,
@@ -1241,21 +1262,9 @@ export function presentRefusalExplanation({
   if (ruleId === "mixed-script-words@1") {
     const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
-    if (Array.isArray(mixedScripts) && mixedScripts.length >= 2) {
-      const shown = markedWord ?? rawSlice;
-      const sample = shown ? ` ("${shown}")` : "";
-      const odd =
-        Array.isArray(oddLetters) && oddLetters.length > 0 && oddLetters.length <= 3
-          ? ` The odd ${oddLetters.length === 1 ? "letter is" : "letters are"} ${formatListPlain(
-              oddLetters.map(
-                (o) => `${o.glyph} (${[o.scriptLabel, [o.codePointHex, o.name].filter(Boolean).join(" ")].filter(Boolean).join(", ")})`,
-              ),
-            )}.`
-          : "";
-      return {
-        headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.${odd}`,
-        orderNote: null,
-      };
+    // The engine names the odd letter, its scripts and the word's script.
+    if (engineWords) {
+      return { headline: `The text ${engineWords}, which ${rule.name} refuses.`, orderNote: null };
     }
     return {
       headline: `A word mixes incompatible writing systems${loc}, which ${rule.name} refuses.`,
@@ -1633,7 +1642,7 @@ export function lineBaseDirection(text) {
  * were cut short has none.
  */
 export function findOddLetters(constituents, { complete = true } = {}) {
-  const none = Object.freeze({ indexes: Object.freeze([]), marked: null, letters: Object.freeze([]) });
+  const none = Object.freeze({ indexes: Object.freeze([]), marked: null });
   if (!complete || !Array.isArray(constituents)) return none;
   const scripted = (c) =>
     typeof c.codePoint === "number" && c.scriptCode && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh";
@@ -1657,16 +1666,7 @@ export function findOddLetters(constituents, { complete = true } = {}) {
       marked += glyph;
     }
   });
-  const letters = indexes.map((i) => {
-    const c = constituents[i];
-    return Object.freeze({
-      glyph: String.fromCodePoint(c.codePoint),
-      codePointHex: c.codePointHex,
-      name: c.unicodeName ?? null,
-      scriptLabel: c.scriptLabel ?? null,
-    });
-  });
-  return Object.freeze({ indexes: Object.freeze(indexes), marked, letters: Object.freeze(letters) });
+  return Object.freeze({ indexes: Object.freeze(indexes), marked });
 }
 
 /**

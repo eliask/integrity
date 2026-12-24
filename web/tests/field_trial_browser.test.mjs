@@ -84,7 +84,10 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     assert.match(odd[0], /CYRILLIC SMALL LETTER A/);
     assert.match(odd[0], /Odd one out/);
     assert.match(await read('[data-part="character-detail"]'), /LATIN SMALL LETTER P/);
-    assert.match(await read('[data-role="result-summary"]'), /The odd letter is а \(Cyrillic, U\+0430 CYRILLIC SMALL LETTER A\)\./);
+    assert.equal(
+      await read('[data-role="result-summary"]'),
+      "The text contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'see http://p', which Mixed-script words refuses.",
+    );
 
     // W5: the length control builds the policy `label@1:any:graphemes=1..`; an empty text is then refused.
     await type("");

@@ -131,6 +131,26 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await cdp.waitFor(`() => document.activeElement?.dataset.role === 'text-input'`, "the editor has the focus");
     assert.equal(await cdp.evaluate("location.hash"), "", "the skip link leaves the page link alone");
 
+    // G-1b: every refusal card names what a match found in the engine's words, the odd letter
+    // of a mixed-script word included, never the record's kind label.
+    await click('[data-role="field-btn"][data-field-id="label@1"]');
+    await type("Invoice \u202Egnp.exe from p\u0430ypal");
+    await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted' && document.querySelector('[data-role="clean-heading"]')?.textContent === 'Still refused'`, "the two refusals");
+    const mixedWords = "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after '...p.exe from p'";
+    assert.ok((await readAll('[data-role="select-violation"]')).includes(`Mixed-script words: ${mixedWords}`));
+    assert.deepEqual(await readAll('[data-part="cleaning"] .itd-cleaning-reasons li'), [`Mixed-script words: ${mixedWords}`]);
+    assert.doesNotMatch(await read("main"), /word with incompatible scripts/);
+
+    // A length limit makes the preset modified, in every label, as text-inspect says.
+    await cdp.send("Page.navigate", { url: "about:blank" });
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label@1:any:utf16=..4` });
+    await cdp.waitFor(`() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`, "the limited label");
+    await type("Hello");
+    await cdp.waitFor(`() => document.querySelector('[data-role="decision-policy"]')?.textContent === 'Single-line label, modified:'`, "the modified label");
+    assert.equal(await read('[data-part="policy-string"] [data-role="policy-label"]'), "Single-line label, modified");
+    assert.equal(await read('[data-role="policy-diff-text"]'), "Single-line label, modified");
+    await open();
+
     // G-5: choosing packs starts with Latin text ticked, and the page says so where it names the policy.
     await click('[data-role="field-btn"][data-field-id="label@1"]');
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');

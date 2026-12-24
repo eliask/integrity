@@ -18,6 +18,7 @@ import {
   presentReason,
   presentRule,
   quoted,
+  withEngineWords,
 } from "./present.mjs";
 import { acceptedHeading, nothingLeft, warningsLeft } from "./review.mjs";
 
@@ -198,7 +199,15 @@ export function readCleanReply(settled, recipe, sourceMap) {
     changes: Object.freeze(changes),
     total: result.changes.total,
     names: new Map(result.names.map((n) => [n.scalar, n.name])),
-    refusal: result.refusal ?? null,
+    refusal: result.refusal
+      ? Object.freeze({
+          ...result.refusal,
+          violations: Object.freeze({
+            ...result.refusal.violations,
+            items: withEngineWords(result.refusal.violations.items, result.described),
+          }),
+        })
+      : null,
     checksNotRun: Object.freeze([...(result.checks_not_run ?? [])]),
   });
 }
@@ -383,7 +392,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       return status("nothing", "Nothing to clean", "The chosen steps change nothing in this text.");
     }
     const items = refused ? clean.refusal.violations.items : [];
-    const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
+    const reasons = [...new Set(items.map((v) => presentReason(v, state.catalogueRules)))];
     return status(
       "cannot-clean",
       "Cannot be cleaned automatically",
@@ -399,7 +408,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
   }
   if (clean.kind === "refused" && fieldActive) {
     const items = clean.refusal.violations.items;
-    const reasons = [...new Set(items.map((v) => presentReason(v.reason, state.catalogueRules)))];
+    const reasons = [...new Set(items.map((v) => presentReason(v, state.catalogueRules)))];
     const shown = reasons.slice(0, REASONS_SHOWN);
     return status(
       "refused",
