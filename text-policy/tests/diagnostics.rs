@@ -403,8 +403,13 @@ fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() 
     assert_eq!(at, Location::Exact(2..6));
     let explanation = finding.explanation().unwrap();
     assert_eq!(explanation.id, "repair_conflict:attached_after_whitespace");
-    let words = finding.describe(policy.edition(), Input::str(text)).unwrap();
-    assert!(words.contains("U+1F3FB EMOJI MODIFIER FITZPATRICK TYPE-1-2"), "{words}");
+    let words = finding
+        .describe(policy.edition(), Input::str(text))
+        .unwrap();
+    assert!(
+        words.contains("U+1F3FB EMOJI MODIFIER FITZPATRICK TYPE-1-2"),
+        "{words}"
+    );
     assert!(words.ends_with("after 'a '"), "{words}");
     // A combining mark after the space is named the same way.
     let refused = refuse(&policy, "ok\nx \u{0301}\nend");
