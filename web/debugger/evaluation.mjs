@@ -56,6 +56,9 @@ export function deriveEvaluationViewModel(settled) {
   let refusal = null;
   // The checks the refusal left unrun, as the engine lists them from the policy that refused.
   let checksNotRun = Object.freeze([]);
+  // What the engine suggests doing about the refusal, the advice every client gives, and where
+  // the decoded text its places count from starts, after a byte-order mark the policy took off.
+  let suggestion = null;
 
   if (coreAvail.status === "available" || coreAvail.status === "partial") {
     const core = coreAvail.value;
@@ -75,6 +78,9 @@ export function deriveEvaluationViewModel(settled) {
         truncated: violations.truncated,
       });
       checksNotRun = Object.freeze([...core.checks_not_run]);
+      suggestion = core.suggestion
+        ? Object.freeze({ ...core.suggestion, signatureEnd: core.ingress.consumed_signature?.[1] ?? 0 })
+        : null;
     }
   }
 
@@ -85,6 +91,7 @@ export function deriveEvaluationViewModel(settled) {
     acceptedValue,
     refusal,
     checksNotRun,
+    suggestion,
     frame,
   });
 }

@@ -446,7 +446,7 @@ export function createDebuggerSession(options = {}) {
     const { evalSeq, cleanSeq, specimen, policy } = state;
     if (!specimen || !policy || !capabilities || state.phase !== "ready") return;
     if (state.policyDraftError || state.policyLinkError) return;
-    const recipe = cleaningRecipe(policy.edition, state.cleanSteps);
+    const recipe = cleaningRecipe(policy.edition, state.cleanSteps, state.evaluationVm?.suggestion ?? null);
     if (!recipe) return;
     // The output reviews below register texts of their own, which can push the checked text out
     // of the engine's specimen store; registering it again restores it.

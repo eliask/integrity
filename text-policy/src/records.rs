@@ -836,3 +836,120 @@ pub(crate) fn transform_history(
     }
     out.write_str("]}")
 }
+
+/// `{"bom":null,"in_line":[...],"manual":[...],"names":[...],"operations":[...],"recipe":"...",
+/// "spelled":[...],"trial":"accepted"}`: what a refusal suggests. `operations` are the ones it
+/// adds, each with its recipe `step`; `in_line` gives each control replaced with a space because
+/// it stands inside a line, with its `first` place in UTF-8 bytes of the text the operations run
+/// over and the character it often stands for as `example`; `names` names every scalar the
+/// operations select. `trial` is `nothing`, `accepted`, `refused`, `not-tried` or `unchecked`.
+pub(crate) fn suggestion(
+    out: &mut (impl Write + ?Sized),
+    style: Style,
+    suggestion: &text_policy::transform::Suggestion,
+) -> fmt::Result {
+    use text_policy::transform::{Manual, Operation, Selector, Trial};
+    out.write_str("{\"bom\":")?;
+    out.write_str(match suggestion.ingress() {
+        Some(text_policy::BomMode::StripEncodedSignature) => "\"strip-encoded-signature\"",
+        Some(_) => "\"text\"",
+        None => "null",
+    })?;
+    out.write_str(",\"in_line\":[")?;
+    for (i, found) in suggestion.in_line().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "{{\"count\":{},\"example\":", found.count())?;
+        match found.example() {
+            Some(example) => write!(out, "{}", u32::from(example))?,
+            None => out.write_str("null")?,
+        }
+        out.write_str(",\"first\":")?;
+        span_pair(out, found.first())?;
+        out.write_str(",\"name\":")?;
+        scalar_name(out, style.edition, found.scalar())?;
+        write!(out, ",\"scalar\":{}}}", u32::from(found.scalar()))?;
+    }
+    out.write_str("],\"manual\":[")?;
+    for (i, manual) in suggestion.manual().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        match manual {
+            Manual::DirectionMarks { action } => write!(
+                out,
+                "{{\"action\":\"{}\",\"kind\":\"direction-marks\"}}",
+                action.as_str()
+            )?,
+            Manual::SignatureBeforeShebang => {
+                out.write_str("{\"kind\":\"signature-before-shebang\"}")?;
+            }
+            _ => out.write_str("{\"kind\":\"other\"}")?,
+        }
+    }
+    out.write_str("],\"names\":[")?;
+    let mut named: Vec<char> = Vec::new();
+    for operation in suggestion.added() {
+        if let Operation::Remove(Selector::Scalars(scalars))
+        | Operation::Replace(Selector::Scalars(scalars), _) = operation
+        {
+            named.extend(scalars);
+        }
+    }
+    named.sort_unstable();
+    named.dedup();
+    for (i, &scalar) in named.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"name\":")?;
+        scalar_name(out, style.edition, scalar)?;
+        write!(out, ",\"scalar\":{}}}", u32::from(scalar))?;
+    }
+    out.write_str("],\"operations\":[")?;
+    for (i, operation) in suggestion.added().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"op\":")?;
+        string(out, operation.name(), style.ascii)?;
+        match operation {
+            Operation::Remove(selector) => {
+                out.write_str(",\"selector\":")?;
+                string(out, &selector.to_string(), style.ascii)?;
+            }
+            Operation::Replace(selector, replacement) => {
+                out.write_str(",\"replacement\":")?;
+                string(out, replacement, style.ascii)?;
+                out.write_str(",\"selector\":")?;
+                string(out, &selector.to_string(), style.ascii)?;
+            }
+            _ => {}
+        }
+        out.write_str(",\"step\":")?;
+        string(out, &operation.to_string(), style.ascii)?;
+        out.write_char('}')?;
+    }
+    out.write_str("],\"recipe\":")?;
+    match suggestion.recipe() {
+        Some(recipe) => string(out, &recipe.to_string(), style.ascii)?,
+        None => out.write_str("null")?,
+    }
+    out.write_str(",\"spelled\":[")?;
+    for (i, c) in suggestion.spelled().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "{}", u32::from(*c))?;
+    }
+    out.write_str("],\"trial\":")?;
+    out.write_str(match suggestion.trial() {
+        Trial::Nothing => "\"nothing\"",
+        Trial::Accepted => "\"accepted\"",
+        Trial::Refused(_) => "\"refused\"",
+        Trial::NotTried(_) => "\"not-tried\"",
+        _ => "\"unchecked\"",
+    })?;
+    out.write_char('}')
+}

@@ -73,30 +73,42 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     const steps = () =>
       cdp.evaluate(`Array.from(document.querySelectorAll('[data-role="clean-step"]')).map((b) => ({ id: b.dataset.stepId, on: b.checked, label: b.closest('label').innerText }))`);
 
+    const advice = () =>
+      cdp.evaluate(`Array.from(document.querySelectorAll('[data-role="clean-advice"] li')).map((li) => li.innerText)`);
+
     await open("#prose@1:any");
 
-    // The steps are labelled checkboxes in the fixed order they run, hidden characters first.
+    // The field refuses the U+0003, and the card starts from the engine's suggestion, the one
+    // text-inspect prints: a control inside a line becomes a space, never nothing, since it may
+    // have stood for a character. The reader's own steps follow it, off.
     await type("echo hi\u0003 && rm -rf foo");
-    await cleaned("Accepted after cleaning", "echo hi && rm -rf foo");
+    await cleaned("Accepted after cleaning", "echo hi  && rm -rf foo");
     const order = await steps();
     assert.deepEqual(
       order.map((s) => s.id),
-      ["controls", "separators", "direction-controls", "direction-marks", "tags", "invisibles", "fold-width", "nfkc", "ascii-punctuation", "collapse-spaces"],
+      ["suggested", "controls", "separators", "direction-controls", "direction-marks", "tags", "invisibles", "fold-width", "nfkc", "ascii-punctuation", "collapse-spaces"],
     );
-    assert.deepEqual(order.filter((s) => s.on).map((s) => s.id), ["controls", "separators", "direction-controls", "tags", "invisibles"]);
-    assert.match(order[0].label, /^Remove control characters, except tab and line breaks$/);
+    assert.deepEqual(order.filter((s) => s.on).map((s) => s.id), ["suggested"]);
+    assert.equal(order[0].label, "Suggested for what the field refuses: replace U+0003 END OF TEXT with a space");
+    assert.match(order[1].label, /^Remove control characters, except tab and line breaks\n/);
+    assert.deepEqual(await advice(), [
+      "U+0003 END OF TEXT at line 1, column 8 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the suggestion writes a space there. For ], use --replace U+0003=U+005D in the command.",
+    ]);
+    assert.equal(
+      await cdp.evaluate(`document.querySelector('[data-role="clean-command"]').innerText`),
+      "Equivalent command: text-inspect clean --policy prose@1 --replace U+0003=SPACE FILE",
+    );
 
-    // U+0003 from a PDF: one change, named, placed and attributed, and accepted text to copy.
+    // One change, named, placed and attributed, and accepted text to copy.
     let c = await card();
     assert.equal(c.summary, "The field accepts the cleaned text.");
     assert.equal(c.changesNote, "1 change, in text order:");
     assert.deepEqual(c.changes, [
       {
-        text: "Removed U+0003 END OF TEXT",
+        text: "Replaced U+0003 END OF TEXT with a space",
         where: "line 1, column 8",
-        by: "By step 1: Remove control characters",
-        warning:
-          "This may have stood for a character, such as a ] or a tab between cells: check the text here, and type what it stood for.",
+        by: "By the suggested cleaning",
+        warning: null,
         start: 7,
         end: 8,
         canShow: true,
@@ -107,28 +119,45 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     assert.equal(c.copyProposed, null);
     await cdp.evaluate(`document.querySelector('[data-role="copy-clean-accepted"]').click()`);
     await cdp.waitFor("() => window.__copied.length === 1", "the copy");
-    assert.deepEqual(await cdp.evaluate("window.__copied"), ["echo hi && rm -rf foo"]);
+    assert.deepEqual(await cdp.evaluate("window.__copied"), ["echo hi  && rm -rf foo"]);
     await cdp.waitFor(`() => document.querySelector('[data-role="copy-clean-accepted"]')?.innerText === "Copied"`, "the copied label");
-    // "Show in text" selects the removed character's marker.
+    // "Show in text" selects the replaced character's marker.
     await cdp.evaluate(`document.querySelector('[data-role="clean-show"]').click()`);
     await cdp.waitFor("() => !document.querySelector('[data-part=\"character-detail\"]').hidden", "the character panel");
     assert.match(await cdp.evaluate(`document.querySelector('[data-part="character-detail"]').innerText`), /END OF TEXT/);
 
-    // Turning a step off cleans again at once; with nothing left to remove the U+0003, the field
-    // refuses the text and the steps change nothing, so there is no cleaned copy to offer.
-    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="controls"]').click()`);
+    // Turning the suggestion off cleans again at once; with nothing chosen the field refuses the
+    // text, so there is no cleaned copy to offer.
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="suggested"]').click()`);
     await cdp.waitFor(
       `() => document.querySelector('[data-role="clean-heading"]')?.textContent === "Cannot be cleaned automatically"`,
       "no cleaned copy",
     );
     c = await card();
-    assert.equal(c.summary, "The chosen steps change nothing in this text, so there is no cleaned copy.");
+    assert.equal(c.summary, "No step is chosen, so there is no cleaned copy.");
     assert.deepEqual(c.reasons, ["Control characters: U+0003 END OF TEXT"]);
     assert.equal(c.label, null);
     assert.equal(c.copyAccepted, null);
     assert.equal(c.copyProposed, null);
+    // The reader's own step deletes the control instead, and the change says what it may have
+    // been.
     await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="controls"]').click()`);
     await cleaned("Accepted after cleaning", "echo hi && rm -rf foo");
+    c = await card();
+    assert.deepEqual(
+      c.changes.map(({ text, by, warning }) => ({ text, by, warning })),
+      [
+        {
+          text: "Removed U+0003 END OF TEXT",
+          by: "By step 2: Remove control characters",
+          warning:
+            "This may have stood for a character, such as a ] or a tab between cells: check the text here, and type what it stood for.",
+        },
+      ],
+    );
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="controls"]').click()`);
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="suggested"]').click()`);
+    await cleaned("Accepted after cleaning", "echo hi  && rm -rf foo");
 
     // The RLO file name.
     await type("Invoice_\u202Efdp.exe");
@@ -136,7 +165,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     c = await card();
     assert.deepEqual(
       c.changes.map(({ text, where, by }) => ({ text, where, by })),
-      [{ text: "Removed U+202E RIGHT-TO-LEFT OVERRIDE", where: "line 1, column 9", by: "By step 3: Remove direction controls" }],
+      [{ text: "Removed U+202E RIGHT-TO-LEFT OVERRIDE", where: "line 1, column 9", by: "By the suggested cleaning" }],
     );
 
     // Thirty hidden tag characters go as one run, and the change says what they spelled.
@@ -154,8 +183,13 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
       },
     ]);
 
-    // Four zero-width spaces, each its own change, in position order.
+    // The field repairs zero-width spaces beside a space itself, so nothing is suggested and the
+    // card says the field accepts the text as it is.
     await type("Free\u200B gift\u200B card\u200B for\u200B you\u2026");
+    await cdp.waitFor(`() => document.querySelector('[data-role="clean-summary"]')?.textContent === "Nothing to clean: the field accepts the text as it is."`, "nothing suggested");
+    assert.deepEqual((await steps()).map((s) => s.id)[0], "controls");
+    // The reader's own step removes them: four changes, in position order.
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="invisibles"]').click()`);
     await cleaned("Accepted after cleaning", "Free gift card for you\u2026");
     c = await card();
     assert.equal(c.changesNote, "4 changes, in text order:");
@@ -164,17 +198,19 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
       [5, 11, 17, 22].map((col) => `Removed U+200B ZERO WIDTH SPACE @ line 1, column ${col}`),
     );
     assert.deepEqual(c.changes.map((x) => x.by), Array(4).fill("By step 6: Remove invisible characters"));
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="invisibles"]').click()`);
 
     // Offsets are UTF-16 units of the text as the page holds it: after an emoji, two units and one
     // column, the U+0003 is at unit 5 though it is at UTF-8 byte 7.
     await type("\u{1F600} hi\u0003!");
-    await cleaned("Accepted after cleaning", "\u{1F600} hi!");
+    await cleaned("Accepted after cleaning", "\u{1F600} hi !");
     c = await card();
     assert.deepEqual(
       c.changes.map(({ start, end, where }) => ({ start, end, where })),
       [{ start: 5, end: 6, where: "line 1, column 5" }],
     );
-    // A second line counts its own columns.
+    // A second line counts its own columns; a control at the end of the text stands for nothing,
+    // so the suggestion removes it.
     await type("\u{1F600}\nab\u0003");
     await cleaned("Accepted after cleaning", "\u{1F600}\nab");
     c = await card();
@@ -189,16 +225,21 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     assert.deepEqual(c.reasons, [
       "Mixed-script words: contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'see http://p'",
     ]);
+    // The suggestion writes a space for the control inside the line, and collapses the two
+    // spaces label@1 would refuse, in one change.
     assert.equal(c.changes.length, 1);
-    assert.equal(c.changes[0].text, "Removed U+0003 END OF TEXT");
+    assert.equal(c.changes[0].text, "Replaced U+0003 END OF TEXT and U+0020 with a space");
     assert.equal(c.copyAccepted, null);
     assert.equal(c.copyProposed, "Copy proposed text");
     assert.doesNotMatch(c.all, /Accepted|Copy accepted/);
     assert.ok(c.checksNote, "the checks the refusal did not run are said");
 
-    // No field policy: the cleaned text is offered, but as checked by nothing.
+    // No field policy: nothing is suggested; a step the reader chooses gives cleaned text,
+    // offered as checked by nothing.
     await open("");
     await type("echo hi\u0003");
+    await cdp.waitFor(`() => document.querySelector('[data-role="clean-summary"]')?.textContent === "Nothing is suggested and no step is chosen, so there is no cleaned copy."`, "nothing suggested");
+    await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="controls"]').click()`);
     await cleaned("Cleaned, not checked", "echo hi");
     c = await card();
     assert.equal(c.copyProposed, "Copy proposed text");
@@ -221,8 +262,8 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 900, deviceScaleFactor: 1, mobile: false });
       await open("#prose@1:any");
-      await type("Free\u200B gift\u200B card\u200B for\u200B you\u2026");
-      await cleaned("Accepted after cleaning", "Free gift card for you\u2026");
+      await type("Free\u200B gift\u200B card\u200B for you \u2026 echo hi\u0003 && rm -rf foo");
+      await cleaned("Accepted after cleaning", "Free gift card for you \u2026 echo hi  && rm -rf foo");
       const fit = await cdp.evaluate(`({
         page: document.documentElement.scrollWidth,
         card: document.querySelector('[data-part="cleaning"]').getBoundingClientRect().right,

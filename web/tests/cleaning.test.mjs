@@ -3,12 +3,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildCleaningView, cleaningRecipe, DEFAULT_CLEANING_STEPS, readCleanReply } from "../debugger/cleaning.mjs";
+import { buildCleaningView, cleaningRecipe, readCleanReply } from "../debugger/cleaning.mjs";
 import { buildSourceMap, stringToUtf16Units } from "../debugger/source-map.mjs";
 import { createSpecimen } from "../shared/specimen.mjs";
 import { createInitialState } from "../debugger/state.mjs";
 
 const EDITION = "u18.0.0-e18.0-cldr49-r1";
+/** The reader's own step: these texts come with no field refusal, so nothing is suggested. */
+const STEPS = Object.freeze(["controls"]);
 
 function stateFor(text, clean) {
   const specimen = createSpecimen({ id: "s", revision: "1", kind: "utf16-units", data: stringToUtf16Units(text) });
@@ -18,12 +20,13 @@ function stateFor(text, clean) {
     specimen,
     sourceMap: buildSourceMap(specimen),
     policy: { edition: EDITION, label: "prose@1", pinned: "tp1:x" },
+    cleanSteps: STEPS,
     clean,
   };
 }
 
 test("a cleaning stopped at a cap is not checked and offers no text", () => {
-  const recipe = cleaningRecipe(EDITION, DEFAULT_CLEANING_STEPS);
+  const recipe = cleaningRecipe(EDITION, STEPS);
   const message = "Not checked: this text needs more storage than the 64-byte storage cap.";
   const state = stateFor("ab\u0003", null);
   const clean = readCleanReply(
@@ -40,7 +43,7 @@ test("a cleaning stopped at a cap is not checked and offers no text", () => {
 });
 
 test("a change after a character outside the BMP is placed in UTF-16 units", () => {
-  const recipe = cleaningRecipe(EDITION, DEFAULT_CLEANING_STEPS);
+  const recipe = cleaningRecipe(EDITION, STEPS);
   const state = stateFor("\u{1F600}\u0003", null);
   const text = new TextEncoder().encode("\u{1F600}");
   const settled = {

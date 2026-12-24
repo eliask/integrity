@@ -50,7 +50,7 @@ export function createCleaningView(container, callbacks = {}) {
   const title = el("h2", { className: "itd-eyebrow", textContent: "Clean a copy" });
   const intro = el("p", {
     className: "itd-cleaning-intro",
-    textContent: "Choose what to remove or replace. The field policy then checks the whole result.",
+    textContent: "When the field refuses the text, the first step is the cleaning suggested for it. Choose what else to remove or replace. The field policy then checks the whole result.",
   });
   // The steps are built once, so a checkbox keeps its focus while the result below it changes.
   const stepList = el("ol", { className: "itd-cleaning-steps", "data-role": "clean-steps" });
@@ -60,17 +60,22 @@ export function createCleaningView(container, callbacks = {}) {
     el("legend", { textContent: "Steps, in the order they run" }),
     stepList,
   );
+  // What the suggestion says beyond its operations: controls it writes a space for, the
+  // byte-order-mark reading and what to judge by hand.
+  const advice = el("ul", { className: "itd-cleaning-advice", "data-role": "clean-advice" });
   const result = el("div", {
     className: "itd-cleaning-result",
     "data-role": "clean-result",
     "aria-live": "polite",
   });
   const command = el("p", { className: "itd-cleaning-command", "data-role": "clean-command" });
-  root.append(title, intro, fieldset, command, result);
+  root.append(title, intro, fieldset, advice, command, result);
   container.replaceChildren(root);
 
   const boxes = new Map();
+  let builtKey = null;
   const buildSteps = (steps) => {
+    boxes.clear();
     stepList.replaceChildren(
       ...steps.map((step) => {
         const box = el("input", {
@@ -136,7 +141,14 @@ export function createCleaningView(container, callbacks = {}) {
         result.replaceChildren();
         return;
       }
-      if (boxes.size !== c.steps.length) buildSteps(c.steps);
+      // The suggestion's step changes with the text; the others keep their boxes and focus.
+      const key = c.steps.map((step) => `${step.id}:${step.label}`).join("\n");
+      if (key !== builtKey) {
+        buildSteps(c.steps);
+        builtKey = key;
+      }
+      advice.hidden = c.advice.length === 0;
+      advice.replaceChildren(...c.advice.map((line) => el("li", { textContent: line })));
       for (const step of c.steps) {
         const box = boxes.get(step.id);
         if (box && box.checked !== step.checked) box.checked = step.checked;

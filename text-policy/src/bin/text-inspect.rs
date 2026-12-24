@@ -14,7 +14,7 @@ use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, revi
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
-use text_policy::transform::{self, Recipe, TransformError};
+use text_policy::transform::{self, Recipe, TransformError, Trial};
 use text_policy::{
     Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
     PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
@@ -2897,8 +2897,7 @@ fn run_admission(
         Admission::Refuse(refused)
             if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
         {
-            let prior = recipe.zip(cleaned.map(|cleaned| cleaned.transformed().as_str()));
-            suggest(args, policy, refused, source, &input, prior)
+            suggest(args, policy, refused, source, &input, recipe)
         }
         _ => None,
     };
@@ -2940,124 +2939,110 @@ fn with_crlf(text: &str) -> String {
     out
 }
 
-/// The next step a refusal suggests, as a command to run as it stands: a cleaning preview with
-/// the operations that would remove or replace what the policy refused, or a check that reads a
-/// leading U+FEFF as the file's signature. After a refused cleaning, `prior` holds its recipe
-/// and proposed text, where the refusal's locations are, and the command keeps the recipe's
-/// transforms, as typed, before the ones it adds. The command is run here too, so the hint says
-/// what it would leave that the policy still refuses.
+/// The next step a refusal suggests, from the library's suggestion: a command to run as it
+/// stands, a cleaning preview or a check that reads a leading U+FEFF as the file's signature,
+/// with what the suggestion says about it, and the cases to judge by hand. After a refused
+/// cleaning, `prior` holds its recipe, and the command keeps its transforms, as typed, before the
+/// ones it adds.
 fn suggest(
     args: &Args,
     policy: &Policy,
     refused: &text_policy::Refused,
     source: &Source<'_>,
     input: &[u8],
-    prior: Option<(&Recipe, &str)>,
+    prior: Option<&Recipe>,
 ) -> Option<render::Hint> {
-    let text = match prior {
-        Some((_, proposed)) => proposed.char_indices().collect(),
-        None => change_list::located_chars(args.encoding, input),
-    };
-    let suggestion = change_list::suggested_operations(refused, &text)?;
-    // After a cleaning, a hint that adds nothing would repeat it.
-    if prior.is_some() && suggestion.operations.is_empty() {
+    let suggestion = transform::suggest_cleaning(
+        policy,
+        args.encoding.to_input(input),
+        refused,
+        prior,
+        &args.caps,
+    )
+    .ok()?;
+    if suggestion.is_empty() && !matches!(suggestion.trial(), Trial::Unchecked(_)) {
         return None;
     }
-    let check_only = suggestion.operations.is_empty();
-    let mut words: Vec<&[u8]> = vec![b"text-inspect"];
-    if !check_only {
-        words.push(b"clean");
-    }
-    // The policy options as given, with --bom changed when the hint strips the signature.
-    let mut given = args.policy_args.iter();
-    while let Some(arg) = given.next() {
-        if suggestion.strip_signature && arg == "--bom" {
-            given.next();
-            continue;
-        }
-        words.push(arg.as_encoded_bytes());
-    }
-    if suggestion.strip_signature {
-        words.extend([&b"--bom"[..], b"strip-encoded-signature"]);
-    }
-    if prior.is_some() {
-        for label in &args.transform_labels {
-            match label.split_once(' ') {
-                Some((option, value)) => words.extend([option.as_bytes(), value.as_bytes()]),
-                None => words.push(label.as_bytes()),
-            }
-        }
-    }
-    words.extend(suggestion.operations.iter().map(String::as_bytes));
-    // A path that starts with `-` would read as an option, or as standard input.
-    let path = source.path.as_encoded_bytes();
-    let dotted = [&b"./"[..], path].concat();
-    words.push(match path {
-        _ if source.stdin => b"-",
-        [b'-', ..] => &dotted,
-        _ => path,
-    });
-    // What the policy would still refuse after the command.
     let edition = policy.edition();
-    let rebuilt;
-    let checking = if suggestion.strip_signature {
-        let mut builder = PolicyBuilder::new(edition)
-            .repertoire(policy.repertoire().clone())
-            .bom(BomMode::StripEncodedSignature);
-        for (rule, action) in policy.rules() {
-            builder = builder.action(rule, action);
+    let runs = suggestion.recipe().is_some() || suggestion.ingress().is_some();
+    let check_only = suggestion.recipe().is_none() && prior.is_none();
+    let command = runs.then(|| {
+        let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+        if !check_only {
+            words.push(b"clean".to_vec());
         }
-        for unit in [
-            Unit::Bytes,
-            Unit::Scalars,
-            Unit::Utf16Units,
-            Unit::Graphemes,
-        ] {
-            let bounds = policy.limit(unit);
-            if !bounds.is_empty() {
-                builder = builder.limit(unit, bounds);
+        // The policy options as given, with --bom changed when the suggestion reads the
+        // signature.
+        let mut given = args.policy_args.iter();
+        while let Some(arg) = given.next() {
+            if suggestion.ingress().is_some() && arg == "--bom" {
+                given.next();
+                continue;
+            }
+            words.push(arg.as_encoded_bytes().to_vec());
+        }
+        if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
+            words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
+        }
+        if prior.is_some() {
+            for label in &args.transform_labels {
+                match label.split_once(' ') {
+                    Some((option, value)) => {
+                        words.extend([option.as_bytes().to_vec(), value.as_bytes().to_vec()]);
+                    }
+                    None => words.push(label.as_bytes().to_vec()),
+                }
             }
         }
-        rebuilt = builder.build().ok()?;
-        &rebuilt
-    } else {
-        policy
-    };
-    let mut operations = prior.map_or_else(Vec::new, |(recipe, _)| recipe.operations().to_vec());
-    let mut pending = suggestion.operations.iter();
-    while let Some(option) = pending.next() {
-        let value = match option.as_str() {
-            "--remove" | "--replace" => pending.next().map_or("", String::as_str),
-            _ => "",
-        };
-        operations.push(change_list::operation(option, value).ok()?);
-    }
-    let input_form = args.encoding.to_input(input);
-    let cleaned_slot;
-    let admitted_slot;
-    let admission = if check_only {
-        admitted_slot = checking.admit(input_form, &args.caps).ok();
-        admitted_slot.as_ref()
-    } else {
-        let recipe = Recipe::new(edition, operations).ok()?;
-        cleaned_slot = transform::clean(&recipe, checking, input_form, &args.caps).ok();
-        cleaned_slot.as_ref().map(transform::Cleaned::admission)
-    };
-    let remains = admission.map(|admission| match admission {
-        Admission::Pass(_) => Vec::new(),
-        Admission::Refuse(still) => render::still_refused(edition, still),
+        for operation in suggestion.added() {
+            words.extend(
+                change_list::options(operation)
+                    .into_iter()
+                    .map(String::into_bytes),
+            );
+        }
+        // A path that starts with `-` would read as an option, or as standard input.
+        let path = source.path.as_encoded_bytes();
+        words.push(match path {
+            _ if source.stdin => b"-".to_vec(),
+            [b'-', ..] => [&b"./"[..], path].concat(),
+            _ => path.to_vec(),
+        });
+        let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+        change_list::shell_line(&words)
     });
+    // Where each control inside a line first stands in the input; after a cleaning its places
+    // are in the proposed text, which the report does not locate.
+    let signature = refused.ingress().consumed_signature();
+    let decoded = change_list::decode(args.encoding, input, signature.clone());
+    let in_line = suggestion
+        .in_line()
+        .iter()
+        .map(|found| {
+            let at = match (&decoded, prior) {
+                (Some(decoded), None) => Some(change_list::input_offset(
+                    args.encoding,
+                    signature.as_ref().map_or(0, |range| range.end),
+                    decoded,
+                    found.first().start,
+                )),
+                _ => None,
+            };
+            (found.scalar(), at, found.count(), found.example())
+        })
+        .collect();
     Some(render::Hint {
-        command: change_list::shell_line(&words),
+        command,
         check_only,
-        // After a cleaning, the places are in its proposed text, not the input.
-        in_line: if prior.is_some() {
-            Vec::new()
-        } else {
-            suggestion.in_line
+        in_line,
+        spelled: suggestion.spelled().to_vec(),
+        manual: suggestion.manual().to_vec(),
+        remains: match suggestion.trial() {
+            Trial::Nothing | Trial::Accepted => Some(Vec::new()),
+            Trial::Refused(still) => Some(render::still_refused(edition, still)),
+            _ => None,
         },
-        ligatures: suggestion.ligatures,
-        remains,
+        unchecked: matches!(suggestion.trial(), Trial::Unchecked(_)),
     })
 }
 

@@ -5612,6 +5612,39 @@ fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// A refusal keeps its first 64 violations, but the hint's selectors take every occurrence: past
+/// the 64th, a form feed inside a word makes the command replace every form feed with a space
+/// rather than delete it, and the U+0003 and direction override the refusal did not keep are in
+/// the command too. Run as printed, it gives acceptance and deletes no control inside a line.
+#[test]
+fn the_hint_covers_every_occurrence_past_the_violations_a_refusal_keeps() {
+    let mut input: String = (0..70).map(|i| format!("\u{C}Page {i}\n")).collect();
+    input.push_str("see [3\u{3} and the e\u{C}ffect\nhidden \u{202E} override\n");
+    let args = ["--policy", "prose@1", "-"];
+    let output = text(&pipe(&args, input.as_bytes())).to_owned();
+    let hint: Vec<&str> = output
+        .lines()
+        .filter(|line| line.starts_with("  "))
+        .collect();
+    assert_eq!(
+        hint,
+        [
+            "  10 further rule matches not listed (a refusal keeps its first 64)",
+            "  to preview a cleaning: text-inspect clean --policy prose@1 --remove direction-controls \
+             --replace U+0003=SPACE --replace U+000C=SPACE -",
+            "  U+0003 END OF TEXT at 71:7 is inside a line, where it may have stood for a character, \
+             such as ] in text from a PDF: the command writes a space there; for ], write --replace \
+             U+0003=U+005D",
+            "  U+000C FORM FEED (FF) at 71:18 is inside a line, where it may have stood for a \
+             character: the command writes a space there; to write that character instead, use \
+             --replace U+000C=U+XXXX with its code point",
+        ]
+    );
+    let dir = std::path::Path::new(FIXTURES);
+    let faults = hint_faults(dir, &args, input.as_bytes());
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 /// source@1 reads a file's leading byte-order mark as its encoding signature and keeps it when it
 /// writes the file. A leading U+FEFF under a policy that refuses it gets one next step, the same
 /// in the hint and in `what to do`: read it as the file's signature, with a command that then
