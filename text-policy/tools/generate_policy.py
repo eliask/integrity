@@ -91,6 +91,17 @@ def width_table(out, unicode_data):
     ))
 
 
+def emoji_table(out, data):
+    """Scalars with the Emoji property (emoji-data.txt), the bases after which `invisibles@1`
+    passes one presentation selector."""
+    emoji = property_values([
+        (*span(field), key) for field, key, *_ in rows(data, "emoji-data.txt") if key == "Emoji"
+    ])
+    table(out, "EMOJI", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(emoji)
+    ))
+
+
 def transform_tables(out, unicode_data):
     """The mappings of the `nfkc` and `fold-width` transforms (text-policy/docs/cleaning.md)."""
     mappings = {}
@@ -572,6 +583,7 @@ def generate(data, out):
     masks = scalar_masks(data, unicode_data)
     styled = styled_table(out, unicode_data)
     width_table(out, unicode_data)
+    emoji_table(out, data)
     repertoire_tables(data, out, unicode_data, masks, styled)
 
 

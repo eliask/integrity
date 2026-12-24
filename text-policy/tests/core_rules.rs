@@ -1768,6 +1768,11 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         flag,
         "☺\u{FE0E}",
         "☺\u{FE0F}",
+        // One selector ending the cluster after any emoji, registered or not, as emoji pickers
+        // add U+FE0F after U+1F99C PARROT.
+        "\u{1F99C}\u{FE0F} LangChain",
+        "\u{1F99C}\u{FE0E}",
+        "\u{1F44D}\u{1F3FD}\u{FE0F}",
         "👩\u{200D}🔬",
         "می\u{200C}خواهم",
         "ب\u{064E}\u{200C}\u{0650}ا",
@@ -1810,6 +1815,11 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("ब्\u{0301}\u{200D}", 8..11, scalar_kind('\u{200D}')),
         ("\u{16D6B}\u{200D}", 4..7, scalar_kind('\u{200D}')),
         ("\u{FE0F}", 0..3, scalar_kind('\u{FE0F}')),
+        // A run of selectors, one after a letter, or one inside an unlisted cluster is refused.
+        ("\u{1F99C}\u{FE0F}\u{FE0F}", 4..7, scalar_kind('\u{FE0F}')),
+        ("\u{1F99C}\u{FE0E}\u{FE0F}", 4..7, scalar_kind('\u{FE0E}')),
+        ("a\u{FE0F}", 1..4, scalar_kind('\u{FE0F}')),
+        ("\u{1F99C}\u{FE0F}\u{0301}", 4..7, scalar_kind('\u{FE0F}')),
         ("A\u{FE0E}", 1..4, scalar_kind('\u{FE0E}')),
         ("☺\u{FE0E}\u{0301}", 3..6, scalar_kind('\u{FE0E}')),
         ("👩\u{200D}🍏", 4..7, scalar_kind('\u{200D}')),

@@ -1086,6 +1086,24 @@
    ]
   },
   {
+   "id": "vs_fe0f_after_unlisted_emoji.txt",
+   "text": "U+1F99C U+FE0F U+0020 U+004C U+0061 U+006E U+0067 U+0043 U+0068 U+0061 U+0069 U+006E U+000A",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
+   "id": "vs_fe0f_run_after_unlisted_emoji.txt",
+   "text": "U+1F99C U+FE0F U+FE0F U+0020 U+006F U+006B U+000A",
+   "refuse": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
    "id": "vs_letter.txt",
    "text": "U+0048 U+0065 U+006C U+006C U+006F U+0020 U+0061 U+E0163 U+E0155 U+E0153 U+E0162 U+E0155 U+E0164 U+E0110 U+E015B U+E0155 U+E0169 U+E012D U+E0151 U+E0152 U+E0153 U+0020 U+0074 U+0068 U+0065 U+0072 U+0065 U+000A",
    "refuse": [
