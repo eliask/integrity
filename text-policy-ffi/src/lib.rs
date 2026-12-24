@@ -3228,8 +3228,7 @@ unsafe fn check_json(
             json::check(
                 sink,
                 style,
-                checked.text(),
-                checked.messages(),
+                &checked,
                 changes.as_ref(),
                 InputOffsets::new(original, unit, base),
             )

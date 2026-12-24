@@ -1432,15 +1432,34 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
       for (const text of texts) {
         for (const input of [text, new TextEncoder().encode(text)]) {
           const admitted = policy.admit(input, options);
+          const messages = (refused) =>
+            refused.findings.items.map((item, i) => {
+              const id = item.reasons[0].id;
+              const { kind } = item.location;
+              const span =
+                kind === "whole_field"
+                  ? null
+                  : kind === "disjoint"
+                    ? [item.location.spans[0][0], item.location.spans.at(-1)[1]]
+                    : item.location.span;
+              return { id, next_step: tp.explain(id).nextStep, span, text: refused.descriptions[i] };
+            });
           const expected =
             admitted.outcome === "pass"
               ? {
                   accepted: true,
                   changes: policy.clean(`tx-experimental-1:${EDITION_ID}:`, input, options).changes,
+                  checks_not_run: [],
                   messages: [],
                   text: admitted.text,
                 }
-              : { accepted: false, changes: [], messages: admitted.descriptions, text: null };
+              : {
+                  accepted: false,
+                  changes: [],
+                  checks_not_run: admitted.findings.checks_not_run,
+                  messages: messages(admitted),
+                  text: null,
+                };
           assert.deepEqual(policy.check(input, options), expected, JSON.stringify(text));
         }
       }

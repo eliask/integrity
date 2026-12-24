@@ -1472,10 +1472,12 @@ class WasmPolicy {
 
   /**
    * Experimental: admit `input` and give what a form shows, in one call:
-   * `check(input, options, { encoding })` returns `{ accepted, text, messages, changes }`.
-   * `accepted` is true for a pass, and `text` is then the accepted text, the only text to store,
-   * else null. `messages` gives each finding of a refusal in words that complete a sentence whose
-   * subject is the field, as a refusal's `descriptions` does, and is empty for a pass. `changes`
+   * `check(input, options, { encoding })` returns `{ accepted, text, messages, checks_not_run,
+   * changes }`. `accepted` is true for a pass, and `text` is then the accepted text, the only text
+   * to store, else null. `messages` gives each finding of a refusal as `{ id, next_step, span,
+   * text }`: the reason's catalogue ID, its next step, its range in the input's units (null for the
+   * whole field) and the words a refusal's `descriptions` gives; it is empty for a pass.
+   * `checks_not_run` lists the checks a refusal never reached. `changes`
    * lists what a pass changed, as `clean` with an empty recipe gives it, and is empty for a
    * refusal. It gives exactly what `admit`, `descriptions` and that cleaning give one at a time.
    * The input, the encoding and the caps throw as in `admit`; a module whose experimental version

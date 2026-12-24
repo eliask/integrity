@@ -623,15 +623,19 @@ int main(void) {
         check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
                              sizeof check_buf, &check_len) == TP_STATUS_OK,
               "check a refusal");
-        const char *refused = "{\"accepted\":false,\"changes\":[],\"messages\":[\"contains a direction control "
-                              "(RIGHT-TO-LEFT OVERRIDE, U+202E) after 'a'\"],\"text\":null}";
+        const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
+                              "\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
+                              "control. Right-to-left text displays correctly without it.\",\"span\":[1,4],"
+                              "\"text\":\"contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'a'\"}],"
+                              "\"text\":null}";
         check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
         check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,
                              sizeof check_buf, &check_len) == TP_STATUS_OK,
               "check a pass");
         const char *passed = "{\"accepted\":true,\"changes\":[{\"operations\":[],\"original\":[2,3],\"output\":[2,2],"
                              "\"precision\":\"exact\",\"removed\":\" \",\"replacement\":\"\",\"rules\":"
-                             "[\"line-end-whitespace@1\"]}],\"messages\":[],\"text\":\"ok\\n\"}";
+                             "[\"line-end-whitespace@1\"]}],\"checks_not_run\":[],\"messages\":[],"
+                             "\"text\":\"ok\\n\"}";
         check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
     }
 

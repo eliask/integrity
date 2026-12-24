@@ -283,6 +283,13 @@ export interface Change {
   replacement: string;
   rules: string[];
 }
+/** Experimental: one finding of a refusal from `Policy.check`, for the person who typed the value: `text`, its words completing a sentence whose subject is the field; `next_step`, the catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering range), or None for the whole field. */
+export interface CheckMessage {
+  id: string;
+  next_step: string;
+  span: number[] | null;
+  text: string;
+}
 /** Experimental: one edit of a recipe operation. `before` is the range it replaced in the text the operation was given, and `after` where its `replacement` lies in the text it made, both in UTF-8 bytes of those texts. */
 export interface TransformEdit {
   after: number[];
@@ -449,13 +456,15 @@ export interface Transformed {
 
 /**
  * Experimental: what a form shows for a value, from `policy.check`. `text` is the accepted text of
- * a pass and null for a refusal; `messages` gives a refusal's findings in words and `changes` what
- * a pass changed, as an empty-recipe cleaning gives it.
+ * a pass and null for a refusal; `messages` gives a refusal's findings, each with its words, next
+ * step, reason ID and span in UTF-16 code units of a string; `checks_not_run` the checks a refusal
+ * never reached; and `changes` what a pass changed, as an empty-recipe cleaning gives it.
  */
 export interface Checked {
   accepted: boolean;
   text: string | null;
-  messages: string[];
+  messages: CheckMessage[];
+  checks_not_run: string[];
   changes: Change[];
 }
 

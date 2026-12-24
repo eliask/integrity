@@ -1,7 +1,8 @@
 //! Experimental: one call that gives a form what it shows. [`check`] admits a value and gives
-//! whether it was accepted, the accepted text, each finding of a refusal in words for the person
-//! who typed it ([`Finding::describe`](crate::Finding::describe)), and what a pass changed, as
-//! [`clean`](crate::transform::clean) with an empty recipe and
+//! whether it was accepted, the accepted text, each finding of a refusal as a message (its words
+//! for the person who typed it from [`Finding::describe`](crate::Finding::describe), the
+//! catalogue's next step, the reason ID and where it is), the checks a refusal did not reach, and
+//! what a pass changed, as [`clean`](crate::transform::clean) with an empty recipe and
 //! [`cleaned_changes`](crate::changes::cleaned_changes) give it.
 //!
 //! It adds nothing to those calls: a check gives exactly what admitting, describing and cleaning
@@ -13,15 +14,34 @@ use std::ops::Range;
 use crate::changes::{self, ChangesError, Precision};
 use crate::describe::DescribeError;
 use crate::transform::{self, Cleaned, Recipe, TransformError};
-use crate::{Admission, Input, OperationError, Options, Policy, RuleId};
+use crate::{
+    Admission, Checks, Input, Location, OperationError, Options, Policy, RuleId, catalogue,
+};
 
 /// What a check gives: the decision, the accepted text, the words for a refusal and the changes
 /// of a pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked<'a> {
-    messages: Vec<String>,
+    messages: Vec<CheckMessage>,
+    checks_not_run: Checks,
     changes: Vec<CheckChange>,
     cleaned: Option<Cleaned<'a>>,
+}
+
+/// One finding of a refusal, for the person who typed the value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckMessage {
+    /// The finding in words, completing a sentence whose subject is the field
+    /// ([`Finding::describe`](crate::Finding::describe)).
+    pub text: String,
+    /// The catalogue's next step for the primary reason: what the person can do.
+    pub next_step: &'static str,
+    /// The primary reason's catalogue ID, such as `invisibles@1` or `limit:min`: key
+    /// translations by it.
+    pub id: &'static str,
+    /// Where the finding is, in the input's units, the covering range of a disjoint location;
+    /// `None` for the whole field, as for a length limit.
+    pub span: Option<Range<usize>>,
 }
 
 /// One change a pass made: a range of the decoded input replaced by a range of the accepted text.
@@ -58,10 +78,15 @@ impl<'a> Checked<'a> {
             .map(crate::Accepted::as_str)
     }
 
-    /// Each finding of a refusal in words, in the order of the findings, completing a sentence
-    /// whose subject is the field; empty for a pass.
-    pub fn messages(&self) -> &[String] {
+    /// Each finding of a refusal, in the order of the findings; empty for a pass.
+    pub fn messages(&self) -> &[CheckMessage] {
         &self.messages
+    }
+
+    /// The checks of the policy a refusal never reached, which say nothing about the value; empty
+    /// for a pass.
+    pub const fn checks_not_run(&self) -> Checks {
+        self.checks_not_run
     }
 
     /// What a pass changed, in position order; empty for a refusal.
@@ -123,11 +148,25 @@ pub fn check<'a>(
         let messages = refused
             .findings(edition)
             .iter()
-            .map(|finding| finding.describe(edition, input))
+            .map(|finding| {
+                let reason = finding.primary();
+                let explanation = reason.map(catalogue::reason);
+                Ok(CheckMessage {
+                    text: finding.describe(edition, input)?,
+                    next_step: explanation.map_or("", |e| e.next_step),
+                    id: reason.map_or("", catalogue::reason_id),
+                    span: match finding.location() {
+                        Location::Exact(span) | Location::Covering(span) => Some(span),
+                        Location::Disjoint(spans) => Some(spans.covering()),
+                        Location::WholeField => None,
+                    },
+                })
+            })
             .collect::<Result<_, _>>()
             .map_err(CheckError::Describe)?;
         return Ok(Checked {
             messages,
+            checks_not_run: refused.checks_not_run(policy),
             changes: Vec::new(),
             cleaned: None,
         });
@@ -159,6 +198,7 @@ pub fn check<'a>(
     };
     Ok(Checked {
         messages: Vec::new(),
+        checks_not_run: Checks::default(),
         changes,
         cleaned: Some(cleaned),
     })
@@ -293,13 +333,40 @@ mod tests {
                                 "{text:?}"
                             );
                             assert!(checked.changes().is_empty());
-                            let words: Vec<String> = refused
+                            // The findings record's own fields, read one at a time.
+                            let expected: Vec<_> = refused
                                 .findings(edition)
                                 .iter()
-                                .map(|f| f.describe(edition, input).expect("words"))
+                                .map(|f| {
+                                    let reason = f.primary().expect("a reason");
+                                    let explained =
+                                        catalogue::explain(catalogue::reason_id(reason))
+                                            .expect("explained");
+                                    let span = match f.location() {
+                                        Location::WholeField => None,
+                                        Location::Disjoint(spans) => Some(spans.covering()),
+                                        Location::Exact(s) | Location::Covering(s) => Some(s),
+                                    };
+                                    (
+                                        f.describe(edition, input).expect("words"),
+                                        explained.next_step,
+                                        explained.id,
+                                        span,
+                                    )
+                                })
                                 .collect();
-                            assert!(!words.is_empty(), "{text:?}");
-                            assert_eq!(checked.messages(), words.as_slice(), "{text:?}");
+                            let found: Vec<_> = checked
+                                .messages()
+                                .iter()
+                                .map(|m| (m.text.clone(), m.next_step, m.id, m.span.clone()))
+                                .collect();
+                            assert!(!expected.is_empty(), "{text:?}");
+                            assert_eq!(found, expected, "{text:?}");
+                            assert_eq!(
+                                checked.checks_not_run(),
+                                refused.checks_not_run(&policy),
+                                "{text:?}"
+                            );
                         }
                     }
                 }

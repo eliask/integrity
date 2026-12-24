@@ -1471,9 +1471,28 @@ class TestCheck(unittest.TestCase):
                             if isinstance(admitted, tp.Accepted):
                                 cleaned = policy.clean(empty, data, options)
                                 assert isinstance(cleaned, tp.Cleaned)
-                                expected = tp.Checked(True, admitted.text, [], cleaned.changes or [])
+                                expected = tp.Checked(
+                                    accepted=True, text=admitted.text, messages=[], checks_not_run=[],
+                                    changes=cleaned.changes or [],
+                                )
                             else:
-                                expected = tp.Checked(False, None, admitted.descriptions or [], [])
+                                assert admitted.findings is not None and admitted.descriptions is not None
+                                messages: list[tp.CheckMessage] = []
+                                for item, words in zip(admitted.findings["items"], admitted.descriptions, strict=True):
+                                    reason_id = item["reasons"][0]["id"]
+                                    explained = tp.explain(reason_id)
+                                    assert explained is not None
+                                    location = item["location"]
+                                    span = (
+                                        None if location["kind"] == "whole_field"
+                                        else [location["spans"][0][0], location["spans"][-1][1]] if location["kind"] == "disjoint"
+                                        else location["span"]
+                                    )
+                                    messages.append({"id": reason_id, "next_step": explained[1], "span": span, "text": words})
+                                expected = tp.Checked(
+                                    accepted=False, text=None, messages=messages,
+                                    checks_not_run=admitted.findings["checks_not_run"], changes=[],
+                                )
                             self.assertEqual(checked, expected)
 
     def test_a_check_refuses_what_admit_refuses(self) -> None:

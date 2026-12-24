@@ -299,7 +299,7 @@ To show what a policy that keeps repairing changed, clean the value with an empt
 
 ### Check a value in one call
 
-For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal in words, and what a pass changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, so the sections below describe its parts. It is experimental.
+For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal with its words, next step, reason ID and place, the checks a refusal never reached, and what a pass changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, so the sections below describe its parts. It is experimental.
 
 ```python
 policy = tp.Policy.build(edition=EDITION, preset="label@1", limits={"graphemes": {"min": 3, "max": 20}})
@@ -309,15 +309,18 @@ for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
     if checked.accepted:
         print("store", repr(checked.text), [change["rules"] for change in checked.changes])
     for message in checked.messages:
-        print(f"Your name {message}.")
+        print(f"Your name {message['text']}. {message['next_step']}", message["id"], message["span"])
+    if "limits" in checked.checks_not_run:
+        print("The length was not checked yet.")
 ```
 
 ```text
 store 'Al Smith' [['outer-whitespace@1'], ['space-variants@1'], ['outer-whitespace@1']]
-Your name contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'Al'.
+Your name contains a direction control (RIGHT-TO-LEFT OVERRIDE, U+202E) after 'Al'. Remove the direction control. Right-to-left text displays correctly without it. bidi-controls@1 [2, 3]
+The length was not checked yet.
 ```
 
-Python returns `tp.Checked(accepted, text, messages, changes)`, and JavaScript's `policy.check(value, options)` the object `{ accepted, text, messages, changes }`. `text` is `None` or `null` for a refusal, `messages` is empty for a pass and `changes` for a refusal. A check gives no locations: to highlight a refused character, admit the value and read the refusal's findings, as the next section does. In C, `tp_check_bytes()` and `tp_check_utf16()` write the same members as JSON, and in Rust `policy.check(input, &options)` returns a `text_policy::check::Checked`.
+Python returns `tp.Checked(accepted, text, messages, checks_not_run, changes)`, and JavaScript's `policy.check(value, options)` the object `{ accepted, text, messages, checks_not_run, changes }`. `text` is `None` or `null` for a refusal; `messages`, each `{ id, next_step, span, text }`, and `checks_not_run` are empty for a pass, and `changes` for a refusal. A message's `span` counts the input as `admit` counts it, so it selects the character in a form ([Where ranges point](#where-ranges-point)), and is `None` or `null` for a length limit; key translations by its `id`. In C, `tp_check_bytes()` and `tp_check_utf16()` write the same members as JSON, and in Rust `policy.check(input, &options)` returns a `text_policy::check::Checked`.
 
 ### Show a refusal to the person who typed it
 
@@ -644,7 +647,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp_inspection_format(ptr, len)`, `tp_inspect_bytes(...)`, `tp_inspect_utf16(...)`, `tp_inspection_outcome(...)`, `tp_inspection_json(...)` | Experimental inspection ([The inspection record](#the-inspection-record)) |
 | `tp_review_bytes(edition, len, encoding, input, len, medium, shown, options, review)`, `tp_review_utf16(...)`, `tp_review_outcome(...)`, `tp_review_json(...)` | Experimental review with `review@1` ([The review document](#the-review-document)) |
 | `tp_clean_bytes(policy, recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_clean_utf16(...)`, `tp_transform_bytes(recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_transform_utf16(...)`, `tp_cleaning_outcome(...)`, `tp_cleaning_proposed_utf8(...)`, `tp_cleaning_admission(...)`, `tp_cleaning_json(...)` | Experimental cleaning ([Clean text before admission](#clean-text-before-admission)) |
-| `tp_check_bytes(policy, encoding, input, len, options, buf, cap, len)`, `tp_check_utf16(policy, units, len, options, buf, cap, len)` | Experimental: write `{"accepted":B,"changes":[...],"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
+| `tp_check_bytes(policy, encoding, input, len, options, buf, cap, len)`, `tp_check_utf16(policy, units, len, options, buf, cap, len)` | Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
 | `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free`, `tp_review_free`, `tp_cleaning_free` | Free a handle; `NULL` does nothing |
 | `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | WebAssembly hosts' allocator |
 
@@ -695,7 +698,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `policy.options_for_text(max_code_points)` | The caps for a `str` of up to `max_code_points` code points; a longer one raises `INPUT_TOO_LARGE` with `unit` `"code_points"` before it is copied | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library's experimental version is not the binding's, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings` | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
 | `policy.clean(recipe, input_data, options, *, encoding=None)` | Experimental: `tp.Cleaned(proposed, admission, changes, history)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`. | `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library's experimental version is not the binding's; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`. |
-| `policy.check(input_data, options, *, encoding=None)` | Experimental: `tp.Checked(accepted, text, messages, changes)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal in words as `descriptions` gives them, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call)) | As `admit`; `UNSUPPORTED` when the library's experimental version is not the binding's |
+| `policy.check(input_data, options, *, encoding=None)` | Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call)) | As `admit`; `UNSUPPORTED` when the library's experimental version is not the binding's |
 | `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
 | `tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)` | Experimental: `tp.Transformed(proposed, changes, history)` with no admission, or `tp.MalformedInput` | As `policy.clean`, less the check of the policy's edition |
 | `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
@@ -748,7 +751,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `policy.optionsForText(maxUnits)` | The caps for a string of up to `maxUnits` UTF-16 code units; a longer one throws `STATUS_INPUT_TOO_LARGE` with `unit` `"utf16_units"` before it is copied | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `TypeError` for `options` that are not `Options` or an input that is neither a string nor bytes. `STATUS_INVALID_ARGUMENT` for an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy. |
 | `policy.clean(recipe, input, options, { encoding })` | Experimental: `{ outcome: "complete", proposed, admission, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python | As in Python, with `STATUS_` names; `TypeError` for a recipe that is not a string |
-| `policy.check(input, options, { encoding })` | Experimental: `{ accepted, text, messages, changes }`, as in Python | As `admit`, with `STATUS_` names; `TypeError` for another member |
+| `policy.check(input, options, { encoding })` | Experimental: `{ accepted, text, messages, checks_not_run, changes }`, as in Python, with spans in UTF-16 code units of a string | As `admit`, with `STATUS_` names; `TypeError` for another member |
 | `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
 | `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: "complete", ... }` or `{ outcome: "invalid_encoding", error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
 | `tp.review(edition, input, options, { encoding, medium, shown })` | Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"` | `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `TypeError` for another member, `STATUS_INVALID_ARGUMENT` for another medium |
@@ -817,7 +820,7 @@ match policy.admit(value, &options) {
 | The catalogue | `text_policy::catalogue`: `rule`, `reason`, `explain`, `check`, `unit`, `write_json` |
 | A repair | `Repair`, in a `RepairLedger` |
 | A cleaning, experimental | `text_policy::transform`: `Recipe`, `transform`, `clean`; `text_policy::changes`: `proposed_changes`, `cleaned_changes` |
-| A check in one call, experimental | `Policy::check`, or `text_policy::check::check`, gives a `Checked`: `is_accepted`, `text`, `messages`, `changes` |
+| A check in one call, experimental | `Policy::check`, or `text_policy::check::check`, gives a `Checked`: `is_accepted`, `text`, `messages` of `CheckMessage`, `checks_not_run`, `changes` |
 | No decision | `OperationError`, whose `resource_failure()` gives a `ResourceFailure`, and a builder's `BuildError` |
 
 Rust locations count UTF-8 bytes, or UTF-16 code units for `Input::Utf16Units`. [Check text fields in Rust](../text-policy/README.md) · [Rust API guide](../text-policy/docs/design.md)

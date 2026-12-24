@@ -1294,11 +1294,16 @@ tp_status_t tp_cleaning_json(
 /*
  * Experimental: admit raw encoded bytes under `policy` and write what a form
  * shows, in one call, as canonical JSON:
- * `{"accepted":B,"changes":[C,...],"messages":["...",...],"text":"..."|null}`.
- * `accepted` is true for a pass; `text` is the accepted text, the only text to
- * store, and null for a refusal; `messages` gives each finding of a refusal in
- * the words `tp_admission_finding_describe()` writes, completing a sentence
- * whose subject is the field, and is empty for a pass; `changes` lists what a
+ * `{"accepted":B,"changes":[C,...],"checks_not_run":["limits",...],
+ * "messages":[{"id":"...","next_step":"...","span":[S,E]|null,"text":"..."},...],
+ * "text":"..."|null}`. `accepted` is true for a pass; `text` is the accepted
+ * text, the only text to store, and null for a refusal; `messages` gives each
+ * finding of a refusal: its primary reason's catalogue ID, the next step
+ * `tp_explain()` gives for it, its range in the input's units (the covering
+ * range of a disjoint location, null for the whole field) and the words
+ * `tp_admission_finding_describe()` writes, completing a sentence whose subject
+ * is the field; `checks_not_run` names the checks a refusal never reached, as
+ * the findings record does; both are empty for a pass; `changes` lists what a
  * pass changed, each `C` as a cleaning with an empty recipe gives it
  * (`tp_cleaning_json()`), and is empty for a refusal. It gives exactly what
  * `tp_admit_bytes()`, the findings' descriptions and `tp_clean_bytes()` with

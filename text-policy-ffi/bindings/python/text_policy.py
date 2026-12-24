@@ -571,6 +571,19 @@ class Change(_ChangeFields, total=False):
     may_stand_for_character: bool
 
 
+class CheckMessage(TypedDict):
+    """Experimental: one finding of a refusal from `Policy.check`, for the person who typed the
+    value: `text`, its words completing a sentence whose subject is the field; `next_step`, the
+    catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and
+    `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering
+    range), or None for the whole field."""
+
+    id: str
+    next_step: str
+    span: list[int] | None
+    text: str
+
+
 class TransformEdit(TypedDict):
     """Experimental: one edit of a recipe operation. `before` is the range it replaced in the text
     the operation was given, and `after` where its `replacement` lies in the text it made, both
@@ -784,13 +797,15 @@ class Cleaned:
 class Checked:
     """Experimental: what a form shows for a value, from `Policy.check`. `accepted` is True for a
     pass, and `text` is then the accepted text, the only text to store, else None. `messages`
-    gives each finding of a refusal in words that complete a sentence whose subject is the field,
-    as `Refused.descriptions` does, and is empty for a pass. `changes` lists what a pass changed,
-    as `Policy.clean` with an empty recipe gives it, and is empty for a refusal."""
+    gives each finding of a refusal as a `CheckMessage`, with the words `Refused.descriptions`
+    gives, and is empty for a pass; `checks_not_run` lists the checks a refusal never reached, as
+    its findings do. `changes` lists what a pass changed, as `Policy.clean` with an empty recipe
+    gives it, and is empty for a refusal."""
 
     accepted: bool
     text: str | None
-    messages: list[str]
+    messages: list[CheckMessage]
+    checks_not_run: list[str]
     changes: list[Change]
 
 
@@ -1639,6 +1654,9 @@ class Policy:
             _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
         if changes:
             _to_code_points([change["output"] for change in changes], record["text"], _NON_ASCII, _utf8_width)
+        if isinstance(input_data, str):
+            spans = [message["span"] for message in record["messages"] if message["span"] is not None]
+            _to_code_points(spans, input_data, _SUPPLEMENTARY, _utf16_width)
         return Checked(**record)
 
     def clean(
@@ -2256,6 +2274,7 @@ __all__ = [
     "Change",
     "Character",
     "CheckStage",
+    "CheckMessage",
     "Checked",
     "Cleaned",
     "CleaningOutcome",
