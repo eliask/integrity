@@ -3183,7 +3183,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             .lines()
             .next()
             .unwrap()
-            .ends_with("| label@1, modified (at most 3 graphemes) | strips a byte-order mark"),
+            .ends_with("| label@1, modified (at most 3 graphemes, strips a byte-order mark)"),
         "{stdout}"
     );
     assert!(output.stderr.is_empty());
@@ -5626,7 +5626,7 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
     let output = pipe(&["--policy", "source@1", "--bom", "text", "-"], input);
     assert_eq!(
         text(&output),
-        "<stdin>: source@1: refused: 1 place\n\
+        "<stdin>: source@1, modified (reads a byte-order mark as text): refused: 1 place\n\
          <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
          to check it with the byte-order mark read as the file's signature: text-inspect \
          --policy source@1 --bom strip-encoded-signature -\n"
@@ -5653,6 +5653,45 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
         "{}",
         text(&both)
     );
+}
+
+/// A direction mark controls reading order, so a refusal of one offers no command that removes
+/// it: the report says to check how the text reads without it, and names the repair to choose on
+/// purpose, or under a policy that repairs nothing the check for reviewed localization data.
+#[test]
+fn a_refused_direction_mark_gets_no_removal_command() {
+    let input = "\u{05D3}\u{05D5}\u{05D3}\u{200F} x".as_bytes();
+    let label = text(&pipe(&["--policy", "label@1", "-"], input)).to_owned();
+    assert!(!label.contains("--remove direction-marks"), "{label}");
+    assert!(
+        label.ends_with(
+            "  a direction mark controls reading order: check how the text reads without it, and \
+             if removing it is right, choose the repair on purpose: text-inspect --policy label@1 \
+             --repair direction-marks@1 -\n"
+        ),
+        "{label}"
+    );
+    let source = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
+    assert!(!source.contains("--remove direction-marks"), "{source}");
+    assert!(
+        source.contains("check it with the marks permitted: text-inspect --policy source@1 --permit direction-marks@1 -"),
+        "{source}"
+    );
+    // With another refusal, the cleaning covers the rest and leaves the mark to the reader.
+    let both = text(&pipe(
+        &["--policy", "source@1", "-"],
+        "a\u{200F}b\u{200B}c\n".as_bytes(),
+    ))
+    .to_owned();
+    assert!(
+        both.contains("clean --policy source@1 --remove unexpected-invisibles -\n"),
+        "{both}"
+    );
+    assert!(
+        both.contains("would still refuse direction-marks@1 (1 place)"),
+        "{both}"
+    );
+    assert!(both.contains("check it with the marks permitted"), "{both}");
 }
 
 /// A byte-order mark before the #! of a script gets no advice to read it as the signature, which

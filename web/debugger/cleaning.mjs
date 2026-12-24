@@ -60,7 +60,7 @@ export const CLEANING_STEPS = Object.freeze(
       step: "remove=direction-marks",
       label: "Remove direction marks",
       short: "Remove direction marks",
-      hint: "Right-to-left text can need them.",
+      hint: "Each one controls reading order, so removing it can change what readers see: check the text without them first.",
       on: false,
     },
     { id: "tags", step: "remove=invalid-tags", cli: "--remove invalid-tags", label: "Remove hidden tag text", short: "Remove hidden tag text", on: true },

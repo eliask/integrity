@@ -2,8 +2,8 @@
  * Compiles policies in the engine. Only the engine builds policies and reads policy strings.
  *
  * A draft describes the debugger's policy controls:
- * `{ edition?, preset?, rules, repertoire, limits, bom }`. The rules start from the preset's
- * expansion, and each entry of `rules` replaces one rule's action (`permit`, `reject` or
+ * `{ edition?, preset?, rules, repertoire, limits, bom? }`. The rules and the BOM mode start
+ * from the preset's, and each entry of `rules` replaces one rule's action (`permit`, `reject` or
  * `repair`). Without an edition the engine uses the newest one it installs.
  *
  * A compiled policy is the engine's report: `pinned` (the tp1: string, which is the whole
