@@ -7,7 +7,7 @@
  * Pure ES module (no DOM).
  */
 
-import { formatCodePointHex, formatListPlain, quoted } from "./present.mjs";
+import { formatCodePointHex, formatListPlain, overrideDisplaySentence, quoted } from "./present.mjs";
 
 const count = (n) => n.toLocaleString("en-US");
 const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
@@ -38,10 +38,24 @@ function wordSegments(location, sourceMap) {
   return Object.freeze(segments);
 }
 
-/** What a location's detail adds: the odd letters, the hidden tag text or a byte reading. */
+/** The text after a location to the end of its line, or null when the page does not hold that line. */
+function restOfLine(location, sourceMap) {
+  const end = location.span[1];
+  const line = (sourceMap?.lines ?? []).find((l) => l.nativeStart <= end && end <= l.nativeEnd);
+  return line ? sourceMap.decodeNativeSlice(end, line.nativeEnd) : null;
+}
+
+/**
+ * What a location's detail adds: the odd letters, the hidden tag text, a byte reading, or how
+ * the text after a right-to-left override is stored and displayed.
+ */
 function locationDetail(location, sourceMap) {
   const lines = [];
   let word = null;
+  if (location.reason === "direction-override" && sourceMap?.decodeNativeSlice(location.span[0], location.span[1]) === "\u202E") {
+    const sentence = overrideDisplaySentence(restOfLine(location, sourceMap));
+    if (sentence) lines.push(sentence);
+  }
   if (location.word) {
     const odd = location.word.odd?.items ?? [];
     word = wordSegments(location, sourceMap);
@@ -141,19 +155,18 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
   const last = lineInfos[lineInfos.length - 1];
   const emptyLast = lineInfos.length > 1 && last && last.nativeStart === last.nativeEnd;
   const lines = Math.max(lineInfos.length - (emptyLast ? 1 : 0), review.counts.bytes > 0 ? 1 : 0);
-  // The unit is named: a reader's character is a grapheme cluster, and text-inspect measure counts the same.
-  const size = `${plural(review.counts.graphemes, "character")} (grapheme clusters), ${plural(lines, "line")}`;
+  // The unit is named and glossed: a reader's character is a grapheme cluster, and
+  // text-inspect measure counts the same.
+  const size = `${plural(review.counts.graphemes, "character")}, counted as a reader sees them (grapheme clusters), ${plural(lines, "line")}`;
   const markerAt = (span) =>
     markers.find((m) => m.nativeStart === span[0] && m.nativeEnd === span[1]) ??
     markers.find((m) => m.nativeStart >= span[0] && m.nativeEnd <= span[1]) ??
     null;
 
-  let shown = 0;
   const warnings = review.reasons
     .filter((r) => r.class <= 4)
     .map((reason) => {
       const first = items.find((item) => item.reason === reason.reason) ?? null;
-      if (first) shown += 1;
       const detail = first ? locationDetail(first, sourceMap) : { word: null, lines: [] };
       const scalars = first?.scalars?.items ?? [];
       const marker = first ? markerAt(first.span) : null;
@@ -204,8 +217,31 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
     detail: size,
     warnings: Object.freeze(warnings),
     descriptions: Object.freeze(descriptions),
-    // Each row shows its kind's first location; say how many warning locations that leaves out.
-    shownNote:
-      shown < review.warnings ? `${count(shown)} of ${plural(review.warnings, "warning location")} shown` : null,
   });
+}
+
+/**
+ * The warnings of a review of a text the page produced, such as the text a field would store:
+ * how many places warn, and each warning kind once. Null while there is no finished review of
+ * that text, since nothing is then known to be clear.
+ */
+export function warningsLeft(review) {
+  if (!review || (review.outcome !== "clear" && review.outcome !== "attention")) return null;
+  const kinds = review.reasons
+    .filter((reason) => reason.class <= 4 && reason.locations > 0)
+    .map((reason) => Object.freeze({ reason: reason.reason, label: reason.label }));
+  return Object.freeze({ total: review.warnings, kinds: Object.freeze(kinds) });
+}
+
+/**
+ * An acceptance heading that names the review's warnings left, so a field's acceptance never
+ * reads as all clear beside a warning: "Accepted; the review still warns: 2".
+ */
+export function acceptedHeading(heading, left) {
+  return left && left.total > 0 ? `${heading}; the review still warns: ${count(left.total)}` : heading;
+}
+
+/** Whether an acceptance may be shown as all clear: a finished review of its text, with no warning. */
+export function nothingLeft(left) {
+  return Boolean(left && left.total === 0);
 }

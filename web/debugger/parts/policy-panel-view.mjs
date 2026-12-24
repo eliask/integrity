@@ -87,9 +87,9 @@ export function createPolicyPanelView(target, callbacks = {}) {
     {
       className: "itd-part itd-policy-head",
       "data-part": "policy-head",
-      "aria-label": "Field policy",
+      "aria-label": "Choose a field policy",
     },
-    el("p", { className: "itd-eyebrow", textContent: "Field policy" }),
+    el("p", { className: "itd-eyebrow", textContent: "Choose a field policy" }),
   );
   const headBody = el("div", { "data-role": "policy-head-body" });
   // The length control and the reset bar sit outside the part that is rebuilt on every update, so
@@ -258,13 +258,13 @@ export function createPolicyPanelView(target, callbacks = {}) {
     {
       className: "itd-part itd-policy-string",
       "data-part": "policy-string",
-      "aria-label": "Applied policy",
+      "aria-label": "Field policy",
       hidden: true,
     },
     el(
       "div",
       { className: "itd-applied-head" },
-      el("p", { className: "itd-eyebrow", textContent: "Applied policy" }),
+      el("p", { className: "itd-eyebrow", textContent: "Field policy" }),
       el(
         "div",
         { className: "itd-copy-row" },

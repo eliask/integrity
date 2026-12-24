@@ -67,7 +67,7 @@ test("a change after a character outside the BMP is placed in UTF-16 units", () 
   const clean = readCleanReply(settled, recipe, state.sourceMap);
   assert.deepEqual([clean.changes[0].utf16Start, clean.changes[0].utf16End], [2, 3]);
   const view = buildCleaningView({ state: { ...state, clean }, markers: [], policyName: "Multiline prose", fieldActive: true });
-  assert.equal(view.status, "accepted");
+  assert.equal(view.status, "accepted-unclear");
   assert.equal(view.changes[0].text, "Removed U+0003 END OF TEXT");
   assert.equal(view.changes[0].where, "line 1, column 2");
   assert.equal(view.preview.copyLabel, "Copy accepted text");

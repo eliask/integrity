@@ -419,7 +419,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.match(denseGeom.markedText, /Soft hyphen/);
       assert.match(denseGeom.markedText, /Word joiner/);
       assert.match(denseGeom.markedText, /Right-to-left override/);
-      assert.match(denseGeom.revealText, /Line 4 \(logical order\)/);
+      assert.match(denseGeom.revealText, /Line 4 \(logical order, as stored\)/);
       assert.match(denseGeom.resultText, /On line 4, "Page 4 file: \[RLO\]txt\.exe" displays as "…exe\.txt"\./);
       assert.equal(denseGeom.jumpText.trim(), "Jump to line 4");
       assert.match(denseGeom.rulesText, /Direction controls/);
@@ -437,7 +437,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       btn.click();
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === false && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 2 (logical order)')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === false && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 2 (logical order, as stored)')",
       "dense line 2 active reveal + detail open",
     );
     await checkInvariantsAtViewport("Dense Line 2 detail 1280x800");
@@ -472,14 +472,14 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       btn.click();
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('2 of 3') && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order)')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('2 of 3') && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order, as stored)')",
       "ZWSP group 2 of 3 moves active reveal to Line 3",
     );
 
     // Jump back to line 4 refusal via [data-role="jump-refusal"] -> active reveal returns to Line 4 & detail opens U+202E
     await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order)') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('U+202E') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('E2 80 AE')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order, as stored)') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('U+202E') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('E2 80 AE')",
       "jump to line 4 selects RLO on line 4",
     );
 

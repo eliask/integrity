@@ -273,10 +273,10 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       assert.match(snapshot.policyRulesText, /Repairs this text in 1 place\./);
 
       if (vp.mobile) {
-        // The text and its inspection come first; the field policy is a later choice.
+        // The field policy picker comes first, as in the tab order; the text and its result follow.
         assert.ok(
-          snapshot.rects.mainBottom <= snapshot.rects.policyHeadTop + 2,
-          "On 390px mobile, the text surface should sit above Field policy",
+          snapshot.rects.policyHeadBottom <= snapshot.rects.mainTop + 2,
+          "On 390px mobile, the Field policy picker should sit above the text surface",
         );
         assert.ok(
           snapshot.rects.resultBottom <= snapshot.rects.policyRulesTop + 2,

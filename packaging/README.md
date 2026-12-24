@@ -1,0 +1,124 @@
+# Run text-inspect from PyPI or npm
+
+Run `uvx text-inspect FILE` with uv, or `npx text-inspect FILE` with Node.js. Both fetch the same `text-inspect` binary as the GitHub release archive for your platform. Installing them runs no code from the package: the only program that runs is `text-inspect` itself. Nothing is published yet: this folder builds the packages, and the release workflow attaches them to a draft release.
+
+```sh
+uvx text-inspect FILE
+pipx run text-inspect FILE
+npx text-inspect FILE
+```
+
+To fix the version, write `uvx text-inspect@0.1.0` or `npx text-inspect@0.1.0`.
+
+Packages exist for Linux on x86_64 and arm64 (any distribution: the binary is static and needs no C library) and for macOS on Apple silicon (macOS 11 or newer).
+
+## Why installing runs no code
+
+- **PyPI.** Each platform has one binary wheel, and there is no source distribution. A wheel installs by unzipping, so uv and pipx never build anything or run setup code. The wheel holds the binary as the `text-inspect` command and the license notices, nothing else.
+- **npm.** `text-inspect` is a small JavaScript launcher. It lists one package per platform as optional dependencies, and npm installs only the one whose `os` and `cpu` fields match your machine. No package has install scripts, and nothing downloads at install time, so `npm install --ignore-scripts` works the same. The launcher runs the binary from that platform package and passes on its arguments and exit status.
+- **Same bytes everywhere.** [build.py](build.py) copies the binary and notices out of the release archive unchanged and fails unless the executable in each package is byte-identical to the archive's.
+
+## Verify a download
+
+Each file the release workflow makes, archives and packages alike, has a GitHub artifact attestation: a signed record that names the repository, the workflow and the commit that built it, kept by GitHub and logged in Sigstore's public transparency log. Check one with the GitHub CLI:
+
+```sh
+gh attestation verify FILE --repo eliask/integrity
+```
+
+That works on any of these files, from the release page or from a registry, because the registries get the attested files unchanged:
+
+- **GitHub release:** `text-inspect-vVERSION-TARGET.tar.gz`, the wheels and the npm tarballs. The `.sha256` beside each archive checks the download, not its origin.
+- **PyPI:** PyPI also keeps its own attestation for each file uploaded through Trusted Publishing and shows it on the file's page. uv and pipx don't check either kind at install. To check a wheel before you run it:
+
+  ```sh
+  uvx pypi-attestations verify pypi --repository https://github.com/eliask/integrity \
+      pypi:text_inspect-0.1.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64.whl
+  ```
+
+- **npm:** npm records provenance for each package published through Trusted Publishing, and the registry signs every package. `npx` checks neither. To check them, install into an empty directory and audit:
+
+  ```sh
+  npm install --ignore-scripts text-inspect@0.1.0
+  npm audit signatures
+  ```
+
+  `npm pack text-inspect@0.1.0` downloads a registry tarball without installing it, for `gh attestation verify`.
+
+## How the release builds them
+
+[release.yml](../.github/workflows/release.yml) runs on a version tag. For each target it builds the binary, packs the archive, checks that the Linux binaries are static and that the macOS binary runs on macOS 11, as the wheel tags promise, and then runs:
+
+```sh
+python3 -I packaging/build.py platform text-inspect-vVERSION-TARGET.tar.gz dist
+```
+
+That gives `text_inspect-VERSION-py3-none-TAGS.whl` and the platform's npm tarball. The launcher package comes from `python3 -I packaging/build.py main VERSION dist`. The workflow attests every file with `actions/attest-build-provenance` and attaches it to the draft release beside the archives. Publishing the draft publishes the archives and packages together.
+
+Both outputs are byte-reproducible with the same zlib: anyone can rebuild the packages from a release archive and compare.
+
+### Publishing to PyPI and npm (written, not enabled)
+
+Both registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.
+
+- **PyPI:** add a pending trusted publisher for the project `text-inspect` (owner `eliask`, repository `integrity`, workflow `release.yml`, environment `pypi`). PyPI creates the project on the first upload. The upload action also makes PyPI's own attestations.
+- **npm:** add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `npm`) to each of the four packages. npm's documentation doesn't say whether a new package can get a trusted publisher before its first publish; check that when setting up. npm records provenance only for public source repositories. Trusted Publishing needs npm 11.5.1 or newer.
+
+```yaml
+  pypi:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download and verify the wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern '*.whl' --dir dist
+          for file in dist/*.whl; do gh attestation verify "$file" --repo "$GH_REPO"; done
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  npm:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Download, verify and publish the platform packages, then the launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm install --global npm@11.12.1
+          gh release download "$TAG" --pattern '*.tgz' --dir npm
+          for file in npm/*.tgz; do gh attestation verify "$file" --repo "$GH_REPO"; done
+          launcher="npm/text-inspect-${TAG#v}.tgz"
+          for file in npm/*.tgz; do
+            if [[ "$file" != "$launcher" ]]; then npm publish "$file" --access public --provenance; fi
+          done
+          npm publish "$launcher" --access public --provenance
+```
+
+The platform packages go first, so the launcher never names a version that is not there yet.
+
+## Build and test locally
+
+```sh
+uv run --offline --no-project python -I packaging/test.py target/debug/text-inspect
+```
+
+[test.py](test.py), which `scripts/gate.sh` runs, labels a binary with this machine's release target, builds the packages twice and requires identical bytes, and runs `text-inspect --version` through `uvx --from WHEEL` and through `npx` from the tarballs, with install scripts off and no registry. It needs uv and Node.js with npm, and no network.
+
+## Still to decide
+
+- The npm scope of the platform packages: `NPM_SCOPE` in [build.py](build.py) is the placeholder `@placeholder`.
+- The registry names `text-inspect` on PyPI and npm, and the accounts that own them.
+- More targets: Windows and macOS on Intel need a build matrix entry, a wheel tag and an npm `os`/`cpu` pair each, and Windows needs `text-inspect.exe` in the launcher.

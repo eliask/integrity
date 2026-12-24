@@ -122,9 +122,6 @@ export function createReviewView(container, callbacks = {}) {
           el("ul", { className: "itd-review-list", "data-role": "review-warnings" }, ...review.warnings.map(warningRow)),
         );
       }
-      if (review.shownNote) {
-        children.push(el("p", { className: "itd-review-shown", "data-role": "review-shown", textContent: review.shownNote }));
-      }
       for (const described of review.descriptions) {
         children.push(
           el(

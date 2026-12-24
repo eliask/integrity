@@ -158,16 +158,16 @@ def copy_notices(repo_root: Path, notices_dir: Path) -> None:
     candidates: list[tuple[Path, str]] = [
         (repo_root / "LICENSE", "LICENSE"),
         (repo_root / "bounded-unicode" / "src" / "normalization" / "LICENSES.md", "normalization-LICENSES.md"),
-        (repo_root / "text-policy" / "src" / "profile" / "x" / "licenses" / "twitter-text.txt", "twitter-text.txt"),
-        (repo_root / "text-policy" / "src" / "profile" / "x" / "licenses" / "twemoji-parser.txt", "twemoji-parser.txt"),
     ]
     ucd_licenses = sorted((repo_root / "bounded-unicode" / "tools").glob("ucd-*/UNICODE-LICENSE.txt"))
     for ucd_lic in ucd_licenses:
         candidates.append((ucd_lic, "UNICODE-LICENSE.txt"))
 
+    # A listed notice that is missing stops the build, so the list cannot name deleted files unseen.
     for src, dst_name in candidates:
-        if src.is_file():
-            shutil.copyfile(src, notices_dir / dst_name)
+        if not src.is_file():
+            raise FileNotFoundError(f"Licence notice missing: {src}")
+        shutil.copyfile(src, notices_dir / dst_name)
 
 
 def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, object]:

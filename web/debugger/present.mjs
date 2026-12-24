@@ -347,6 +347,23 @@ export function quoted(text) {
   return text.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu, (ch) => `[${formatCodePointHex(ch.codePointAt(0))}]`);
 }
 
+/** How much of the text after a right-to-left override the stored-and-displayed sentence quotes. */
+const OVERRIDE_TEXT_SHOWN = 60;
+
+/**
+ * For the text after a right-to-left override on its line: how it is stored, and how most viewers
+ * show it, reversed. Null when the reversal shows nothing different, as for one character.
+ */
+export function overrideDisplaySentence(afterText) {
+  const chars = [...(afterText ?? "").trim()];
+  const shown = chars.slice(0, OVERRIDE_TEXT_SHOWN);
+  const stored = shown.join("");
+  const displayed = [...shown].reverse().join("");
+  if (stored === displayed) return null;
+  const cut = chars.length > shown.length ? "…" : "";
+  return `Stored as "${quoted(stored)}${cut}", but most viewers display it as "${cut}${quoted(displayed)}".`;
+}
+
 export function presentFieldProfile(fieldId, catalogueFields = null) {
   const entry = catalogueFields?.[fieldId] ?? null;
   const fallback = FIELD_TITLES_FALLBACK[fieldId] ?? null;
@@ -1260,12 +1277,11 @@ export function presentRefusalExplanation({
   }
   if (codePoint === 0x202e) {
     const cleanAfter = afterLineText?.trim() ?? "";
-    const reversedPreview = cleanAfter ? [...cleanAfter].reverse().join("") : "";
     let orderNote = null;
-    if (totalLines > 1 && lineLogicalPreview && reversedPreview) {
-      orderNote = `On line ${lineNumber}, "${lineLogicalPreview}" displays as "…${reversedPreview}".`;
-    } else if (cleanAfter) {
-      orderNote = `Stored as "${cleanAfter}", but most viewers display it as "${reversedPreview}".`;
+    if (totalLines > 1 && lineLogicalPreview && cleanAfter) {
+      orderNote = `On line ${lineNumber}, "${lineLogicalPreview}" displays as "…${quoted([...cleanAfter].reverse().join(""))}".`;
+    } else {
+      orderNote = overrideDisplaySentence(cleanAfter);
     }
     const headline =
       matchingRuleCount >= 2
