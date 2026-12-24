@@ -1,0 +1,46 @@
+# Pinned inputs of the lookalike-detector measurements, identified by SHA-256 and size.
+# fetch.py caches each as target/lookalike/sha256/<sha256>; lib.py and measure.py read
+# them from there offline. FLORES-200 is pinned in ../corpus/sources.toml.
+
+[[source]]
+id = "uts39-data-18.0.0"
+what = "UTS #39 Unicode Security Mechanisms data 18.0.0: confusables.txt, intentional.txt"
+sha256 = "57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48"
+size = 435141
+# The versioned directory /Public/security/18.0.0/ returned HTTP 404 on 2026-12-24;
+# latest/ held this release. Members: confusables.txt SHA-256
+# 6ed3ee967c9dfdf6677d563c9985182fbc50a2efb7d6059cd57b2e2ce18f5b92, intentional.txt
+# 5b69cdfd7be6be45d51b9cf7ec799df91c1acc47c557d66c92a8d6623df78b0e; its
+# IdentifierStatus.txt equals bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt.
+urls = ["https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip"]
+
+[[source]]
+id = "cldr-common-49"
+what = "CLDR 49 common data: main/*.xml exemplar characters"
+sha256 = "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89"
+size = 37372589
+urls = ["https://www.unicode.org/Public/cldr/49/cldr-common-49.zip"]
+
+[[source]]
+id = "chromium-idn-spoof-checker-unittest"
+what = "Chromium components/url_formatter/spoof_checks/idn_spoof_checker_unittest.cc"
+sha256 = "c68c8d1c311a02fd527b1bce98b409d07358d5e69734f4a95f2004680b322292"
+size = 74617
+upstream_commit = "5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337"
+urls = ["https://raw.githubusercontent.com/chromium/chromium/5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337/components/url_formatter/spoof_checks/idn_spoof_checker_unittest.cc"]
+
+[[source]]
+id = "idn-testing-testcases"
+what = "Hu, Jan, Wang and Wang, USENIX Security 2021: IDN_Testing testcases.xlsx (MIT licence)"
+sha256 = "55fb28c51b637e6f6ac3899f06fb228f20e022c64eb458536b3254f6cce4efb1"
+size = 518914
+upstream_commit = "7619e49cf95cfc401e4dda9b9299ef622425ca92"
+urls = ["https://raw.githubusercontent.com/stevetkjan/IDN_Testing/7619e49cf95cfc401e4dda9b9299ef622425ca92/testcases.xlsx"]
+
+[[source]]
+id = "simplewiki-20231101"
+what = "Simple English Wikipedia 20231101 from the wikimedia/wikipedia dataset (CC BY-SA 3.0 and GFDL)"
+sha256 = "31bded16768a47c286becd292079122f5d7d4397a17b87d4250a00ccd581e6f0"
+size = 156885218
+upstream_commit = "b04c8d1ceb2f5cd4588862100d08de323dccfbaa"
+urls = ["https://huggingface.co/datasets/wikimedia/wikipedia/resolve/b04c8d1ceb2f5cd4588862100d08de323dccfbaa/20231101.simple/train-00000-of-00001.parquet"]

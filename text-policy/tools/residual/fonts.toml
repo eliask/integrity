@@ -1,0 +1,163 @@
+# Pinned fonts of the rendering measurements, identified by SHA-256 and size.
+# prepare.py caches each download as target/residual/sha256/<sha256> and puts the fonts,
+# verified, in target/residual/fonts/ for render.mjs. The Noto, Noto CJK, Google Fonts and
+# DejaVu pins are the context sweep's.
+
+# The five configurations: each requests one font, then the fallback fonts in order, then
+# whatever the system has; render.mjs records which fonts actually drew each text.
+[configurations]
+requested = ["DejaVuSans", "NotoSans", "NotoSerif", "Arimo", "DejaVuSansMono"]
+fallback = ["NotoSansCJKjp", "NotoSansArabic", "NotoSansHebrew", "NotoSansThai", "NotoSansKhmer", "NotoSansDevanagari", "NotoColorEmoji"]
+
+[[archive]]
+id = "dejavu-fonts-ttf-2.37"
+sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
+size = 5429777
+urls = ["https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"]
+
+[[font]]
+id = "DejaVuSans"
+sha256 = "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+size = 757076
+archive = "dejavu-fonts-ttf-2.37"
+member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf"
+
+[[font]]
+id = "DejaVuSansMono"
+sha256 = "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582"
+size = 340712
+archive = "dejavu-fonts-ttf-2.37"
+member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono.ttf"
+
+[[font]]
+id = "NotoSerif"
+sha256 = "19e72cd8d595fae5bd74a5206f5d938512e1183d4fed7abb1ec1be1d7efa5f88"
+size = 712444
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSerif/hinted/ttf/NotoSerif-Regular.ttf"]
+
+[[font]]
+id = "Arimo"
+# A variable font; the canvas draws its default instance, weight 400.
+sha256 = "e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca"
+size = 496268
+urls = ["https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/arimo/Arimo%5Bwght%5D.ttf"]
+
+[[font]]
+id = "NotoColorEmoji"
+sha256 = "4d82a18d8d95f60ba883ce242bbadbf84a576e987745dd7ba38d71c67cff2d73"
+size = 25332736
+urls = ["https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/notocoloremoji/NotoColorEmoji-Regular.ttf"]
+
+[[font]]
+id = "NotoSans"
+sha256 = "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5"
+size = 825628
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSans/full/ttf/NotoSans-Regular.ttf"]
+
+[[font]]
+id = "NotoSansArabic"
+sha256 = "7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7"
+size = 271652
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansArabic/full/ttf/NotoSansArabic-Regular.ttf"]
+
+[[font]]
+id = "NotoSansBengali"
+sha256 = "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f"
+size = 179596
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansBengali/full/ttf/NotoSansBengali-Regular.ttf"]
+
+[[font]]
+id = "NotoSansCJKjp"
+sha256 = "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5"
+size = 16467736
+urls = ["https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"]
+
+[[font]]
+id = "NotoSansDevanagari"
+sha256 = "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9"
+size = 277680
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Regular.ttf"]
+
+[[font]]
+id = "NotoSansGurmukhi"
+sha256 = "7b2c1cfa0bc744623c7ce49eccfef440ec8419596d995bdeee973cd43f46ab00"
+size = 93984
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansGurmukhi/full/ttf/NotoSansGurmukhi-Regular.ttf"]
+
+[[font]]
+id = "NotoSansHebrew"
+sha256 = "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e"
+size = 66156
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansHebrew/full/ttf/NotoSansHebrew-Regular.ttf"]
+
+[[font]]
+id = "NotoSansKaithi"
+sha256 = "fd2c7bc2336b34ab524e43ee03db85d147a7d059b406ad3a713843faf4a560ec"
+size = 138076
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansKaithi/full/ttf/NotoSansKaithi-Regular.ttf"]
+
+[[font]]
+id = "NotoSansKannada"
+sha256 = "81b587d0f850db999c64cddf823be2a2648f6244a647fa0a3fe4eea83ff01de8"
+size = 214140
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansKannada/full/ttf/NotoSansKannada-Regular.ttf"]
+
+[[font]]
+id = "NotoSansKhmer"
+sha256 = "42d70aa5d3f4191e0c3377e7e6b1b6c6e20177c6579cb63f6e8bfecfbed9e6a1"
+size = 147792
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansKhmer/full/ttf/NotoSansKhmer-Regular.ttf"]
+
+[[font]]
+id = "NotoSansMalayalam"
+sha256 = "d18b5c10d85bba3d3d89775484bcfa731112f501ac070793ddbda5a36992520f"
+size = 150284
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansMalayalam/full/ttf/NotoSansMalayalam-Regular.ttf"]
+
+[[font]]
+id = "NotoSansMongolian"
+sha256 = "fe6ff6095785a9099832d850497b6c9874fc8a77973b67cb201366306f14b754"
+size = 388168
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansMongolian/full/ttf/NotoSansMongolian-Regular.ttf"]
+
+[[font]]
+id = "NotoSansOriya"
+sha256 = "31896b569ddb1bab60de95c3b0d390a84783b3b4134614ed2a5df60c0d525f84"
+size = 223960
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansOriya/full/ttf/NotoSansOriya-Regular.ttf"]
+
+[[font]]
+id = "NotoSansSinhala"
+sha256 = "4c1889d92394d06a3be75a78bd68adf4efdcc4dc12f98ee4ec99a02cb6d69874"
+size = 165748
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansSinhala/full/ttf/NotoSansSinhala-Regular.ttf"]
+
+[[font]]
+id = "NotoSansTamil"
+sha256 = "0afbc221964b6048c6d771c525be474d21b288a621dce0fafedd695cc5c98e4e"
+size = 115856
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansTamil/full/ttf/NotoSansTamil-Regular.ttf"]
+
+[[font]]
+id = "NotoSansTelugu"
+sha256 = "e0595bcf47b907b2afb77a34ae64c3e8351f56452c66983660172c6b9ea15576"
+size = 269636
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansTelugu/full/ttf/NotoSansTelugu-Regular.ttf"]
+
+[[font]]
+id = "NotoSansThai"
+sha256 = "2101faa471942570d506a394df7da555d15246c7814c7522c63d4fa85b0d8d88"
+size = 72812
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansThai/full/ttf/NotoSansThai-Regular.ttf"]
+
+[[font]]
+id = "NotoSansTifinagh"
+sha256 = "351ca47deea4f6ea5b0348bd8d1f67737a6b88db9cd2bca1d937a100a827be60"
+size = 117568
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansTifinagh/full/ttf/NotoSansTifinagh-Regular.ttf"]
+
+[[font]]
+id = "NotoSerifTibetan"
+sha256 = "2ac2555a88b5bcbbacc490003e96dd4d00d064daeee4a9465d68cf301f9886b3"
+size = 919508
+urls = ["https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSerifTibetan/full/ttf/NotoSerifTibetan-Regular.ttf"]

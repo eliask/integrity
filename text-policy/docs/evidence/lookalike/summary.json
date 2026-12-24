@@ -1,0 +1,1495 @@
+{
+ "inputs": {
+  "flores200": {
+   "archive_sha256": "b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6"
+  },
+  "uts39-data-18.0.0": {
+   "sha256": "57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48",
+   "urls": [
+    "https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip"
+   ]
+  },
+  "cldr-common-49": {
+   "sha256": "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89",
+   "urls": [
+    "https://www.unicode.org/Public/cldr/49/cldr-common-49.zip"
+   ]
+  },
+  "chromium-idn-spoof-checker-unittest": {
+   "sha256": "c68c8d1c311a02fd527b1bce98b409d07358d5e69734f4a95f2004680b322292",
+   "urls": [
+    "https://raw.githubusercontent.com/chromium/chromium/5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337/components/url_formatter/spoof_checks/idn_spoof_checker_unittest.cc"
+   ]
+  },
+  "idn-testing-testcases": {
+   "sha256": "55fb28c51b637e6f6ac3899f06fb228f20e022c64eb458536b3254f6cce4efb1",
+   "urls": [
+    "https://raw.githubusercontent.com/stevetkjan/IDN_Testing/7619e49cf95cfc401e4dda9b9299ef622425ca92/testcases.xlsx"
+   ]
+  },
+  "simplewiki-20231101": {
+   "sha256": "31bded16768a47c286becd292079122f5d7d4397a17b87d4250a00ccd581e6f0",
+   "urls": [
+    "https://huggingface.co/datasets/wikimedia/wikipedia/resolve/b04c8d1ceb2f5cd4588862100d08de323dccfbaa/20231101.simple/train-00000-of-00001.parquet"
+   ]
+  },
+  "python": "3.14.10",
+  "unicodedata": "16.0.0",
+  "pyarrow": "27.0.0",
+  "openpyxl": "3.1.5",
+  "et-xmlfile": "2.0.0"
+ },
+ "flores200": {
+  "totals": {
+   "sentences": 409836,
+   "lines_with_target_words": 26120,
+   "lines_mixed_latin_target": 2157,
+   "target_words": 500968,
+   "S": 29047,
+   "S_strict": 26826,
+   "S_chr": 52489,
+   "D1": 4,
+   "D1_strict": 4,
+   "D1_67": 3,
+   "D1_67_L3": 0,
+   "D1_strict_67_L3": 0,
+   "D1_chr": 7,
+   "D1_chr_67_L3": 0,
+   "D2": 1,
+   "D2aux": 1,
+   "D2s": 0,
+   "D3and": 0,
+   "D3or": 4,
+   "D3or_67_L3": 0
+  },
+  "varieties_with_target_words": {
+   "aka_Latn": {
+    "sentences": 2009,
+    "lines_with_target_words": 1,
+    "lines_mixed_latin_target": 1,
+    "target_words": 1,
+    "S": 0,
+    "S_strict": 0,
+    "S_chr": 0,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 1,
+    "D2aux": 1,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "bak_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 182,
+    "target_words": 34545,
+    "S": 736,
+    "S_strict": 562,
+    "S_chr": 1107,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 2,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "bel_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 70,
+    "target_words": 41405,
+    "S": 3864,
+    "S_strict": 3847,
+    "S_chr": 5343,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "bul_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 173,
+    "target_words": 41155,
+    "S": 3306,
+    "S_strict": 3282,
+    "S_chr": 6607,
+    "D1": 1,
+    "D1_strict": 1,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 2,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 1,
+    "D3or_67_L3": 0
+   },
+   "ell_Grek": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 296,
+    "target_words": 45593,
+    "S": 5165,
+    "S_strict": 3973,
+    "S_chr": 8971,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "kaz_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2008,
+    "lines_mixed_latin_target": 217,
+    "target_words": 33117,
+    "S": 536,
+    "S_strict": 424,
+    "S_chr": 1576,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "kbp_Latn": {
+    "sentences": 2009,
+    "lines_with_target_words": 3,
+    "lines_mixed_latin_target": 3,
+    "target_words": 3,
+    "S": 3,
+    "S_strict": 3,
+    "S_chr": 3,
+    "D1": 3,
+    "D1_strict": 3,
+    "D1_67": 3,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 3,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 3,
+    "D3or_67_L3": 0
+   },
+   "khk_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 94,
+    "target_words": 38121,
+    "S": 1221,
+    "S_strict": 1066,
+    "S_chr": 1806,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "kir_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 167,
+    "target_words": 33582,
+    "S": 365,
+    "S_strict": 343,
+    "S_chr": 1847,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "mkd_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 149,
+    "target_words": 41342,
+    "S": 3595,
+    "S_strict": 3574,
+    "S_chr": 5899,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "rus_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 192,
+    "target_words": 38036,
+    "S": 1403,
+    "S_strict": 1390,
+    "S_chr": 3968,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "srp_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 164,
+    "target_words": 39682,
+    "S": 5304,
+    "S_strict": 5149,
+    "S_chr": 8211,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "tat_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 174,
+    "target_words": 34702,
+    "S": 696,
+    "S_strict": 522,
+    "S_chr": 1533,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "tgk_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 193,
+    "target_words": 42476,
+    "S": 850,
+    "S_strict": 716,
+    "S_chr": 1568,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   },
+   "ukr_Cyrl": {
+    "sentences": 2009,
+    "lines_with_target_words": 2009,
+    "lines_mixed_latin_target": 82,
+    "target_words": 37208,
+    "S": 2003,
+    "S_strict": 1975,
+    "S_chr": 4050,
+    "D1": 0,
+    "D1_strict": 0,
+    "D1_67": 0,
+    "D1_67_L3": 0,
+    "D1_strict_67_L3": 0,
+    "D1_chr": 0,
+    "D1_chr_67_L3": 0,
+    "D2": 0,
+    "D2aux": 0,
+    "D2s": 0,
+    "D3and": 0,
+    "D3or": 0,
+    "D3or_67_L3": 0
+   }
+  },
+  "hits": [
+   {
+    "id": "aka_Latn.devtest:197",
+    "word": "\\u{0511}",
+    "script": "Cyrillic",
+    "letters": 1,
+    "latin_share": 0.938,
+    "flags": [
+     "D2",
+     "D2aux"
+    ],
+    "fits": [],
+    "line": "W\\u{0254}kyer\\u{0511} s\\u{0511} na wanyini w\\u{0254} ne 20s no mu. Bieber as\\u{0511}m a \\u{0254}kae ne s\\u{0511} \"[\\u{0511}]wom s\\u{0511} na menni h\\u{0254} \\u{0511}nna na menka akwanhyia no ho de\\u{0511} nanso mema n\\u{2019}abusuafo\\u{0254} no yaak\\u{0254}; mereb\\u{0254} mpae\\u{0511} ma w\\u{0254}n.\""
+   },
+   {
+    "id": "kbp_Latn.devtest:556",
+    "word": "\\u{03B9}",
+    "script": "Greek",
+    "letters": 1,
+    "latin_share": 0.919,
+    "flags": [
+     "S",
+     "S_strict",
+     "S_chr",
+     "D1",
+     "D1_strict",
+     "D1_67",
+     "D1_chr",
+     "D3or"
+    ],
+    "fits": [
+     "el",
+     "el_POLYTON"
+    ],
+    "line": "\\u{0189}oo l\\u{0254}\\u{014B} taa mpa kpa\\u{0263}-\\u{03B9} \\u{025B}z\\u{03B9} kp\\u{03B9}na wena as\\u{03B9}\\u{014B}na n\\u{025B} pehi\\u{0263} naal\\u{03B9}m, \\u{00F1}\\u{0254}s\\u{03B9}, na\\u{014B}t\\u{028B}, n\\u{025B} t\\u{0254}na."
+   },
+   {
+    "id": "kbp_Latn.devtest:557",
+    "word": "\\u{03B9}",
+    "script": "Greek",
+    "letters": 1,
+    "latin_share": 0.949,
+    "flags": [
+     "S",
+     "S_strict",
+     "S_chr",
+     "D1",
+     "D1_strict",
+     "D1_67",
+     "D1_chr",
+     "D3or"
+    ],
+    "fits": [
+     "el",
+     "el_POLYTON"
+    ],
+    "line": "Pa\\u{0256}\\u{028B}\\u{028B} \\u{0256}a\\u{0263} he\\u{014B} ca\\u{014B}\\u{0256}a\\u{028B} k\\u{028B}\\u{0256}\\u{028B}m\\u{028B} taa n\\u{025B} pe\\u{0256}iyi-i p\\u{028B}\\u{014B} li\\u{014B} t\\u{025B}\\u{025B} yaa \\u{0256}e\\u{014B}\\u{0256}e \\u{00F1}\\u{03B9}t\\u{028B} pama \\u{0256}eu y\\u{0254}, sak\\u{03B9}y\\u{025B} taa l\\u{025B} piya felas\\u{03B9} \\u{0256}iyuna-\\u{03B9}, p\\u{03B9}n\\u{028B}z\\u{03B9}na \\u{025B}z\\u{03B9} ketiyaa mpa \\u{0256}\\u{03B9}ya \\u{0256}\\u{0254}\\u{0256}\\u{0254} se ni\\u{014B}\\u{0256}iyaa y\\u{0254}. Hal\\u{03B9} n\\u{025B} l\\u{025B}l\\u{025B}y\\u{0254} p\\u{0254}\\u{0256}\\u{0254}\\u{014B} \\u{0256}iyu mp\\u{028B}."
+   },
+   {
+    "id": "kbp_Latn.devtest:566",
+    "word": "\\u{03B9}",
+    "script": "Greek",
+    "letters": 1,
+    "latin_share": 0.907,
+    "flags": [
+     "S",
+     "S_strict",
+     "S_chr",
+     "D1",
+     "D1_strict",
+     "D1_67",
+     "D1_chr",
+     "D3or"
+    ],
+    "fits": [
+     "el",
+     "el_POLYTON"
+    ],
+    "line": "\\u{0189}\\u{03B9}p\\u{03B9}z\\u{028B} n\\u{025B} \\u{0256}\\u{03B9}k\\u{025B} Kete\\u{014B}ga n\\u{025B} k\\u{0254}y\\u{0254}\\u{0254} \\u{00F1}\\u{03B9}m kpeekpe taabalaa, \\u{0256}\\u{03B9}p\\u{03B9}z\\u{028B} n\\u{025B} \\u{0256}\\u{03B9}s\\u{028B} \\u{014B}kpaa wena ac\\u{0254}\\u{014B}na Kete\\u{014B}ga n\\u{025B} k\\u{0254}y\\u{0254}\\u{0254} \\u{00F1}\\u{03B9}m kpeekpe y\\u{0254}\\u{0254} y\\u{0254} ataa, \\u{0256}\\u{03B9}p\\u{03B9}z\\u{028B} n\\u{025B} \\u{0256}\\u{028B}l\\u{028B} ceewa\\u{03B9} k\\u{028B}\\u{00F1}\\u{0254}m\\u{03B9}\\u{014B} wei \\u{025B}kaa tab\\u{028B} y\\u{0254} n\\u{025B} \\u{0256}\\u{03B9}pas\\u{03B9}-\\u{03B9}."
+   },
+   {
+    "id": "bul_Cyrl.dev:82",
+    "word": "\\u{0435}",
+    "script": "Cyrillic",
+    "letters": 1,
+    "latin_share": 0.648,
+    "flags": [
+     "S",
+     "S_strict",
+     "S_chr",
+     "D1",
+     "D1_strict",
+     "D1_chr",
+     "D3or"
+    ],
+    "fits": [
+     "ady",
+     "az_Cyrl",
+     "ba",
+     "be",
+     "bg",
+     "bs_Cyrl",
+     "bua",
+     "ce",
+     "cv",
+     "kbd",
+     "kk",
+     "ky",
+     "mk",
+     "mn",
+     "os",
+     "ru",
+     "sr",
+     "tg",
+     "tt",
+     "tyv",
+     "uk",
+     "uz_Cyrl"
+    ],
+    "line": "Hesperonychus leucops \\u{0435} \\u{0432}\\u{0438}\\u{0434} \\u{043F}\\u{0442}\\u{0438}\\u{0446}\\u{0430} \\u{043E}\\u{0442} \\u{0441}\\u{0435}\\u{043C}\\u{0435}\\u{0439}\\u{0441}\\u{0442}\\u{0432}\\u{043E} Dromaeosauridae."
+   },
+   {
+    "id": "bul_Cyrl.dev:82",
+    "word": "\\u{043E}\\u{0442}",
+    "script": "Cyrillic",
+    "letters": 2,
+    "latin_share": 0.66,
+    "flags": [
+     "S_chr",
+     "D1_chr"
+    ],
+    "fits": [
+     "ady",
+     "az_Cyrl",
+     "ba",
+     "be",
+     "bg",
+     "bs_Cyrl",
+     "bua",
+     "ce",
+     "cv",
+     "kbd",
+     "kk",
+     "ky",
+     "mk",
+     "mn",
+     "os",
+     "ru",
+     "sah",
+     "sr",
+     "tg",
+     "tt",
+     "tyv",
+     "uk",
+     "uz_Cyrl"
+    ],
+    "line": "Hesperonychus leucops \\u{0435} \\u{0432}\\u{0438}\\u{0434} \\u{043F}\\u{0442}\\u{0438}\\u{0446}\\u{0430} \\u{043E}\\u{0442} \\u{0441}\\u{0435}\\u{043C}\\u{0435}\\u{0439}\\u{0441}\\u{0442}\\u{0432}\\u{043E} Dromaeosauridae."
+   },
+   {
+    "id": "bak_Cyrl.dev:744",
+    "word": "\\u{041A}\\u{0443}\\u{043A}",
+    "script": "Cyrillic",
+    "letters": 3,
+    "latin_share": 0.567,
+    "flags": [
+     "S_chr",
+     "D1_chr"
+    ],
+    "fits": [
+     "ady",
+     "az_Cyrl",
+     "ba",
+     "be",
+     "bg",
+     "bs_Cyrl",
+     "bua",
+     "ce",
+     "cv",
+     "kbd",
+     "kk",
+     "ky",
+     "mk",
+     "mn",
+     "os",
+     "ru",
+     "sah",
+     "sr",
+     "tg",
+     "tt",
+     "tyv",
+     "uk",
+     "uz_Cyrl"
+    ],
+    "line": "\\u{041A}\\u{0443}\\u{043A} \\u{0443}\\u{0442}\\u{0440}\\u{0430}\\u{0443}\\u{0499}\\u{0430}\\u{0440}\\u{044B}\\u{043D}\\u{0434}\\u{0430} \\u{04A1}\\u{0430}\\u{043B}\\u{0430}\\u{043B}\\u{0430}\\u{0440} \\u{044E}\\u{04A1}, \\u{043B}\\u{04D9}\\u{043A}\\u{0438}\\u{043D} \\u{0443}\\u{043B} \\u{0442}\\u{04E9}\\u{0440}\\u{043B}\\u{04E9} 15 \\u{0443}\\u{0442}\\u{0440}\\u{0430}\\u{0443}\\u{0499}\\u{0430}\\u{043D} \\u{0442}\\u{043E}\\u{0440}\\u{0430}. \\u{0423}\\u{043B}\\u{0430}\\u{0440}\\u{0499}\\u{044B}\\u{04A3} \\u{0438}\\u{04A3} \\u{04D9}\\u{04BB}\\u{04D9}\\u{043C}\\u{0438}\\u{04D9}\\u{0442}\\u{043B}\\u{0435}\\u{043B}\\u{04D9}\\u{0440}\\u{0435} Though smaller, it reminds some elderly visitors of Hawaii before statehood without all the large tourist hotels and other development. \\u{0420}\\u{0430}\\u{0440}\\u{043E}\\u{0442}\\u{043E}\\u{043D}\\u{0433}\\u{0430} \\u{04BB}\\u{04D9}\\u{043C} \\u{0410}\\u{0439}\\u{0442}\\u{0443}\\u{0442}\\u{0430}\\u{043A}\\u{0438}."
+   },
+   {
+    "id": "bak_Cyrl.dev:744",
+    "word": "\\u{0442}\\u{043E}\\u{0440}\\u{0430}",
+    "script": "Cyrillic",
+    "letters": 4,
+    "latin_share": 0.57,
+    "flags": [
+     "S_chr",
+     "D1_chr"
+    ],
+    "fits": [
+     "ady",
+     "az_Cyrl",
+     "ba",
+     "be",
+     "bg",
+     "bs_Cyrl",
+     "bua",
+     "ce",
+     "cv",
+     "kbd",
+     "kk",
+     "ky",
+     "mk",
+     "mn",
+     "os",
+     "ru",
+     "sah",
+     "sr",
+     "tg",
+     "tt",
+     "tyv",
+     "uk",
+     "uz_Cyrl"
+    ],
+    "line": "\\u{041A}\\u{0443}\\u{043A} \\u{0443}\\u{0442}\\u{0440}\\u{0430}\\u{0443}\\u{0499}\\u{0430}\\u{0440}\\u{044B}\\u{043D}\\u{0434}\\u{0430} \\u{04A1}\\u{0430}\\u{043B}\\u{0430}\\u{043B}\\u{0430}\\u{0440} \\u{044E}\\u{04A1}, \\u{043B}\\u{04D9}\\u{043A}\\u{0438}\\u{043D} \\u{0443}\\u{043B} \\u{0442}\\u{04E9}\\u{0440}\\u{043B}\\u{04E9} 15 \\u{0443}\\u{0442}\\u{0440}\\u{0430}\\u{0443}\\u{0499}\\u{0430}\\u{043D} \\u{0442}\\u{043E}\\u{0440}\\u{0430}. \\u{0423}\\u{043B}\\u{0430}\\u{0440}\\u{0499}\\u{044B}\\u{04A3} \\u{0438}\\u{04A3} \\u{04D9}\\u{04BB}\\u{04D9}\\u{043C}\\u{0438}\\u{04D9}\\u{0442}\\u{043B}\\u{0435}\\u{043B}\\u{04D9}\\u{0440}\\u{0435} Though smaller, it reminds some elderly visitors of Hawaii before statehood without all the large tourist hotels and other development. \\u{0420}\\u{0430}\\u{0440}\\u{043E}\\u{0442}\\u{043E}\\u{043D}\\u{0433}\\u{0430} \\u{04BB}\\u{04D9}\\u{043C} \\u{0410}\\u{0439}\\u{0442}\\u{0443}\\u{0442}\\u{0430}\\u{043A}\\u{0438}."
+   }
+  ]
+ },
+ "wikipedia": {
+  "totals": {
+   "articles": 241787,
+   "paragraphs": 3548187,
+   "paragraphs_with_target_words": 2842,
+   "target_words": 7828,
+   "target_words_in_latin_dominant": 5305,
+   "S": 1319,
+   "S_strict": 1142,
+   "S_chr": 1226,
+   "D1": 932,
+   "D1_strict": 787,
+   "D1_67": 888,
+   "D1_67_L3": 70,
+   "D1_strict_67_L3": 53,
+   "D1_chr": 769,
+   "D1_chr_67_L3": 124,
+   "D2": 192,
+   "D2aux": 180,
+   "D2s": 54,
+   "D3and": 52,
+   "D3or": 934,
+   "D3or_67_L3": 120
+  },
+  "D1_by_letters": {
+   "1": 791,
+   "2": 65,
+   "3": 76
+  },
+  "D1_one_letter_words": {
+   "\\u{03B1}": 133,
+   "\\u{03B2}": 95,
+   "\\u{03C3}": 58,
+   "\\u{03B8}": 57,
+   "\\u{03B3}": 41,
+   "\\u{03B7}": 19,
+   "\\u{03BD}": 16,
+   "\\u{03C1}": 16,
+   "\\u{0410}": 14,
+   "\\u{0443}": 11,
+   "\\u{042C}": 11,
+   "\\u{041E}": 10,
+   "\\u{0421}": 10,
+   "\\u{041A}": 9,
+   "\\u{043E}": 8,
+   "\\u{0445}": 8,
+   "\\u{0411}": 8,
+   "\\u{041C}": 8,
+   "\\u{1F21}": 7,
+   "\\u{0398}": 7,
+   "\\u{0441}": 7,
+   "\\u{0415}": 7,
+   "\\u{041D}": 7,
+   "\\u{0435}": 6,
+   "\\u{0397}": 6,
+   "\\u{03BF}": 6,
+   "\\u{0423}": 6,
+   "\\u{0425}": 6,
+   "\\u{0406}": 6,
+   "\\u{0422}": 6,
+   "\\u{0412}": 6,
+   "\\u{0430}": 5,
+   "\\u{0448}": 5,
+   "\\u{0401}": 5,
+   "\\u{0420}": 5,
+   "\\u{03A7}": 5,
+   "\\u{0456}": 5,
+   "\\u{0461}": 5,
+   "\\u{0440}": 4,
+   "\\u{0391}": 4,
+   "\\u{0433}": 4,
+   "\\u{0462}": 4,
+   "\\u{0472}": 4,
+   "\\u{1F41}": 4,
+   "\\u{0407}": 4,
+   "\\u{03B9}": 4,
+   "\\u{0473}": 3,
+   "\\u{0474}": 3,
+   "\\u{0475}": 3,
+   "\\u{039A}": 3,
+   "\\u{04D8}": 3,
+   "\\u{0457}": 3,
+   "\\u{0392}": 3,
+   "\\u{0399}": 3,
+   "\\u{039C}": 3,
+   "\\u{039D}": 3,
+   "\\u{039F}": 3,
+   "\\u{0408}": 3,
+   "\\u{042E}": 3,
+   "\\u{045B}": 3,
+   "\\u{045E}": 3,
+   "\\u{0478}": 3,
+   "\\u{0463}": 2,
+   "\\u{0395}": 2,
+   "\\u{0396}": 2,
+   "\\u{03F8}": 2,
+   "\\u{03A1}": 2,
+   "\\u{03A4}": 2,
+   "\\u{03A5}": 2,
+   "\\u{03C5}": 2,
+   "\\u{045F}": 2,
+   "\\u{040C}": 2,
+   "\\u{0400}": 2,
+   "\\u{0450}": 2,
+   "\\u{042B}": 2,
+   "\\u{042B}\\u{0307}": 2,
+   "\\u{040E}": 2,
+   "\\u{0479}": 2,
+   "\\u{04D9}": 2,
+   "\\u{048C}": 2,
+   "\\u{048D}": 2,
+   "\\u{03AE}": 1,
+   "\\u{1F04}": 1,
+   "\\u{04E9}": 1,
+   "\\u{04A2}": 1,
+   "\\u{04E8}": 1,
+   "\\u{04AE}": 1,
+   "\\u{04BA}": 1,
+   "\\u{03DC}": 1,
+   "\\u{03FA}": 1,
+   "\\u{03F7}": 1,
+   "\\u{0451}": 1,
+   "\\u{0408}\\u{0307}": 1,
+   "\\u{0458}": 1,
+   "\\u{04D0}": 1,
+   "\\u{04D6}": 1,
+   "\\u{04AA}": 1,
+   "\\u{04F2}": 1,
+   "\\u{0453}": 1,
+   "\\u{0405}": 1,
+   "\\u{0455}": 1,
+   "\\u{0501}": 1,
+   "\\u{051C}": 1,
+   "\\u{051D}": 1
+  }
+ },
+ "named": [
+  {
+   "host": "\\u{0430}\\u{0440}\\u{0440}\\u{04CF}\\u{0435}.com",
+   "what": "apple.com demo, Zheng 2017",
+   "url": "https://www.xudongz.com/blog/2017/idn-phishing/",
+   "flags": {
+    "S": true,
+    "S_strict": true,
+    "D1_no_exemption": true,
+    "D1_cc": true,
+    "D1_cc_strict": true,
+    "D2": false,
+    "D2s": false,
+    "D3and_cc": false,
+    "D3or_cc": true,
+    "chromium_rule": true
+   },
+   "fits": [
+    [
+     "ady",
+     "ce",
+     "kbd"
+    ]
+   ]
+  },
+  {
+   "host": "\\u{04BB}\\u{0435}\\u{0433}\\u{0435}.com",
+   "what": "here.com spoof, Roundcube issue 6891 (CVE-2019-15237)",
+   "url": "https://github.com/roundcube/roundcubemail/issues/6891",
+   "flags": {
+    "S": true,
+    "S_strict": true,
+    "D1_no_exemption": true,
+    "D1_cc": true,
+    "D1_cc_strict": true,
+    "D2": false,
+    "D2s": false,
+    "D3and_cc": false,
+    "D3or_cc": true,
+    "chromium_rule": true
+   },
+   "fits": [
+    [
+     "az_Cyrl",
+     "ba",
+     "bua",
+     "kk",
+     "tt"
+    ]
+   ]
+  },
+  {
+   "host": "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}.com",
+   "what": "scope, UTS #39 section 4, placed under .com",
+   "url": "https://www.unicode.org/reports/tr39/tr39-34.html#Confusable_Detection",
+   "flags": {
+    "S": true,
+    "S_strict": true,
+    "D1_no_exemption": true,
+    "D1_cc": true,
+    "D1_cc_strict": true,
+    "D2": false,
+    "D2s": false,
+    "D3and_cc": false,
+    "D3or_cc": true,
+    "chromium_rule": true
+   },
+   "fits": [
+    [
+     "mk"
+    ]
+   ]
+  },
+  {
+   "host": "\\u{0441}\\u{0456}\\u{0433}\\u{0441}\\u{04CF}\\u{0435}.com",
+   "what": "circle, UTS #39 section 4.1, lowercased as IDNA maps it",
+   "url": "https://www.unicode.org/reports/tr39/tr39-34.html#Whole_Script_Confusables",
+   "flags": {
+    "S": true,
+    "S_strict": true,
+    "D1_no_exemption": true,
+    "D1_cc": true,
+    "D1_cc_strict": true,
+    "D2": true,
+    "D2s": true,
+    "D3and_cc": true,
+    "D3or_cc": true,
+    "chromium_rule": true
+   },
+   "fits": [
+    []
+   ]
+  }
+ ],
+ "chromium": {
+  "unsafe": {
+   "n": 65,
+   "S": 11,
+   "S_strict": 9,
+   "D1_no_exemption": 11,
+   "D1_cc": 11,
+   "D1_cc_strict": 9,
+   "D2": 41,
+   "D2s": 1,
+   "D3and_cc": 1,
+   "D3or_cc": 11,
+   "chromium_rule": 19
+  },
+  "unsafe_latin_skeleton": {
+   "n": 11,
+   "S": 11,
+   "S_strict": 9,
+   "D1_no_exemption": 11,
+   "D1_cc": 11,
+   "D1_cc_strict": 9,
+   "D2": 1,
+   "D2s": 1,
+   "D3and_cc": 1,
+   "D3or_cc": 11,
+   "chromium_rule": 8
+  },
+  "unsafe_other": {
+   "n": 54,
+   "S": 0,
+   "S_strict": 0,
+   "D1_no_exemption": 0,
+   "D1_cc": 0,
+   "D1_cc_strict": 0,
+   "D2": 40,
+   "D2s": 0,
+   "D3and_cc": 0,
+   "D3or_cc": 0,
+   "chromium_rule": 11
+  },
+  "unsafe_missed_by_D1": [
+   "\\u{0441}\\u{043A}.com",
+   "\\u{0442}\\u{0435}\\u{0455}\\u{0442}.com",
+   "\\u{043C}\\u{0435}\\u{0445}\\u{0441}.com",
+   "\\u{0455}\\u{0441}\\u{043E}\\u{0517}\\u{0435}.com",
+   "\\u{044B}\\u{043E}\\u{050D}.com",
+   "\\u{0441}\\u{044E}.com",
+   "\\u{0430}\\u{044C}\\u{0441}.com",
+   "\\u{0456}\\u{0455}\\u{04CF}\\u{043A}\\u{0440}\\u{0445}123.com",
+   "\\u{0448}\\u{043C}\\u{043D}\\u{0442}\\u{044C}.com",
+   "\\u{0449}\\u{043C}\\u{043D}\\u{0442}\\u{044C}.com",
+   "\\u{0448}\\u{043C}\\u{043D}\\u{0442}\\u{0432}.com",
+   "\\u{0448}\\u{043C}\\u{050B}\\u{0442}\\u{0432}.com",
+   "\\u{0448}\\u{043C}\\u{050B}\\u{050F}\\u{0432}.com",
+   "\\u{0448}\\u{043C}\\u{043F}\\u{0491}.com",
+   "\\u{0449}\\u{043C}\\u{043F}\\u{0491}.com",
+   "\\u{0491}\\u{0493}.com",
+   "\\u{04AB}\\u{04B1}\\u{04B3}\\u{04BD}.com",
+   "\\u{04CF}\\u{0503}\\u{050D}.com",
+   "\\u{04CF}\\u{050D}.com",
+   "\\u{04CF}\\u{0503}.com",
+   "\\u{04CF}\\u{050D}\\u{0503}.com",
+   "12\\u{0437}4567890.com",
+   "12\\u{0499}4567890.com",
+   "12\\u{04E1}4567890.com",
+   "12345\\u{0431}7890.com",
+   "\\u{04D5}\\u{0525}.com",
+   "\\u{A661}.com",
+   "\\u{03B9}\\u{03BA}\\u{03B1}.com",
+   "\\u{0448}\\u{043C}\\u{0527}\\u{0442}\\u{0432}.com",
+   "\\u{03FC}\\u{03BA}\\u{03B1}\\u{03C9}\\u{03C7}.com",
+   "\\u{048F}\\u{043D}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{045B}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{04A3}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{04A5}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{04C8}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{0527}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{0529}\\u{043A}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{049B}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{049D}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{049F}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{04A1}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{04C4}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{051F}\\u{0442}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{051F}\\u{04AD}\\u{044C}.com",
+   "\\u{048F}\\u{043D}\\u{051F}\\u{04AD}\\u{048D}.com",
+   "\\u{048F}\\u{043D}\\u{051F}\\u{04AD}\\u{0432}.com",
+   "\\u{048F}\\u{04CA}\\u{051F}\\u{04AD}\\u{0432}.com",
+   "\\u{0449}\\u{04CE}\\u{043F}\\u{0491}.com",
+   "\\u{0491}\\u{04FB}.com",
+   "\\u{04AB}\\u{04B1}\\u{04FD}\\u{04BD}.com",
+   "\\u{04AB}\\u{04B1}\\u{04FF}\\u{04BD}.com",
+   "\\u{04AB}\\u{04B1}\\u{04FF}\\u{04BF}.com",
+   "\\u{04AB}\\u{04B1}\\u{04FF}\\u{0454}.com",
+   "\\u{0443}\\u{043E}\\u{045F}\\u{0442}\\u{045F}\\u{044C}\\u{0435}.com"
+  ],
+  "safe": {
+   "n": 22,
+   "S": 9,
+   "S_strict": 9,
+   "D1_no_exemption": 4,
+   "D1_cc": 0,
+   "D1_cc_strict": 0,
+   "D2": 0,
+   "D2s": 0,
+   "D3and_cc": 0,
+   "D3or_cc": 0,
+   "chromium_rule": 0
+  },
+  "safe_hosts": [
+   [
+    "\\u{03BF}\\u{03C5}\\u{03C4}\\u{03BF}\\u{03C0}\\u{03AF}\\u{03B1}.gr",
+    []
+   ],
+   [
+    "\\u{03BF}\\u{03C5}\\u{03C4}\\u{03BF}\\u{03C0}\\u{03AF}\\u{03B1}-123.gr",
+    []
+   ],
+   [
+    "\\u{0442}\\u{043E}\\u{0440}\\u{0442}\\u{044B}.ru",
+    []
+   ],
+   [
+    "\\u{0442}\\u{043E}\\u{0440}\\u{0442}\\u{044B}-123.ru",
+    []
+   ],
+   [
+    "\\u{043F}\\u{0440}\\u{0435}\\u{0437}\\u{0438}\\u{0434}\\u{0435}\\u{043D}\\u{0442}.\\u{0440}\\u{0444}",
+    []
+   ],
+   [
+    "\\u{043A}\\u{0443}\\u{0440}\\u{0441}.com",
+    []
+   ],
+   [
+    "\\u{043C}\\u{0435}\\u{0445}\\u{0441}.ru",
+    []
+   ],
+   [
+    "\\u{043C}\\u{0435}\\u{0445}\\u{0441}.\\u{0440}\\u{0444}",
+    []
+   ],
+   [
+    "\\u{043C}\\u{0435}\\u{0445}\\u{0441}.\\u{0440}\\u{0443}\\u{0441}",
+    []
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}.\\u{0440}\\u{0444}",
+    [
+     "S",
+     "S_strict"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}123.\\u{0440}\\u{0444}",
+    [
+     "S",
+     "S_strict"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}-\\u{0440}\\u{0430}\\u{0443}.\\u{0440}\\u{0444}",
+    [
+     "S",
+     "S_strict"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}1\\u{0440}\\u{0430}\\u{0443}.\\u{0440}\\u{0444}",
+    [
+     "S",
+     "S_strict"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}.ru",
+    [
+     "S",
+     "S_strict",
+     "D1_no_exemption"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}123.ru",
+    [
+     "S",
+     "S_strict",
+     "D1_no_exemption"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}-\\u{0440}\\u{0430}\\u{0443}.ru",
+    [
+     "S",
+     "S_strict",
+     "D1_no_exemption"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}1\\u{0440}\\u{0430}\\u{0443}.ru",
+    [
+     "S",
+     "S_strict",
+     "D1_no_exemption"
+    ]
+   ],
+   [
+    "\\u{0455}\\u{0441}\\u{043E}\\u{0440}\\u{0435}-\\u{0440}\\u{0430}\\u{0443}.\\u{D55C}\\u{AD6D}",
+    [
+     "S",
+     "S_strict"
+    ]
+   ],
+   [
+    "\\u{043C}\\u{0443}\\u{0437}\\u{0435}\\u{0439}.com",
+    []
+   ],
+   [
+    "\\u{03B9}\\u{03BA}\\u{03B1}.gr",
+    []
+   ],
+   [
+    "\\u{03B9}\\u{03BA}\\u{03B1}.\\u{03B5}\\u{03BB}",
+    []
+   ],
+   [
+    "\\u{03B1}\\u{03B2}\\u{03C2}.gr",
+    []
+   ]
+  ],
+  "other_verdicts": {
+   "kInvalid": 2
+  }
+ },
+ "hu2021": {
+  "1": {
+   "all": {
+    "n": 8,
+    "S": 4,
+    "S_strict": 4,
+    "D1_no_exemption": 4,
+    "D1_cc": 4,
+    "D1_cc_strict": 4,
+    "D2": 4,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 4,
+    "chromium_rule": 0
+   },
+   "latin_skeleton": {
+    "n": 4,
+    "S": 4,
+    "S_strict": 4,
+    "D1_no_exemption": 4,
+    "D1_cc": 4,
+    "D1_cc_strict": 4,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 4,
+    "chromium_rule": 0
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 4,
+    "S": 4,
+    "S_strict": 4,
+    "D1_no_exemption": 4,
+    "D1_cc": 4,
+    "D1_cc_strict": 4,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 4,
+    "chromium_rule": 0
+   }
+  },
+  "3": {
+   "all": {
+    "n": 997,
+    "S": 263,
+    "S_strict": 113,
+    "D1_no_exemption": 146,
+    "D1_cc": 146,
+    "D1_cc_strict": 62,
+    "D2": 743,
+    "D2s": 171,
+    "D3and_cc": 89,
+    "D3or_cc": 228,
+    "chromium_rule": 26
+   },
+   "latin_skeleton": {
+    "n": 263,
+    "S": 263,
+    "S_strict": 113,
+    "D1_no_exemption": 146,
+    "D1_cc": 146,
+    "D1_cc_strict": 62,
+    "D2": 171,
+    "D2s": 171,
+    "D3and_cc": 89,
+    "D3or_cc": 228,
+    "chromium_rule": 19
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 146,
+    "S": 146,
+    "S_strict": 62,
+    "D1_no_exemption": 146,
+    "D1_cc": 146,
+    "D1_cc_strict": 62,
+    "D2": 89,
+    "D2s": 89,
+    "D3and_cc": 89,
+    "D3or_cc": 146,
+    "chromium_rule": 19
+   }
+  },
+  "5": {
+   "all": {
+    "n": 8,
+    "S": 7,
+    "S_strict": 7,
+    "D1_no_exemption": 7,
+    "D1_cc": 7,
+    "D1_cc_strict": 7,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 7,
+    "chromium_rule": 7
+   },
+   "latin_skeleton": {
+    "n": 7,
+    "S": 7,
+    "S_strict": 7,
+    "D1_no_exemption": 7,
+    "D1_cc": 7,
+    "D1_cc_strict": 7,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 7,
+    "chromium_rule": 7
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 7,
+    "S": 7,
+    "S_strict": 7,
+    "D1_no_exemption": 7,
+    "D1_cc": 7,
+    "D1_cc_strict": 7,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 7,
+    "chromium_rule": 7
+   }
+  },
+  "6": {
+   "all": {
+    "n": 105,
+    "S": 55,
+    "S_strict": 35,
+    "D1_no_exemption": 55,
+    "D1_cc": 55,
+    "D1_cc_strict": 35,
+    "D2": 41,
+    "D2s": 10,
+    "D3and_cc": 10,
+    "D3or_cc": 55,
+    "chromium_rule": 7
+   },
+   "latin_skeleton": {
+    "n": 55,
+    "S": 55,
+    "S_strict": 35,
+    "D1_no_exemption": 55,
+    "D1_cc": 55,
+    "D1_cc_strict": 35,
+    "D2": 10,
+    "D2s": 10,
+    "D3and_cc": 10,
+    "D3or_cc": 55,
+    "chromium_rule": 5
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 55,
+    "S": 55,
+    "S_strict": 35,
+    "D1_no_exemption": 55,
+    "D1_cc": 55,
+    "D1_cc_strict": 35,
+    "D2": 10,
+    "D2s": 10,
+    "D3and_cc": 10,
+    "D3or_cc": 55,
+    "chromium_rule": 5
+   }
+  },
+  "7": {
+   "all": {
+    "n": 3,
+    "S": 3,
+    "S_strict": 3,
+    "D1_no_exemption": 3,
+    "D1_cc": 3,
+    "D1_cc_strict": 3,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 3,
+    "chromium_rule": 1
+   },
+   "latin_skeleton": {
+    "n": 3,
+    "S": 3,
+    "S_strict": 3,
+    "D1_no_exemption": 3,
+    "D1_cc": 3,
+    "D1_cc_strict": 3,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 3,
+    "chromium_rule": 1
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 3,
+    "S": 3,
+    "S_strict": 3,
+    "D1_no_exemption": 3,
+    "D1_cc": 3,
+    "D1_cc_strict": 3,
+    "D2": 0,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 3,
+    "chromium_rule": 1
+   }
+  },
+  "9": {
+   "all": {
+    "n": 36,
+    "S": 9,
+    "S_strict": 4,
+    "D1_no_exemption": 9,
+    "D1_cc": 9,
+    "D1_cc_strict": 4,
+    "D2": 24,
+    "D2s": 3,
+    "D3and_cc": 3,
+    "D3or_cc": 9,
+    "chromium_rule": 6
+   },
+   "latin_skeleton": {
+    "n": 9,
+    "S": 9,
+    "S_strict": 4,
+    "D1_no_exemption": 9,
+    "D1_cc": 9,
+    "D1_cc_strict": 4,
+    "D2": 3,
+    "D2s": 3,
+    "D3and_cc": 3,
+    "D3or_cc": 9,
+    "chromium_rule": 3
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 9,
+    "S": 9,
+    "S_strict": 4,
+    "D1_no_exemption": 9,
+    "D1_cc": 9,
+    "D1_cc_strict": 4,
+    "D2": 3,
+    "D2s": 3,
+    "D3and_cc": 3,
+    "D3or_cc": 9,
+    "chromium_rule": 3
+   }
+  },
+  "10": {
+   "all": {
+    "n": 6,
+    "S": 0,
+    "S_strict": 0,
+    "D1_no_exemption": 0,
+    "D1_cc": 0,
+    "D1_cc_strict": 0,
+    "D2": 4,
+    "D2s": 0,
+    "D3and_cc": 0,
+    "D3or_cc": 0,
+    "chromium_rule": 0
+   },
+   "latin_skeleton": {
+    "n": 0
+   },
+   "latin_skeleton_ascii_tld": {
+    "n": 0
+   }
+  }
+ },
+ "battery": {
+  "stats": {
+   "Cyrillic/any": {
+    "n": 673,
+    "all_letters_identifier_allowed": 354,
+    "host:S": 673,
+    "host:S_strict": 673,
+    "host:D1_no_exemption": 673,
+    "host:D1_cc": 673,
+    "host:D1_cc_strict": 673,
+    "host:D2": 488,
+    "host:D2s": 488,
+    "host:D3and_cc": 488,
+    "host:D3or_cc": 673,
+    "host:chromium_rule": 573,
+    "prose:D1": 673,
+    "alone:D1": 0,
+    "alone:D2": 488,
+    "alone:S": 673
+   },
+   "Cyrillic/russian": {
+    "n": 40,
+    "all_letters_identifier_allowed": 40,
+    "host:S": 40,
+    "host:S_strict": 40,
+    "host:D1_no_exemption": 40,
+    "host:D1_cc": 40,
+    "host:D1_cc_strict": 40,
+    "host:D2": 0,
+    "host:D2s": 0,
+    "host:D3and_cc": 0,
+    "host:D3or_cc": 40,
+    "host:chromium_rule": 32,
+    "prose:D1": 40,
+    "alone:D1": 0,
+    "alone:D2": 0,
+    "alone:S": 40
+   },
+   "Greek/any": {
+    "n": 23,
+    "all_letters_identifier_allowed": 4,
+    "host:S": 23,
+    "host:S_strict": 23,
+    "host:D1_no_exemption": 23,
+    "host:D1_cc": 23,
+    "host:D1_cc_strict": 23,
+    "host:D2": 19,
+    "host:D2s": 19,
+    "host:D3and_cc": 19,
+    "host:D3or_cc": 23,
+    "host:chromium_rule": 1,
+    "prose:D1": 23,
+    "alone:D1": 0,
+    "alone:D2": 19,
+    "alone:S": 23
+   }
+  },
+  "fits_per_locale": {
+   "Cyrillic": {
+    "mk": 92,
+    "ady": 89,
+    "ce": 89,
+    "kbd": 89,
+    "kk": 82,
+    "az_Cyrl": 63,
+    "ba": 61,
+    "bua": 61,
+    "tt": 61,
+    "be": 51,
+    "uk": 51,
+    "bg": 40,
+    "bs_Cyrl": 40,
+    "cv": 40,
+    "ky": 40,
+    "mn": 40,
+    "os": 40,
+    "ru": 40,
+    "sr": 40,
+    "tg": 40,
+    "tyv": 40,
+    "uz_Cyrl": 40,
+    "sah": 13
+   },
+   "Greek": {
+    "el": 4,
+    "el_POLYTON": 4
+   }
+  },
+  "russian_words": [
+   "are",
+   "were",
+   "year",
+   "way",
+   "war",
+   "car",
+   "area",
+   "per",
+   "power",
+   "away",
+   "race",
+   "pre",
+   "pay",
+   "cape",
+   "pace",
+   "rare",
+   "care",
+   "copy",
+   "roe",
+   "peace",
+   "eye",
+   "carry",
+   "appear",
+   "racer",
+   "aware",
+   "ceo",
+   "prey",
+   "opec",
+   "crew",
+   "perry",
+   "career",
+   "paro",
+   "core",
+   "poppy",
+   "proper",
+   "reap",
+   "rep",
+   "expo",
+   "wary",
+   "array"
+  ]
+ }
+}

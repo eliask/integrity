@@ -69,6 +69,8 @@ The ways text is hidden from language models and reviewers, and which of them a 
 
 Which invisible characters writing systems need, in which contexts, on what source, and what each preset does with them: [invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md).
 
+What a text that passes a check can still hide, as spellings that look the same: [what can still look identical after a text check](text-policy/docs/residual-choices.md). How lookalike detectors fail on ordinary text: [when lookalike detectors get ordinary text wrong](text-policy/docs/lookalike-detectors.md).
+
 ## License
 
 Project code is MIT-licensed. When redistributing `text-policy`, include the notices listed for the components and tests you ship. [License](LICENSE) · [text-policy redistribution notices](bounded-unicode/src/normalization/LICENSES.md)
