@@ -1387,6 +1387,10 @@ pub unsafe extern "C" fn tp_policy_settings_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Caller guarantees `policy` is `NULL` or live.
         let Some(policy) = (unsafe { policy.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -1965,6 +1969,10 @@ pub unsafe extern "C" fn tp_admission_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Caller guarantees `admission` is `NULL` or live.
         let Some(admission) = (unsafe { admission.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -2449,15 +2457,13 @@ pub unsafe extern "C" fn tp_admission_findings_json(
 ) -> TpStatus {
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
+        // SAFETY: Upheld by the caller.
         let (handle, refused) = match unsafe { refusal(admission) } {
             Ok(found) => found,
-            Err(status) => {
-                if !out_len.is_null() {
-                    // SAFETY: `out_len` is non-null and writable.
-                    unsafe { *out_len = 0 };
-                }
-                return status;
-            }
+            Err(status) => return status,
         };
         let style = Style {
             edition: handle.edition,
@@ -2650,6 +2656,10 @@ pub unsafe extern "C" fn tp_inspection_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Caller guarantees `inspection` is `NULL` or live.
         let Some(inspection) = (unsafe { inspection.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -2818,6 +2828,10 @@ pub unsafe extern "C" fn tp_review_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Caller guarantees `review` is `NULL` or live.
         let Some(review) = (unsafe { review.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -3322,6 +3336,10 @@ pub unsafe extern "C" fn tp_cleaning_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Caller guarantees `cleaning` is `NULL` or live.
         let Some(cleaning) = (unsafe { cleaning.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -3348,9 +3366,9 @@ unsafe fn check_json(
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
-    if !out_len.is_null() {
-        // SAFETY: Upheld by the caller.
-        unsafe { *out_len = 0 };
+    // SAFETY: Upheld by the caller.
+    if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+        return status;
     }
     // SAFETY: Upheld by the caller.
     let Some(policy) = (unsafe { policy.as_ref() }) else {

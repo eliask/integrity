@@ -4,6 +4,8 @@
  * - every text writer, the diagnostics included, writes all or nothing at capacities 0, one
  *   short, exact and oversized, into sentinel-filled buffers, through texts with multibyte
  *   characters, and a diagnostic never replaces the call's own status;
+ * - every failure of a writer, a NULL handle included, leaves the buffer unchanged and
+ *   `*out_len` 0;
  * - a refusal is enumerated by its count, a missing initializer is an error and never the end of
  *   the list, and 120 violations keep 64 with a total of 120;
  * - the refusal information names each stage as the record's `at` does, and the input's units;
@@ -129,6 +131,18 @@ static tp_status_t findings_json(const writer *w, uint8_t *buf, size_t cap, size
 }
 static tp_status_t scalar_name(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
     return x->scalar_name(TP_STR(EDITION), (uint32_t)w->index, buf, cap, len);
+}
+static tp_status_t inspection_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->inspection_json(w->handle, buf, cap, len);
+}
+static tp_status_t review_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->review_json(w->handle, buf, cap, len);
+}
+static tp_status_t cleaning_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->cleaning_json(w->handle, buf, cap, len);
+}
+static tp_status_t scalar_name_elsewhere(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
+    return x->scalar_name(TP_STR("u99.0.0-e99.0-cldr99-r1"), (uint32_t)w->index, buf, cap, len);
 }
 static tp_status_t check_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
     tp_options_t options = TP_OPTIONS_INIT;
@@ -268,6 +282,39 @@ int main(void) {
     int multibyte[] = {1, 0, 0, 0, 0, 0, 0, 0, 1};
     for (size_t i = 0; i < sizeof writers / sizeof writers[0]; i++) {
         check_writer(&writers[i], multibyte[i]);
+    }
+    /* A failed writer, given a NULL handle or what it cannot name, leaves the buffer unchanged
+       and `*out_len` 0, whatever the capacity. */
+    {
+        static const struct {
+            writer w;
+            tp_status_t status;
+        } failing[] = {
+            {{"tp_admission_json", admission_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"tp_policy_settings_json", settings_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"tp_policy_builder_message", builder_message, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_finding_name", finding_name, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_finding_describe", finding_describe, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"admission_findings_json", findings_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"inspection_json", inspection_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"review_json", review_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"cleaning_json", cleaning_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"check_bytes", check_json, NULL, 0}, TP_STATUS_INVALID_ARGUMENT},
+            {{"scalar_name of a surrogate", scalar_name, NULL, 0xD800}, TP_STATUS_INVALID_ARGUMENT},
+            {{"scalar_name under a missing edition", scalar_name_elsewhere, NULL, 0x41}, TP_STATUS_UNSUPPORTED},
+        };
+        for (size_t i = 0; i < sizeof failing / sizeof failing[0]; i++) {
+            for (size_t cap = 0; cap <= 64; cap += 64) {
+                uint8_t buf[64];
+                char what[160];
+                memset(buf, SENTINEL, sizeof buf);
+                size_t len = 12345;
+                tp_status_t status = failing[i].w.call(&failing[i].w, cap == 0 ? NULL : buf, cap, &len);
+                snprintf(what, sizeof what, "%s fails at capacity %zu with its status, the buffer unchanged and length 0",
+                         failing[i].w.name, cap);
+                check(status == failing[i].status && len == 0 && all_sentinel(buf, 0, sizeof buf), what);
+            }
+        }
     }
     TpPolicyBuilder *builder = NULL;
     tp_policy_builder_new(TP_STR(EDITION), &builder);
