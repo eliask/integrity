@@ -235,6 +235,12 @@ test("counts are exact, and each item counts its places, so no footer counts the
   const { popup } = await copied(text);
   assert.ok(popup.includes("Hidden spacing (150)"), popup.join("\n"));
   assert.ok(!popup.some((line) => / shown$/.test(line)), popup.join("\n"));
+  // The review lists 63 of the 150 places, so the character count says it covers only those.
+  assert.ok(popup.some((line) => line.trim() === "In the 63 of 150 places listed: U+200B ZERO WIDTH SPACE ×63"), popup.join("\n"));
+  // A described kind with more places than the list keeps: the headline gives the full count
+  // and names no one character, since an unlisted place may be another.
+  const spaced = check(`a${"\u00A0b".repeat(100)}`).view;
+  assert.equal(spaced.headline, "No warnings · Latin text · Space variant (100), such as U+00A0 NO-BREAK SPACE");
 });
 
 test("a control comes before hidden spacing, whatever comes first in the text", () => {

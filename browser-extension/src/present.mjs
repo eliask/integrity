@@ -258,7 +258,9 @@ function describeItem(reason, locations, text, explanations) {
   const view = {
     reason: reason.reason,
     title: reason.label,
+    // The full scan's count, and how many places the review lists: the samples count only those.
     count: reason.locations,
+    listed: locations.length,
     level,
     explanation: words?.explanation ?? null,
     nextStep: level === "loud" ? (words?.nextStep ?? null) : null,
@@ -351,11 +353,18 @@ function loudLine(view) {
   return `${view.title}${count}: ${characterLabel(sample)}`;
 }
 
-/** A described item for the headline: "U+00A0 NO-BREAK SPACE ×3" for one named kind, else "Emoji (2)". */
+/**
+ * A described item for the headline: "U+00A0 NO-BREAK SPACE ×3" for one named kind, else
+ * "Emoji (2)". The full count goes with the character only when the review lists every place;
+ * otherwise an unlisted place may be another character of the kind, so the character is an
+ * example: "Space variant (100), such as U+00A0 NO-BREAK SPACE".
+ */
 function quietLine(view) {
   const [sample] = view.samples;
   if (view.samples.length === 1 && sample.name && view.reason !== "emoji") {
-    return `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`;
+    return view.listed === view.count
+      ? `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`
+      : `${itemName(view)}, such as ${characterLabel(sample)}`;
   }
   return itemName(view);
 }

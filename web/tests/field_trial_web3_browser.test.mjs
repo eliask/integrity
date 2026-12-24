@@ -108,6 +108,12 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
       .map((n) => ({ chip: n.className, px: parseFloat(getComputedStyle(n).fontSize) }))`);
     assert.ok(chips.length > 3, "the text draws chips");
     assert.deepEqual(chips.filter((c) => c.px < 12), []);
+    // More places than the lists keep: the review rows count the full scan, and the marked
+    // chips, counted from the kept markers, say they count only those shown.
+    assert.deepEqual(await readAll('[data-role="review-count"]'), ["1", "1", "150"]);
+    assert.match(await read(".itd-marked-summary-count"), /^64 of 15\d marked:$/);
+    const counted = (await readAll(".itd-marked-item-btn")).filter((label) => label.includes("×"));
+    assert.ok(counted.length > 0 && counted.every((label) => label.endsWith(" shown")), JSON.stringify(counted));
 
     // G-4b: from the top of the page, the first Tab reaches a skip link, which moves the focus
     // to the editor. A click on the page title starts the keyboard path there.
