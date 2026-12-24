@@ -319,22 +319,24 @@ const fn text(args: &Args) -> bool {
 /// A report longer than the cap is cut: first every optional field goes, then list entries
 /// beyond those that must stay, and the report says it was cut. When even the mandatory parts
 /// do not fit, the result is the report capacity error instead, whose few fields always fit a
-/// small allowance beyond the cap.
+/// small allowance beyond the cap. The cap counts each format's own bytes, and the mandatory
+/// parts must fit in every format, so that the outcome and the exit status never depend on the
+/// format: `body` writes the report in the format of the `Args` it is given.
 pub(super) fn report(
     out: &mut Output,
     args: &Args,
     head: Head<'_>,
     paths: &[(&str, &OsStr)],
-    body: impl Fn(&mut Output, Cut) -> fmt::Result,
+    body: impl Fn(&mut Output, &Args, Cut) -> fmt::Result,
 ) -> Result<Status, (u8, String)> {
     // `None` writes the head and paths alone.
-    let attempt = |out: &mut Output, head: Head<'_>, cut: Option<Cut>| {
+    let attempt_as = |out: &mut Output, args: &Args, head: Head<'_>, cut: Option<Cut>| {
         out.clear();
         let marked = cut.is_some_and(|cut| !cut.detail);
         let written = write_head(out, args, head, marked)
             .and_then(|()| write_paths(out, args, paths))
             .and_then(|()| match cut {
-                Some(cut) => body(out, cut),
+                Some(cut) => body(out, args, cut),
                 None if text(args) => out.write_char('\n'),
                 None => Ok(()),
             })
@@ -345,16 +347,37 @@ pub(super) fn report(
             Err(_) => Err((2, "cannot write output (allocation failed)".to_owned())),
         }
     };
+    let attempt =
+        |out: &mut Output, head: Head<'_>, cut: Option<Cut>| attempt_as(out, args, head, cut);
     let cut = |items| {
         Some(Cut {
             detail: false,
             items,
         })
     };
-    if attempt(out, head, Some(Cut::FULL))? || attempt(out, head, cut(usize::MAX))? {
+    // Under a cap small enough to stop a report, its mandatory part must fit in every format, so
+    // that no format passes where another stops.
+    let mut every_format_fits = true;
+    if out.cap < MANDATORY_BOUND {
+        for format in [Format::Text, Format::Json, Format::Github] {
+            if format == args.format || (format.json() && args.format.json()) {
+                continue;
+            }
+            let mut other = args.clone();
+            other.format = format;
+            let mut scratch = Output::new(out.cap);
+            if !attempt_as(&mut scratch, &other, head, cut(0))? {
+                every_format_fits = false;
+                break;
+            }
+        }
+    }
+    if every_format_fits
+        && (attempt(out, head, Some(Cut::FULL))? || attempt(out, head, cut(usize::MAX))?)
+    {
         return Ok(head.status);
     }
-    if attempt(out, head, cut(0))? {
+    if every_format_fits && attempt(out, head, cut(0))? {
         // The most entries that fit: double until a cut no longer fits, then halve the gap. The
         // doubling ends, since a cut keeping every entry did not fit.
         let (mut fits, mut over) = (0, 1);
@@ -394,6 +417,11 @@ pub(super) fn report(
     Ok(status)
 }
 
+/// A report cap at least this large fits the mandatory part of any report in every format: its
+/// head, input names, policy string, first violation and hint lines, which a few kilobytes bound.
+/// Below it, [`report`] checks every format.
+pub(super) const MANDATORY_BOUND: usize = 1 << 20;
+
 /// Report an operation that gave no result: its headline, and in JSON its error and input
 /// paths.
 pub(super) fn stopped(
@@ -402,7 +430,7 @@ pub(super) fn stopped(
     head: Head<'_>,
     paths: &[(&str, &OsStr)],
 ) -> Result<Status, (u8, String)> {
-    report(out, args, head, paths, |out, _| {
+    report(out, args, head, paths, |out, args, _| {
         if text(args) {
             out.write_char('\n')
         } else {
@@ -524,6 +552,14 @@ fn verdict(
     encoding: super::InputEncoding,
 ) -> fmt::Result {
     let explain = head.operation == "explain";
+    // A file check that fails a check that otherwise passed leads the headline, which then never
+    // reads as a pass: the exit status is 1.
+    if head.file_finding && matches!(head.status, Status::Pass | Status::Clear) {
+        out.write_str("final-newline check failed; ")?;
+        if head.status == Status::Clear {
+            return out.write_str("nothing else to review");
+        }
+    }
     let word = match head.status {
         // A policy check says how it passed after the head: requirements met, or repaired.
         Status::Pass if matches!(head.operation, "admit" | "clean") => return Ok(()),
@@ -1541,15 +1577,28 @@ impl AdmissionReport<'_> {
 }
 
 /// The summary `--write` gives on standard error, since standard output carries the accepted
-/// bytes: `head`, its headline, then in a text report the change lines `-o` would print.
+/// bytes: `head`, its headline, then in a text report the change lines and the file check's
+/// finding that `-o` would print.
 pub(super) fn write_summary(args: &Args, head: &str, report_of: &AdmissionReport<'_>) -> String {
     let mut out = Output::new(args.report_bytes);
     let _ = writeln!(out, "{head}");
     let repaired =
         matches!(report_of.admission, Admission::Pass(accepted) if !accepted.repairs().is_empty());
+    let mut locator = Locator::new(args.encoding, report_of.input);
     if text(args) && (repaired || report_of.proposed.is_some()) {
-        let mut locator = Locator::new(args.encoding, report_of.input);
         let _ = report_of.change_lines(&mut out, args, Cut::FULL, &mut locator);
+    }
+    if text(args) {
+        let edition = report_of.policy.edition();
+        let name = &report_of.source.display;
+        let _ = file_checks(
+            &mut out,
+            args,
+            edition,
+            name,
+            &mut locator,
+            report_of.checks,
+        );
     }
     out.text
 }
@@ -2036,7 +2085,7 @@ pub(super) fn admission(
     let head = head.with_file_finding(file_finding);
     let edition = policy.edition();
     let writes = matches!(args.writing, Writing::File { .. } | Writing::InPlace);
-    report(out, args, head, &source.paths(), |out, cut| {
+    report(out, args, head, &source.paths(), |out, args, cut| {
         let mut locator = Locator::new(args.encoding, input);
         if args.format.json() {
             json_admission(out, args, cut, policy, admission, input, args.detail)?;
@@ -2223,8 +2272,20 @@ fn human_pass(
         match (head.status, changes) {
             (Status::Changed, Some(n)) => write!(out, ": the cleaning changes {n} place{}", s(n))?,
             (Status::Changed, None) => out.write_str(": the cleaning changes the text")?,
+            (_, Some(0)) if head.file_finding => out.write_str("the cleaning changes nothing")?,
             (_, Some(0)) => out.write_str("requirements met; the cleaning changes nothing")?,
+            _ if head.file_finding => out.write_str("the cleaning leaves nothing else to fix")?,
             _ => out.write_str("accepted after cleaning")?,
+        }
+    } else if head.file_finding {
+        // The file check failed, so nothing here may read as a pass.
+        match repairs.len() {
+            0 => out.write_str("nothing else to fix")?,
+            n => write!(
+                out,
+                "the policy repairs {n} place{} (the output differs)",
+                s(n)
+            )?,
         }
     } else if head.status == Status::Changed {
         write!(
@@ -2359,7 +2420,7 @@ pub(super) fn measure(
         edition,
         ascii: true,
     };
-    report(out, args, head, &source.paths(), |out, cut| {
+    report(out, args, head, &source.paths(), |out, args, cut| {
         if args.format.json() {
             json_edition(out, edition, cut)?;
             match inspection {
@@ -2480,7 +2541,7 @@ pub(super) fn review(
     let file_finding = checks.is_some_and(|(_, found)| found.is_some());
     let head = head.with_file_finding(file_finding);
     let edition = request.edition();
-    report(out, args, head, &source.paths(), |out, cut| {
+    report(out, args, head, &source.paths(), |out, args, cut| {
         let mut locator = Locator::new(args.encoding, input);
         if args.format.json() {
             out.write_str(",\"review\":")?;
@@ -2836,7 +2897,7 @@ pub(super) fn terminal(
     bytes: &[u8],
     check: &Check,
 ) -> Result<Status, (u8, String)> {
-    report(out, args, head, &source.paths(), |out, cut| {
+    report(out, args, head, &source.paths(), |out, args, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
         let mut locator = Locator::new(super::InputEncoding::Utf8, bytes);
         if args.format.json() {
@@ -3127,7 +3188,7 @@ pub(super) fn compare(
     aligned: Option<&Diff>,
 ) -> Result<Status, (u8, String)> {
     let paths = [("before", before), ("after", after)];
-    report(out, args, head, &paths, |out, cut| {
+    report(out, args, head, &paths, |out, args, cut| {
         let mut before_at = Locator::new(super::InputEncoding::Utf8, a);
         let mut after_at = Locator::new(super::InputEncoding::Utf8, b);
         // Where one input is a prefix of the other, the shorter one ended there.

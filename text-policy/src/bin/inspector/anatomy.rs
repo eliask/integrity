@@ -433,7 +433,7 @@ fn render_anatomy(
     anatomy: &AnatomyReport,
 ) -> Result<Status, (u8, String)> {
     let head = Head::plain("anatomy", anatomy.decode_status.cli_status());
-    report(out, args, head, &[("path", file)], |out, cut| {
+    report(out, args, head, &[("path", file)], |out, args, cut| {
         let scalars = cut.keep(anatomy.scalars.len(), usize::MAX, 0);
         let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
         let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);

@@ -321,7 +321,8 @@ byte range of the file.
 --final-newline=one|optional|none checks how each file ends, beside inspect or a policy:
 exactly one LF or CRLF, at most one (the default for --final-newline alone), or none. A
 missing ending, extra endings (blank lines at the end) and an unusual one (CR, VT, FF, NEL,
-U+2028, U+2029) are distinct findings, warning[final-newline], and fail the check (exit 1).
+U+2028, U+2029) are distinct findings, warning[final-newline], and fail the check (exit 1):
+the headline then starts \"final-newline check failed\".
 ";
 
 const POLICY_REFERENCE: &str = "\
@@ -389,8 +390,9 @@ Caps, each per input:
 When a cap stops a check, the report names the file, the resource, its amount and the option
 that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
 (texts, the decoded policy, edition versions), then list entries beyond a refusal's first
-violation, and says it was cut; when even that does not fit, the report is the error
-report_capacity, which always fits a small allowance beyond the cap.
+violation, and says it was cut; when even that does not fit, in any format, the report is
+the error report_capacity, which always fits a small allowance beyond the cap, so every
+format gives the same outcome.
 
 {POLICY_REFERENCE}
 "

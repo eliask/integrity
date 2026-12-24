@@ -199,7 +199,7 @@ pub(super) fn run_explain(
         range: range.as_ref(),
         encoding,
     };
-    let status = report(out, args, head, &[("path", file)], |out, cut| {
+    let status = report(out, args, head, &[("path", file)], |out, args, cut| {
         if args.format.json() {
             explained.json(out, cut)
         } else {

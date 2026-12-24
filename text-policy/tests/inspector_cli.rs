@@ -4581,6 +4581,7 @@ mod hostile {
             &[
                 ("ok.txt", b"ok\n"),
                 ("nonl.txt", b"ok"),
+                ("repair.txt", b"a\xc2\xa0b  \n"),
                 ("plain.txt", CONTENT),
                 ("bad.txt", &[CONTENT, b"\xff\xfe tail\n"].concat()),
                 ("list", &list),
@@ -4671,6 +4672,77 @@ mod hostile {
                 name.clone(),
             ],
             vec![os(&[b"--input-bytes"]), os(&[b"4"]), name.clone()],
+            // A file the policy accepts unchanged, one it repairs, one it refuses and one that
+            // fails its file check, under caps that cut or stop the report.
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"10"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"200"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--findings"]),
+                os(&[b"0"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"60"]),
+                os(&[b"ok.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"label@1"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"300"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--findings"]),
+                os(&[b"0"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"--report-bytes"]),
+                os(&[b"120"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![os(&[b"--findings"]), os(&[b"0"]), os(&[b"repair.txt"])],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"--report-bytes"]),
+                os(&[b"100"]),
+                os(&[b"nonl.txt"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"repair.txt"]),
+            ],
+            vec![
+                os(&[b"clean"]),
+                os(&[b"--policy"]),
+                os(&[b"prose@1"]),
+                os(&[b"--final-newline=one"]),
+                os(&[b"nonl.txt"]),
+            ],
             vec![
                 os(&[b"--policy"]),
                 os(&[b"prose@1"]),
@@ -4901,11 +4973,47 @@ mod hostile {
                     }
                 }
             }
-            // The same check exits alike in every format. A report cap counts the bytes of the
-            // report in its own format, so a cap near a report's size can stop one format alone.
-            if group[0].args.iter().any(|arg| arg == "--report-bytes") {
-                continue;
+            // No headline reads as a pass when its input fails: a single input's text report,
+            // where the JSON report of the same run has a nonzero exit.
+            let failed = group.iter().any(|one| {
+                one.args.get(1).is_some_and(|f| f == "json")
+                    && one
+                        .output
+                        .stdout
+                        .split(|&b| b == b'\n')
+                        .filter(|l| !l.is_empty())
+                        .count()
+                        == 1
+                    && std::panic::catch_unwind(|| Json::parse(&one.output.stdout)).is_ok_and(
+                        |doc| {
+                            doc.get("results").is_none()
+                                && doc.get("exit").is_some_and(|exit| exit.num() != 0)
+                        },
+                    )
+            });
+            if failed {
+                for one in group
+                    .iter()
+                    .filter(|one| one.args.get(1).is_some_and(|f| f == "text"))
+                {
+                    let head = String::from_utf8_lossy(&one.output.stdout);
+                    let head = head.lines().next().unwrap_or_default();
+                    for word in [
+                        "requirements met",
+                        "no inspection warnings",
+                        "accepted",
+                        "nothing to flag",
+                        "identical bytes",
+                    ] {
+                        if head.contains(word) {
+                            faults
+                                .push(format!("{:?}: fails, yet says {word:?}: {head}", one.args));
+                        }
+                    }
+                }
             }
+            // The same check exits alike in every format, report caps included: the mandatory
+            // part of a report must fit in every format.
             let codes: Vec<(String, Option<i32>)> = group
                 .iter()
                 .map(|one| {

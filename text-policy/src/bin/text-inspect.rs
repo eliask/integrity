@@ -274,6 +274,7 @@ impl From<CliError> for Failure {
     }
 }
 
+#[derive(Clone)]
 struct Args {
     operation: Operation,
     /// The inputs of a batch operation.
@@ -305,6 +306,7 @@ struct Args {
 }
 
 /// What each input is checked by.
+#[derive(Clone)]
 enum Check {
     Inspect(Edition),
     Measure(Edition),
@@ -338,6 +340,7 @@ impl Check {
     }
 }
 
+#[derive(Clone)]
 enum Operation {
     Batch(Check),
     Anatomy {
@@ -358,7 +361,7 @@ enum Operation {
 }
 
 /// The inputs of a batch: paths given as arguments, then those a list names.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Inputs {
     paths: Vec<OsString>,
     /// `--files-from PATH`, and whether its entries end in NUL rather than LF.
@@ -2316,10 +2319,23 @@ fn run_admission(
                 }
                 if !args.quiet {
                     let mut line = format!("{}: {label}: ", source.display);
-                    if recipe.is_some() {
-                        line.push_str("accepted after cleaning");
-                    } else {
-                        let _ = render::pass_words(&mut line, label, accepted.repairs().len());
+                    let repairs = accepted.repairs().len();
+                    // A failed file check makes the exit status 1, so the line never reads as a
+                    // pass.
+                    if file_finding {
+                        line.push_str("final-newline check failed; ");
+                    }
+                    match (recipe.is_some(), file_finding) {
+                        (true, false) => line.push_str("accepted after cleaning"),
+                        (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
+                        (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
+                        (false, true) => line.push_str(&format!(
+                            "the policy repairs {repairs} place{} (the output differs)",
+                            render::s(repairs)
+                        )),
+                        (false, false) => {
+                            let _ = render::pass_words(&mut line, label, repairs);
+                        }
                     }
                     let line = format!(
                         "{line} | wrote {} byte{} to standard output",
@@ -2368,7 +2384,12 @@ fn run_admission(
     }
     let head = head.with_status(status);
     let hint = match admission {
-        Admission::Refuse(refused) if recipe.is_none() && args.format == Format::Text => {
+        // Only a text report shows the hint, but under a small report cap every format must
+        // know the text report's size.
+        Admission::Refuse(refused)
+            if recipe.is_none()
+                && (args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND) =>
+        {
             suggest(args, policy, refused, source, &input)
         }
         _ => None,
