@@ -2591,7 +2591,26 @@ fn a_refusal_lists_the_checks_it_did_not_run() {
     let core = at(&core, &["core", "value"]);
     assert_eq!(
         members(core),
-        ["checks_not_run", "described", "ingress", "kind", "refusal"]
+        [
+            "checks_not_run",
+            "described",
+            "ingress",
+            "kind",
+            "refusal",
+            "suggestion"
+        ]
+    );
+    // The library's suggestion for the refusal, which the cleaning card starts from.
+    let steps: Vec<&str> = at(core, &["suggestion", "operations"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|operation| at(operation, &["step"]).as_str().unwrap())
+        .collect();
+    assert_eq!(steps, ["remove=direction-controls"]);
+    assert_eq!(
+        at(core, &["suggestion", "trial"]).as_str(),
+        Some("accepted")
     );
     let listed: Vec<&str> = at(core, &["checks_not_run"])
         .as_array()
