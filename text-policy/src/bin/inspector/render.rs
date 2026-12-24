@@ -1776,7 +1776,13 @@ impl AdmissionReport<'_> {
             let range = self.input_range(args, change.original_range());
             let mut words = change_list::describe(edition, change.removed(), change.replacement());
             if change.may_stand_for_character() {
-                words.push_str("; may have stood for a character; consider --replace");
+                // The text around it, which tells what it stood for.
+                let mut around = String::new();
+                locator.excerpt_within(&mut around, "", &range, reader_shown(args), 20)?;
+                let _ = write!(
+                    words,
+                    "; may have stood for a character, in \"{around}\"; consider --replace"
+                );
             }
             finding(
                 out,
@@ -1967,6 +1973,19 @@ impl Naming<'_> {
                     };
                     let _ = write!(message, " at byte {} (\"{}\")", range.start, escape(bytes));
                 }
+            }
+            // A repair can change what the input held there, as cr@1 turns CR LF into LF: the
+            // input's characters are named too.
+            _ if kind
+                .and_then(MatchKind::scalar)
+                .is_some_and(|scalar| !chars.is_empty() && chars != [scalar]) =>
+            {
+                let _ = write!(
+                    message,
+                    ", from {} before the policy's repairs",
+                    change_list::describe(edition, &chars.iter().collect::<String>(), "")
+                        .trim_start_matches("removed ")
+                );
             }
             _ if kind.and_then(MatchKind::scalar).is_some() => {}
             _ if !chars.is_empty() => {
@@ -3091,8 +3110,12 @@ pub(super) fn review(
     })
 }
 
-/// One line per warning reason: its first location when the review kept it, what is there and
-/// how many locations have it. Returns how many locations the lines show.
+/// The most other characters a kind line names after its first.
+const OTHER_CHARACTERS: usize = 3;
+
+/// One line per warning reason: its first location when the review kept it, what is there, the
+/// other characters of that kind it kept, and how many locations have it. Returns how many
+/// locations the lines show.
 fn review_rows(
     out: &mut impl Write,
     args: &Args,
@@ -3123,6 +3146,39 @@ fn review_rows(
         if let Some(location) = first {
             shown += 1;
             location_sample(&mut message, edition, location, true)?;
+            // A kind can hold several characters, such as END OF TEXT and FORM FEED under
+            // control: each other one kept is named too.
+            if location.tags().is_none()
+                && location.possible_bytes().is_none()
+                && location.word().is_none()
+                && reason != ReviewReason::NotNfc
+            {
+                let mut others: Vec<char> = Vec::new();
+                for item in items.iter().filter(|item| item.reason() == reason) {
+                    if let Some(&c) = item.scalars().items().first()
+                        && Some(&c) != location.scalars().items().first()
+                        && !others.contains(&c)
+                    {
+                        others.push(c);
+                    }
+                }
+                for (i, c) in others.iter().take(OTHER_CHARACTERS).enumerate() {
+                    message.push_str(if i == 0 { ", also " } else { ", " });
+                    write!(
+                        message,
+                        "U+{:04X} {}",
+                        u32::from(*c),
+                        names::name(edition, *c)
+                    )?;
+                }
+                if others.len() > OTHER_CHARACTERS {
+                    write!(
+                        message,
+                        " and {} other characters",
+                        others.len() - OTHER_CHARACTERS
+                    )?;
+                }
+            }
             message.push(' ');
         }
         write!(message, "({count} location{})", s(count))?;

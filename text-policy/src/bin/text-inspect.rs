@@ -2704,10 +2704,10 @@ fn run_admission(
         // Only a text report shows the hint, but under a small report cap every format must
         // know the text report's size.
         Admission::Refuse(refused)
-            if recipe.is_none()
-                && (args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND) =>
+            if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
         {
-            suggest(args, policy, refused, source, &input)
+            let prior = recipe.zip(cleaned.map(|cleaned| cleaned.transformed().as_str()));
+            suggest(args, policy, refused, source, &input, prior)
         }
         _ => None,
     };
@@ -2751,17 +2751,27 @@ fn with_crlf(text: &str) -> String {
 
 /// The next step a refusal suggests, as a command to run as it stands: a cleaning preview with
 /// the operations that would remove or replace what the policy refused, or a check that reads a
-/// leading U+FEFF as the file's signature. The command is run here too, so the hint says what it
-/// would leave that the policy still refuses.
+/// leading U+FEFF as the file's signature. After a refused cleaning, `prior` holds its recipe
+/// and proposed text, where the refusal's locations are, and the command keeps the recipe's
+/// transforms, as typed, before the ones it adds. The command is run here too, so the hint says
+/// what it would leave that the policy still refuses.
 fn suggest(
     args: &Args,
     policy: &Policy,
     refused: &text_policy::Refused,
     source: &Source<'_>,
     input: &[u8],
+    prior: Option<(&Recipe, &str)>,
 ) -> Option<render::Hint> {
-    let text = change_list::located_chars(args.encoding, input);
+    let text = match prior {
+        Some((_, proposed)) => proposed.char_indices().collect(),
+        None => change_list::located_chars(args.encoding, input),
+    };
     let suggestion = change_list::suggested_operations(refused, &text)?;
+    // After a cleaning, a hint that adds nothing would repeat it.
+    if prior.is_some() && suggestion.operations.is_empty() {
+        return None;
+    }
     let check_only = suggestion.operations.is_empty();
     let mut words: Vec<&[u8]> = vec![b"text-inspect"];
     if !check_only {
@@ -2778,6 +2788,14 @@ fn suggest(
     }
     if suggestion.strip_signature {
         words.extend([&b"--bom"[..], b"strip-encoded-signature"]);
+    }
+    if prior.is_some() {
+        for label in &args.transform_labels {
+            match label.split_once(' ') {
+                Some((option, value)) => words.extend([option.as_bytes(), value.as_bytes()]),
+                None => words.push(label.as_bytes()),
+            }
+        }
     }
     words.extend(suggestion.operations.iter().map(String::as_bytes));
     // A path that starts with `-` would read as an option, or as standard input.
@@ -2814,7 +2832,7 @@ fn suggest(
     } else {
         policy
     };
-    let mut operations = Vec::new();
+    let mut operations = prior.map_or_else(Vec::new, |(recipe, _)| recipe.operations().to_vec());
     let mut pending = suggestion.operations.iter();
     while let Some(option) = pending.next() {
         let value = match option.as_str() {
@@ -2841,7 +2859,12 @@ fn suggest(
     Some(render::Hint {
         command: change_list::shell_line(&words),
         check_only,
-        in_line: suggestion.in_line,
+        // After a cleaning, the places are in its proposed text, not the input.
+        in_line: if prior.is_some() {
+            Vec::new()
+        } else {
+            suggestion.in_line
+        },
         ligatures: suggestion.ligatures,
         remains,
     })

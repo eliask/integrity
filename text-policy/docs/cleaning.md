@@ -9,9 +9,9 @@ text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
 
 ```text
 draft.txt: prose@1: accepted after cleaning
-draft.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character; consider --replace
+draft.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character, in "... system was tuned [1[[\u{0003}]] and the effect of ..."; consider --replace
 draft.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)
-draft.txt:4:43: change[line-end-whitespace@1]: removed "  "
+draft.txt:4:43: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE
   preview only: nothing written; add -o PATH or --in-place to write the accepted text
 ```
 
@@ -106,7 +106,7 @@ These samples end each cell with its control, so removing it loses nothing. Wher
 - `composed`: edits of several steps that overlap, such as a CR that `cr@1` made LF and `outer-whitespace@1` then trimmed, which cannot be divided between them;
 - `coarse`: the text from the first difference to the last, when the precise list does not fit the storage cap.
 
-A change that removed control characters inside a line, touching a character other than a space, says it may have stood for a character (`Change::may_stand_for_character` in Rust, `"may_stand_for_character": true` in the JSON record): the U+0003 in `[3` END OF TEXT ` on` stood for `]`, and a removed tab or BELL glues the cells it separated. A control beside a line break or an end of the text, or replaced rather than removed, is not marked.
+A change that removed control characters inside a line, touching a character other than a space, says it may have stood for a character, and quotes the text around it, with the control marked `[[...]]`, so you can tell what it stood for (`Change::may_stand_for_character` in Rust, `"may_stand_for_character": true` in the JSON record): the U+0003 in `[3` END OF TEXT ` on` stood for `]`, and a removed tab or BELL glues the cells it separated. A control beside a line break or an end of the text, or replaced rather than removed, is not marked.
 
 Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. In Rust, original ranges are UTF-8 bytes of the decoded input. The bindings give them in their own string's units: code points in Python and UTF-16 code units in JavaScript. [Where ranges point](../../text-policy-ffi/README.md#where-ranges-point) A test applies the view to 20,000 seeded strings of up to nine characters drawn from 20 that copied text often carries, such as NO-BREAK SPACE, ZERO WIDTH SPACE, CR, a byte-order mark and a combining accent, under each of `label@1` and `prose@1`; 2,590 of the 7,756 `label@1` inputs it repaired have repairs whose ledger sources overlap. It also applies the view to 20,000 random recipes followed by admission. [changes_invariant.rs](../tests/changes_invariant.rs)
 

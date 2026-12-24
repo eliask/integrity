@@ -17,17 +17,32 @@ const QUOTE_BYTES: usize = 60;
 /// U+0020 SPACE`, or with quoted escaped text where a side holds more than one character.
 pub(super) fn describe(edition: Edition, removed: &str, added: &str) -> String {
     let side = |text: &str| {
-        let mut chars = text.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => format!("U+{:04X} {}", u32::from(c), names::name(edition, c)),
-            _ if text.bytes().all(|b| (b' '..=b'~').contains(&b)) && text.len() <= QUOTE_BYTES => {
-                format!("\"{text}\"")
+        // Runs of one character, each named once: `2 x U+0020 SPACE`.
+        let mut runs: Vec<(char, usize)> = Vec::new();
+        for c in text.chars() {
+            match runs.last_mut() {
+                Some((last, count)) if *last == c => *count += 1,
+                _ => runs.push((c, 1)),
             }
-            _ if text.chars().count() <= 4 => text
-                .chars()
-                .map(|c| format!("U+{:04X}", u32::from(c)))
-                .collect::<Vec<_>>()
-                .join(" "),
+        }
+        let named = |&(c, count): &(char, usize)| {
+            let name = format!("U+{:04X} {}", u32::from(c), names::name(edition, c));
+            if count == 1 {
+                name
+            } else {
+                format!("{count} x {name}")
+            }
+        };
+        // A word reads best quoted, but spaces alone or at its ends do not show in quotes.
+        let word = text.bytes().all(|b| (b' '..=b'~').contains(&b))
+            && text.len() <= QUOTE_BYTES
+            && !text.starts_with(' ')
+            && !text.ends_with(' ')
+            && !text.contains("  ");
+        match runs.as_slice() {
+            [run] => named(run),
+            _ if word => format!("\"{text}\""),
+            _ if runs.len() <= 4 => runs.iter().map(named).collect::<Vec<_>>().join(", "),
             _ => {
                 let count = text.chars().count();
                 let mut quoted = text_policy::escape(text.as_bytes()).to_string();
@@ -308,8 +323,15 @@ pub(super) fn suggested_operations(
             format!("U+{:04X}={with}", u32::from(c)),
         ]);
     }
+    // A CR the policy would repair into a line feed is replaced too, or the CR LF of a line
+    // ending would leave a line break behind.
     if breaks {
-        args.extend(["--replace".to_owned(), "U+000A=SPACE".to_owned()]);
+        let selector = if text.iter().any(|&(_, c)| c == '\r') {
+            "U+000D+U+000A=SPACE"
+        } else {
+            "U+000A=SPACE"
+        };
+        args.extend(["--replace".to_owned(), selector.to_owned()]);
         collapse = true;
     }
     // NFKC spells ligatures itself.

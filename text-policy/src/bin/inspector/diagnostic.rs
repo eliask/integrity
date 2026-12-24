@@ -167,6 +167,20 @@ impl<'a> Locator<'a> {
         span: &Range<usize>,
         shown: Shown,
     ) -> fmt::Result {
+        self.excerpt_within(out, indent, span, shown, EXCERPT_SIDE)?;
+        out.write_char('\n')
+    }
+
+    /// The excerpt of [`Self::excerpt`] with at most `side` bytes on each side, without its line
+    /// ending, to quote inside a line.
+    pub(super) fn excerpt_within(
+        &mut self,
+        out: &mut impl Write,
+        indent: &str,
+        span: &Range<usize>,
+        shown: Shown,
+        side: usize,
+    ) -> fmt::Result {
         self.at(span.start);
         let mut before: VecDeque<String> = VecDeque::new();
         let (mut before_len, mut before_cut) = (0, false);
@@ -185,7 +199,7 @@ impl<'a> Locator<'a> {
             if item.range.start < span.start {
                 before_len += piece.len();
                 before.push_back(piece);
-                while before_len > EXCERPT_SIDE {
+                while before_len > side {
                     before_len -= before.pop_front().map_or(0, |dropped| dropped.len());
                     before_cut = true;
                 }
@@ -195,7 +209,7 @@ impl<'a> Locator<'a> {
                 } else {
                     inside.push_str(&piece);
                 }
-            } else if after.len() + piece.len() <= EXCERPT_SIDE {
+            } else if after.len() + piece.len() <= side {
                 after.push_str(&piece);
             } else {
                 after_cut = true;
@@ -203,7 +217,7 @@ impl<'a> Locator<'a> {
             }
         }
         let ellipsis = |cut: bool| if cut { "..." } else { "" };
-        writeln!(
+        write!(
             out,
             "{indent}{}{}[[{inside}{}]]{after}{}",
             ellipsis(before_cut),

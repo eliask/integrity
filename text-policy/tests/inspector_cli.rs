@@ -483,7 +483,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         text(&human),
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
-         replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
 
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
@@ -495,8 +495,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 \
-         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let quiet = pipe(&["--repair", "non-nfc@1", "--write", "--quiet"], input);
     assert_eq!(quiet.stdout, "Café".as_bytes());
@@ -2085,7 +2084,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
     assert_eq!(
         text(&output),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let output = pipe(
         &[
@@ -3214,8 +3213,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 \
-         U+0301 with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
     );
     let printed = command()
         .args([
@@ -4272,9 +4270,9 @@ fn reports_group_what_repeats_and_list_every_limit() {
     assert_eq!(
         lines,
         [
-            "  30 changes [line-end-whitespace@1]: removed \"  \"",
-            "  30 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)",
-            "<stdin>:1:5: change[line-end-whitespace@1]: removed \"  \"",
+            "  30 changes [line-end-whitespace@1]: removed 2 x U+0020 SPACE",
+            "  30 changes [cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)",
+            "<stdin>:1:5: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE",
             "  59 further changes not listed",
         ]
     );
@@ -5346,7 +5344,7 @@ fn a_change_line_repeats_the_transform_as_typed() {
         "<stdin>:1:6: change[--ascii-punctuation]: replaced U+2013 EN DASH with U+002D \
          HYPHEN-MINUS\n",
         "<stdin>:1:8: change[--remove controls-except-tab-line-endings]: removed U+0007 BELL\n",
-        "<stdin>:1:11: change[cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)\n",
+        "<stdin>:1:11: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n",
     ] {
         assert!(report.contains(line), "{line}in\n{report}");
     }
