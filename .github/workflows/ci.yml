@@ -25,6 +25,9 @@ jobs:
         run: |
           pipx install uv==0.13.7
           pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      # Needs the network, so it runs here and not in the offline gate.
+      - name: Check that every pinned action is the commit its tag names
+        run: uv run --no-project --python '>=3.11' python -I scripts/check-action-pins.py
       - name: Prepare offline gate caches
         run: |
           mkdir -p target/gate/tmp
