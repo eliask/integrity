@@ -965,6 +965,18 @@ class TestTextPolicyBindings(unittest.TestCase):
             rule_violation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
         )
 
+    def test_a_preset_sets_its_byte_order_mark_handling(self) -> None:
+        # source@1 checks files, so it reads a file's signature as its encoding unless told not
+        # to, as its short form and text-inspect do; the other presets keep U+FEFF as text.
+        with tp.Policy.build(edition=EDITION_ID, preset="source@1") as source:
+            self.assertEqual(source.settings["bom"], "strip")
+            self.assertIsInstance(source.admit(b"\xef\xbb\xbfa = 1\n", source.options_for_input(64)), tp.Accepted)
+        with tp.Policy.build(edition=EDITION_ID, preset="source@1", bom="text") as literal:
+            self.assertEqual(literal.settings["bom"], "text")
+            self.assertIsInstance(literal.admit(b"\xef\xbb\xbfa = 1\n", literal.options_for_input(64)), tp.Refused)
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as prose:
+            self.assertEqual(prose.settings["bom"], "text")
+
     def test_encodings_bom_and_nfc(self) -> None:
         options = tp.Options.for_max_input(1024)
         decomposed = "e\u0301 @name"
@@ -1195,7 +1207,7 @@ class TestReference(unittest.TestCase):
         scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
         exec(snippet, scope)
         with scope["policy"] as policy:  # type: ignore[attr-defined]
-            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u200fb", "direction-marks@1", [1, 2])):
+            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u00a0b", "space-variants@1", [1, 2])):
                 with self.subTest(value=value):
                     refused = policy.admit(value, policy.options_for_text(40))
                     self.assertIsInstance(refused, tp.Refused)

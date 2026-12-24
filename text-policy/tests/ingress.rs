@@ -270,6 +270,60 @@ fn bom_swapped_double_and_text_preservation() {
     );
 }
 
+/// A signature directly before `#!` is never consumed, in any byte encoding: the system runs a
+/// script with the interpreter it names only when its first bytes are `#!`, so the U+FEFF stays
+/// text, which source@1 refuses. Anywhere else one signature is consumed and a second is text.
+#[test]
+fn a_signature_before_a_shebang_stays_text() {
+    let strip = BomMode::StripEncodedSignature;
+    for input in [
+        Input::utf8_bytes(b"\xEF\xBB\xBF#!/bin/sh\n"),
+        Input::utf16_le_bytes(b"\xFF\xFE#\0!\0/\0"),
+        Input::utf16_be_bytes(b"\xFE\xFF\0#\0!\0/"),
+    ] {
+        let (text, signature) = decoded(input, strip, OPTIONS);
+        assert!(text.starts_with("\u{FEFF}#!"), "{input:?}");
+        assert_eq!(signature, None, "{input:?}");
+    }
+    for (input, len) in [
+        (Input::utf8_bytes(b"\xEF\xBB\xBF# !"), 3),
+        (Input::utf8_bytes(b"\xEF\xBB\xBF#"), 3),
+        (Input::utf16_le_bytes(b"\xFF\xFE#\0"), 2),
+        (Input::utf16_be_bytes(b"\xFE\xFF\0!\0#"), 2),
+    ] {
+        let (text, signature) = decoded(input, strip, OPTIONS);
+        assert!(!text.starts_with('\u{FEFF}'), "{input:?}");
+        assert_eq!(signature, Some(0..len), "{input:?}");
+    }
+    let (text, signature) = decoded(
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBF#!"),
+        strip,
+        OPTIONS,
+    );
+    assert_eq!((text.as_ref(), signature), ("\u{FEFF}#!", Some(0..3)));
+    let source = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(text_policy::PresetId::SOURCE_V1)
+        .build()
+        .unwrap();
+    assert_eq!(source.bom(), strip);
+    let Admission::Refuse(refused) = source
+        .admit(Input::utf8_bytes(b"\xEF\xBB\xBF#!/bin/sh\n"), &OPTIONS)
+        .unwrap()
+    else {
+        panic!("a signature before #! passed source@1");
+    };
+    assert_eq!(
+        refused.violations().first().unwrap().reason(),
+        &Reason::Rule {
+            id: RuleId::INVISIBLES_V1,
+            kind: text_policy::MatchKind::Scalar {
+                scalar: '\u{FEFF}',
+                classes: Edition::U18_0_2026.classes('\u{FEFF}'),
+            },
+        }
+    );
+}
+
 #[test]
 fn supplementary_scalar_attributes_to_its_utf16_code_units() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)

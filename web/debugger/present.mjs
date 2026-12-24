@@ -438,8 +438,7 @@ export function cliPolicyArgument(policy, catalogueFields) {
   const unmodified =
     Object.hasOwn(catalogueFields ?? {}, policy.label) &&
     policy.repertoire?.mode !== "packs" &&
-    Object.values(policy.limits ?? {}).every((bounds) => bounds?.min == null && bounds?.max == null) &&
-    policy.bom === "text";
+    Object.values(policy.limits ?? {}).every((bounds) => bounds?.min == null && bounds?.max == null);
   return unmodified ? `--policy ${policy.label}` : `--policy-string '${policy.pinned}'`;
 }
 

@@ -62,10 +62,17 @@ def unihan_points(data, filename, property_name):
 # styled-alphanumerics@1 allows.
 STYLED_ALLOWED = {0xAA, 0xBA, 0x2122, 0x2139}
 
-# The Roman numerals U+2160 to U+217F, tagged <compat> rather than with a style tag, which
-# styled-alphanumerics@1 matches as well: an alternative spelling of Latin letters, as a styled
-# letter is.
-ROMAN_NUMERALS = range(0x2160, 0x2180)
+# The <compat> forms that styled-alphanumerics@1 matches as well, though their tag names no
+# style: the Roman numerals U+2160 to U+217F, an alternative spelling of Latin letters, and the
+# compatibility forms whose purpose is to enclose or decorate an ordinary letter or digit, as the
+# circled ones do: U+2474 to U+24B5, the parenthesized digits and numbers, the numbers with a
+# full stop and the parenthesized Latin letters; U+1F100 to U+1F10A, the digits with a full stop
+# or comma; and U+1F110 to U+1F12A, the parenthesized, tortoise-shell bracketed Latin letters.
+# The other <compat> letters, symbols and CJK units stay outside: they are ordinary spelling
+# (Thai, Lao, Armenian), measurements, radicals or mathematics.
+# https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-22/ (Enclosed Alphanumerics)
+STYLED_COMPAT = {*range(0x2160, 0x2180), *range(0x2474, 0x24B6), *range(0x1F100, 0x1F10B),
+                 *range(0x1F110, 0x1F12B)}
 
 # Characters with a compatibility decomposition that are a writing system's ordinary spelling,
 # so the review notes none of them.
@@ -96,7 +103,7 @@ def styled_table(out, unicode_data):
     styled = [""] * LIMIT
     for _, cp, _, _, fields in unicode_data:
         tag, _, mapping = fields[2].partition(" ")
-        styled_tag = cp in ROMAN_NUMERALS if tag == "<compat>" else tag in styles
+        styled_tag = cp in STYLED_COMPAT if tag == "<compat>" else tag in styles
         if styled_tag and cp not in allowed and any(
             alphanumeric[int(ch, 16)] for ch in mapping.split()
         ):
@@ -181,6 +188,34 @@ def emoji_table(out, data):
         f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(emoji)
     ))
     return emoji
+
+
+def prepended_concatenation_mark_table(out, data):
+    """Scalars with the Prepended_Concatenation_Mark property (PropList.txt): visible signs that
+    span the digits or letters after them, such as the Arabic number sign U+0600, which
+    `invisibles@1` leaves alone although their category is Cf."""
+    marks = [False] * LIMIT
+    for field, prop, *_ in rows(data, "PropList.txt"):
+        if prop == "Prepended_Concatenation_Mark":
+            start, end = span(field)
+            marks[start:end + 1] = [True] * (end + 1 - start)
+    assert sum(marks) == 13
+    table(out, "PREPENDED_CONCATENATION_MARKS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(marks)
+    ))
+
+
+def emoji_modifier_table(out, data):
+    """Scalars with the Emoji_Modifier property (emoji-data.txt), the skin-tone swatches, which
+    have an appearance of their own, so `detached-marks@1` passes one that stands alone."""
+    modifiers = property_values([
+        (*span(field), key) for field, key, *_ in rows(data, "emoji-data.txt")
+        if key == "Emoji_Modifier"
+    ])
+    assert sum(1 for value in modifiers if value) == 5
+    table(out, "EMOJI_MODIFIERS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(modifiers)
+    ))
 
 
 def transform_tables(out, unicode_data):
@@ -665,6 +700,8 @@ def generate(data, out):
     styled = styled_table(out, unicode_data)
     width_table(out, unicode_data)
     emoji = emoji_table(out, data)
+    emoji_modifier_table(out, data)
+    prepended_concatenation_mark_table(out, data)
     ligature_table(out, unicode_data)
     compatibility_table(out, unicode_data, masks, styled, emoji)
     repertoire_tables(data, out, unicode_data, masks, styled)

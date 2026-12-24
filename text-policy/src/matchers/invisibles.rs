@@ -95,8 +95,8 @@ impl InvisibleExemption {
     }
 }
 
-/// Each format or default-ignorable scalar other than U+00AD, the direction marks and a U+2060
-/// between two visible characters that no exemption passes, a run of tag payload scalars inside
+/// Each format or default-ignorable scalar other than U+00AD, the direction marks, the prepended
+/// concatenation marks and a U+2060 that `word-joiners@1` matches that no exemption passes, a run of tag payload scalars inside
 /// one cluster as one occurrence, and each exempted scalar with its exemption. A U+200B after the
 /// first of a run at a word break is a `RepeatedWordBreak` match, and a joiner directly before
 /// an Arabic-script mark after an Arabic letter a `MarkAfterJoiner` match.
@@ -241,9 +241,9 @@ pub(super) fn invisibles(
                 // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").
                 let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
                     && is_mark_after_joiner(edition, prev_base, next);
-                // A word joiner between two visible characters is `word-joiners@1`'s.
-                let word_joiner =
-                    scalar == '\u{2060}' && is_word_joining(edition, prev_scalar, next);
+                // A word joiner between two visible characters, or bracketing a thin space
+                // between them, is `word-joiners@1`'s.
+                let word_joiner = scalar == '\u{2060}' && is_word_joining(edition, text, at);
                 // One presentation selector ending the cluster after any emoji, as emoji pickers
                 // write it, registered or not.
                 let emoji_selector = offset > 0
@@ -259,11 +259,15 @@ pub(super) fn invisibles(
                 }
                 // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`, the direction marks
                 // theirs, `direction-marks@1`, and a word joiner between visible characters
-                // `word-joiners@1`.
+                // `word-joiners@1`. A prepended concatenation mark, such as U+0600 ARABIC NUMBER
+                // SIGN, is a visible sign spanning what follows it, which Unicode shows even with
+                // no digit after it (section 9.2, "Signs Spanning Numbers"), not an invisible
+                // character, though its category is Cf.
                 if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                     || scalar == '\u{00AD}'
                     || is_direction_mark(scalar)
                     || word_joiner
+                    || range_value(edition.tables().prepended_concatenation_marks, scalar)
                 {
                     continue;
                 }

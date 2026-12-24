@@ -1703,18 +1703,12 @@
   {
    "id": "pes name + LRM",
    "lang": "pes",
-   "text": "U+0646 U+0631 U+06AF U+0633 U+200E",
-   "pass": [
-    "label"
-   ]
+   "text": "U+0646 U+0631 U+06AF U+0633 U+200E"
   },
   {
    "id": "pes name+RLM",
    "lang": "pes",
-   "text": "U+0646 U+0631 U+06AF U+0633 U+200F",
-   "pass": [
-    "label"
-   ]
+   "text": "U+0646 U+0631 U+06AF U+0633 U+200F"
   },
   {
    "id": "pes arabic yeh/kaf (U+064A,U+0643)",
@@ -2269,10 +2263,7 @@
   {
    "id": "heb RLM",
    "lang": "heb",
-   "text": "U+05D3 U+05D5 U+05D3 U+200F",
-   "pass": [
-    "label"
-   ]
+   "text": "U+05D3 U+05D5 U+05D3 U+200F"
   },
   {
    "id": "emoji ZWJ technologist",

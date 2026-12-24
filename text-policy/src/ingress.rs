@@ -319,6 +319,7 @@ fn decode_utf8_bytes<'a>(
         if pos == 0
             && bom == BomMode::StripEncodedSignature
             && bytes.get(0..3) == Some(&[0xEF, 0xBB, 0xBF])
+            && bytes.get(3..5) != Some(b"#!")
         {
             text_start = 3;
             consumed_signature = Span::new(original_id, 0, 3);
@@ -359,6 +360,19 @@ fn utf8_failure<'a>(original_id: SourceId, start: usize, end: usize) -> IngressD
         return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     IngressDecode::InvalidEncoding(EncodingFailure::new(span, EncodingErrorKind::InvalidUtf8))
+}
+
+/// Whether the two UTF-16 code units in `next` spell `#!`. A signature directly before them is
+/// never consumed, as in UTF-8: the system runs a script with the interpreter it names only when
+/// its first bytes are `#!`, so the policy judges such a U+FEFF as text.
+fn before_shebang(next: Option<&[u8]>, endian: Utf16Endian) -> bool {
+    match next {
+        Some(&[a, b, c, d]) => {
+            endian.decode_unit([a, b]) == u16::from(b'#')
+                && endian.decode_unit([c, d]) == u16::from(b'!')
+        }
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -408,7 +422,11 @@ fn decode_utf16_bytes<'a>(
         };
 
         let unit = endian.decode_unit([b0, b1]);
-        if pos == 0 && bom == BomMode::StripEncodedSignature && unit == 0xFEFF {
+        if pos == 0
+            && bom == BomMode::StripEncodedSignature
+            && unit == 0xFEFF
+            && !before_shebang(bytes.get(2..6), endian)
+        {
             consumed_signature = Span::new(original_id, 0, 2);
             signature_len = 2;
             pos = 2;

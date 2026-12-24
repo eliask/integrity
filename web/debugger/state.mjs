@@ -112,10 +112,11 @@ export function createInitialState(initial = {}) {
       packs: Object.freeze([...(initial.repertoire?.packs ?? [])]),
     }),
     policyDraftError: null,
-    // Length limits ({ bytes: { min, max }, ... }), the BOM mode and the edition ID; null is the
-    // newest edition. Only a restored link sets them; Reset clears them.
+    // Length limits ({ bytes: { min, max }, ... }), the BOM mode and the edition ID; a null BOM
+    // mode is the field preset's own (source@1 strips a file's signature, the others keep it as
+    // text), and a null edition the newest. Only a restored link sets them; Reset clears them.
     limits: Object.freeze({}),
-    bom: "text",
+    bom: null,
     edition: null,
     // A link whose policy the engine refused: { input, message, part }. Checking is suspended
     // until the policy is edited or reset.
@@ -451,7 +452,7 @@ export function reduce(state, action) {
         repertoire: Object.freeze({ mode: "unrestricted", packs: Object.freeze([]) }),
         ruleOverrides: Object.freeze({}),
         limits: Object.freeze({}),
-        bom: "text",
+        bom: null,
         edition: null,
         policy: action.policy ?? state.policy,
       });
@@ -468,7 +469,7 @@ export function reduce(state, action) {
           packs: Object.freeze([...(action.repertoire.packs ?? [])]),
         }),
         limits: Object.freeze(structuredClone(action.limits ?? {})),
-        bom: action.bom ?? "text",
+        bom: action.bom ?? null,
         edition: action.edition ?? null,
         policy: action.policy,
       });
@@ -1865,7 +1866,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   // Rule text comes from the engine's catalogue, so rule rows wait until it has loaded.
   const catalogueReady = state.catalogueRuleOrder.length > 0;
   // Length limits and BOM handling come only from a link; the applied policy lists them.
-  const hasLimitsOrBom = Object.keys(state.limits ?? {}).length > 0 || state.bom !== "text";
+  const hasLimitsOrBom = Object.keys(state.limits ?? {}).length > 0 || state.bom != null;
   // Limits or BOM handling alone are named as the engine labels the policy, so a length limit
   // reads "Single-line label, modified", as text-inspect says.
   const diffSummary = catalogueReady

@@ -1484,7 +1484,7 @@ class Policy:
         preset: str | None = None,
         actions: Mapping[str, str] | None = None,
         limits: Mapping[str, Bounds | Mapping[str, int | None]] | None = None,
-        bom: str = "text",
+        bom: str | None = None,
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
         """Build a policy under the installed `edition`.
@@ -1493,7 +1493,8 @@ class Policy:
         gives the starting rules; `actions` then sets each named rule to `"reject"`, `"repair"`
         or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
-        `"strip"`, which removes an exact initial signature of the declared encoding.
+        `"strip"`, which removes an exact initial signature of the declared encoding; `None`, the
+        default, keeps the preset's handling, `"strip"` for `"source@1"` and `"text"` otherwise.
         """
         for name, value in (("actions", actions), ("limits", limits)):
             if value is not None and not isinstance(value, Mapping):
@@ -1562,7 +1563,8 @@ class Policy:
                     "tp_policy_builder_limit",
                     f"{unit} bounds",
                 )
-            check(lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom", "")
+            if bom is not None:
+                check(lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom", "")
             out = _TpPolicyPtr()
             _check_status(lib.tp_policy_builder_build(builder, ctypes.byref(out)), "tp_policy_builder_build")
             return cls(lib, out)

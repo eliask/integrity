@@ -5414,6 +5414,74 @@
       }
     },
     {
+      "id": "direction-marks-label-name-final-refuse",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:f0f15737491b8b1e",
+      "input": {
+        "kind": "str",
+        "text": "\u05d3\u05d5\u05d3\u200f"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "direction-marks@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\u05d3\u05d5\u05d3\u200f"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    6,
+                    9
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Bidi_Control",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "RIGHT-TO-LEFT MARK",
+                    "scalar": 8207
+                  },
+                  "rule": "direction-marks@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "direction-marks-label-name-final-repair",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
       "input": {
@@ -5501,7 +5569,7 @@
     },
     {
       "id": "direction-marks-source-leading-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
       "input": {
         "kind": "str",
         "text": "\u200f// note\nx = 1\n"
@@ -5992,7 +6060,7 @@
     },
     {
       "id": "source-keeps-the-literal-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
       "input": {
         "kind": "str",
         "text": "fn f() {\r\n\tlet s = \"\u05e9\";  \r\n}\n"
@@ -6017,8 +6085,154 @@
       }
     },
     {
+      "id": "source-reads-a-file-signature",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          239,
+          187,
+          191,
+          97,
+          32,
+          61,
+          32,
+          49,
+          10
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a = 1\n",
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 6,
+            "scalars": 6,
+            "utf16_units": 6
+          },
+          "ingress": {
+            "consumed_signature": [
+              0,
+              3
+            ],
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
+    },
+    {
+      "id": "source-refuses-a-signature-before-shebang",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          239,
+          187,
+          191,
+          35,
+          33,
+          47,
+          98,
+          105,
+          110,
+          47,
+          115,
+          104,
+          10
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "invisibles@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "\ufeff#!/bin/sh\n"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    0,
+                    3
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [
+                      "Cf",
+                      "Default_Ignorable_Code_Point"
+                    ],
+                    "kind": "scalar",
+                    "name": "ZERO WIDTH NO-BREAK SPACE",
+                    "scalar": 65279
+                  },
+                  "rule": "invisibles@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "id": "source-passes-a-page-break-line",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "input": {
+        "kind": "str",
+        "text": "a\n\f\nb\n"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a\n\f\nb\n",
+        "accepted": {
+          "counts": {
+            "bytes": 6,
+            "graphemes": 6,
+            "scalars": 6,
+            "utf16_units": 6
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "repairs": []
+        }
+      }
+    },
+    {
       "id": "source-refuses-trojan-source",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
       "input": {
         "kind": "str",
         "text": "/* \u202e } if (admin) */"
@@ -6119,7 +6333,7 @@
     },
     {
       "id": "source-refuses-hidden-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,controls-except-tab-lf@1=reject,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:ed3b9d4eb9a3a467",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
       "input": {
         "kind": "str",
         "text": "a\u00adb\u200fc\u2028d\u2800e\ufffcf\ufffeg\rh"
@@ -6136,13 +6350,6 @@
               "subject": {
                 "kind": "rule",
                 "rule": "direction-marks@1"
-              }
-            },
-            {
-              "count": 1,
-              "subject": {
-                "kind": "rule",
-                "rule": "controls-except-tab-lf@1"
               }
             },
             {
@@ -6178,6 +6385,13 @@
               "subject": {
                 "kind": "rule",
                 "rule": "blank-substitutes@1"
+              }
+            },
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "source-controls@1"
               }
             }
           ],
@@ -6359,7 +6573,7 @@
                     "name": "CARRIAGE RETURN (CR)",
                     "scalar": 13
                   },
-                  "rule": "controls-except-tab-lf@1"
+                  "rule": "source-controls@1"
                 }
               }
             ],

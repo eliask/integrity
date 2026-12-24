@@ -3183,7 +3183,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             .lines()
             .next()
             .unwrap()
-            .ends_with("| label@1, modified (at most 3 graphemes) | strips a byte-order mark"),
+            .ends_with("| label@1, modified (at most 3 graphemes, strips a byte-order mark)"),
         "{stdout}"
     );
     assert!(output.stderr.is_empty());
@@ -5612,38 +5612,37 @@ fn every_printed_hint_runs_as_printed_to_acceptance_or_names_what_remains() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// A leading U+FEFF under a policy that refuses it gets one next step, the same in the hint and
-/// in `what to do`: read it as the file's signature, with a command that then accepts the file.
+/// source@1 reads a file's leading byte-order mark as its encoding signature and keeps it when it
+/// writes the file. A leading U+FEFF under a policy that refuses it gets one next step, the same
+/// in the hint and in `what to do`: read it as the file's signature, with a command that then
+/// accepts the file.
 #[test]
 fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
     let input = b"\xEF\xBB\xBFName,Score\r\nAda,10\r\n";
     let output = pipe(&["--policy", "source@1", "-"], input);
+    assert_eq!(text(&output), "<stdin>: source@1: requirements met\n");
+    let written = pipe(&["--policy", "source@1", "--write", "-"], input);
+    assert_eq!(written.stdout, input);
+    let output = pipe(&["--policy", "source@1", "--bom", "text", "-"], input);
     assert_eq!(
         text(&output),
-        "<stdin>: source@1: refused: 1 place\n\
+        "<stdin>: source@1, modified (reads a byte-order mark as text): refused: 1 place\n\
          <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
          to check it with the byte-order mark read as the file's signature: text-inspect \
          --policy source@1 --bom strip-encoded-signature -\n"
     );
-    let detail = text(&pipe(&["--policy", "source@1", "--detail", "-"], input)).to_owned();
+    let detail = text(&pipe(
+        &["--policy", "source@1", "--bom", "text", "--detail", "-"],
+        input,
+    ))
+    .to_owned();
     assert!(
-        detail.contains("what to do: Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does"),
+        detail.contains("what to do: Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does"),
         "{detail}"
     );
-    let accepted = pipe(
-        &[
-            "--policy",
-            "source@1",
-            "--bom",
-            "strip-encoded-signature",
-            "-",
-        ],
-        input,
-    );
-    assert_eq!(accepted.status.code(), Some(0));
     // With another refusal, the signature and the cleaning come in one command.
     let both = pipe(
-        &["--policy", "source@1", "-"],
+        &["--policy", "source@1", "--bom", "text", "-"],
         b"\xEF\xBB\xBFa\xE2\x80\x8Bb\n",
     );
     assert!(
@@ -5654,6 +5653,45 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
         "{}",
         text(&both)
     );
+}
+
+/// A direction mark controls reading order, so a refusal of one offers no command that removes
+/// it: the report says to check how the text reads without it, and names the repair to choose on
+/// purpose, or under a policy that repairs nothing the check for reviewed localization data.
+#[test]
+fn a_refused_direction_mark_gets_no_removal_command() {
+    let input = "\u{05D3}\u{05D5}\u{05D3}\u{200F} x".as_bytes();
+    let label = text(&pipe(&["--policy", "label@1", "-"], input)).to_owned();
+    assert!(!label.contains("--remove direction-marks"), "{label}");
+    assert!(
+        label.ends_with(
+            "  a direction mark controls reading order: check how the text reads without it, and \
+             if removing it is right, choose the repair on purpose: text-inspect --policy label@1 \
+             --repair direction-marks@1 -\n"
+        ),
+        "{label}"
+    );
+    let source = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
+    assert!(!source.contains("--remove direction-marks"), "{source}");
+    assert!(
+        source.contains("check it with the marks permitted: text-inspect --policy source@1 --permit direction-marks@1 -"),
+        "{source}"
+    );
+    // With another refusal, the cleaning covers the rest and leaves the mark to the reader.
+    let both = text(&pipe(
+        &["--policy", "source@1", "-"],
+        "a\u{200F}b\u{200B}c\n".as_bytes(),
+    ))
+    .to_owned();
+    assert!(
+        both.contains("clean --policy source@1 --remove unexpected-invisibles -\n"),
+        "{both}"
+    );
+    assert!(
+        both.contains("would still refuse direction-marks@1 (1 place)"),
+        "{both}"
+    );
+    assert!(both.contains("check it with the marks permitted"), "{both}");
 }
 
 /// A byte-order mark before the #! of a script gets no advice to read it as the signature, which
@@ -5796,6 +5834,43 @@ const CHANGE: &[u8] = b"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3 
 diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+z\n\
 diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+w\n\
 diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-v\n";
+
+/// A pull request that bumps a submodule changes one line of a gitlink, mode 160000, which names
+/// a commit of another repository; a checkout leaves an empty directory there. --changed-lines
+/// leaves it out and checks the other files, where it used to stop with exit 2 (TypeScript
+/// 988210480d4d87b1de176a28974ef4a7292ab4d1, `tsc/_submodules/TypeScript`).
+#[test]
+fn changed_lines_leave_out_a_submodule_bump() {
+    let diff = "diff --git a/sub b/sub\nindex 4d4f005c854..5848bc5157b 160000\n--- a/sub\n+++ b/sub\n\
+                @@ -1 +1 @@\n-Subproject commit 4d4f005c8541e0255a9d8791205fdce326e462bc\n\
+                +Subproject commit 5848bc5157b22ff7f4e3369f4645a514a433b15f\n\
+                diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\
+                @@ -1 +1 @@\n-x\n+a\u{200B}b\n";
+    let dir = scratch(
+        "changed-lines-submodule",
+        &[
+            ("change.diff", diff.as_bytes()),
+            ("a.rs", "a\u{200B}b\n".as_bytes()),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "change.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("a.rs:1:2: error[invisibles@1]"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).ends_with("checked 1 input: 1 refused\n"),
+        "{}",
+        text(&out)
+    );
+}
 
 #[test]
 fn changed_lines_report_and_fail_only_what_the_diff_adds() {

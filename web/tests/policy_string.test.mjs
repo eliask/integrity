@@ -49,8 +49,8 @@ test("a draft starts from a preset, and its rules and limits decide its label", 
   assert.equal(policy.label, "prose@1");
   assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
 
-  // A length limit changes the preset, as text-inspect says; BOM handling and the repertoire,
-  // which the page shows beside the label, leave its name.
+  // A length limit changes the preset, as text-inspect says, and so does BOM handling other than
+  // the preset's; the repertoire, which the page shows beside the label, leaves its name.
   policy = await compile({
     preset: "prose@1",
     repertoire: latin,
@@ -67,6 +67,17 @@ test("a draft starts from a preset, and its rules and limits decide its label", 
     bom: "strip-encoded-signature",
   });
   assert.equal(policy.pinned, VECTORS.valid["bom-strip"].string);
+  assert.equal(policy.label, "label@1, modified");
+
+  // Without a BOM mode a draft keeps the preset's: source@1 reads a file's signature as its
+  // encoding, so its pin is the one source@1 expands to everywhere else.
+  policy = await compile({ preset: "source@1", repertoire: { mode: "unrestricted" } });
+  assert.equal(policy.pinned, VECTORS.short["source@1"].pinned);
+  assert.equal(policy.bom, "strip-encoded-signature");
+  assert.equal(policy.label, "source@1");
+  policy = await compile({ preset: "source@1", repertoire: { mode: "unrestricted" }, bom: "text" });
+  assert.equal(policy.pinned, VECTORS.short["source@1:any:bom=text"].pinned);
+  assert.equal(policy.label, "source@1, modified");
 
   // A rule edit is the preset, modified; editing it back to the preset's action is the preset
   // again.
@@ -75,6 +86,19 @@ test("a draft starts from a preset, and its rules and limits decide its label", 
   policy = await compile({ preset: "prose@1", repertoire: latin, rules: { "emoji@1": "permit" } });
   assert.equal(policy.label, "prose@1");
   assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
+});
+
+test("the source field shows source@1's own pin and command, as text-inspect gives them", async () => {
+  const session = createDebuggerSession({ client: await startClient(), baseFieldId: "source@1" });
+  await session.init();
+  const panel = session.getViewModel().policyPanel;
+  assert.equal(panel.policyString, VECTORS.short["source@1"].pinned);
+  assert.equal(panel.applied.command, "text-inspect --policy source@1 FILE");
+  assert.equal(panel.applied.bom, "Removed from the start of encoded bytes");
+  // A link to source@1's pin restores the field unchanged, with no BOM setting of its own.
+  const restored = await session.applyLinkPolicy(VECTORS.short["source@1"].pinned);
+  assert.equal(restored.policyPanel.canReset, false);
+  assert.equal(restored.policyPanel.applied.command, "text-inspect --policy source@1 FILE");
 });
 
 test("the panel label follows the rule map while the preset stays the starting point", async () => {

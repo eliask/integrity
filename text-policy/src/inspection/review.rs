@@ -75,8 +75,8 @@ const ODD_LETTERS_KEPT: usize = 8;
 const NON_JOINER_REACH: usize = 4;
 
 /// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
-/// `controls-except-lf@1` and `line-breaks@1` are left out: controls, TAB and line feeds come from
-/// the scan of scalar facts, which also classifies what `direction-marks@1`,
+/// `controls-except-lf@1`, `source-controls@1` and `line-breaks@1` are left out: controls, TAB
+/// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks@1`,
 /// `object-replacements@1` and `blank-substitutes@1` match; those three run so that a review
 /// counts their matches.
 pub const RULES: [RuleId; 25] = [
@@ -1305,13 +1305,20 @@ impl Classifier<'_> {
     /// Whether a styled character is ordinary typography: a superscript or subscript number, as
     /// in m² and CO₂, a Roman numeral, or a styled letter with no letter beside it, as ℝ or a mathematical
     /// italic x in a formula. A styled letter beside another letter, such as a bold a in
-    /// "paypal", is not.
+    /// "paypal", is not, nor is an enclosed or decorated number, such as a circled, parenthesized
+    /// or full-stop digit.
     fn ordinary_typography(&self, scalar: char, tag: DecompositionTag, span: Range<usize>) -> bool {
-        match self.edition.unicode().major_category(scalar) {
-            MajorCategory::Number => matches!(
-                tag,
-                DecompositionTag::Super | DecompositionTag::Sub | DecompositionTag::Compat
-            ),
+        let unicode = self.edition.unicode();
+        match unicode.major_category(scalar) {
+            MajorCategory::Number => match tag {
+                DecompositionTag::Super | DecompositionTag::Sub => true,
+                // The Roman numerals are letter numbers (Nl); the enclosed and decorated digits
+                // tagged <compat> are other numbers (No).
+                DecompositionTag::Compat => unicode
+                    .general_category(scalar)
+                    .is_some_and(|category| category.code() == "Nl"),
+                _ => false,
+            },
             MajorCategory::Letter => !self.letter_beside(span),
             _ => false,
         }

@@ -2771,10 +2771,22 @@ fn run_admission(
         && let Admission::Pass(accepted) = admission
     {
         // --line-endings crlf: the accepted text with each line ending written as CR LF, after
-        // acceptance, within the output cap.
+        // acceptance, within the output cap. A policy check writes a UTF-8 file's encoding
+        // signature back before the text, since the policy read it as the file's encoding rather
+        // than as text, so a check that changes nothing leaves the file as it was; a cleaning
+        // removes it, which it reports as a change.
+        let kept_signature = match (recipe, args.encoding) {
+            (None, InputEncoding::Utf8) => input.get(..signature).unwrap_or_default(),
+            _ => &[],
+        };
         let converted;
-        let bytes = if args.crlf {
-            converted = with_crlf(accepted.as_str());
+        let bytes = if args.crlf || !kept_signature.is_empty() {
+            let text = if args.crlf {
+                with_crlf(accepted.as_str())
+            } else {
+                accepted.as_str().to_owned()
+            };
+            converted = [kept_signature, text.as_bytes()].concat();
             if u64::try_from(converted.len()).map_or(true, |len| len > args.caps.output_bytes()) {
                 return stopped(
                     out,
@@ -2784,7 +2796,7 @@ fn run_admission(
                     },
                 );
             }
-            converted.as_bytes()
+            converted.as_slice()
         } else {
             accepted.as_str().as_bytes()
         };

@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 31] = [
+pub(crate) static RULES: [RuleText; 32] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -45,7 +45,7 @@ pub(crate) static RULES: [RuleText; 31] = [
         description: "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand",
         content_label: None,
         repair_effect: Some("removes them"),
-        next_step: "Remove the direction mark; text displays in its own direction without it.",
+        next_step: "Check how the text reads without the mark before removing it: it controls reading order, and removing it may change what readers see.",
         noun: "a direction mark",
         found: "contains a direction mark",
     },
@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 31] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and a U+2060 between two visible characters, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
@@ -97,7 +97,7 @@ pub(crate) static RULES: [RuleText; 31] = [
         id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
         summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
-        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, and the Roman numerals U+2160 to U+217F",
+        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the styled letters and digits with ordinary ones.",
@@ -273,7 +273,7 @@ pub(crate) static RULES: [RuleText; 31] = [
         id: "detached-marks@1",
         title: "Detached combining marks",
         summary: "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.",
-        description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over",
+        description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the stray mark, or put it right after the letter it belongs to.",
@@ -338,13 +338,24 @@ pub(crate) static RULES: [RuleText; 31] = [
     RuleText {
         id: "word-joiners@1",
         title: "Word joiners",
-        summary: "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign.",
-        description: "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo",
+        summary: "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign, or on both sides of a thin space.",
+        description: "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo; and both U+2060 of the complete bracket U+2060 U+2009 U+2060 between two such characters, which keeps a thin space from breaking on either side",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word.",
         noun: "a word joiner",
         found: "contains a word joiner",
+    },
+    RuleText {
+        id: "source-controls@1",
+        title: "Control characters except tabs and page breaks",
+        summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.",
+        description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text",
+        content_label: None,
+        repair_effect: None,
+        next_step: "Remove the control character, or, inside a line, put the character it stood for in its place.",
+        noun: "a control character",
+        found: "contains a control character",
     },
 ];
 
@@ -354,7 +365,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks and word joiners. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
@@ -366,7 +377,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 
@@ -512,7 +523,7 @@ pub(crate) static REASONS: [Explanation; 18] = [
     Explanation {
         id: "signature:byte_order_mark",
         explanation: "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text.",
-        next_step: "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it.",
+        next_step: "Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does, or save the file without it.",
         noun: "a byte-order mark at the start",
         found: "starts with a byte-order mark",
     },

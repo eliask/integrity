@@ -97,7 +97,7 @@ note = "Refuses non-LF ASCII control characters."
 id = "label@1"
 title = "Single-line label"
 summary = "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one."
-description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks and word joiners. An empty result passes unless a minimum length is set."
+description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -135,7 +135,7 @@ note = "Refuses double interior spaces that collapse visually."
 id = "source@1"
 title = "Literal source text"
 summary = "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing."
-description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
+description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -165,7 +165,7 @@ kind = "negative"
 text = "status = ok\rstatus = failed"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf@1"
+expect_rule = "source-controls@1"
 expect_span = [11, 12]
 note = "A lone carriage return lets a terminal print the second half over the first."
 
@@ -187,7 +187,7 @@ kind = "negative"
 text = "print(\"\u001B[31mred\")"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf@1"
+expect_rule = "source-controls@1"
 expect_span = [7, 8]
 note = "Refuses ESC, which a terminal treats as the start of a command."
 
@@ -494,7 +494,7 @@ note = "Refuses U+202E override."
 id = "direction-marks@1"
 title = "Direction marks"
 summary = "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer."
-next_step = "Remove the direction mark; text displays in its own direction without it."
+next_step = "Check how the text reads without the mark before removing it: it controls reading order, and removing it may change what readers see."
 noun = "a direction mark"
 found = "contains a direction mark"
 description = "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand"
@@ -513,7 +513,7 @@ action = "repair"
 text = "\u05D3\u05D5\u05D3\u200F"
 expect_verdict = "pass"
 expect_accepted = "\u05D3\u05D5\u05D3"
-note = "The name displays the same without the mark, and compares equal to the name typed without it."
+note = "A field that chooses the repair compares the name equal to the name typed without the mark; beside other text, punctuation or digits the name can then read in another order."
 
 [[rules.examples]]
 id = "direction-marks-filename-repair-pass"
@@ -544,7 +544,7 @@ summary = "Invisible formatting characters that can hide data or split words for
 next_step = "Remove the invisible character; if it is inside a word, retyping the word removes it."
 noun = "an invisible character"
 found = "contains an invisible character"
-description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and a U+2060 between two visible characters, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
 location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
 witness = 'a\u{200B}b'
 witness_span = [1, 4]
@@ -769,7 +769,7 @@ summary = "Letters and digits in encoded styles, such as bold A or circled 1, wh
 next_step = "Replace the styled letters and digits with ordinary ones."
 noun = "a styled letter or digit"
 found = "contains a styled letter or digit"
-description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, and the Roman numerals U+2160 to U+217F"
+description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A"
 location = "Each matched scalar"
 witness = '\u{1D400}b'
 witness_span = [0, 4]
@@ -806,6 +806,17 @@ expect_refusal = "rule"
 expect_rule = "styled-alphanumerics@1"
 expect_span = [6, 9]
 note = "Refuses U+2167 ROMAN NUMERAL EIGHT, which reads as the letters VIII; write the letters."
+
+[[rules.examples]]
+id = "styled-parenthesized-letter-refuse"
+label = "Negative: a parenthesized letter"
+kind = "negative"
+text = "Plan \u249C"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "styled-alphanumerics@1"
+expect_span = [5, 8]
+note = "Refuses U+249C PARENTHESIZED LATIN SMALL LETTER A, which reads as (a); write the parentheses and the letter."
 
 [[rules]]
 id = "width-forms@1"
@@ -1389,7 +1400,7 @@ summary = "Accents and other combining marks with no letter to attach to, which 
 next_step = "Remove the stray mark, or put it right after the letter it belongs to."
 noun = "a mark with no letter to attach to"
 found = "contains a mark with no letter to attach to"
-description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over"
+description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends"
 location = "From the first mark or extender with no base to the end of its run of marks and extenders"
 witness = '\u{0301}\u{0302}a'
 witness_span = [0, 4]
@@ -1683,11 +1694,11 @@ note = "Flags U+FB01 when set to Refuse."
 [[rules]]
 id = "word-joiners@1"
 title = "Word joiners"
-summary = "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign."
+summary = "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign, or on both sides of a thin space."
 next_step = "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word."
 noun = "a word joiner"
 found = "contains a word joiner"
-description = "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo"
+description = "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo; and both U+2060 of the complete bracket U+2060 U+2009 U+2060 between two such characters, which keeps a thin space from breaking on either side"
 location = "Each matched scalar"
 witness = 'a\u{2060}b'
 witness_span = [1, 4]
@@ -1716,6 +1727,40 @@ expect_refusal = "rule"
 expect_rule = "word-joiners@1"
 expect_span = [4, 7]
 note = "Refuses the word joiner at its original UTF-8 byte range."
+
+[[rules]]
+id = "source-controls@1"
+title = "Control characters except tabs and page breaks"
+summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass."
+next_step = "Remove the control character, or, inside a line, put the character it stood for in its place."
+noun = "a control character"
+found = "contains a control character"
+description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text"
+location = "Each matched scalar"
+witness = 'a\u{000C}b'
+witness_span = [1, 2]
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#control-characters"
+
+[[rules.examples]]
+id = "source-controls-page-break-pass"
+label = "Positive: a form feed alone on its line"
+kind = "positive"
+text = "int a;\n\u000C\r\nint b;\n"
+expect_verdict = "pass"
+expect_accepted = "int a;\n\u000C\r\nint b;\n"
+note = "GNU-style sources and licence texts separate pages this way."
+
+[[rules.examples]]
+id = "source-controls-indented-page-break-refuse"
+label = "Negative: a form feed after a space"
+kind = "negative"
+text = "int a;\n \u000C\nint b;\n"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "source-controls@1"
+expect_span = [8, 9]
+note = "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control."
 
 # ---------------------------------------------------------------------------
 # Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own
@@ -1835,7 +1880,7 @@ found = "needs more memory to check than this application allows"
 [[reasons]]
 id = "signature:byte_order_mark"
 explanation = "A byte-order mark at the start of the file, which marks how the file is encoded rather than being part of its text."
-next_step = "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it."
+next_step = "Check the file's bytes with a policy that reads it as the encoding signature, as the preset for source files does, or save the file without it."
 noun = "a byte-order mark at the start"
 found = "starts with a byte-order mark"
 

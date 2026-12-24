@@ -250,6 +250,18 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         Class::CancelTag,
     ];
     let mut expected = vec![UNASSIGNED; 0x110000];
+    // The prepended concatenation marks, visible signs that invisibles@1 passes.
+    let mut prepended = vec![false; 0x110000];
+    for row in rows(data!("PropList.txt")) {
+        let (field, property) = row.split_once(';').unwrap();
+        if property.trim() == "Prepended_Concatenation_Mark" {
+            let field = field.trim();
+            let (from, to) = field.split_once("..").unwrap_or((field, field));
+            let hex = |field| usize::from_str_radix(field, 16).unwrap();
+            prepended[hex(from)..=hex(to)].fill(true);
+        }
+    }
+    assert_eq!(prepended.iter().filter(|&&p| p).count(), 13);
     let mut alphanumeric = vec![false; 0x110000];
     let mut decompositions = Vec::new();
     let mut canonical_components = BTreeSet::new();
@@ -309,7 +321,19 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             "<sub>" => DecompositionTag::Sub,
             "<circle>" => DecompositionTag::Circle,
             "<square>" => DecompositionTag::Square,
-            "<compat>" if (0x2160..=0x217F).contains(&cp) => DecompositionTag::Compat,
+            // The Roman numerals and the enclosed and punctuated letters and digits.
+            "<compat>"
+                if [
+                    0x2160..=0x217F,
+                    0x2474..=0x24B5,
+                    0x1F100..=0x1F10A,
+                    0x1F110..=0x1F12A,
+                ]
+                .iter()
+                .any(|range| range.contains(&cp)) =>
+            {
+                DecompositionTag::Compat
+            }
             _ => continue,
         };
         if !matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)
@@ -367,6 +391,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             RuleId::INVISIBLES_V1,
             RuleId::CONTROLS_V1,
             RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            RuleId::SOURCE_CONTROLS_V1,
             RuleId::STYLED_ALPHANUMERICS_V1,
             RuleId::PRIVATE_USE_V1,
             RuleId::UNASSIGNED_V1,
@@ -383,14 +408,17 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 let direction_mark = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
                 let refuses = match rule {
                     RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl) && !direction_mark,
-                    // U+00AD has its own rule, soft-hyphens@1.
+                    // U+00AD has its own rule, soft-hyphens@1, and the prepended concatenation
+                    // marks are visible signs.
                     RuleId::INVISIBLES_V1 => {
                         (has(Class::Format) || has(Class::DefaultIgnorable))
                             && c != '\u{00AD}'
                             && !direction_mark
+                            && !prepended[c as usize]
                     }
                     RuleId::CONTROLS_V1 => has(Class::Control),
-                    RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
+                    // A form feed between spaces is not alone on its line.
+                    RuleId::CONTROLS_EXCEPT_TAB_LF_V1 | RuleId::SOURCE_CONTROLS_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
                     }
                     RuleId::OBJECT_REPLACEMENTS_V1 => c == '\u{FFFC}',
@@ -424,6 +452,76 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         }
     }
     assert_eq!(tested, 1_112_064);
+}
+
+/// The `<compat>` characters with a letter or decimal digit in their decomposition, outside the
+/// Hangul compatibility jamo and the Latin ligatures other rules decide: the candidates round 4B
+/// weighed for `styled-alphanumerics@1`. Most CJK ideographs are `First`/`Last` range records in
+/// `UnicodeData.txt`, so an enumeration that looks each mapped scalar up as its own row misses the
+/// Kangxi radicals and finds 299; counting every member of a range finds 561. The rule matches
+/// the Roman numerals and the 104 enclosed and punctuated forms, 136, and none of the rest.
+#[test]
+fn compatibility_candidates_count_every_member_of_a_range_record() {
+    let mut category = vec![""; 0x110000];
+    let mut row_category = BTreeMap::new();
+    let mut compat = Vec::new();
+    let mut first = None;
+    for row in rows(data!("UnicodeData.txt")) {
+        let fields: Vec<&str> = row.split(';').collect();
+        let cp = usize::from_str_radix(fields[0], 16).unwrap();
+        row_category.insert(cp, fields[2]);
+        if fields[1].ends_with(", First>") {
+            first = Some(cp);
+            continue;
+        }
+        category[first.take().unwrap_or(cp)..=cp].fill(fields[2]);
+        if let Some(mapping) = fields[5].strip_prefix("<compat> ") {
+            let mapped: Vec<usize> = mapping
+                .split(' ')
+                .map(|hex| usize::from_str_radix(hex, 16).unwrap())
+                .collect();
+            compat.push((cp, mapped));
+        }
+    }
+    let alphanumeric = |category: &str| category.starts_with('L') || category == "Nd";
+    let decided = |cp: usize| (0x3131..=0x318E).contains(&cp) || (0xFB00..=0xFB06).contains(&cp);
+    let candidates: Vec<usize> = compat
+        .iter()
+        .filter(|(cp, mapped)| {
+            !decided(*cp) && mapped.iter().any(|&scalar| alphanumeric(category[scalar]))
+        })
+        .map(|&(cp, _)| cp)
+        .collect();
+    let by_row = compat
+        .iter()
+        .filter(|(cp, mapped)| {
+            !decided(*cp)
+                && mapped
+                    .iter()
+                    .any(|scalar| row_category.get(scalar).is_some_and(|c| alphanumeric(c)))
+        })
+        .count();
+    assert_eq!((candidates.len(), by_row), (561, 299));
+    let kangxi = candidates
+        .iter()
+        .filter(|&&cp| (0x2F00..=0x2FD5).contains(&cp))
+        .count();
+    assert_eq!(kangxi, 214);
+    let text: String = candidates
+        .iter()
+        .map(|&cp| char::from_u32(u32::try_from(cp).unwrap()).unwrap())
+        .collect();
+    let matched: Vec<usize> = refusals(&text, RuleId::STYLED_ALPHANUMERICS_V1)
+        .into_iter()
+        .map(|(_, kind)| kind.scalar().unwrap() as usize)
+        .collect();
+    let expected: Vec<usize> = (0x2160..=0x217F)
+        .chain(0x2474..=0x24B5)
+        .chain(0x1F100..=0x1F10A)
+        .chain(0x1F110..=0x1F12A)
+        .collect();
+    assert_eq!(matched.len(), 136);
+    assert_eq!(matched, expected);
 }
 
 /// Fills `values` over each `range; value` row of a UCD file.

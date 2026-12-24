@@ -63,6 +63,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ("any:controls@1=reject", "a\tb", &["scalar"]),
     ("any:controls-except-tab-lf@1=reject", "a\rb", &["scalar"]),
     ("any:controls-except-lf@1=reject", "a\tb", &["scalar"]),
+    ("any:source-controls@1=reject", "a\u{000C}b", &["scalar"]),
     (
         "any:styled-alphanumerics@1=reject",
         "\u{1D400}b",

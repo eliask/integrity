@@ -257,7 +257,8 @@ pub(super) fn suggested_operations(
         match *id {
             RuleId::CONTROLS_V1
             | RuleId::CONTROLS_EXCEPT_LF_V1
-            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => match scalar {
+            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+            | RuleId::SOURCE_CONTROLS_V1 => match scalar {
                 // TAB and BEL separate columns and table cells: deleting them joins the words.
                 Some(c @ ('\t' | '\u{0007}')) => separators.push((c, "SPACE")),
                 // Word writes a manual line break as VT; NEL is a line break too.
@@ -277,7 +278,10 @@ pub(super) fn suggested_operations(
                 scalars.extend(scalar);
             }
             RuleId::BIDI_CONTROLS_V1 => named.push("direction-controls"),
-            RuleId::DIRECTION_MARKS_V1 => named.push("direction-marks"),
+            // A direction mark controls reading order, so no cleaning removes it in one
+            // command: the report says to check the reading and to choose the repair on
+            // purpose.
+            RuleId::DIRECTION_MARKS_V1 => {}
             RuleId::TAG_PAYLOADS_V1 => named.push("invalid-tags"),
             RuleId::INVISIBLES_V1 if matches!(kind, MatchKind::TagPayload) => {
                 named.push("invalid-tags");

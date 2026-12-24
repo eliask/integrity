@@ -490,6 +490,31 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
     if rule == RuleId::CONTROLS_V1 {
         return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::Control));
     }
+    if rule == RuleId::SOURCE_CONTROLS_V1 {
+        // As controls-except-tab-lf@1, less each form feed that is its line's only character.
+        let lines: Vec<Range<usize>> = {
+            let mut lines = Vec::new();
+            let mut start = 0;
+            for (at, ch) in input.char_indices() {
+                if ch == '\n' {
+                    lines.push(start..at);
+                    start = at + 1;
+                }
+            }
+            lines.push(start..input.len());
+            lines
+        };
+        let alone = |at: usize| {
+            lines.iter().any(|line| {
+                let text = &input[line.clone()];
+                line.start == at && (text == "\u{000C}" || text == "\u{000C}\r")
+            })
+        };
+        return independent_rule_matches(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, input)
+            .into_iter()
+            .filter(|(range, _)| !(input[range.clone()] == *"\u{000C}" && alone(range.start)))
+            .collect();
+    }
     if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_V1 {
         let mut out = Vec::new();
         let mut i = 0;
@@ -1767,10 +1792,11 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         .unwrap();
     assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
     // The other letterlike compatibility forms tagged <compat> stay outside the rule: the numero
-    // and Celsius signs, a parenthesized letter, a Kangxi radical and the long s.
+    // and Celsius signs, a Kangxi radical, the long s, Thai SARA AM, the Armenian ligature ECH
+    // YIWN and a CJK telegraph hour.
     assert!(passes(
         &profile,
-        "\u{2116} \u{2103} \u{249C} \u{2F00} \u{017F}"
+        "\u{2116} \u{2103} \u{2F00} \u{017F} \u{0E33} \u{0587} \u{3358}"
     ));
 
     for (text, scalar, tag) in [
@@ -1782,6 +1808,14 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         ("㎞", '㎞', DecompositionTag::Square),
         ("\u{2160}", '\u{2160}', DecompositionTag::Compat),
         ("\u{217F}", '\u{217F}', DecompositionTag::Compat),
+        // The enclosed and punctuated letters and digits: a parenthesized digit, a digit with a
+        // full stop, a parenthesized letter, a digit with a comma and a bracketed capital.
+        ("\u{2474}", '\u{2474}', DecompositionTag::Compat),
+        ("\u{2488}", '\u{2488}', DecompositionTag::Compat),
+        ("\u{249C}", '\u{249C}', DecompositionTag::Compat),
+        ("\u{24B5}", '\u{24B5}', DecompositionTag::Compat),
+        ("\u{1F101}", '\u{1F101}', DecompositionTag::Compat),
+        ("\u{1F12A}", '\u{1F12A}', DecompositionTag::Compat),
     ] {
         let draft = format!("é{text}");
         let refused = refuse(&profile, draft.as_str());
@@ -1880,7 +1914,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("☺\u{FE0E}\u{0301}", 3..6, scalar_kind('\u{FE0E}')),
         ("👩\u{200D}🍏", 4..7, scalar_kind('\u{200D}')),
         ("👩\u{200D}🔬\u{0301}", 4..7, scalar_kind('\u{200D}')),
-        ("\u{0600}1", 0..2, scalar_kind('\u{0600}')),
         ("\u{3164}", 0..3, scalar_kind('\u{3164}')),
         ("\u{206A}", 0..3, scalar_kind('\u{206A}')),
         (
@@ -2435,6 +2468,63 @@ fn eval_unrestricted_reject(rule: RuleId) -> Policy {
 }
 
 #[test]
+fn source_controls_pass_a_form_feed_alone_on_its_line() {
+    let profile = eval_unrestricted_reject(RuleId::SOURCE_CONTROLS_V1);
+    for ok in [
+        "\u{000C}",
+        "\u{000C}\n",
+        "a\n\u{000C}",
+        "a\n\u{000C}\nb",
+        "a\r\n\u{000C}\r\nb",
+        "a\n\u{000C}\r\nb",
+        "a\r\n\u{000C}\nb",
+        "a\n\u{000C}\n\u{000C}\nb",
+        "\ta\n",
+    ] {
+        assert_eq!(accept(&profile, ok).as_str(), ok, "{ok:?}");
+    }
+    // Indentation, trailing spaces, a second form feed on the line, a lone CR beside it, text on
+    // the line and the other controls are refused, as controls-except-tab-lf@1 refuses them.
+    for (bad, range, scalar) in [
+        (" \u{000C}\n", 1..2, '\u{000C}'),
+        ("\u{000C} \n", 0..1, '\u{000C}'),
+        ("a\n\t\u{000C}\n", 3..4, '\u{000C}'),
+        ("x;\u{000C}\n", 2..3, '\u{000C}'),
+        ("\n\u{000C}y", 1..2, '\u{000C}'),
+        ("a\r\u{000C}\nb", 1..2, '\r'),
+        ("a\n\u{000C}\rb", 2..3, '\u{000C}'),
+        ("a\x1Bb", 1..2, '\x1B'),
+        ("a\u{0085}b", 1..3, '\u{0085}'),
+    ] {
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::SOURCE_CONTROLS_V1,
+            exact(range.start, range.end),
+            scalar_kind(scalar),
+            bad,
+        );
+    }
+    // Two form feeds on one line are both refused; so is a form feed before a lone CR.
+    assert_eq!(refuse(&profile, "\n\u{000C}\u{000C}\n").total(), 2);
+    assert_eq!(refuse(&profile, "\n\u{000C}\rb").total(), 2);
+    for input in [
+        "",
+        "a\n\u{000C}\nb",
+        " \u{000C}",
+        "\u{000C}\u{000C}",
+        "a\r\u{000C}\r\n",
+    ] {
+        assert_eq!(
+            independent_rule_matches(RuleId::SOURCE_CONTROLS_V1, input),
+            inspected_matches(RuleId::SOURCE_CONTROLS_V1, input),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
 fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
     let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF_V1);
 
@@ -2782,7 +2872,6 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "a \u{0EB3} \nb",
         "a \u{FF9E} \n",
         "\u{00A0}\u{1F3FB}\u{2009}",
-        "\u{1F3FB}",
         " \u{FF9F} \n",
     ] {
         let refused = refuse(&prose_unr, witness);
@@ -2794,7 +2883,18 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     }
     let ref_ff9f = refuse(&profile, " \u{FF9F}");
     assert_eq!(witnesses(&ref_ff9f), ["detached-marks@1 E[1,4)"]);
-    for ok in ["กำ", "ກຳ", "ｶﾞ", "👍🏻", "กำ ", "👍🏻\n"] {
+    // A skin-tone swatch alone, not after white space, is a symbol of its own.
+    for ok in [
+        "กำ",
+        "ກຳ",
+        "ｶﾞ",
+        "👍🏻",
+        "กำ ",
+        "👍🏻\n",
+        "\u{1F3FB}",
+        "\u{1F3FB} \n",
+        "(\u{1F3FB}) ",
+    ] {
         let acc1 = accept(&prose_unr, ok);
         let acc2 = accept(&prose_unr, acc1.as_str());
         assert_eq!(acc2.as_str(), acc1.as_str());
@@ -3399,15 +3499,33 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
         assert!(passes(&bidi, inside.as_str()), "{inside:?}");
         assert!(passes(&invisibles, inside.as_str()), "{inside:?}");
     }
-    // label@1 repairs the rule: a name-final mark goes, and the name passes with one repair.
+    // label@1 rejects the rule: a mark controls reading order, so removing it could change what
+    // readers see, and the refusal says so. A field that chooses the repair removes it.
     let label = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::LABEL_V1)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let accepted = accept(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
+    let refused = refuse(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
+    assert_eq!(witnesses(&refused), ["direction-marks@1 E[6,9)"]);
+    let findings = refused.findings(Edition::U18_0_2026);
+    let explanation = findings.get(0).unwrap().explanation().unwrap();
+    assert!(
+        explanation.next_step.contains("controls reading order"),
+        "{}",
+        explanation.next_step
+    );
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{200F}b")),
+        ["direction-marks@1 E[1,4)"]
+    );
+    let chosen = label
+        .into_builder()
+        .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
+        .build()
+        .unwrap();
+    let accepted = accept(&chosen, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
     assert_eq!(accepted.as_str(), "\u{05D3}\u{05D5}\u{05D3}");
-    assert_eq!(accept(&label, "a\u{200F}b").as_str(), "ab");
 }
 
 #[test]
@@ -3531,7 +3649,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
         ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
         ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
-        ("print(\"\u{001B}[31m\")", "controls-except-tab-lf@1 E[7,8)"),
+        ("print(\"\u{001B}[31m\")", "source-controls@1 E[7,8)"),
         // Everything a reviewer calls hidden: direction marks, soft hyphens, the JavaScript line
         // terminators, object placeholders, Braille blanks, unassigned code points and
         // noncharacters, and a lone CR.
@@ -3551,7 +3669,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         ("a\u{2800}b", "blank-substitutes@1 E[1,4)"),
         ("a\u{0378}b", "unassigned@1 E[1,3)"),
         ("a\u{FFFE}b", "unassigned@1 E[1,4)"),
-        ("ok\rfailed", "controls-except-tab-lf@1 E[2,3)"),
+        ("ok\rfailed", "source-controls@1 E[2,3)"),
     ] {
         assert!(
             witnesses(&refuse(&source, text)).contains(&refused.to_owned()),
@@ -3564,25 +3682,104 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
 fn detached_marks_pass_over_format_extenders() {
     let detached = unrestricted_policy([(RuleId::DETACHED_MARKS_V1, Action::Reject)]);
     // Tag characters and U+200C extend a cluster but are format characters, which other rules
-    // judge; a variation selector, an emoji modifier and a halfwidth voicing mark are not.
+    // judge; a variation selector and a halfwidth voicing mark are not. An emoji modifier with no
+    // base is a skin-tone swatch of its own, as a CLDR annotation key writes it.
     for text in [
         "noon!\u{E0068}\u{E0069}",
         "! \u{E0068}",
         "\u{E0068}",
         "a \u{200C}b",
         "\u{200C}a",
+        "\u{1F3FF}",
+        "(\u{1F3FB})",
+        "cp=\"\u{1F3FB}\"",
+        "\u{1F3FB}\u{1F3FC}",
+        "\u{1F44B}\u{1F3FD}",
     ] {
         assert!(passes(&detached, text), "{text:?}");
     }
     for (text, span) in [
         ("! \u{0301}", "detached-marks@1 E[2,4)"),
         ("! \u{FE0F}", "detached-marks@1 E[2,5)"),
-        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
         (" \u{FF9E}", "detached-marks@1 E[1,4)"),
+        // The swatch exemption covers the modifier alone, not a mark or selector before it, and
+        // not one directly after white space, whose grapheme cluster it extends.
+        (" \u{0301}\u{1F3FB}", "detached-marks@1 E[1,3)"),
+        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
+        ("a\u{00A0}\u{1F3FB}", "detached-marks@1 E[3,7)"),
         ("!\u{E0068}\u{0301}", "detached-marks@1 E[5,7)"),
     ] {
         assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
     }
+    // A field that refuses emoji still refuses the swatch.
+    let emoji = unrestricted_policy([(RuleId::EMOJI_V1, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&emoji, "(\u{1F3FB})")),
+        ["emoji@1 E[1,5)"]
+    );
+}
+
+/// The 13 prepended concatenation marks (`Prepended_Concatenation_Mark`, PropList.txt) are visible
+/// signs that span what follows them, so `invisibles@1` passes them alone and in context, and every
+/// preset keeps them unchanged; their general category stays Cf. U+070F SYRIAC ABBREVIATION MARK
+/// is an overline stroke over the letters after it: HarfBuzz draws it with Noto Sans Syriac alone
+/// and over two letters, so it is no invisible misuse either.
+#[test]
+fn prepended_concatenation_marks_are_visible_signs() {
+    let marks = [
+        '\u{0600}',
+        '\u{0601}',
+        '\u{0602}',
+        '\u{0603}',
+        '\u{0604}',
+        '\u{0605}',
+        '\u{06DD}',
+        '\u{070F}',
+        '\u{0890}',
+        '\u{0891}',
+        '\u{08E2}',
+        '\u{110BD}',
+        '\u{110CD}',
+    ];
+    let invisibles = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    for mark in marks {
+        assert!(
+            Edition::U18_0_2026.classes(mark).contains(Class::Format),
+            "{mark:?}"
+        );
+        for text in [
+            mark.to_string(),
+            format!("{mark}\u{0661}\u{0662}\u{0663}"),
+            format!("a {mark} b"),
+        ] {
+            assert!(passes(&invisibles, text.as_str()), "{text:?}");
+            assert!(
+                inspected_matches(RuleId::INVISIBLES_V1, &text).is_empty(),
+                "{text:?}"
+            );
+        }
+    }
+    // Every preset keeps them, alone and in context: an Arabic year sign before digits, a Syriac
+    // abbreviation over two letters and a Kaithi number sign before a letter.
+    for preset in PresetId::ALL {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(*preset)
+            .build()
+            .unwrap();
+        for text in [
+            "\u{0601}\u{0661}\u{0664}\u{0664}\u{0665}",
+            "\u{070F}\u{0710}\u{0712}",
+            "\u{070F}",
+            "\u{110BD}\u{11083}",
+        ] {
+            assert_eq!(accept(&policy, text).as_str(), text, "{preset} {text:?}");
+        }
+    }
+    // Other format characters are still invisible.
+    assert_eq!(
+        witnesses(&refuse(&invisibles, "\u{0661}\u{200B}\u{0662}")),
+        ["invisibles@1 E[2,5)"]
+    );
 }
 
 #[test]

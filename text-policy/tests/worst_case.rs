@@ -360,20 +360,20 @@ const EXPECTED: [Expected; 60] = [
     expect("repeated-spaces", Label, "pass", 0, 1),
     expect("repeated-spaces", Facts, "complete", 0, 3),
     // Admission: five rules match each CR, and the run is outer whitespace and a blank field.
-    expect("cr-run", Admission, "refuse controls@1", 5, 2),
+    expect("cr-run", Admission, "refuse controls@1", 6, 2),
     expect("cr-run", Prose, "pass", 0, 1),
     expect("cr-run", Label, "pass", 0, 2),
-    expect("cr-run", Facts, "complete", 5, 2),
+    expect("cr-run", Facts, "complete", 6, 2),
     expect(
         "spaces-before-crs",
         Admission,
         "refuse line-end-whitespace@1",
-        6,
+        7,
         0,
     ),
     expect("spaces-before-crs", Prose, "pass", 2, 0),
     expect("spaces-before-crs", Label, "refuse line-breaks@1", 1, 0),
-    expect("spaces-before-crs", Facts, "complete", 6, 0),
+    expect("spaces-before-crs", Facts, "complete", 7, 0),
 ];
 
 /// The compiled entry points.

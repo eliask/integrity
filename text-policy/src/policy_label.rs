@@ -2,7 +2,7 @@
 //! include this file, so a policy gets the same label in both, however it was built or read; it
 //! is not part of the library.
 
-use text_policy::{Action, LimitBounds, Policy, PresetId, RuleId, Unit};
+use text_policy::{Action, BomMode, LimitBounds, Policy, PresetId, RuleId, Unit};
 
 /// Changed rules up to which a policy reads as a preset, modified.
 const MODIFIED_RULES: usize = 3;
@@ -43,11 +43,14 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         extras.extend(packs.iter().map(|pack| pack.as_str().to_owned()));
     }
     extras.extend(length_words(policy));
-    // Length limits change a preset as other modifiers do, in both labels, so the debugger and
-    // the inspector call it modified alike; the compact label leaves the limits to the view.
+    // Length limits and byte-order-mark handling other than the preset's change a preset as
+    // other modifiers do, in both labels, so the debugger and the inspector call it modified
+    // alike; the compact label leaves them to the view.
     if let Some(preset) = policy.preset() {
-        let limited = !length_words(policy).is_empty();
-        let name = if limited {
+        let bom = bom_change(policy, preset);
+        let modified = !length_words(policy).is_empty() || bom.is_some();
+        extras.extend(bom);
+        let name = if modified {
             format!("{}, modified", preset.as_str())
         } else {
             preset.as_str().to_owned()
@@ -67,6 +70,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         if !full {
             changed.clear();
         } else {
+            changed.extend(bom_change(policy, preset));
             changed.extend(extras);
         }
         return with_parts(&format!("{}, modified", preset.as_str()), &changed);
@@ -116,6 +120,18 @@ fn changes(policy: &Policy, preset: PresetId) -> Vec<String> {
             (action != preset_action).then(|| format!("{} {}", verb(action), rule.as_str()))
         })
         .collect()
+}
+
+/// How `policy` handles a leading byte-order mark where `preset` handles it otherwise:
+/// `source@1` reads a file's signature as its encoding, the other presets read U+FEFF as text.
+fn bom_change(policy: &Policy, preset: PresetId) -> Option<String> {
+    (policy.bom() != preset.bom()).then(|| {
+        if policy.bom() == BomMode::StripEncodedSignature {
+            "strips a byte-order mark".to_owned()
+        } else {
+            "reads a byte-order mark as text".to_owned()
+        }
+    })
 }
 
 const fn verb(action: Action) -> &'static str {

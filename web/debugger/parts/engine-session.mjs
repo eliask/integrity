@@ -264,7 +264,8 @@ export function createDebuggerSession(options = {}) {
           ? { mode: "packs", packs: [...p.repertoire.packs] }
           : { mode: "unrestricted" },
       limits: p.limits,
-      bom: p.bom,
+      // Without a BOM mode of its own the policy keeps the preset's, as text-inspect does.
+      ...(p.bom ? { bom: p.bom } : {}),
     };
   };
 
@@ -986,13 +987,18 @@ export function createDebuggerSession(options = {}) {
           ruleOverrides: {},
           repertoire: { mode: "unrestricted", packs: [] },
           limits: {},
-          bom: "text",
+          bom: null,
           edition: null,
         };
       } else {
         expected = await compilePolicyString(client, policyString);
         if (!expected.ok) return refuse(expected);
         restored = policyStateFromCompiled(expected.policy);
+        // A link with the preset's own BOM mode restores no BOM setting, so the controls show
+        // the preset unchanged.
+        const bare = await compileDraft(policyDraft({ ...restored, bom: null }));
+        if (disposed || edits !== policyEdits) return latestVm;
+        if (bare.ok && bare.policy.pinned === expected.policy.pinned) restored = { ...restored, bom: null };
       }
       // The controls must spell exactly the policy the engine read, or nothing is applied.
       const checked = await compileDraft(policyDraft(restored));

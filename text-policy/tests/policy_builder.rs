@@ -304,7 +304,9 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
 
     // Setting every preset rule one by one gives the preset's policy and label.
     for &preset in PresetId::ALL {
-        let mut custom = PolicyBuilder::new(ED).repertoire(latin_repertoire());
+        let mut custom = PolicyBuilder::new(ED)
+            .repertoire(latin_repertoire())
+            .bom(preset.bom());
         for &(rule, action) in preset.expansion() {
             custom = custom.action(rule, action);
         }

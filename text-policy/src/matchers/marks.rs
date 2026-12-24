@@ -5,7 +5,7 @@ use bounded_unicode::MajorCategory;
 
 use super::context::is_registered_variation;
 use super::{Emit, Event};
-use crate::{Class, Edition, Exhaustion, MatchKind};
+use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 
 const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
 
@@ -92,7 +92,11 @@ fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scala
 /// to, up to the next scalar that is neither. Format characters that extend a grapheme cluster,
 /// U+200C ZERO WIDTH NON-JOINER, U+200D ZERO WIDTH JOINER and the tag characters, are not
 /// marks: `invisibles@1`, `paste-debris@1` and `tag-payloads@1` judge them, so this rule passes
-/// over them as if they were absent.
+/// over them as if they were absent. An emoji modifier (`Emoji_Modifier`, the skin-tone swatches
+/// U+1F3FB to U+1F3FF) with no base is no detached mark either: it shows as a swatch of its own
+/// (UTS #51, section 2.4), so it stands as a base, as an emoji does. Directly after white space
+/// it stays detached: there it extends the space's grapheme cluster, which the line-end and
+/// outer whitespace repairs would trim from under it.
 pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
@@ -108,7 +112,12 @@ pub(super) fn detached_marks(
         if scalar == '\u{200D}' || (extender && edition.classes(scalar).contains(Class::Format)) {
             continue;
         }
-        if extender || edition.unicode().is_mark(scalar) {
+        // A modifier after a base it can attach to is part of that base's cluster; alone it is
+        // a symbol, which marks can follow as they follow an emoji.
+        let swatch = range_value(edition.tables().emoji_modifiers, scalar)
+            && matches!(state, MarkAttachState::Detached)
+            && !prev_scalar.is_some_and(|c| edition.classes(c).contains(Class::WhiteSpace));
+        if (extender || edition.unicode().is_mark(scalar)) && !swatch {
             let mut is_detached = false;
             match state {
                 MarkAttachState::Attached => {}

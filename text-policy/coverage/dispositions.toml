@@ -66,6 +66,20 @@ mechanism = "crlf"
 [[disposition]]
 predicate = "prop/gc/Cc@1"
 kind = "rule"
+definition = "source-controls@1"
+relation = "superset"
+note = "TAB and LF pass; CR passes inside CRLF; U+000C passes alone on its line, as it is when it is the whole text."
+
+[[disposition]]
+predicate = "prop/gc/Cc@1"
+kind = "rule"
+definition = "source-controls@1"
+relation = "conditional"
+mechanism = "page-break-line"
+
+[[disposition]]
+predicate = "prop/gc/Cc@1"
+kind = "rule"
 definition = "cr@1"
 relation = "superset"
 note = "CR alone or in CRLF."
@@ -295,7 +309,7 @@ predicate = "rule/styled-alphanumerics@1"
 kind = "rule"
 definition = "styled-alphanumerics@1"
 relation = "exact"
-note = "Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match."
+note = "Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match."
 
 [[disposition]]
 predicate = "rule/non-nfc@1"
@@ -439,9 +453,16 @@ reason = "Needed for a mixed-digit signal such as 1 followed by ARABIC-INDIC DIG
 [[mechanism]]
 id = "crlf"
 status = "matches only"
-facts = ["rule/cr@1", "rule/line-breaks@1", "rule/controls-except-tab-lf@1"]
+facts = ["rule/cr@1", "rule/line-breaks@1", "rule/controls-except-tab-lf@1", "rule/source-controls@1"]
 tests = ["worked_ledgers_all_eight_through_real_engine", "controls_except_lf_refuses_tab_cr_and_all_cc_except_lf"]
 note = "CRLF counts as one line break."
+
+[[mechanism]]
+id = "page-break-line"
+status = "matches only"
+facts = ["rule/source-controls@1"]
+tests = ["source_controls_pass_a_form_feed_alone_on_its_line"]
+note = "A U+000C between the start of the text or a line feed and a line feed, a CRLF or the end of the text."
 
 [[mechanism]]
 id = "whitespace-runs"

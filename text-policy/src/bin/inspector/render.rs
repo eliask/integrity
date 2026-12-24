@@ -857,8 +857,9 @@ fn policy_limits(policy: &Policy) -> impl Iterator<Item = (Unit, LimitBounds)> +
     .filter(|(_, bounds)| !bounds.is_empty())
 }
 
-/// The policy of a human report: its label, which names its packs and limits, the edition and
-/// BOM handling.
+/// The policy of a human report: its label, which names its packs and limits and, for a preset,
+/// BOM handling other than the preset's, the edition, and stripping a byte-order mark for a
+/// policy that is no preset.
 pub(super) fn write_policy_human(
     out: &mut impl Write,
     args: &Args,
@@ -867,7 +868,7 @@ pub(super) fn write_policy_human(
 ) -> fmt::Result {
     write!(out, " | {label}")?;
     human_edition(out, args, policy.edition())?;
-    if policy.bom() == BomMode::StripEncodedSignature {
+    if policy.preset().is_none() && policy.bom() == BomMode::StripEncodedSignature {
         out.write_str(" | strips a byte-order mark")?;
     }
     Ok(())
@@ -2700,6 +2701,12 @@ pub(super) fn admission(
                              from running: save the file without it, as UTF-8 without a signature"
                         )?;
                     }
+                    if refused.violations().iter().any(|violation| {
+                        matches!(violation.reason(), Reason::Rule { id, .. }
+                            if *id == RuleId::DIRECTION_MARKS_V1)
+                    }) {
+                        writeln!(out, "  {}", direction_mark_hint(args, policy, source))?;
+                    }
                 }
             }
         }
@@ -2851,6 +2858,58 @@ fn signature_at_start(refused: &Refused) -> bool {
         violation.reason().kind().and_then(MatchKind::scalar) == Some('\u{FEFF}')
             && location_range(&violation.location()).is_some_and(|range| range.start == 0)
     })
+}
+
+/// What to do about a refused direction mark, which no cleaning removes in one command: check how
+/// the text reads without it and, where removing it is right, choose that on purpose with the
+/// policy's repair; a policy that repairs nothing, such as `source@1`, keeps marks only in
+/// reviewed localization data, by permitting them there.
+fn direction_mark_hint(args: &Args, policy: &Policy, source: &Source<'_>) -> String {
+    let repairs = policy
+        .rules()
+        .any(|(_, action)| action == text_policy::Action::Repair);
+    let mut words: Vec<&[u8]> = vec![b"text-inspect"];
+    // The policy options as given, less any action they set for direction-marks@1.
+    let mut given = args.policy_args.iter().peekable();
+    while let Some(arg) = given.next() {
+        let action = matches!(arg.to_str(), Some("--reject" | "--repair" | "--permit"));
+        if action
+            && given
+                .peek()
+                .is_some_and(|rule| *rule == "direction-marks@1")
+        {
+            given.next();
+            continue;
+        }
+        words.push(arg.as_encoded_bytes());
+    }
+    words.extend([
+        if repairs {
+            &b"--repair"[..]
+        } else {
+            b"--permit"
+        },
+        b"direction-marks@1",
+    ]);
+    let path = source.path.as_encoded_bytes();
+    let dotted = [&b"./"[..], path].concat();
+    words.push(match path {
+        _ if source.stdin => b"-",
+        [b'-', ..] => &dotted,
+        _ => path,
+    });
+    let command = super::change_list::shell_line(&words);
+    if repairs {
+        format!(
+            "a direction mark controls reading order: check how the text reads without it, and if \
+             removing it is right, choose the repair on purpose: {command}"
+        )
+    } else {
+        format!(
+            "a direction mark controls reading order: check how the text reads without it; if \
+             the file is reviewed localization data, check it with the marks permitted: {command}"
+        )
+    }
 }
 
 /// Whether the text a report names starts with a byte-order mark directly before `#!`.

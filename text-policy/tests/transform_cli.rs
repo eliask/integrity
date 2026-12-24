@@ -572,16 +572,22 @@ fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
     );
 }
 
-/// A byte-order mark at the start of a source file says to strip it as the encoding signature.
+/// A byte-order mark at the start of a file checked literally says to read it as the encoding
+/// signature, as source@1 does by default.
 #[test]
 fn a_leading_byte_order_mark_says_to_strip_it_as_a_signature() {
     let output = pipe(
-        &["--policy", "source@1", "--detail"],
+        &["--policy", "source@1", "--bom", "text", "--detail"],
         "\u{FEFF}# readme\n".as_bytes(),
     );
     let report = text(&output);
     assert!(
-        report.contains("what to do: Have the policy strip it as the encoding signature"),
+        report.contains(
+            "what to do: Check the file's bytes with a policy that reads it as the encoding \
+             signature, as the preset for source files does"
+        ),
         "{report}"
     );
+    let output = pipe(&["--policy", "source@1"], "\u{FEFF}# readme\n".as_bytes());
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
 }

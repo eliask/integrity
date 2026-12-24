@@ -109,7 +109,7 @@ FIELD_TABLE_ORDER = [
     "direction-marks@1",
     "invisibles@1",
     "controls-except-lf@1",
-    "controls-except-tab-lf@1",
+    "source-controls@1",
     "tag-payloads@1",
     "private-use@1",
     "unassigned@1",

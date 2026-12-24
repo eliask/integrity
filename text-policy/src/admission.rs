@@ -1721,7 +1721,7 @@ mod tests {
         let policy = every_rule();
         let refused = refuse(&policy, text.as_str(), &OPTIONS);
         let (_, every) = admit_unbounded(&policy, Input::str(&text), &OPTIONS).unwrap();
-        assert_eq!(refused.total(), 5 * n as u64 + 2);
+        assert_eq!(refused.total(), 6 * n as u64 + 2);
         assert_eq!(every.len() as u64, refused.total());
         assert_eq!(refused.violations().len(), WITNESSES);
         assert!(refused.is_truncated());
@@ -1733,6 +1733,7 @@ mod tests {
             RuleId::CONTROLS_V1,
             RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
             RuleId::CONTROLS_EXCEPT_LF_V1,
+            RuleId::SOURCE_CONTROLS_V1,
             RuleId::CR_V1,
             RuleId::LINE_BREAKS_V1,
         ] {

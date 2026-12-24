@@ -58,7 +58,7 @@ A policy file holds the pinned string, optionally followed by one LF (`0A`), and
 | `RULE=repair` | The rule repairs what it matches. |
 | A rule without a setting | Permits. Adding a rule to the catalogue never changes an existing policy. |
 | `UNIT=MIN..MAX` | Inclusive length bounds on the accepted text in that unit: UTF-8 `bytes`, Unicode `scalars`, `utf16` code units or default extended `graphemes`. Leaving out a bound leaves that side unbounded. |
-| `bom=strip` | Strip an exact initial signature of a declared raw-byte encoding. Without it, a leading U+FEFF is text. [Ingress](core-1.md#ingress-and-source-coordinates) |
+| `bom=strip` | Strip an exact initial signature of a declared raw-byte encoding, except directly before `#!`. Without it, a leading U+FEFF is text. [Ingress](core-1.md#ingress-and-source-coordinates) |
 | Check | The first 16 lowercase hex digits of SHA-256 over the bytes of `body`. |
 
 Every bound is an integer from 0 through 9,007,199,254,740,991 (2<sup>53</sup> − 1), so it survives a JSON number in any language. A bound belongs to the policy whatever an installation can evaluate: a maximum above an implementation's input cap is valid and keeps its meaning. [Coordinate ceiling](core-1.md#coordinate-ceiling)
@@ -176,13 +176,13 @@ The C, Python and JavaScript bindings report each kind as a numbered code with t
 
 ## Presets
 
-A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions that a builder, a short form or a selector uses to fill the rule map, which later settings then change directly. A tool labels a policy with a preset's name when its rule map equals that expansion exactly, whatever its repertoire, limits, edition and BOM mode, and describes any other policy by what it checks. The field equivalences in `core@1` attach to these exact rule maps, however they were built. A preset's expansion never changes; a new recommendation gets a new preset ID. [Declared field equivalences](core-1.md#declared-field-equivalences)
+A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions that a builder, a short form or a selector uses to fill the rule map and the BOM handling, which later settings then change directly. `source@1` checks files, so it also sets `bom=strip`: a file's encoding signature is read as its encoding, not as text, and the other two presets leave a leading U+FEFF as text. A tool labels a policy with a preset's name when its rule map equals that expansion exactly, whatever its repertoire, limits, edition and BOM mode, and describes any other policy by what it checks. The field equivalences in `core@1` attach to these exact rule maps, however they were built. A preset's expansion never changes; a new recommendation gets a new preset ID. [Declared field equivalences](core-1.md#declared-field-equivalences)
 
 | Preset | `repair` | `reject` |
 | --- | --- | --- |
 | `prose@1` | `cr@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1` | `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1` |
-| `label@1` | `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1`, `word-joiners@1` | `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
-| `source@1` | none | `bidi-controls@1`, `blank-substitutes@1`, `controls-except-tab-lf@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1` |
+| `label@1` | `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1`, `word-joiners@1` | `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `direction-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
+| `source@1` | none | `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1` |
 
 Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 658.
 
@@ -195,10 +195,10 @@ short          = preset [":" short-settings]
                / [preset ":"] repertoire [":" short-settings]
 preset         = definition
 short-settings = short-setting *("," short-setting)
-short-setting  = rule "=" (action / %s"permit") / unit "=" bounds / %s"bom=strip"
+short-setting  = rule "=" (action / %s"permit") / unit "=" bounds / %s"bom=" (%s"strip" / %s"text")
 ```
 
-For example, `prose@1:any:mixed-script-words@1=reject`, or `prose@1:mixed-script-words@1=reject`, is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems; `prose@1` alone is `prose@1:any`; `label@1:latin-text@1+greek-text@1` is the same policy as `label@1:greek-text@1+latin-text@1`; and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map starts from the preset's expansion, or with every rule permitting without one. Each rule setting sets that rule's action, and `permit` removes it.
+For example, `prose@1:any:mixed-script-words@1=reject`, or `prose@1:mixed-script-words@1=reject`, is `prose@1` with an unrestricted repertoire that also refuses words mixing writing systems; `prose@1` alone is `prose@1:any`; `label@1:latin-text@1+greek-text@1` is the same policy as `label@1:greek-text@1+latin-text@1`; and `any:invisibles@1=reject` refuses only invisible formatting characters. The rule map and the BOM handling start from the preset's, or with every rule permitting and a leading U+FEFF as text without one. Each rule setting sets that rule's action, and `permit` removes it; `bom=text` undoes the stripping `source@1` sets, so `source@1:any:bom=text` checks a file's bytes literally, a signature included.
 
 A short form names no edition. The entry point that accepts it expands it under an edition it chooses and writes the pinned string: `text-inspect --policy-string` and debugger links use the newest edition the build installs, and the Rust `Policy::parse_or_expand(input, edition)` takes the edition from its caller. The same short form can therefore mean a different policy after an upgrade that installs a newer edition; a stored `tp1:` string never does.
 
@@ -210,7 +210,7 @@ Read a short form in this order:
 4. One section is a preset when it is a preset ID the catalogue defines, with the unrestricted repertoire, and a repertoire otherwise. Two sections are settings after a preset ID the catalogue defines, with the unrestricted repertoire, or after a repertoire, when the second contains `=`, and a preset and a repertoire otherwise. Three sections are a preset, a repertoire and settings. Anything else gives `InvalidSyntax` over the whole input.
 5. A preset that is not a `definition` gives `InvalidSyntax` over it, and an unknown one `UnknownId`. A preset whose rules need a feature the build leaves out gives `FeatureDisabled` over the preset.
 6. Read the repertoire as for a pinned string, except that packs can come in any order: a pack equal to any earlier one gives `Duplicate` over it, and none gives `Noncanonical`.
-7. Read the settings as for a pinned string, with these differences. Settings can come in any order: a setting whose key equals any earlier setting's key gives `Duplicate` over it, so contradictory settings for one rule are refused, and none gives `Noncanonical`. The value can also be `permit`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
+7. Read the settings as for a pinned string, with these differences. Settings can come in any order: a setting whose key equals any earlier setting's key gives `Duplicate` over it, so contradictory settings for one rule are refused, and none gives `Noncanonical`. The value can also be `permit`, and `bom` can also be `text`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check; so does a `bom` setting that gives the handling the start already has. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
 
 There is no checksum and no spelling check: the expansion is written canonically, packs and settings sorted.
 

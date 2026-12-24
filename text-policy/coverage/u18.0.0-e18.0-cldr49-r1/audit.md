@@ -67,11 +67,11 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
 | `rule/bidi-controls@1` | 9 | 2 | Cf 9 |
 | `rule/direction-marks@1` | 3 | 2 | Cf 3 |
-| `rule/invisibles@1` | 4,202 | 23 | Cn 3,769, Mn 263, Cf 166, Lo 4 |
+| `rule/invisibles@1` | 4,189 | 16 | Cn 3,769, Mn 263, Cf 153, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
-| `rule/styled-alphanumerics@1` | 2,139 | 126 | Ll 505, So 505, Lu 467, Lm 325 |
+| `rule/styled-alphanumerics@1` | 2,243 | 126 | So 558, Ll 505, Lu 467, Lm 325 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
@@ -87,13 +87,14 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
 | `rule/outer-whitespace@1` | 25 | 10 | Zs 17, Cc 6, Zl 1, Zp 1 |
 | `rule/repeated-spaces@1` | 0 | 0 |  |
-| `rule/detached-marks@1` | 2,589 | 335 | Mn 2,090, Mc 477, Me 13, Sk 5 |
+| `rule/detached-marks@1` | 2,584 | 334 | Mn 2,090, Mc 477, Me 13, Lm 2 |
 | `rule/excessive-marks@1` | 0 | 0 |  |
 | `rule/blank@1` | 4,203 | 26 | Cn 3,769, Mn 263, Cf 138, Zs 17 |
 | `rule/blank-substitutes@1` | 4 | 3 | Lo 2, So 2 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
 | `rule/latin-ligatures@1` | 7 | 1 | Ll 7 |
 | `rule/word-joiners@1` | 0 | 0 |  |
+| `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
@@ -125,6 +126,8 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-lf@1` | superset | LF passes. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | superset | TAB and LF pass; CR passes inside CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `controls-except-tab-lf@1` | conditional: [crlf](#mechanisms) |  |
+| `prop/gc/Cc@1` | 65 | rule | `source-controls@1` | superset | TAB and LF pass; CR passes inside CRLF; U+000C passes alone on its line, as it is when it is the whole text. |
+| `prop/gc/Cc@1` | 65 | rule | `source-controls@1` | conditional: [page-break-line](#mechanisms) |  |
 | `prop/gc/Cc@1` | 65 | rule | `cr@1` | superset | CR alone or in CRLF. |
 | `prop/gc/Cc@1` | 65 | rule | `line-breaks@1` | overlap | LF, VT, FF, CR and NEL; CRLF counts once. |
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |
@@ -159,7 +162,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/Noncharacter_Code_Point@1` | 66 | rule | `unassigned@1` | subset |  |
 | `prop/gc/So@1` | 7,561 | rule | `emoji@1` | overlap |  |
 | `rule/emoji@1` | 1,202 | rule | `emoji@1` | conditional: [emoji-sequences](#mechanisms) |  |
-| `rule/styled-alphanumerics@1` | 2,139 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match. |
+| `rule/styled-alphanumerics@1` | 2,243 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match. |
 | `rule/non-nfc@1` | 1,120 | rule | `non-nfc@1` | conditional: [nfc-segments](#mechanisms) |  |
 | `prop/gc/Mn@1` | 2,090 | rule | `detached-marks@1` | subset |  |
 | `prop/gc/Mc@1` | 477 | rule | `detached-marks@1` | subset |  |
@@ -183,7 +186,8 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 <!-- BEGIN TABLE: coverage-mechanisms -->
 | Mechanism | Status | Facts | Evidence or need |
 | --- | --- | --- | --- |
-| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1` | `worked_ledgers_all_eight_through_real_engine`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
+| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1`, `rule/source-controls@1` | `worked_ledgers_all_eight_through_real_engine`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
+| page-break-line | matches only | `rule/source-controls@1` | `source_controls_pass_a_form_feed_alone_on_its_line`. A U+000C between the start of the text or a line feed and a line feed, a CRLF or the end of the text. |
 | whitespace-runs | exercised | `rule/line-end-whitespace@1`, `rule/outer-whitespace@1`, `rule/repeated-spaces@1` | `a_trailing_whitespace_run_counts_once_per_rule`, `line_end_whitespace_matches_every_hard_break_and_field_end` |
 | whole-field-blank | exercised | `rule/blank@1` | `blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank` |
 | invisible-contexts | exercised | `exempt/invisibles@1/virama-joiner`, `exempt/invisibles@1/joining-zwnj`, `exempt/invisibles@1/word-break-zwsp`, `exempt/invisibles@1/registered-variation`, `exempt/invisibles@1/emoji-sequence`, `exempt/invisibles@1/jamo-separator`, `exempt/invisibles@1/reordering-cgj`, `exempt/invisibles@1/meteg-joiner`, `exempt/invisibles@1/arabic-ligature-control` | `every_case_has_its_reviewed_outcome`, `joiners_in_their_contexts_are_counted_by_exemption`, `zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match`, `registered_variation_pair_passes_and_an_unregistered_selector_matches`, `invisibles_respect_complete_emoji_and_joining_context`, `joiner_contexts_match_unicode_data`, `a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris`, `paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors` |

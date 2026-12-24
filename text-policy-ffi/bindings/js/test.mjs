@@ -430,6 +430,14 @@ test("Policy.build refuses what it cannot make", () => {
   );
 });
 
+test("a preset sets its byte-order-mark handling unless bom is given", () => {
+  withPolicy({ edition: EDITION_ID, preset: "source@1" }, (source) => assert.equal(source.settings().bom, "strip"));
+  withPolicy({ edition: EDITION_ID, preset: "source@1", bom: "text" }, (literal) =>
+    assert.equal(literal.settings().bom, "text"),
+  );
+  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (prose) => assert.equal(prose.settings().bom, "text"));
+});
+
 test("a policy reads back its settings, compares by its pin and migrates only to a named edition", () => {
   const settings = {
     actions: { "cr@1": "repair", "emoji@1": "reject" },

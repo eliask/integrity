@@ -54,7 +54,9 @@ impl std::str::FromStr for Action {
 }
 
 /// Byte-order-mark handling. `Text` treats a leading U+FEFF as text; `StripEncodedSignature`
-/// removes an exact initial signature of a declared raw-byte encoding.
+/// removes an exact initial signature of a declared raw-byte encoding, except directly before
+/// `#!`, where the U+FEFF stays text, since the system cannot run that script with the
+/// interpreter it names.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum BomMode {
@@ -222,6 +224,16 @@ impl PresetId {
         None
     }
 
+    /// The byte-order-mark handling this preset sets: `source@1` checks files, so it reads an
+    /// initial encoding signature as the file's encoding rather than its text; the other presets
+    /// treat a leading U+FEFF as text.
+    pub const fn bom(&self) -> BomMode {
+        match self.0 {
+            PresetIdInner::SourceV1 => BomMode::StripEncodedSignature,
+            PresetIdInner::LabelV1 | PresetIdInner::ProseV1 => BomMode::Text,
+        }
+    }
+
     /// The rules this preset sets, in ASCII ID order. Every other rule permits.
     pub const fn expansion(&self) -> &'static [(RuleId, Action)] {
         match self.0 {
@@ -296,7 +308,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
     (RuleId::CR_V1, Action::Repair),
     (RuleId::DETACHED_MARKS_V1, Action::Reject),
-    (RuleId::DIRECTION_MARKS_V1, Action::Repair),
+    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
     (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
     (RuleId::HYPHEN_VARIANTS_V1, Action::Repair),
     (RuleId::INVISIBLES_V1, Action::Reject),
@@ -319,16 +331,18 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
 ];
 
 /// Literal source text: every character a reviewer calls hidden is refused, and nothing is
-/// repaired, so the accepted text is the input. Tabs and LF and CRLF line endings pass.
+/// repaired, so the accepted text is the input less an encoding signature the preset's BOM
+/// handling reads as the file's. Tabs, LF and CRLF line endings and a form feed alone on its line
+/// pass.
 const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::BIDI_CONTROLS_V1, Action::Reject),
     (RuleId::BLANK_SUBSTITUTES_V1, Action::Reject),
-    (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject),
     (RuleId::DIRECTION_MARKS_V1, Action::Reject),
     (RuleId::INVISIBLES_V1, Action::Reject),
     (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
     (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
     (RuleId::SOFT_HYPHENS_V1, Action::Reject),
+    (RuleId::SOURCE_CONTROLS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
     (RuleId::WORD_JOINERS_V1, Action::Reject),
@@ -450,10 +464,11 @@ impl PolicyBuilder {
         }
     }
 
-    /// Replace the rule map with `preset`'s expansion.
+    /// Replace the rule map with `preset`'s expansion and the BOM handling with the preset's.
     #[must_use]
     pub const fn preset(mut self, preset: PresetId) -> Self {
         self.rules = preset.table();
+        self.bom = preset.bom();
         self
     }
 

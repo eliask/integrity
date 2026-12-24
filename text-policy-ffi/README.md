@@ -55,7 +55,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
@@ -122,7 +122,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
@@ -361,7 +361,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -375,7 +375,7 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -409,7 +409,7 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 
 ### Tell the user instead of repairing
 
-A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a direction mark, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
+A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a soft hyphen, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
 
 ```python
 def refuse_repairs(preset):
@@ -420,7 +420,7 @@ def refuse_repairs(preset):
 policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
 ```
 
-For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+For `label@1` these are `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u00a0b"` by `space-variants@1` at `[1, 2]` instead of accepted as `"a b"`. `label@1` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks@1` at `[1, 2]`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 
@@ -643,7 +643,7 @@ A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"...
 
 - `classes` comes with kind `scalar` and no other, always, empty when the scalar has none of the classes (U+2010 under `hyphen-variants@1`). It lists them in this order: `Cc`, `Cf`, `White_Space`, `Bidi_Control`, `Join_Control`, `Variation_Selector`, `Default_Ignorable_Code_Point`, `Tag_Payload`, `Language_Tag`, `Cancel_Tag`, `Co`, `Noncharacter_Code_Point`, `Cn`.
 - `scalar`, the code point, comes with kinds `scalar`, `styled_compatibility`, `hard_break`, `cr`, `ideographic_space_context`, `outside_repertoire`, `repeated_word_break` and `mark_after_joiner`. `name` is then the scalar's Unicode name (a control's Unicode 1.0 name), a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` in a build without names. For the other kinds `name` describes the match, such as `CRLF` or `word with incompatible scripts`. `name` is display text that a release may reword: decide on `kind`, `scalar`, `tag` and `classes`.
-- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F).
+- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F) or a parenthesized, bracketed or punctuated letter or digit (U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A).
 - `K` is one of `scalar`, `styled_compatibility`, `hard_break`, `cr`, `crlf`, `ideographic_space_context`, `outside_repertoire`, `unsupported_spelling`, `tag_payload`, `emoji`, `non_nfc`, `line_end_whitespace`, `outer_whitespace`, `repeated_spaces`, `invalid_mark_sequence`, `excessive_marks`, `blank_field`, `mixed_script_word`, `repeated_word_break` and `mark_after_joiner`.
 
 [Refusals](../text-policy/spec/core-1.md#refusals) · [Match kinds, with the rules that produce each](../text-policy/spec/core-1.md#match-kinds)
@@ -832,7 +832,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
-| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
+| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom=None, lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
 | `policy.policy_string` | The pinned `tp1:` string, a `str`. Policies compare and hash by it. | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.settings` | A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
@@ -852,7 +852,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `preset` | `str` or `None` | The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting |
 | `actions` | `dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None` | Each rule to change after the preset; `"permit"` removes the rule |
 | `limits` | `dict` of unit to bounds, or `None` | Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open. |
-| `bom` | `"text"` or `"strip"`; `"text"` | `"strip"` removes an exact initial signature of a byte encoding |
+| `bom` | `"text"` or `"strip"`; the preset's, `"strip"` for `source@1` and `"text"` otherwise | `"strip"` removes an exact initial signature of a byte encoding, except directly before `#!` |
 | `pinned` | `str`, or `bytes`, `bytearray` or `memoryview` | The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first. |
 | `input_data` | `str`, or `bytes`, `bytearray` or `memoryview` | The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point)) |
 | `options` | `tp.Options` | The call's caps |
@@ -903,7 +903,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | Parameter | Type and default | Meaning |
 | --- | --- | --- |
 | `source` | Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional | Where to load the module from |
-| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is `"text"` unless given | As in Python |
+| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is the preset's unless given | As in Python |
 | `actions` | Object of rule ID to `"reject"`, `"repair"` or `"permit"` | As in Python |
 | `limits` | Object of unit to `{ min, max }` | As in Python; a bound left out or `null` is open |
 | `pinned` | String, or the stored bytes as a `Uint8Array` or `ArrayBuffer` | As in Python |
