@@ -25,7 +25,7 @@ const WORD: &str = "\u{FEFF}\u{201C}Hello,\u{201D} she said \u{2014} it\u{2019}s
 const WEB: &str = "Title \u{2013} Site\u{200B}\n\n  Read more \u{2026}  \n\u{00AD}cafe\u{0301} \
                    caf\u{00E9}\nTab\there\n";
 const EMAIL: &str = "> Hi Bob,\r\n>\r\n> Thanks \u{2014} see you.\r\n-- \r\nAlice \u{200B}\r\n";
-const SHEET: &str = "\u{00A0}Acme\u{00A0}Corp \t";
+const CELLS: &str = "Ada\tAnalyst\tLondon\n";
 const VT: &str = "Line one\u{000B}line two\u{0007}\n";
 
 const MARKDOWN: &[&str] = &[
@@ -88,24 +88,28 @@ fn the_cleanup_matrix_writes_what_the_library_accepts() {
             &markdown,
             &[
                 "--remove",
-                "controls-except-tab-line-endings",
+                "U+000C",
+                "--replace",
+                "U+0003=U+005D",
                 "--nfkc",
                 "--collapse-spaces",
             ],
-            "remove=controls-except-tab-line-endings,nfkc,collapse-spaces",
+            "remove=U+000C,replace=U+0003>U+005D,nfkc,collapse-spaces",
         ),
         (
             PDF,
             &commit,
             &[
                 "--remove",
-                "controls-except-tab-line-endings",
+                "U+000C",
+                "--replace",
+                "U+0003=U+005D",
                 "--nfkc",
                 "--collapse-spaces",
             ],
-            "remove=controls-except-tab-line-endings,nfkc,collapse-spaces",
+            "remove=U+000C,replace=U+0003>U+005D,nfkc,collapse-spaces",
         ),
-        (first_line(PDF), &label, &["--nfkc"], "nfkc"),
+        (first_line(PDF), &label, &[], ""),
         (
             WORD,
             &markdown,
@@ -137,13 +141,32 @@ fn the_cleanup_matrix_writes_what_the_library_accepts() {
             &["--ascii-punctuation"],
             "ascii-punctuation",
         ),
-        (SHEET, &markdown, &["--remove", "U+0009"], "remove=U+0009"),
-        (SHEET, &commit, &["--remove", "U+0009"], "remove=U+0009"),
+        (CELLS, &markdown, &[], ""),
+        (
+            CELLS,
+            &label,
+            &["--replace", "U+0009=SPACE"],
+            "replace=U+0009>U+0020",
+        ),
         (
             VT,
             &["--policy", "prose@1"],
-            &["--replace", "U+000B=LF", "--remove", "U+0007"],
-            "replace=U+000B>U+000A,remove=U+0007",
+            &["--replace", "U+0007=SPACE", "--replace", "U+000B=LF"],
+            "replace=U+0007>U+0020,replace=U+000B>U+000A",
+        ),
+        (
+            VT,
+            &label,
+            &[
+                "--replace",
+                "U+0007=SPACE",
+                "--replace",
+                "U+000B=LF",
+                "--replace",
+                "U+000A=SPACE",
+                "--collapse-spaces",
+            ],
+            "replace=U+0007>U+0020,replace=U+000B>U+000A,replace=U+000A>U+0020,collapse-spaces",
         ),
         (
             WEB,

@@ -28,12 +28,14 @@ use crate::{
 mod compat;
 mod recipe;
 mod select;
+mod suggest;
 
 use select::select;
 
 pub use recipe::{
     MAX_OPERATIONS, MAX_SCALARS, Operation, RECIPE_PREFIX, Recipe, RecipeError, Selector,
 };
+pub use suggest::{InLine, MAX_TRIALS, Manual, Suggestion, Trial, suggest_cleaning};
 
 /// The `ascii-punctuation` table, in scalar order: curly quotation marks and apostrophes, the
 /// figure, en and em dashes, and the ellipsis. Other punctuation is left alone.

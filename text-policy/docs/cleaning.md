@@ -1,43 +1,50 @@
 # Clean text before admission
 
-When a policy refuses text that its author wants changed, such as END OF TEXT (U+0003) from a PDF, a LINE SEPARATOR (U+2028) from Word or a tab from a spreadsheet, transform it and check the result: `text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt` previews each change, and `-o clean.txt` or `--in-place` writes the text once the policy accepts it. A refusal from `text-inspect --policy` prints the `clean` command that would remove or replace what it names, where one exists. Cleaning is experimental: its operations, recipe form and change view may change in a later release. [Policies](policies.md) · [What each preset leaves alone](policies.md#what-each-preset-leaves-alone) · [Inspector guide](inspector.md#clean-text)
+When a policy refuses text that its author wants changed, such as END OF TEXT (U+0003) from a PDF, a LINE SEPARATOR (U+2028) from Word or a tab from a spreadsheet, check it against the policy and run the `clean` command the refusal suggests: `text-inspect --policy prose@1 draft.txt` ends with that command, which previews each change, and `-o clean.txt` or `--in-place` writes the text once the policy accepts it. A control inside a line, such as that END OF TEXT, often stood for a character, so the suggestion writes a space there instead of deleting it and says how to write the character instead. Cleaning is experimental: its operations, recipe form, suggestion and change view may change in a later release. [Policies](policies.md) · [What each preset leaves alone](policies.md#what-each-preset-leaves-alone) · [Inspector guide](inspector.md#clean-text)
 
 ```sh
-text-inspect clean --policy prose@1 --remove U+0003+U+000C draft.txt
-text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
+text-inspect --policy prose@1 draft.txt
 ```
 
 ```text
-draft.txt: prose@1: accepted after cleaning: 3 changes (the output differs)
-draft.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood for a character, in "... system was tuned [1[[\u{0003}]] and the effect of ..."; consider --replace
-draft.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)
-draft.txt:4:43: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE
+draft.txt: prose@1: refused: 2 places
+draft.txt:2:24: error[controls-except-lf@1]: U+0003 END OF TEXT
+draft.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)
+  to preview a cleaning: text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=SPACE draft.txt
+  U+0003 END OF TEXT at 2:24 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the command writes a space there; for ], write --replace U+0003=U+005D
+```
+
+Here the END OF TEXT stood for the `]` of `[1]`, so run the command with `--replace U+0003=U+005D` in place of `=SPACE`:
+
+```text
+$ text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=U+005D draft.txt
+draft.txt: prose@1: accepted after cleaning: 2 changes (the output differs)
+draft.txt:2:24: change[--replace U+0003=U+005D]: replaced U+0003 END OF TEXT with U+005D RIGHT SQUARE BRACKET
+draft.txt:4:1: change[--remove U+000C]: removed U+000C FORM FEED (FF)
   preview only: nothing written; add -o PATH or --in-place to write the accepted text
 ```
 
-Each line names who made the change: the transform you asked for, as you typed it, or the policy's own repair. A removed control that stood inside a line, such as the END OF TEXT above, which stood for a `]`, says it may have stood for a character; replace it with what it stood for instead, as `--replace U+0003=U+005D`. The transforms run in the order you give them, except `--collapse-spaces`, which runs last, and the policy's repairs run after them. A recipe with no operations previews the policy's own repairs. In Rust, call `text_policy::transform::clean` with a recipe and the field's policy: it gives accepted text only when the policy accepts the whole transformed text, and otherwise the refusal. The C library and the Python and JavaScript bindings offer the same calls, and the debugger's Clean a copy card cleans pasted text live, copying it as accepted only when the field accepts it. [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
+Each line names who made the change: the transform you asked for, as you typed it, or the policy's own repair. A control removed from inside a line says it may have stood for a character. The transforms run in the order you give them, except `--collapse-spaces`, which runs last, and the policy's repairs run after them. A recipe with no operations previews the policy's own repairs. In Rust, `text_policy::transform::suggest_cleaning` gives the suggestion and `text_policy::transform::clean` runs a recipe and admits the whole transformed text: it gives accepted text only when the policy accepts it, and otherwise the refusal. The debugger's Clean a copy card starts from the same suggestion and cleans pasted text live, copying it as accepted only when the field accepts it; the C library and the Python and JavaScript bindings offer `clean`. [Suggested cleaning](#suggested-cleaning) · [C, Python and JavaScript](../../text-policy-ffi/README.md) · [Debugger](../../web/README.md#clean-a-copy)
 
 ```rust
-use text_policy::changes::cleaned_changes;
-use text_policy::transform::{Operation, Recipe, Selector, clean};
-use text_policy::{Edition, Options, PolicyBuilder, PresetId};
+use text_policy::transform::{Trial, clean, suggest_cleaning};
+use text_policy::{Admission, Edition, Options, PolicyBuilder, PresetId};
 
 fn paste(pasted: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let edition = Edition::U18_0_2026;
-    let policy = PolicyBuilder::new(edition).preset(PresetId::PROSE_V1).build()?;
-    let recipe = Recipe::new(edition, vec![
-        Operation::Remove(Selector::ControlsExceptTabAndLineEndings),
-        Operation::Replace(Selector::scalars(['\u{2028}']).ok_or("empty")?, "\n".into()),
-    ])?;
+    let policy = PolicyBuilder::new(Edition::U18_0_2026).preset(PresetId::PROSE_V1).build()?;
     let options = Options::for_max_input(64 * 1024);
-    let cleaned = clean(&recipe, &policy, pasted, &options)?;
-    if let Some(changes) = cleaned_changes(&cleaned, &options) {
-        for change in changes?.iter() {
-            println!("{:?} {:?} -> {:?}", change.original_range(), change.removed(), change.replacement());
-        }
-    } else {
-        // The policy still refuses something; its locations are in cleaned.transformed().as_str().
-        println!("{:?}", cleaned.refused());
+    let Admission::Refuse(refused) = policy.admit(pasted, &options)? else {
+        return Ok(());
+    };
+    let suggestion = suggest_cleaning(&policy, pasted, &refused, None, &options)?;
+    for found in suggestion.in_line() {
+        // Show the author each control that may have stood for a character, and where.
+        println!("U+{:04X} at byte {}", u32::from(found.scalar()), found.first().start);
+    }
+    if let (Some(recipe), Trial::Accepted) = (suggestion.recipe(), suggestion.trial()) {
+        // A suggestion grants nothing: only the admission of the cleaned text gives accepted text.
+        let cleaned = clean(recipe, &policy, pasted, &options)?;
+        println!("{:?}", cleaned.accepted().map(|accepted| accepted.as_str()));
     }
     Ok(())
 }
@@ -83,20 +90,32 @@ The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+
 
 There is no operation that removes everything a policy refuses, because a refusal can name a whole word, a length or a repertoire that no deletion fixes. There is no dehyphenation of line-end hyphens, which needs a dictionary and a language; no lossy decoding; and no emoji removal.
 
+## Suggested cleaning
+
+The suggestion is decided once, in the library, so the command, the debugger and any other client propose the same thing. `suggest_cleaning` takes the input, the policy, its refusal and the call's `Options`, and gives:
+
+- a recipe for what an operation fixes: a control at the start or end of a line, an object replacement character, a blank substitute or a word joiner is removed; a control inside a line, a tab or BELL is replaced with a space and VERTICAL TAB, NEL and the line and paragraph separators with a line feed; direction controls, hidden tag text and unexpected invisible characters go by their selectors; full-width forms, styled letters, doubled spaces and line breaks the policy refuses get `fold-width`, `nfkc`, `collapse-spaces` and a space; a ligature the policy refuses is spelled as letters, and nothing the policy accepts is changed;
+- a different byte-order-mark reading for a U+FEFF at the very start of a file's bytes, its encoding signature, as `--bom strip-encoded-signature`; in a string, such as copied text, a U+FEFF is an invisible character like any other;
+- the cases a person must judge: a refused direction mark controls reading order, so it gets no removal but the repair to choose on purpose, or under a policy that repairs nothing, such as `source@1`, the check with marks permitted for reviewed localization data; a byte-order mark before `#!`, which stops the script from running, gets advice to save the file without it;
+- each control it replaces with a space because it stands inside a line, with where it first does, how many times, and the character it often stands for, `]` for END OF TEXT;
+- what trying it gave: accepted, still refused with the refusal that names what no operation fixes, such as a word in another writing system, or not tried within the caps.
+
+A refusal keeps its first 64 violations, but a selector takes every occurrence of its scalars. The suggestion therefore checks each operation against the whole text: a control that stands inside a line anywhere, even past the 64th violation, is replaced with a space everywhere. It then tries the proposal under the policy and, while the policy still refuses something an operation fixes, adds that operation and tries again, at most four times. Where the caps do not allow the whole text to be checked, it proposes no recipe and says so. [`suggest_cleaning` in transform/suggest.rs](../src/transform/suggest.rs) · [transform_suggest.rs](../tests/transform_suggest.rs)
+
 ## Recipes for copied text
 
-These recipes give the accepted text a writer wanted from typical copied text. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens and hyphen variants: `--policy prose@1 --permit controls-except-lf@1 --reject controls-except-tab-lf@1 --repair soft-hyphens@1 --repair hyphen-variants@1 --permit line-end-whitespace@1`. It leaves NO-BREAK SPACE and NARROW NO-BREAK SPACE as they are, since French puts them before `:`, `;`, `?` and `!` and inside quotation marks, where an ordinary space would let a line break. The commit policy is the same without the last `--permit`, so it trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs) · [The same cases through the command in transform_cli.rs](../tests/transform_cli.rs)
+Check copied text against the field's policy first, and run what its refusal suggests: the suggestion covers what the policy refuses, and only that. Ligatures, curly quotes, dashes and the ellipsis are the writer's choice, not the policy's, so add `--nfkc` or `--ascii-punctuation` yourself where you want them. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens and hyphen variants: `--policy prose@1 --permit controls-except-lf@1 --reject controls-except-tab-lf@1 --repair soft-hyphens@1 --repair hyphen-variants@1 --permit line-end-whitespace@1`. It leaves NO-BREAK SPACE and NARROW NO-BREAK SPACE as they are, since French puts them before `:`, `;`, `?` and `!` and inside quotation marks, where an ordinary space would let a line break. The commit policy is the same without the last `--permit`, so it trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs) · [The same cases through the command in transform_cli.rs](../tests/transform_cli.rs)
 
-| Source | Markdown or commit message | Label (`label@1`) |
+| Source | Markdown or commit message: suggested, then by choice | Label (`label@1`) |
 | --- | --- | --- |
-| PDF: U+0003, FORM FEED, ligatures, doubled spaces | `--remove controls-except-tab-line-endings --nfkc --collapse-spaces` | `--nfkc` |
-| Word: U+2028, curly quotes, dashes | `--replace U+2028=LF`; add `--ascii-punctuation` for a commit message | `--ascii-punctuation` |
-| Word line break and table cell: VERTICAL TAB, BELL | `--replace U+000B=LF --remove U+0007` | None needed |
-| Web: TAB, en dash, ellipsis | None needed, since both policies allow TAB; `--replace U+0009=SPACE` under plain `prose@1`; add `--ascii-punctuation` for a commit message | `--ascii-punctuation` |
-| Email: em dash | None needed; `--ascii-punctuation` for a commit message | None needed |
-| Spreadsheet cell: TAB | `--remove U+0009` | None needed |
+| PDF: U+0003 for a `]` inside a line, FORM FEED, ligatures, doubled spaces | `--remove U+000C --replace U+0003=SPACE`, with `=U+005D` for the `]`; add `--nfkc --collapse-spaces` | Nothing refused: the policy repairs the ligatures |
+| Word: U+2028, curly quotes, dashes | `--replace U+2028=LF`; add `--ascii-punctuation` for a commit message | Nothing refused; add `--ascii-punctuation` |
+| Word line break and table cells: VERTICAL TAB, BELL | `--replace U+0007=SPACE --replace U+000B=LF` | `--replace U+0007=SPACE --replace U+000B=LF --replace U+000A=SPACE --collapse-spaces` |
+| Web: TAB, en dash, ellipsis | Nothing refused, since both policies allow TAB; under plain `prose@1`, `--replace U+0009=SPACE`; add `--ascii-punctuation` for a commit message | Nothing refused; add `--ascii-punctuation` |
+| Email: em dash | Nothing refused; add `--ascii-punctuation` for a commit message | Nothing refused |
+| Spreadsheet row: TAB between cells | Nothing refused; under plain `prose@1`, `--replace U+0009=SPACE` | `--replace U+0009=SPACE` |
 
-These samples end each cell with its control, so removing it loses nothing. Where a tab or BELL separates two cells or columns, as in `Ada` TAB `Analyst`, replace it instead, with `--replace U+0009=SPACE` or `--replace U+0007=SPACE`; removing it glues the cells, and the change list says the control may have stood for a character. The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
+A tab or BELL between cells becomes a space, so the cells stay apart; removing it would glue them, and the change list would say the control may have stood for a character. A control at the end of a cell or line stood for nothing, and the suggestion removes it. The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
 
 ## The change view
 
@@ -115,7 +134,7 @@ Changes are in position order and their original ranges do not overlap. Applying
 A recipe's experimental text form names the edition and the operations in order, separate from the `tp1:` policy string:
 
 ```text
-tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=controls-except-tab-line-endings,replace=U+2028>U+000A,collapse-spaces
+tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+000C,replace=U+0003>U+005D,replace=U+2028>U+000A,collapse-spaces
 ```
 
 Only the canonical spelling parses: scalars in upper case and, in a selector, in scalar order. A recipe holds at most 64 operations, and a scalar list or replacement at most 64 scalars.

@@ -1,0 +1,323 @@
+//! `suggest_cleaning`: what a refusal suggests doing, decided once for the command, the debugger
+//! and any other client. Each operation is checked against every occurrence in the text, not
+//! only the violations a refusal keeps, and the proposal is tried under the policy.
+#![cfg(all(feature = "edition-u18", feature = "emoji-data"))]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use text_policy::transform::{
+    Manual, Operation, Recipe, Selector, Suggestion, Trial, clean, suggest_cleaning,
+};
+use text_policy::{
+    Action, Admission, BomMode, Edition, Input, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Refused, Repertoire, RuleId,
+};
+
+const EDITION: Edition = Edition::U18_0_2026;
+
+fn preset(preset: PresetId) -> Policy {
+    PolicyBuilder::new(EDITION).preset(preset).build().unwrap()
+}
+
+fn refusal(policy: &Policy, text: &str) -> Refused {
+    match policy
+        .admit(text, &Options::for_max_input(1 << 20))
+        .unwrap()
+    {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("accepted {:?}", accepted.as_str()),
+    }
+}
+
+fn suggest(policy: &Policy, text: &str) -> Suggestion {
+    let refused = refusal(policy, text);
+    suggest_cleaning(
+        policy,
+        text,
+        &refused,
+        None,
+        &Options::for_max_input(1 << 20),
+    )
+    .unwrap()
+}
+
+fn scalars(list: &[char]) -> Selector {
+    Selector::scalars(list.iter().copied()).unwrap()
+}
+
+/// A control inside a line, which may have stood for a character, becomes a space and is named
+/// with where it is and what it often stands for; one at the start of a line goes.
+#[test]
+fn a_control_inside_a_line_becomes_a_space_and_one_at_a_line_start_goes() {
+    let text = "Results\nThe system was tuned [1\u{3} and the effect was small.\n\u{C}Page 2\n";
+    let suggestion = suggest(&preset(PresetId::PROSE_V1), text);
+    assert_eq!(
+        suggestion.added(),
+        [
+            Operation::Remove(scalars(&['\u{C}'])),
+            Operation::Replace(scalars(&['\u{3}']), " ".into()),
+        ]
+    );
+    let [found] = suggestion.in_line() else {
+        panic!("{:?}", suggestion.in_line());
+    };
+    assert_eq!(found.scalar(), '\u{3}');
+    assert_eq!(
+        &text[..found.first().start],
+        "Results\nThe system was tuned [1"
+    );
+    assert_eq!((found.count(), found.example()), (1, Some(']')));
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+    assert!(suggestion.ingress().is_none() && suggestion.manual().is_empty());
+}
+
+/// A refusal keeps its first 64 violations, but a selector takes every occurrence: a form feed
+/// that starts 70 lines and stands once inside a word is replaced with a space everywhere, never
+/// deleted, and what the refusal did not keep, a control and a direction override after the
+/// 64th violation, is found by trying the proposal and added.
+#[test]
+fn every_occurrence_counts_not_only_the_violations_a_refusal_keeps() {
+    let mut text: String = (0..70).map(|i| format!("\u{C}Page {i}\n")).collect();
+    text.push_str("see [3\u{3} and the e\u{C}ffect\nhidden \u{202E} override\n");
+    let policy = preset(PresetId::PROSE_V1);
+    let refused = refusal(&policy, &text);
+    assert!(refused.is_truncated());
+    assert!(
+        refused
+            .violations()
+            .iter()
+            .all(|v| v.reason().kind().and_then(|k| k.scalar()) == Some('\u{C}'))
+    );
+    let suggestion = suggest(&policy, &text);
+    assert_eq!(
+        suggestion.added(),
+        [
+            Operation::Remove(Selector::DirectionControls),
+            Operation::Replace(scalars(&['\u{3}']), " ".into()),
+            Operation::Replace(scalars(&['\u{C}']), " ".into()),
+        ]
+    );
+    let found: Vec<(char, usize)> = suggestion
+        .in_line()
+        .iter()
+        .map(|found| (found.scalar(), found.count()))
+        .collect();
+    assert_eq!(found, [('\u{3}', 1), ('\u{C}', 1)]);
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+    // The recipe the suggestion tried is the one a client runs, and the policy accepts its text.
+    let recipe = suggestion.recipe().unwrap();
+    let cleaned = clean(
+        recipe,
+        &policy,
+        text.as_str(),
+        &Options::for_max_input(1 << 20),
+    )
+    .unwrap();
+    assert!(cleaned.accepted().is_some());
+}
+
+/// A leading U+FEFF of a file's bytes is its encoding signature: the suggestion reads it as one,
+/// with no operation, unless it stands before `#!`, where the file must be saved without it. In a
+/// string, such as copied text, it is an invisible character like any other.
+#[test]
+fn a_leading_byte_order_mark_is_read_as_the_signature_except_before_a_shebang() {
+    let policy = preset(PresetId::SOURCE_V1)
+        .into_builder()
+        .bom(BomMode::Text)
+        .build()
+        .unwrap();
+    let options = Options::for_max_input(4096);
+    let suggest_bytes = |text: &str| {
+        let bytes = text.as_bytes();
+        let refused = match policy.admit(Input::Utf8Bytes(bytes), &options).unwrap() {
+            Admission::Refuse(refused) => refused,
+            Admission::Pass(_) => panic!("accepted"),
+        };
+        suggest_cleaning(&policy, Input::Utf8Bytes(bytes), &refused, None, &options).unwrap()
+    };
+    let csv = "\u{FEFF}Name,Score\r\nAda,10\r\n";
+    let suggestion = suggest_bytes(csv);
+    assert_eq!(suggestion.ingress(), Some(BomMode::StripEncodedSignature));
+    assert!(suggestion.recipe().is_none(), "{:?}", suggestion.added());
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+
+    let suggestion = suggest_bytes("\u{FEFF}#!/bin/sh\necho hi\n");
+    assert_eq!(suggestion.ingress(), None);
+    assert_eq!(suggestion.manual(), [Manual::SignatureBeforeShebang]);
+    assert!(suggestion.recipe().is_none(), "{:?}", suggestion.added());
+
+    let suggestion = suggest(&policy, csv);
+    assert_eq!(suggestion.ingress(), None);
+    assert_eq!(
+        suggestion.added(),
+        [Operation::Remove(Selector::UnexpectedInvisibles)]
+    );
+}
+
+/// A refused direction mark gets no removal: a person checks the reading and chooses the repair
+/// on purpose, or permits marks where the policy repairs nothing.
+#[test]
+fn a_refused_direction_mark_is_for_a_person_to_judge() {
+    let name = "\u{05D3}\u{05D5}\u{200F}\u{05D3}";
+    let suggestion = suggest(&preset(PresetId::LABEL_V1), name);
+    assert_eq!(
+        suggestion.manual(),
+        [Manual::DirectionMarks {
+            action: Action::Repair
+        }]
+    );
+    assert!(suggestion.recipe().is_none());
+    let source = preset(PresetId::SOURCE_V1);
+    let suggestion = suggest(&source, &format!("let s = \"{name}\";\n"));
+    assert_eq!(
+        suggestion.manual(),
+        [Manual::DirectionMarks {
+            action: Action::Permit
+        }]
+    );
+    assert!(
+        suggestion
+            .added()
+            .iter()
+            .all(|operation| !matches!(operation, Operation::Remove(Selector::DirectionMarks)))
+    );
+}
+
+/// A ligature the policy refuses is spelled as letters, and the suggestion says so; one the
+/// policy admits is left alone.
+#[test]
+fn a_refused_ligature_is_spelled_as_letters() {
+    let policy = preset(PresetId::PROSE_V1)
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::CYRILLIC_TEXT_V1)))
+        .build()
+        .unwrap();
+    let suggestion = suggest(&policy, "\u{0434}\u{FB02}\u{0434}\u{3}x");
+    assert_eq!(suggestion.spelled(), ['\u{FB02}']);
+    assert!(
+        suggestion
+            .added()
+            .contains(&Operation::Replace(scalars(&['\u{FB02}']), "fl".into()))
+    );
+    let suggestion = suggest(&preset(PresetId::PROSE_V1), "\u{FB02}ow\u{3}x");
+    assert!(suggestion.spelled().is_empty());
+}
+
+/// Past the caps the suggestion cannot check every occurrence, so it proposes nothing and says
+/// why, rather than a deletion it could not check.
+#[test]
+fn past_the_caps_nothing_destructive_is_suggested() {
+    let policy = preset(PresetId::PROSE_V1);
+    let text = format!("{}\u{3}x\n", "a".repeat(100));
+    let refused = refusal(&policy, &text);
+    let suggestion = suggest_cleaning(
+        &policy,
+        text.as_str(),
+        &refused,
+        None,
+        &Options::for_max_input(16),
+    )
+    .unwrap();
+    assert!(matches!(suggestion.trial(), Trial::Unchecked(_)));
+    assert!(suggestion.recipe().is_none() && suggestion.added().is_empty());
+}
+
+/// After a cleaning the policy refused, the suggestion keeps the reader's operations first and
+/// adds its own, and suggests nothing when it would add nothing.
+#[test]
+fn after_a_refused_cleaning_the_suggestion_adds_to_the_recipe() {
+    let policy = preset(PresetId::LABEL_V1);
+    let text = "Ada  Lovelace\u{3}x";
+    let options = Options::for_max_input(4096);
+    let prior = Recipe::new(EDITION, vec![Operation::CollapseSpaces]).unwrap();
+    let cleaned = clean(&prior, &policy, text, &options).unwrap();
+    let still = cleaned.refused().unwrap();
+    let suggestion = suggest_cleaning(&policy, text, still, Some(&prior), &options).unwrap();
+    assert_eq!(
+        suggestion.recipe().unwrap().operations(),
+        [
+            Operation::CollapseSpaces,
+            Operation::Replace(scalars(&['\u{3}']), " ".into()),
+        ]
+    );
+    assert_eq!(
+        suggestion.added(),
+        [Operation::Replace(scalars(&['\u{3}']), " ".into())]
+    );
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+
+    // A word in another writing system has no operation: nothing to add.
+    let latin = policy
+        .clone()
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .build()
+        .unwrap();
+    let cleaned = clean(&prior, &latin, "\u{0434}a  b", &options).unwrap();
+    let suggestion = suggest_cleaning(
+        &latin,
+        "\u{0434}a  b",
+        cleaned.refused().unwrap(),
+        Some(&prior),
+        &options,
+    )
+    .unwrap();
+    assert!(suggestion.is_empty());
+    assert_eq!(*suggestion.trial(), Trial::Nothing);
+}
+
+/// What a proposal cannot fix is what trying it still refuses, named by the refusal it gives.
+#[test]
+fn what_no_operation_fixes_is_left_in_the_trial() {
+    let policy = preset(PresetId::LABEL_V1)
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .build()
+        .unwrap();
+    let suggestion = suggest(&policy, "\u{05D3}\u{05D5}\u{202E}x");
+    assert_eq!(
+        suggestion.added(),
+        [Operation::Remove(Selector::DirectionControls)]
+    );
+    let Trial::Refused(still) = suggestion.trial() else {
+        panic!("{:?}", suggestion.trial());
+    };
+    // The word in another writing system is left, and the direction control is gone.
+    let left: Vec<_> = still.counts().map(|(subject, _)| subject).collect();
+    assert!(left.contains(&text_policy::Subject::Repertoire), "{left:?}");
+    assert!(
+        !left.contains(&text_policy::Subject::Rule(RuleId::BIDI_CONTROLS_V1)),
+        "{left:?}"
+    );
+}
+
+/// The example in cleaning.md, as written there.
+fn paste(pasted: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()?;
+    let options = Options::for_max_input(64 * 1024);
+    let Admission::Refuse(refused) = policy.admit(pasted, &options)? else {
+        return Ok(());
+    };
+    let suggestion = suggest_cleaning(&policy, pasted, &refused, None, &options)?;
+    for found in suggestion.in_line() {
+        // Show the author each control that may have stood for a character, and where.
+        println!(
+            "U+{:04X} at byte {}",
+            u32::from(found.scalar()),
+            found.first().start
+        );
+    }
+    if let (Some(recipe), Trial::Accepted) = (suggestion.recipe(), suggestion.trial()) {
+        // A suggestion grants nothing: only the admission of the cleaned text gives accepted text.
+        let cleaned = clean(recipe, &policy, pasted, &options)?;
+        println!("{:?}", cleaned.accepted().map(|accepted| accepted.as_str()));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_guide_example_runs() {
+    paste("see [1\u{3} and\n").unwrap();
+    paste("plain text\n").unwrap();
+}

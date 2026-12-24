@@ -168,7 +168,7 @@ GitHub annotations give only the length, since a bot that reads the annotations 
 
 ## Clean pasted text
 
-Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy; a refusal ends with the `clean` command that removes or replaces what it names:
+Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy; a refusal ends with the `clean` command that fixes what it names, which is the cleaning every client suggests:
 
 ```sh
 text-inspect --policy prose@1 draft.txt
@@ -176,21 +176,22 @@ text-inspect --policy prose@1 draft.txt
 
 ```text
 draft.txt: prose@1: refused: 2 places
-draft.txt:2:27: error[controls-except-lf@1]: U+0003 END OF TEXT
+draft.txt:2:24: error[controls-except-lf@1]: U+0003 END OF TEXT
 draft.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)
   to preview a cleaning: text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=SPACE draft.txt
-  U+0003 END OF TEXT at 2:27 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the command writes a space there; for ], write --replace U+0003=U+005D
+  U+0003 END OF TEXT at 2:24 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the command writes a space there; for ], write --replace U+0003=U+005D
 ```
 
-The FORM FEED at the start of a line is removed; the END OF TEXT inside a line, which stood for a `]`, is replaced, since deleting it would lose the character. Run that line, or the one with `--replace U+0003=U+005D`, to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was:
+The FORM FEED at the start of a line is removed; the END OF TEXT inside a line, which stood for a `]`, is replaced, since deleting it would lose the character. Run that line, or the one with `--replace U+0003=U+005D`, to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was: check the pasted file, run the command it suggests with `-o`, and copy the result only when that succeeds:
 
 ```sh
 xclip -o -selection clipboard > pasted.txt
-text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings --replace U+2028=LF \
+text-inspect --policy prose@1 pasted.txt
+text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=U+005D \
   -o cleaned.txt pasted.txt && xclip -i -selection clipboard cleaned.txt
 ```
 
-A cleaning never decides by itself: the policy checks the whole result. Ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`. [Cleaning](cleaning.md)
+A cleaning never decides by itself: the policy checks the whole result. The suggestion fixes only what the policy refuses; ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`, for you to add. [Cleaning](cleaning.md)
 
 ## Check the clipboard before you paste
 

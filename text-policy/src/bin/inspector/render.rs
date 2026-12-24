@@ -13,7 +13,7 @@ use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
     write_json,
 };
-use text_policy::transform::{Recipe, Transformed};
+use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
     Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
@@ -1765,21 +1765,27 @@ pub(super) fn changed_lines(
     }
 }
 
-/// A refusal's next step: a command to run as it stands, and what a reader needs to know about
-/// it.
+/// A refusal's next step, from the library's suggestion: a command to run as it stands, what a
+/// reader needs to know about it, and the cases to judge by hand.
 pub(super) struct Hint {
-    /// The command, quoted for a shell.
-    pub(super) command: String,
+    /// The command, quoted for a shell; `None` when the suggestion has none.
+    pub(super) command: Option<String>,
     /// Whether it checks the text again, rather than previewing a cleaning.
     pub(super) check_only: bool,
-    /// Each control inside a line the command replaces with a space instead of deleting it, and
-    /// where it is in the input.
-    pub(super) in_line: Vec<(char, Range<usize>)>,
+    /// Each control the command replaces with a space, instead of deleting it, because it stands
+    /// inside a line: where it first does in the input, when the report can locate it, how many
+    /// times, and the character it often stands for.
+    pub(super) in_line: Vec<(char, Option<usize>, usize, Option<char>)>,
     /// Each ligature the policy refuses, which the command spells as letters.
-    pub(super) ligatures: Vec<char>,
+    pub(super) spelled: Vec<char>,
+    /// The cases to judge by hand.
+    pub(super) manual: Vec<Manual>,
     /// What the policy would still refuse after the command, place counts by subject; empty when
     /// it would accept, `None` when the command could not be tried within the caps.
     pub(super) remains: Option<Vec<String>>,
+    /// Whether no cleaning is suggested because checking one against the whole text needs more
+    /// than the caps allow.
+    pub(super) unchecked: bool,
 }
 
 /// `mixed-script-words@1 (1 place)`, ...: what a refusal holds, by the subject of each place.
@@ -2689,23 +2695,19 @@ pub(super) fn admission(
                     } else if let Some(hint) = report_of.hint {
                         hint_lines(out, args, &mut locator, edition, hint)?;
                     }
-                    if signature_at_start(refused)
-                        && change_list::before_shebang(&change_list::located_chars(
-                            args.encoding,
-                            input,
-                        ))
-                    {
-                        writeln!(
-                            out,
-                            "  the byte-order mark stands before #!, where it stops the script \
-                             from running: save the file without it, as UTF-8 without a signature"
-                        )?;
-                    }
-                    if refused.violations().iter().any(|violation| {
-                        matches!(violation.reason(), Reason::Rule { id, .. }
-                            if *id == RuleId::DIRECTION_MARKS_V1)
-                    }) {
-                        writeln!(out, "  {}", direction_mark_hint(args, policy, source))?;
+                    for manual in report_of.hint.map_or(&[][..], |hint| &hint.manual) {
+                        match manual {
+                            Manual::SignatureBeforeShebang => writeln!(
+                                out,
+                                "  the byte-order mark stands before #!, where it stops the \
+                                 script from running: save the file without it, as UTF-8 without \
+                                 a signature"
+                            )?,
+                            Manual::DirectionMarks { action } => {
+                                writeln!(out, "  {}", direction_mark_hint(args, *action, source))?;
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -2852,22 +2854,12 @@ fn limited_counts(out: &mut impl Write, policy: &Policy, counts: &Counts) -> fmt
     Ok(())
 }
 
-/// Whether a rule refused U+FEFF at the very start of the input.
-fn signature_at_start(refused: &Refused) -> bool {
-    refused.violations().iter().any(|violation| {
-        violation.reason().kind().and_then(MatchKind::scalar) == Some('\u{FEFF}')
-            && location_range(&violation.location()).is_some_and(|range| range.start == 0)
-    })
-}
-
 /// What to do about a refused direction mark, which no cleaning removes in one command: check how
 /// the text reads without it and, where removing it is right, choose that on purpose with the
-/// policy's repair; a policy that repairs nothing, such as `source@1`, keeps marks only in
-/// reviewed localization data, by permitting them there.
-fn direction_mark_hint(args: &Args, policy: &Policy, source: &Source<'_>) -> String {
-    let repairs = policy
-        .rules()
-        .any(|(_, action)| action == text_policy::Action::Repair);
+/// policy's repair; under a policy that repairs nothing, such as `source@1`, the suggestion's
+/// `action` permits marks instead, for reviewed localization data.
+fn direction_mark_hint(args: &Args, action: text_policy::Action, source: &Source<'_>) -> String {
+    let repairs = action == text_policy::Action::Repair;
     let mut words: Vec<&[u8]> = vec![b"text-inspect"];
     // The policy options as given, less any action they set for direction-marks@1.
     let mut given = args.policy_args.iter().peekable();
@@ -2933,24 +2925,54 @@ fn hint_lines(
     edition: Edition,
     hint: &Hint,
 ) -> fmt::Result {
+    if hint.unchecked {
+        writeln!(
+            out,
+            "  no cleaning is suggested: checking one against the whole text needs more than the \
+             caps allow"
+        )?;
+    }
+    let Some(command) = &hint.command else {
+        return Ok(());
+    };
     let what = if hint.check_only {
         "to check it with the byte-order mark read as the file's signature"
     } else {
         "to preview a cleaning"
     };
-    writeln!(out, "  {what}: {}", hint.command)?;
-    for (c, range) in &hint.in_line {
-        let Position { line, column } = locator.at(range.start);
-        writeln!(
-            out,
-            "  {} at {line}:{column} is inside a line, where it may have stood for a character, \
-             such as ] in text from a PDF: the command writes a space there; for ], write \
-             --replace U+{:04X}=U+005D",
-            scalar_label(edition, *c),
-            u32::from(*c)
-        )?;
+    writeln!(out, "  {what}: {command}")?;
+    for &(c, at, count, example) in &hint.in_line {
+        let place = match at {
+            Some(at) => {
+                let Position { line, column } = locator.at(at);
+                format!(" at {line}:{column}")
+            }
+            None => String::new(),
+        };
+        let more = match count {
+            1 => String::new(),
+            2 => " and 1 other place".to_owned(),
+            _ => format!(" and {} other places", count - 1),
+        };
+        let label = scalar_label(edition, c);
+        let hex = u32::from(c);
+        match example {
+            Some(example) => writeln!(
+                out,
+                "  {label}{place}{more} is inside a line, where it may have stood for a \
+                 character, such as {example} in text from a PDF: the command writes a space \
+                 there; for {example}, write --replace U+{hex:04X}=U+{:04X}",
+                u32::from(example)
+            )?,
+            None => writeln!(
+                out,
+                "  {label}{place}{more} is inside a line, where it may have stood for a \
+                 character: the command writes a space there; to write that character instead, \
+                 use --replace U+{hex:04X}=U+XXXX with its code point"
+            )?,
+        }
     }
-    for c in &hint.ligatures {
+    for c in &hint.spelled {
         writeln!(
             out,
             "  the policy refuses {}, so the command spells it as letters",

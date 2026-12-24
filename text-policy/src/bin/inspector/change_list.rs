@@ -1,12 +1,12 @@
 //! What a policy check or a cleaning changed, in position order and plain words, and the
-//! `clean` command that would remove what a policy refused.
+//! `clean` options that ask for a suggested cleaning.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
+use text_policy::Edition;
 use text_policy::changes::{Change, Changes};
 use text_policy::transform::{Operation, Selector};
-use text_policy::{Edition, Location, MatchKind, Reason, Refused, RuleId};
 
 use super::InputEncoding;
 
@@ -156,225 +156,28 @@ pub(super) fn located_chars(encoding: InputEncoding, input: &[u8]) -> Vec<(usize
     }
 }
 
-/// Whether the control at `offset` of `text`, with any controls beside it, stands inside a line
-/// and touches a character other than a space: there it often stood for a character, such as
-/// U+0003 for a `]` in text copied from a PDF, so deleting it can glue words or lose a
-/// character. The rule `Change::may_stand_for_character` applies to a removal.
-fn inside_a_line(text: &[(usize, char)], offset: usize) -> bool {
-    // General_Category Cc, which Unicode's stability policy fixes.
-    let control = |c: char| matches!(c, '\0'..='\u{1F}' | '\u{7F}'..='\u{9F}');
-    let line_break = |c: char| matches!(c, '\n' | '\r');
-    let run = |c: char| control(c) && !line_break(c);
-    let Ok(at) = text.binary_search_by_key(&offset, |&(start, _)| start) else {
-        return false;
-    };
-    let mut first = at;
-    while first > 0 && text.get(first - 1).is_some_and(|&(_, c)| run(c)) {
-        first -= 1;
-    }
-    let mut last = at;
-    while text.get(last + 1).is_some_and(|&(_, c)| run(c)) {
-        last += 1;
-    }
-    let before = first
-        .checked_sub(1)
-        .and_then(|i| text.get(i))
-        .map(|&(_, c)| c);
-    let after = text.get(last + 1).map(|&(_, c)| c);
-    let inside = |c: Option<char>| c.is_some_and(|c| !line_break(c));
-    let visible = |c: Option<char>| c.is_some_and(|c| c != ' ' && !control(c));
-    inside(before) && inside(after) && (visible(before) || visible(after))
-}
-
-/// The Latin ligatures NFKC spells as letters, with their letters, for a hint whose policy
-/// refuses one. Compatibility decompositions never change, under Unicode's stability policy.
-const LIGATURES: [(char, &str); 7] = [
-    ('\u{FB00}', "U+0066+U+0066"),
-    ('\u{FB01}', "U+0066+U+0069"),
-    ('\u{FB02}', "U+0066+U+006C"),
-    ('\u{FB03}', "U+0066+U+0066+U+0069"),
-    ('\u{FB04}', "U+0066+U+0066+U+006C"),
-    ('\u{FB05}', "U+0073+U+0074"),
-    ('\u{FB06}', "U+0073+U+0074"),
-];
-
-/// What a refusal suggests doing: the `clean` operations that would remove or replace what it
-/// names, where a selector says it unambiguously, and whether to read a leading U+FEFF as the
-/// file's signature instead.
-#[derive(Default)]
-pub(super) struct Suggestion {
-    /// `clean` options and their values.
-    pub(super) operations: Vec<String>,
-    /// `--bom strip-encoded-signature`: a rule refused U+FEFF at the very start, the byte-order
-    /// mark that marks a file's encoding.
-    pub(super) strip_signature: bool,
-    /// Each control inside a line, which the operations replace with a space instead of deleting,
-    /// with its place in the input.
-    pub(super) in_line: Vec<(char, Range<usize>)>,
-    /// Each ligature the policy refuses, which the operations spell as letters.
-    pub(super) ligatures: Vec<char>,
-}
-
-/// What `refused` suggests for `text`, the input's characters, or `None` when nothing it names
-/// has an operation. A control inside a line is replaced with a space, never deleted, since it
-/// may have stood for a character; a tab or BELL, which separated cells, becomes a space, and a
-/// Word line break (VT) or NEL a line feed. A ligature the policy refuses is spelled as letters;
-/// the hint fixes what the policy refuses and nothing more.
-pub(super) fn suggested_operations(
-    refused: &Refused,
-    text: &[(usize, char)],
-) -> Option<Suggestion> {
-    let mut suggestion = Suggestion::default();
-    let mut scalars: Vec<char> = Vec::new();
-    let mut named: Vec<&'static str> = Vec::new();
-    let (mut separators, mut collapse, mut fold, mut nfkc, mut breaks) =
-        (Vec::new(), false, false, false, false);
-    for violation in refused.violations() {
-        // A refused ligature, by a rule or the repertoire, is spelled as letters.
-        if let Some(scalar) = violation.reason().kind().and_then(MatchKind::scalar)
-            && LIGATURES.iter().any(|&(ligature, _)| ligature == scalar)
-        {
-            if !suggestion.ligatures.contains(&scalar) {
-                suggestion.ligatures.push(scalar);
-            }
-            continue;
+/// `operation` as the `clean` options that ask for it, such as `--replace U+0003=SPACE`.
+pub(super) fn options(operation: &Operation) -> Vec<String> {
+    match operation {
+        Operation::Remove(selector) => vec!["--remove".to_owned(), selector.to_string()],
+        Operation::Replace(selector, replacement) => {
+            let with = match replacement.as_str() {
+                " " => "SPACE".to_owned(),
+                "\n" => "LF".to_owned(),
+                scalars => scalars
+                    .chars()
+                    .map(|c| format!("U+{:04X}", u32::from(c)))
+                    .collect::<Vec<_>>()
+                    .join("+"),
+            };
+            vec!["--replace".to_owned(), format!("{selector}={with}")]
         }
-        let Reason::Rule { id, kind } = violation.reason() else {
-            continue;
-        };
-        let scalar = kind.scalar();
-        let start = match violation.location() {
-            Location::Exact(span) | Location::Covering(span) => Some(span.start),
-            _ => None,
-        };
-        // Read as the file's signature, a byte-order mark is accepted, but before #! it stops a
-        // script from running: what to do there is to save the file without it, which the
-        // report says on its own line.
-        if scalar == Some('\u{FEFF}') && start == Some(0) {
-            suggestion.strip_signature = !before_shebang(text);
-            continue;
-        }
-        match *id {
-            RuleId::CONTROLS_V1
-            | RuleId::CONTROLS_EXCEPT_LF_V1
-            | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-            | RuleId::SOURCE_CONTROLS_V1 => match scalar {
-                // TAB and BEL separate columns and table cells: deleting them joins the words.
-                Some(c @ ('\t' | '\u{0007}')) => separators.push((c, "SPACE")),
-                // Word writes a manual line break as VT; NEL is a line break too.
-                Some(c @ ('\u{000B}' | '\u{0085}')) => separators.push((c, "LF")),
-                Some('\r' | '\n') | None => {}
-                Some(c) if start.is_some_and(|start| inside_a_line(text, start)) => {
-                    separators.push((c, "SPACE"));
-                    if let Location::Exact(span) = violation.location() {
-                        suggestion.in_line.push((c, span));
-                    }
-                }
-                Some(c) => scalars.push(c),
-            },
-            RuleId::OBJECT_REPLACEMENTS_V1
-            | RuleId::BLANK_SUBSTITUTES_V1
-            | RuleId::WORD_JOINERS_V1 => {
-                scalars.extend(scalar);
-            }
-            RuleId::BIDI_CONTROLS_V1 => named.push("direction-controls"),
-            // A direction mark controls reading order, so no cleaning removes it in one
-            // command: the report says to check the reading and to choose the repair on
-            // purpose.
-            RuleId::DIRECTION_MARKS_V1 => {}
-            RuleId::TAG_PAYLOADS_V1 => named.push("invalid-tags"),
-            RuleId::INVISIBLES_V1 if matches!(kind, MatchKind::TagPayload) => {
-                named.push("invalid-tags");
-            }
-            // A direction control is invisible too; the direction-control selector removes it.
-            RuleId::INVISIBLES_V1
-                if scalar.is_some_and(
-                    |c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'),
-                ) =>
-            {
-                named.push("direction-controls");
-            }
-            RuleId::INVISIBLES_V1 => named.push("unexpected-invisibles"),
-            RuleId::NONSTANDARD_SEPARATORS_V1 => match scalar {
-                Some(c @ ('\u{2028}' | '\u{2029}' | '\u{0085}')) => separators.push((c, "LF")),
-                Some(c) => separators.push((c, "SPACE")),
-                None => {}
-            },
-            RuleId::LINE_BREAKS_V1 => breaks = true,
-            RuleId::REPEATED_SPACES_V1 => collapse = true,
-            RuleId::WIDTH_FORMS_V1 => fold = true,
-            RuleId::STYLED_ALPHANUMERICS_V1 => nfkc = true,
-            _ => {}
-        }
+        Operation::CollapseSpaces => vec!["--collapse-spaces".to_owned()],
+        Operation::FoldWidth => vec!["--fold-width".to_owned()],
+        Operation::Nfkc => vec!["--nfkc".to_owned()],
+        Operation::AsciiPunctuation => vec!["--ascii-punctuation".to_owned()],
+        _ => Vec::new(),
     }
-    let args = &mut suggestion.operations;
-    // A selector takes every occurrence of its scalars, so a control that stands inside a line
-    // anywhere is replaced everywhere.
-    scalars.retain(|c| !separators.iter().any(|(replaced, _)| replaced == c));
-    scalars.sort_unstable();
-    scalars.dedup();
-    if !scalars.is_empty() {
-        let list: Vec<String> = scalars
-            .iter()
-            .map(|c| format!("U+{:04X}", u32::from(*c)))
-            .collect();
-        args.extend(["--remove".to_owned(), list.join("+")]);
-    }
-    // Each selector once, in the order of the selector list.
-    for name in Selector::names().filter(|name| named.contains(name)) {
-        args.extend(["--remove".to_owned(), name.to_owned()]);
-    }
-    separators.sort_unstable();
-    separators.dedup();
-    for (c, with) in separators {
-        args.extend([
-            "--replace".to_owned(),
-            format!("U+{:04X}={with}", u32::from(c)),
-        ]);
-    }
-    // A CR the policy would repair into a line feed is replaced too, or the CR LF of a line
-    // ending would leave a line break behind.
-    if breaks {
-        let selector = if text.iter().any(|&(_, c)| c == '\r') {
-            "U+000D+U+000A=SPACE"
-        } else {
-            "U+000A=SPACE"
-        };
-        args.extend(["--replace".to_owned(), selector.to_owned()]);
-        collapse = true;
-    }
-    // NFKC spells ligatures itself.
-    if nfkc {
-        suggestion.ligatures.clear();
-    }
-    suggestion.ligatures.sort_unstable();
-    for (ligature, letters) in LIGATURES {
-        if suggestion.ligatures.contains(&ligature) {
-            args.extend([
-                "--replace".to_owned(),
-                format!("U+{:04X}={letters}", u32::from(ligature)),
-            ]);
-        }
-    }
-    if args.is_empty() && !suggestion.strip_signature && !fold && !nfkc && !collapse {
-        return None;
-    }
-    for (wanted, flag) in [
-        (fold, "--fold-width"),
-        (nfkc, "--nfkc"),
-        (collapse, "--collapse-spaces"),
-    ] {
-        if wanted {
-            args.push(flag.to_owned());
-        }
-    }
-    suggestion.in_line.sort_by_key(|(_, span)| span.start);
-    Some(suggestion)
-}
-
-/// Whether `text`, the input's characters, starts with a byte-order mark directly before `#!`.
-pub(super) fn before_shebang(text: &[(usize, char)]) -> bool {
-    matches!(text, [(_, '\u{FEFF}'), (_, '#'), (_, '!'), ..])
 }
 
 /// `words` as one shell command line that a terminal shows safely: each word bare when it is
