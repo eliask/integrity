@@ -5656,6 +5656,45 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
     );
 }
 
+/// A byte-order mark before the #! of a script gets no advice to read it as the signature, which
+/// would pass a file the system cannot run as a script: the report says to save the file without
+/// it, in the hint line and in `what to do`.
+#[test]
+fn a_byte_order_mark_before_a_shebang_is_never_read_as_the_signature() {
+    let input = b"\xEF\xBB\xBF#!/bin/sh\necho hi\n";
+    let output = pipe(&["--policy", "source@1", "-"], input);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output),
+        "<stdin>: source@1: refused: 1 place\n\
+         <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
+         the byte-order mark stands before #!, where it stops the script from running: save the \
+         file without it, as UTF-8 without a signature\n"
+    );
+    let detail = text(&pipe(&["--policy", "source@1", "--detail", "-"], input)).to_owned();
+    assert!(!detail.contains("strip-encoded-signature"), "{detail}");
+    assert!(
+        detail.contains("what to do: Save the file without the byte-order mark"),
+        "{detail}"
+    );
+    // With another refusal, the cleaning keeps the mark as text and the advice stays.
+    let both = text(&pipe(
+        &["--policy", "source@1", "-"],
+        b"\xEF\xBB\xBF#!/bin/sh\necho a\xE2\x80\x8Bb\n",
+    ))
+    .to_owned();
+    assert!(!both.contains("strip-encoded-signature"), "{both}");
+    assert!(both.contains("save the file without it"), "{both}");
+    // Inspection warns.
+    let inspected = pipe(&["-"], input);
+    assert_eq!(inspected.status.code(), Some(1));
+    assert!(
+        text(&inspected).contains("warning[bom-before-shebang]"),
+        "{}",
+        text(&inspected)
+    );
+}
+
 /// Text that looks like UTF-16 read as UTF-8 says so, as the next step a refusal gives; an empty
 /// accepted value says how to require one; inspect --detail says how text after a direction
 /// override displays, escaped, and what to do.

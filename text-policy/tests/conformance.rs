@@ -309,6 +309,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             "<sub>" => DecompositionTag::Sub,
             "<circle>" => DecompositionTag::Circle,
             "<square>" => DecompositionTag::Square,
+            "<compat>" if (0x2160..=0x217F).contains(&cp) => DecompositionTag::Compat,
             _ => continue,
         };
         if !matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)
@@ -528,14 +529,24 @@ fn joiner_contexts_match_unicode_data() {
                     alone,
                     number_suffix || cursive_pair(c, beh),
                 ),
+                // BEH ZWJ ZWNJ BEH is the Arabic sequence that shows the first letter joined and
+                // the second alone.
                 (
                     Some(beh),
                     '\u{200C}',
                     Some(beh),
                     solid_open,
-                    number_suffix || mark(c) || cursive_pair(c, beh),
+                    number_suffix || mark(c) || cursive_pair(c, beh) || c == '\u{200D}',
                 ),
-                (None, '\u{200C}', Some(c), alone, cursive_pair(c, c)),
+                // Directly before a combining mark a ZWNJ is never debris; only a virama before it
+                // explains it there.
+                (
+                    None,
+                    '\u{200C}',
+                    Some(c),
+                    alone && !mark(c),
+                    cursive_pair(c, c),
+                ),
             ] {
                 text.extend(prefix);
                 text.push(c);
@@ -544,9 +555,11 @@ fn joiner_contexts_match_unicode_data() {
                 text.extend(suffix);
                 text.push(' ');
             }
+            // A ZWNJ directly before a combining mark is never debris and no letter context
+            // explains it: an Arabic vowel mark belongs before the joiner.
             for (suffix, debris, orthographic) in [
-                (None, alone, !alone && cursive_pair(beh, c)),
-                (Some(beh), solid_open, mark(c) || cursive_pair(beh, c)),
+                (None, alone && !mark(c), !alone && cursive_pair(beh, c)),
+                (Some(beh), solid_open, !mark(c) && cursive_pair(beh, c)),
             ] {
                 text.push(beh);
                 positions.push((text.len(), c, !debris && orthographic, debris));

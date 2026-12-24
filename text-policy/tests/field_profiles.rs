@@ -991,7 +991,7 @@ fn a_minimum_and_a_utf16_maximum_compose_and_round_trip() {
     assert_eq!(short, policy);
     assert_eq!(Policy::parse(policy.as_str()).unwrap(), policy);
     assert!(policy.as_str().contains(",graphemes=1..,"));
-    assert!(policy.as_str().contains(",utf16=..5:"));
+    assert!(policy.as_str().contains(",utf16=..5,"));
 
     assert_eq!(accepted(&policy, "Rene\u{0301}e").as_str(), "Ren\u{00E9}e");
     assert_eq!(
@@ -1074,6 +1074,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
+        (RuleId::WORD_JOINERS_V1, Repair),
     ];
     assert_eq!(label_rules, expected_label, "label@1");
 
@@ -1089,6 +1090,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::SOFT_HYPHENS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
+        (RuleId::WORD_JOINERS_V1, Reject),
     ];
     assert_eq!(source_rules, expected_source, "source@1");
 }

@@ -1,6 +1,6 @@
 //! Contextual predicates that several matchers, and the repairs' structural checks, share.
 
-use bounded_unicode::{MajorCategory, ScriptSet, VariationSequenceKind};
+use bounded_unicode::{JoiningType, MajorCategory, ScriptSet, VariationSequenceKind};
 
 use crate::{Class, Edition, Exhaustion};
 
@@ -25,6 +25,10 @@ pub(crate) enum NonJoinerContext {
     /// Beside a space, punctuation or an end of the text, where it cannot affect shaping:
     /// paste debris, which both `paste-debris@1` and `invisibles@1` match.
     Debris,
+    /// Directly before a combining mark, whatever is beyond it. Never debris: a spelling such as
+    /// a Hebrew meteg after a point puts the mark there on purpose, and deleting the non-joiner
+    /// would attach the mark elsewhere. `invisibles@1` recognises the spelling or refuses it.
+    BeforeMark,
     /// Between two letters that share a cursive-joining script, as in Persian spelling.
     Orthographic,
     /// Anywhere else.
@@ -33,11 +37,12 @@ pub(crate) enum NonJoinerContext {
 
 /// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners and the
 /// other characters `paste-debris@1` deletes. Every one of them beside a non-joiner is deleted
-/// with it, so a single repair pass leaves no debris behind. A soft hyphen is not among them: it
-/// stays unless `soft-hyphens@1` removed it in an earlier pass, so the test reads it as text.
+/// with it, so a single repair pass leaves no debris behind; a U+2060 the test reaches stands
+/// beside one of them or before a mark, so it is never in word-joining context. A soft hyphen is
+/// not among them: it stays unless `soft-hyphens@1` removed it in an earlier pass, so the test
+/// reads it as text.
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
-    matches!(scalar, '\u{200B}' | '\u{200C}')
-        || is_unconditional_paste_debris(scalar)
+    matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}')
         || edition.unicode().is_mark(scalar)
 }
 
@@ -83,13 +88,20 @@ impl NonJoinerScan {
         text: &str,
         end: usize,
     ) -> Result<NonJoinerContext, Exhaustion> {
+        let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
+        if rest
+            .chars()
+            .next()
+            .is_some_and(|next| edition.unicode().is_mark(next))
+        {
+            return Ok(NonJoinerContext::BeforeMark);
+        }
         if self
             .debris_side
             .is_none_or(|before| opens_text(edition, before))
         {
             return Ok(NonJoinerContext::Debris);
         }
-        let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
         // A run of marks and deletable characters is read once, however many non-joiners it has.
         let opens = match self.ahead {
             Some((stop, opens)) if end <= stop => opens,
@@ -151,35 +163,174 @@ pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet 
     set
 }
 
-pub(crate) const fn is_unconditional_paste_debris(scalar: char) -> bool {
-    matches!(scalar, '\u{2060}' | '\u{FEFF}')
+/// Scalars a U+200B's context test looks past on both sides: further U+200B and the
+/// characters `paste-debris@1` deletes wherever they stand next to one. A U+2060 beside a U+200B
+/// is never in word-joining context, so it is always among them.
+const fn in_zero_width_run(scalar: char) -> bool {
+    matches!(scalar, '\u{200B}' | '\u{2060}' | '\u{FEFF}')
 }
 
-/// Whether a U+200B after `prev` and before `rest` stands between Southeast Asian letters,
-/// past the characters `paste-debris@1` always deletes. A soft hyphen counts as the neighbour it
-/// is, since it stays in the text unless `soft-hyphens@1` removed it before this pass.
-pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) -> bool {
+/// Where a U+200B ZERO WIDTH SPACE stands, judged on the maximal run of U+200B, U+2060 and
+/// U+FEFF around it and the scalars on either side of that run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ZeroWidthSpaceContext {
+    /// The first U+200B of a run at a word break: between a Southeast Asian (`Thai`, `Khmr`,
+    /// `Laoo`, `Mymr`) letter or mark and a Southeast Asian letter, or between Japanese letters
+    /// (`Hani`, `Hira`, `Kana`, at least one of them kana).
+    WordBreak,
+    /// A later U+200B of such a run: one break is already marked, so it adds nothing.
+    RepeatedWordBreak,
+    /// The first U+200B of a run between two Hangul compatibility jamo, which it keeps apart
+    /// as separate letters.
+    JamoSeparation,
+    /// Anywhere else: paste debris, which both `paste-debris@1` and `invisibles@1` match.
+    Debris,
+}
+
+/// Classifies each U+200B of a text read from its start, one scalar at a time, keeping the
+/// context of the current run so a long run is read once.
+pub(crate) struct ZeroWidthSpaceScan {
+    /// The latest scalar outside a zero-width run.
+    before: Option<char>,
+    /// Where the current run ends and the scalar after it, once looked up.
+    after: Option<(usize, Option<char>)>,
+    /// Whether the current run already held a U+200B.
+    seen: bool,
+}
+
+impl ZeroWidthSpaceScan {
+    pub(crate) const fn new() -> Self {
+        Self {
+            before: None,
+            after: None,
+            seen: false,
+        }
+    }
+
+    /// Records `scalar` as read, after any classification at its position.
+    pub(crate) fn advance(&mut self, scalar: char) {
+        if in_zero_width_run(scalar) {
+            self.seen |= scalar == '\u{200B}';
+        } else {
+            self.before = Some(scalar);
+            self.after = None;
+            self.seen = false;
+        }
+    }
+
+    /// The context of the U+200B that ends at byte `end` of `text`.
+    pub(crate) fn classify(
+        &mut self,
+        edition: Edition,
+        text: &str,
+        end: usize,
+    ) -> Result<ZeroWidthSpaceContext, Exhaustion> {
+        let after = match self.after {
+            Some((stop, after)) if end <= stop => after,
+            _ => {
+                let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
+                let found = rest
+                    .char_indices()
+                    .find(|&(_, scalar)| !in_zero_width_run(scalar))
+                    .map_or((text.len(), None), |(offset, scalar)| {
+                        (end + offset, Some(scalar))
+                    });
+                self.after = Some(found);
+                found.1
+            }
+        };
+        let word_break = is_word_break(edition, self.before, after);
+        Ok(match (word_break, self.seen) {
+            (true, false) => ZeroWidthSpaceContext::WordBreak,
+            (true, true) => ZeroWidthSpaceContext::RepeatedWordBreak,
+            (false, false) if is_jamo_separation(self.before, after) => {
+                ZeroWidthSpaceContext::JamoSeparation
+            }
+            (false, _) => ZeroWidthSpaceContext::Debris,
+        })
+    }
+}
+
+/// Whether a zero-width space between `before` and `after`, the scalars outside its run, marks a
+/// word break: between a Southeast Asian letter or mark and a Southeast Asian letter (The Unicode
+/// Standard, sections 16.1 to 16.4 and 23.2), or between two Japanese letters, Han, hiragana or
+/// katakana, at least one of them kana (section 23.2, "Zero Width Space"). Between two Han
+/// ideographs it marks nothing a reader of Chinese or Japanese can tell, so it is no word break.
+fn is_word_break(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
+    let unicode = edition.unicode();
     let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
-    let prev_ok = prev.is_some_and(|ch| {
-        edition
-            .unicode()
-            .letter_scripts(ch)
-            .is_some_and(|s| s.intersects(se_asian))
-            || edition
-                .unicode()
-                .mark_scripts(ch)
-                .is_some_and(|s| s.intersects(se_asian))
-    });
-    prev_ok
-        && rest
-            .chars()
-            .find(|&next| !is_unconditional_paste_debris(next))
-            .is_some_and(|next| {
-                edition
-                    .unicode()
-                    .letter_scripts(next)
-                    .is_some_and(|s| s.intersects(se_asian))
-            })
+    let japanese = resolve_script_set(edition, &["Hani", "Hira", "Kana"]);
+    let kana = resolve_script_set(edition, &["Hira", "Kana"]);
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    let before_scripts = unicode
+        .letter_scripts(before)
+        .or_else(|| unicode.mark_scripts(before));
+    let after_scripts = unicode.letter_scripts(after);
+    let (Some(before_scripts), Some(after_scripts)) = (before_scripts, after_scripts) else {
+        return false;
+    };
+    (before_scripts.intersects(se_asian) && after_scripts.intersects(se_asian))
+        || (before_scripts.intersects(japanese)
+            && after_scripts.intersects(japanese)
+            && (before_scripts.intersects(kana) || after_scripts.intersects(kana)))
+}
+
+/// Whether `before` and `after` are both Hangul compatibility jamo (U+3131 to U+318E), between
+/// which a U+200B or U+2060 keeps two letters apart, as when spelling out letters (The Unicode
+/// Standard, section 18.6, Table 18-11).
+pub(crate) const fn is_jamo_separation(before: Option<char>, after: Option<char>) -> bool {
+    matches!(
+        (before, after),
+        (Some('\u{3131}'..='\u{318E}'), Some('\u{3131}'..='\u{318E}'))
+    )
+}
+
+/// Whether a U+2060 WORD JOINER between `before` and `after`, its immediate neighbours, joins two
+/// visible characters: neither is white space or default ignorable, `after` is not a combining
+/// mark, and they are not two Hangul compatibility jamo, which it keeps apart instead. A run of
+/// word joiners, or one beside a space, a line break or an edge of the text, is not;
+/// `paste-debris@1` deletes it.
+pub(crate) fn is_word_joining(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
+    let visible = |scalar: char| {
+        let classes = edition.classes(scalar);
+        !classes.contains(Class::WhiteSpace) && !classes.contains(Class::DefaultIgnorable)
+    };
+    !is_jamo_separation(before, after)
+        && before.is_some_and(visible)
+        && after.is_some_and(|next| visible(next) && !edition.unicode().is_mark(next))
+}
+
+/// Whether a U+200C or U+200D after `base`, the latest scalar that is not a combining mark, and
+/// directly before `next` puts an Arabic-script combining mark after the joiner, where it belongs
+/// before it: `base` is an Arabic-script letter that joins (Joining_Type D, R, L or C) and
+/// `next` an Arabic-script combining mark. The Unicode Standard leaves the display of that order
+/// undefined (section 9.2, "Joiners").
+pub(crate) fn is_mark_after_joiner(
+    edition: Edition,
+    base: Option<char>,
+    next: Option<char>,
+) -> bool {
+    let unicode = edition.unicode();
+    let arabic = resolve_script_set(edition, &["Arab"]);
+    base.is_some_and(|base| {
+        unicode
+            .letter_scripts(base)
+            .is_some_and(|scripts| scripts.intersects(arabic))
+            && matches!(
+                unicode.joining_type(base),
+                JoiningType::Dual
+                    | JoiningType::Right
+                    | JoiningType::Left
+                    | JoiningType::JoinCausing
+            )
+    }) && next.is_some_and(|next| {
+        unicode.is_mark(next)
+            && unicode
+                .mark_scripts(next)
+                .is_some_and(|scripts| scripts.intersects(arabic))
+    })
 }
 
 /// CJK punctuation that counts as CJK context for U+3000.

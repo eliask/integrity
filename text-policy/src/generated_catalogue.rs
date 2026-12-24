@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 30] = [
+pub(crate) static RULES: [RuleText; 31] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and a U+2060 between two visible characters, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
@@ -97,7 +97,7 @@ pub(crate) static RULES: [RuleText; 30] = [
         id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
         summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
-        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>",
+        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, and the Roman numerals U+2160 to U+217F",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the styled letters and digits with ordinary ones.",
@@ -195,8 +195,8 @@ pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "paste-debris@1",
         title: "Hidden paste characters",
-        summary: "Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass.",
-        description: "Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text",
+        summary: "Byte-order marks, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept.",
+        description: "Byte-order marks (U+FEFF); word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the hidden character. Retyping the word removes it.",
@@ -335,6 +335,17 @@ pub(crate) static RULES: [RuleText; 30] = [
         noun: "a Latin ligature",
         found: "contains a Latin ligature",
     },
+    RuleText {
+        id: "word-joiners@1",
+        title: "Word joiners",
+        summary: "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign.",
+        description: "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo",
+        content_label: None,
+        repair_effect: Some("removes them"),
+        next_step: "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word.",
+        noun: "a word joiner",
+        found: "contains a word joiner",
+    },
 ];
 
 /// In `PresetId::ALL` order.
@@ -343,19 +354,19 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks and word joiners. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
         title: "Multiline prose",
         summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
-        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants and soft hyphens. For CommonMark bodies, permit line-end whitespace.",
+        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace.",
     },
     PresetText {
         id: "source@1",
         title: "Literal source text",
-        summary: "For source code, configuration and other files checked as they are stored. Refuses every hidden or direction-changing character and terminal controls; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 
@@ -392,7 +403,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 16] = [
+pub(crate) static REASONS: [Explanation; 18] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -505,6 +516,20 @@ pub(crate) static REASONS: [Explanation; 16] = [
         noun: "a byte-order mark at the start",
         found: "starts with a byte-order mark",
     },
+    Explanation {
+        id: "match:mark_after_joiner",
+        explanation: "An invisible joiner before an Arabic vowel mark: the mark belongs before the joiner, and in this order how it shows is undefined.",
+        next_step: "Type the vowel mark before the joiner, or remove the joiner.",
+        noun: "a joiner before a vowel mark",
+        found: "contains a joiner before a vowel mark",
+    },
+    Explanation {
+        id: "match:repeated_word_break",
+        explanation: "A second zero-width space at a word break, where the first already marks the break.",
+        next_step: "Keep one zero-width space between the words and remove the others.",
+        noun: "a repeated zero-width space",
+        found: "contains a repeated zero-width space",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -523,9 +548,11 @@ pub(crate) const RESOURCE_INPUT: usize = 12;
 pub(crate) const RESOURCE_OUTPUT: usize = 13;
 pub(crate) const RESOURCE_STORAGE: usize = 14;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 16;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 17;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 39] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -674,6 +701,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
         found: "contains a nonstandard separator",
     },
     Explanation {
+        id: "bom-before-shebang",
+        explanation: "A byte-order mark before the #! that starts a script, so the system cannot see the #! and does not run the interpreter it names.",
+        next_step: "Save the file without the byte-order mark, as UTF-8 without a signature.",
+        noun: "a byte-order mark before #!",
+        found: "starts with a byte-order mark before #!",
+    },
+    Explanation {
         id: "direction-mark",
         explanation: "An invisible direction mark. Names and quotations use it; it can change how nearby right-to-left text displays.",
         next_step: "Usually nothing. Remove it if nobody put it there on purpose.",
@@ -735,6 +769,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
         next_step: "Nothing, unless the text is searched or compared.",
         noun: "a soft hyphen",
         found: "contains a soft hyphen",
+    },
+    Explanation {
+        id: "word-joiner",
+        explanation: "A word joiner between two characters, which asks a renderer not to break the line there.",
+        next_step: "Nothing, if the line must not break there. Otherwise remove it.",
+        noun: "a word joiner",
+        found: "contains a word joiner",
     },
     Explanation {
         id: "tab",

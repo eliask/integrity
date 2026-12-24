@@ -707,7 +707,7 @@ class = "Paste debris"
 description = "Formatting hints remain when text is copied into a plain field."
 example = "\\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
 consequence = "A hidden scalar can propagate into storage or comparison."
-handling = "With text-policy, repair paste-debris@1 to delete word joiners, BOMs, U+200B outside Southeast Asian word-break contexts, and U+200C beside a space or punctuation. Select soft-hyphens@1 separately where discretionary breaks are unwanted."
+handling = "With text-policy, repair paste-debris@1 to delete BOMs, word joiners beside a space or another invisible character, U+200B outside Southeast Asian and Japanese word breaks (a run there keeps one), and U+200C beside a space or punctuation with no combining mark after it. Select word-joiners@1 and soft-hyphens@1 separately where a word joiner between two characters or a discretionary break is unwanted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },

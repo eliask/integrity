@@ -55,7 +55,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
@@ -122,7 +122,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
@@ -357,7 +357,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -371,7 +371,7 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :767c4241efadcd22
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -416,7 +416,7 @@ def refuse_repairs(preset):
 policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
 ```
 
-For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1` and `space-variants@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 
@@ -631,9 +631,9 @@ A reason `R` is one of:
 A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"..."}`:
 
 - `classes` comes with kind `scalar` and no other, always, empty when the scalar has none of the classes (U+2010 under `hyphen-variants@1`). It lists them in this order: `Cc`, `Cf`, `White_Space`, `Bidi_Control`, `Join_Control`, `Variation_Selector`, `Default_Ignorable_Code_Point`, `Tag_Payload`, `Language_Tag`, `Cancel_Tag`, `Co`, `Noncharacter_Code_Point`, `Cn`.
-- `scalar`, the code point, comes with kinds `scalar`, `styled_compatibility`, `hard_break`, `cr`, `ideographic_space_context` and `outside_repertoire`. `name` is then the scalar's Unicode name (a control's Unicode 1.0 name), a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` in a build without names. For the other kinds `name` describes the match, such as `CRLF` or `word with incompatible scripts`. `name` is display text that a release may reword: decide on `kind`, `scalar`, `tag` and `classes`.
-- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`.
-- `K` is one of `scalar`, `styled_compatibility`, `hard_break`, `cr`, `crlf`, `ideographic_space_context`, `outside_repertoire`, `unsupported_spelling`, `tag_payload`, `emoji`, `non_nfc`, `line_end_whitespace`, `outer_whitespace`, `repeated_spaces`, `invalid_mark_sequence`, `excessive_marks`, `blank_field` and `mixed_script_word`.
+- `scalar`, the code point, comes with kinds `scalar`, `styled_compatibility`, `hard_break`, `cr`, `ideographic_space_context`, `outside_repertoire`, `repeated_word_break` and `mark_after_joiner`. `name` is then the scalar's Unicode name (a control's Unicode 1.0 name), a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` in a build without names. For the other kinds `name` describes the match, such as `CRLF` or `word with incompatible scripts`. `name` is display text that a release may reword: decide on `kind`, `scalar`, `tag` and `classes`.
+- `tag` comes only with kind `styled_compatibility`: `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F).
+- `K` is one of `scalar`, `styled_compatibility`, `hard_break`, `cr`, `crlf`, `ideographic_space_context`, `outside_repertoire`, `unsupported_spelling`, `tag_payload`, `emoji`, `non_nfc`, `line_end_whitespace`, `outer_whitespace`, `repeated_spaces`, `invalid_mark_sequence`, `excessive_marks`, `blank_field`, `mixed_script_word`, `repeated_word_break` and `mark_after_joiner`.
 
 [Refusals](../text-policy/spec/core-1.md#refusals) · [Match kinds, with the rules that produce each](../text-policy/spec/core-1.md#match-kinds)
 

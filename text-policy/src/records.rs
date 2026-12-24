@@ -163,6 +163,8 @@ pub(crate) const fn match_kind_id(kind: MatchKind) -> &'static str {
         MatchKind::BlankField => "blank_field",
         MatchKind::IdeographicSpaceContext => "ideographic_space_context",
         MatchKind::MixedScriptWord => "mixed_script_word",
+        MatchKind::RepeatedWordBreak { .. } => "repeated_word_break",
+        MatchKind::MarkAfterJoiner { .. } => "mark_after_joiner",
         _ => "unknown",
     }
 }

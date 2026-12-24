@@ -220,6 +220,22 @@ pub fn byte_order_mark() -> &'static Explanation {
     &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK]
 }
 
+/// The explanation of a match whose kind says more than its rule: a joiner before an Arabic vowel
+/// mark, or a zero-width space after the first of a run at a word break, which
+/// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.
+#[allow(clippy::indexing_slicing)] // Each index is a generated name for an entry.
+pub fn match_kind(kind: crate::MatchKind) -> Option<&'static Explanation> {
+    match kind {
+        crate::MatchKind::MarkAfterJoiner { .. } => {
+            Some(&text::REASONS[text::MATCH_MARK_AFTER_JOINER])
+        }
+        crate::MatchKind::RepeatedWordBreak { .. } => {
+            Some(&text::REASONS[text::MATCH_REPEATED_WORD_BREAK])
+        }
+        _ => None,
+    }
+}
+
 /// The stable ID a reason's explanation is keyed by: the rule ID for a rule, otherwise
 /// `kind:member`, such as `limit:max`.
 pub fn reason_id(reason: &Reason) -> &'static str {

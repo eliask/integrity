@@ -142,6 +142,7 @@ fn rule_matches(
         | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),
         RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
         RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
+        RuleId::WORD_JOINERS_V1 => debris::word_joiners(edition, text, emit),
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             separators::nonstandard_separators(edition, text, emit)
         }

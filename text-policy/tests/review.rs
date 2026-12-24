@@ -90,8 +90,14 @@ fn class_1_direction_formatting_escape_and_controls() {
 fn class_2_hidden_content() {
     use Reason::*;
     assert_reasons("pay\u{200B}pal", Outcome::Attention, &[ZeroWidthSpace]);
-    // A word joiner is a joiner, never counted under the zero width space.
-    assert_reasons("pay\u{2060}pal", Outcome::Attention, &[Joiner]);
+    // A word joiner beside a space or another invisible character is a joiner, never counted
+    // under the zero width space; between two visible characters it is typography.
+    assert_reasons("pay\u{2060} pal", Outcome::Attention, &[Joiner]);
+    assert_reasons(
+        "pay\u{2060}\u{2060}pal",
+        Outcome::Attention,
+        &[Joiner, Joiner],
+    );
     assert_reasons("pay\u{FEFF}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200C}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200D}pal", Outcome::Attention, &[Joiner]);
@@ -148,6 +154,10 @@ fn class_5_is_described_only() {
     assert_reasons("a\u{A0}b", Outcome::Clear, &[SpaceVariant]);
     assert_reasons("a\u{2011}b", Outcome::Clear, &[HyphenVariant]);
     assert_reasons("a\u{AD}b", Outcome::Clear, &[SoftHyphen]);
+    // A word joiner between two visible characters asks for no line break there, as a soft
+    // hyphen offers one.
+    assert_reasons("base\u{2060}+delta", Outcome::Clear, &[WordJoiner]);
+    assert_reasons("pay\u{2060}pal", Outcome::Clear, &[WordJoiner]);
     // Registered emoji sequences, joiners after a virama and Thai word breaks are no finding.
     assert_reasons("\u{1F469}\u{200D}\u{1F4BB}", Outcome::Clear, &[Emoji]);
     assert_reasons("\u{915}\u{94D}\u{200D}\u{937}", Outcome::Clear, &[]);
@@ -373,6 +383,26 @@ fn the_medium_decides_a_leading_byte_order_mark() {
     assert_eq!(reasons(&copied)[0], Reason::Invisible);
     // Anywhere else it works as a word joiner, in a file too.
     assert_eq!(reasons(&run(Medium::File, "a\u{FEFF}b")), [Reason::Joiner]);
+}
+
+/// A byte-order mark directly before the #! that starts a script stops the system from running
+/// the interpreter it names, so it warns in a file as in a string; a #! later in the text or
+/// after a space is no script's first line.
+#[test]
+fn a_byte_order_mark_before_a_shebang_warns() {
+    for medium in [Medium::File, Medium::String] {
+        let script = run(medium, "\u{FEFF}#!/bin/sh\necho hi\n");
+        assert_eq!(script.outcome(), Outcome::Attention, "{medium:?}");
+        assert_eq!(reasons(&script), [Reason::BomBeforeShebang], "{medium:?}");
+    }
+    assert_eq!(
+        reasons(&run(Medium::File, "\u{FEFF} #!/bin/sh\n")),
+        [Reason::FileSignature]
+    );
+    assert_eq!(
+        reasons(&run(Medium::File, "\u{FEFF}#/bin/sh\n")),
+        [Reason::FileSignature]
+    );
 }
 
 /// The scalars of the direction-mark, Braille-blank and placeholder rules get their reason from

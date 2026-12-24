@@ -64,6 +64,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/blank-substitutes@1` | · | · | · | · | · | · | · | · |
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 | `rule/latin-ligatures@1` | · | · | · | · | · | · | · | · |
+| `rule/word-joiners@1` | · | · | · | · | · | · | · | · |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
 | `repertoire/greek-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
@@ -74,6 +75,10 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `exempt/invisibles@1/registered-variation` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/emoji-sequence` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/joining-form-zwj` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/jamo-separator` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/reordering-cgj` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/meteg-joiner` | · | · | · | · | · | · | · | · |
+| `exempt/invisibles@1/arabic-ligature-control` | · | · | · | · | · | · | · | · |
 <!-- END TABLE: incidence -->
 
 Matches per million scalars, for features with at least one match.
