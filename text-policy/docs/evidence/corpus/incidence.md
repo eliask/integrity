@@ -63,6 +63,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/blank@1` | · | · | · | · | · | · | · | · |
 | `rule/blank-substitutes@1` | · | · | · | · | · | · | · | · |
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
+| `rule/latin-ligatures@1` | · | · | · | · | · | · | · | · |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
 | `repertoire/greek-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
@@ -240,8 +241,8 @@ Each sentence was given to the browser extension's own check and presentation co
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
 | Warns | · | · | 3 | 1 | 2 | · | 8 | 8 |
-| Names ordinary typography, no warning | · | 146 | · | 34 | 9 | · | 89 | 291 |
-| Names only the writing system | 997 | 851 | 994 | 962 | 986 | 997 | 900 | 698 |
+| Names ordinary typography, no warning | · | 146 | · | 34 | 9 | · | 89 | 299 |
+| Names only the writing system | 997 | 851 | 994 | 962 | 986 | 997 | 900 | 690 |
 | Could not finish | · | · | · | · | · | · | · | · |
 <!-- END TABLE: notifications -->
 
@@ -271,17 +272,17 @@ For the project fixtures, the table gives the decisions of both fields with any 
 <!-- BEGIN TABLE: fixture-outcomes -->
 | Fixture | `prose@1` | `label@1` | Extension headline |
 | --- | --- | --- | --- |
-| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
+| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
 | `maths/mass-energy` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
-| `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
+| `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
 | `maths/water` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <2082> SUBSCRIPT TWO` |
-| `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Typography (2)` |
-| `maths/fraction-degree` | passes | passes | names: `No warnings · Latin text` |
+| `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
+| `maths/fraction-degree` | passes | passes | names: `No warnings · Latin text · <00BD> VULGAR FRACTION ONE HALF` |
 | `maths/bold-vector` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <1D42F> MATHEMATICAL BOLD SMALL V` |
 | `maths/prime-minus` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
 | `maths/inequality` | passes | passes | names: `No warnings · Latin text` |
 | `maths/temperature` | passes | passes | names: `No warnings · Latin text` |
-| `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <00B3> SUPERSCRIPT THREE` |
+| `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
 | `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled lookalike (2)` |
 | `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <1D465> MATHEMATICAL ITALIC SMALL X` |
 | `braille/two-words` | passes | passes | names: `No warnings · Braille text` |
@@ -315,7 +316,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned character: U+FDD0 NONCHARACTER` |
 | `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unexplained variation selectors: U+FE0F VARIATION SELECTOR-16` |
 | `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: U+200B ZERO WIDTH SPACE` |
-| `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: U+FEFF ZERO WIDTH NO-BREAK SPACE` |
+| `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible character: U+FEFF ZERO WIDTH NO-BREAK SPACE` |
 | `altered/soft-hyphen` | passes | repairs `soft-hyphens@1` | names: `No warnings · Latin text · U+00AD SOFT HYPHEN` |
 | `altered/private-use` | refuses: `private-use@1` | refuses: `private-use@1` | names: `No warnings · Latin text · U+E000 PRIVATE USE` |
 | `altered/fullwidth` | passes | passes | names: `No warnings · Latin text` |

@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 29] = [
+pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -323,6 +323,19 @@ pub(crate) static RULES: [RuleText; 29] = [
         next_step: "Retype the word in one writing system.",
         noun: "a word that mixes writing systems",
         found: "contains a word that mixes writing systems",
+    },
+    RuleText {
+        id: "latin-ligatures@1",
+        title: "Latin ligatures",
+        summary: "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them.",
+        description: "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block",
+        content_label: None,
+        repair_effect: Some(
+            "writes each as the letters of its compatibility decomposition, as NFKD does",
+        ),
+        next_step: "Type the letters separately.",
+        noun: "a Latin ligature",
+        found: "contains a Latin ligature",
     },
 ];
 

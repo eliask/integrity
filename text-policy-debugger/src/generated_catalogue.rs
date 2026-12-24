@@ -1827,6 +1827,42 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
             },
         ],
     },
+    EntryDoc {
+        id: "latin-ligatures@1",
+        doc_target: "text-policy/docs/policies.md#latin-ligatures",
+        examples: &[
+            ExampleDoc {
+                id: "latin-ligatures-repair-pass",
+                label: "Positive (repair): a ligature copied from a PDF becomes its letters",
+                kind: "positive",
+                action: Some("repair"),
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "\u{FB02}ow",
+                expect_verdict: "pass",
+                expect_accepted: Some("flow"),
+                expect_refusal: None,
+                expect_rule: None,
+                expect_span: None,
+                note: "U+FB02 becomes f and l, which read the same and now compare as the word.",
+            },
+            ExampleDoc {
+                id: "latin-ligatures-reject-refuse",
+                label: "Negative (when refusing): a ligature refused",
+                kind: "negative",
+                action: Some("reject"),
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "of\u{FB01}ce",
+                expect_verdict: "refuse",
+                expect_accepted: None,
+                expect_refusal: Some("rule"),
+                expect_rule: Some("latin-ligatures@1"),
+                expect_span: Some([2, 5]),
+                note: "Flags U+FB01 when set to Refuse.",
+            },
+        ],
+    },
 ];
 
 /// The documentation link and examples of a preset, pack or rule.

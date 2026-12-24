@@ -312,6 +312,17 @@ pub(super) static EMOJI: &[(u32, u32, bool)] = &[
 ];
 
 #[rustfmt::skip]
+pub(super) static LATIN_LIGATURES: &[(u32, &str)] = &[
+    (0xFB00, "ff"),
+    (0xFB01, "fi"),
+    (0xFB02, "fl"),
+    (0xFB03, "ffi"),
+    (0xFB04, "ffl"),
+    (0xFB05, "st"),
+    (0xFB06, "st"),
+];
+
+#[rustfmt::skip]
 pub(super) static COMPATIBILITY_NOTES: &[(u32, u32, bool)] = &[
     (0xA8, 0xA8, true),
     (0xAF, 0xAF, true),

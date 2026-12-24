@@ -35,7 +35,7 @@ const HORIZONTAL: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 9] = [
+const ALL_REPAIRS: [RuleId; 10] = [
     RuleId::CR_V1,
     RuleId::SOFT_HYPHENS_V1,
     RuleId::DIRECTION_MARKS_V1,
@@ -44,6 +44,7 @@ const ALL_REPAIRS: [RuleId; 9] = [
     RuleId::HYPHEN_VARIANTS_V1,
     RuleId::LINE_END_WHITESPACE_V1,
     RuleId::OUTER_WHITESPACE_V1,
+    RuleId::LATIN_LIGATURES_V1,
     RuleId::NON_NFC_V1,
 ];
 

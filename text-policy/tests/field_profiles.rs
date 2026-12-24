@@ -1059,6 +1059,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::EXCESSIVE_MARKS_V1, Reject),
         (RuleId::HYPHEN_VARIANTS_V1, Repair),
         (RuleId::INVISIBLES_V1, Reject),
+        (RuleId::LATIN_LIGATURES_V1, Repair),
         (RuleId::LINE_BREAKS_V1, Reject),
         (RuleId::MIXED_SCRIPT_WORDS_V1, Reject),
         (RuleId::NON_NFC_V1, Repair),

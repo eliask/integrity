@@ -136,6 +136,35 @@ def compatibility_table(out, unicode_data, masks, styled, emoji):
     ))
 
 
+# The Latin ligatures of the Alphabetic Presentation Forms block that latin-ligatures@1 repairs:
+# U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST.
+LATIN_LIGATURES = range(0xFB00, 0xFB07)
+
+
+def ligature_table(out, unicode_data):
+    """Each Latin ligature with its full compatibility decomposition (UnicodeData.txt,
+    decomposed recursively as NFKD does), the letters latin-ligatures@1 writes for it."""
+    mapping = {}
+    for _, cp, _, _, fields in unicode_data:
+        if fields[2]:
+            mapping[cp] = fields[2]
+
+    def full(cp):
+        tag, _, rest = mapping.get(cp, "").rpartition(">")
+        parts = (rest if tag else mapping.get(cp, "")).split()
+        if not parts:
+            return chr(cp)
+        return "".join(full(int(part, 16)) for part in parts)
+
+    rows = []
+    for cp in LATIN_LIGATURES:
+        assert mapping[cp].startswith("<compat> "), hex(cp)
+        letters = full(cp)
+        assert letters.isascii() and letters.isalpha(), (hex(cp), letters)
+        rows.append(f"(0x{cp:X}, {rust_string_literal(letters)})")
+    table(out, "LATIN_LIGATURES", "(u32, &str)", rows)
+
+
 def emoji_table(out, data):
     """Scalars with the Emoji property (emoji-data.txt), the bases after which `invisibles@1`
     passes one presentation selector."""
@@ -630,6 +659,7 @@ def generate(data, out):
     styled = styled_table(out, unicode_data)
     width_table(out, unicode_data)
     emoji = emoji_table(out, data)
+    ligature_table(out, unicode_data)
     compatibility_table(out, unicode_data, masks, styled, emoji)
     repertoire_tables(data, out, unicode_data, masks, styled)
 

@@ -92,6 +92,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/blank@1` | 4,203 | 26 | Cn 3,769, Mn 263, Cf 138, Zs 17 |
 | `rule/blank-substitutes@1` | 4 | 3 | Lo 2, So 2 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
+| `rule/latin-ligatures@1` | 7 | 1 | Ll 7 |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
@@ -165,6 +166,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/L*` | 5 populations | unrestricted |  |  | Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly. Scope: repertoire:any. |
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
 | `rule/blank-substitutes@1` | 4 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
+| `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
 | `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
 

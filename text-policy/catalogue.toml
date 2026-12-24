@@ -1593,6 +1593,43 @@ expect_rule = "mixed-script-words@1"
 expect_span = [0, 7]
 note = "Refuses whole word at its span [0, 7) when Cyrillic and Latin mix in one word."
 
+[[rules]]
+id = "latin-ligatures@1"
+title = "Latin ligatures"
+summary = "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them."
+next_step = "Type the letters separately."
+noun = "a Latin ligature"
+found = "contains a Latin ligature"
+description = "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block"
+location = "Each matched scalar"
+witness = 'a\u{FB02}'
+witness_span = [1, 4]
+repair_effect = "writes each as the letters of its compatibility decomposition, as NFKD does"
+docs_data = "Unicode 18.0.0 compatibility decompositions"
+doc_target = "text-policy/docs/policies.md#latin-ligatures"
+
+[[rules.examples]]
+id = "latin-ligatures-repair-pass"
+label = "Positive (repair): a ligature copied from a PDF becomes its letters"
+kind = "positive"
+action = "repair"
+text = "\uFB02ow"
+expect_verdict = "pass"
+expect_accepted = "flow"
+note = "U+FB02 becomes f and l, which read the same and now compare as the word."
+
+[[rules.examples]]
+id = "latin-ligatures-reject-refuse"
+label = "Negative (when refusing): a ligature refused"
+kind = "negative"
+action = "reject"
+text = "of\uFB01ce"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "latin-ligatures@1"
+expect_span = [2, 5]
+note = "Flags U+FB01 when set to Refuse."
+
 # ---------------------------------------------------------------------------
 # Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own
 # `summary` and `next_step`. Each `id` joins the record's `kind` and its discriminating member:

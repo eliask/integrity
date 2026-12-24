@@ -711,6 +711,15 @@
    ]
   },
   {
+   "id": "latin_ligature_name.txt",
+   "text": "U+FB02 U+006F U+0077",
+   "pass": [
+    "prose",
+    "label",
+    "source"
+   ]
+  },
+  {
    "id": "lang_tag.txt",
    "text": "U+0078 U+E0001 U+E0065 U+E006E U+E002D U+E0055 U+E0053 U+0068 U+0065 U+006C U+006C U+006F U+000A",
    "refuse": [

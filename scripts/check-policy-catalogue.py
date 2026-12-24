@@ -98,6 +98,7 @@ FIELD_TABLE_ORDER = [
     "paste-debris@1",
     "space-variants@1",
     "hyphen-variants@1",
+    "latin-ligatures@1",
     "non-nfc@1",
     "repertoire@1",
     "bidi-controls@1",
