@@ -1651,21 +1651,34 @@ fn is_se_asian(ch: char, marks: bool) -> Result<bool, String> {
                 .is_some_and(|s| s.intersects(se_asian))))
 }
 
-/// Whether a U+2060 between these immediate neighbours of a body joins two visible characters:
-/// neither is `White_Space` or default ignorable and the next is not a combining mark. A body
-/// edge is no visible character.
-fn is_word_joining(before: Option<char>, after: Option<char>) -> bool {
+/// Whether the U+2060 at `body[i]` joins two visible characters: neither immediate neighbour is
+/// `White_Space` or default ignorable and the next is not a combining mark; or it is one side of
+/// the complete bracket visible, U+2060, U+2009, U+2060, visible. A body edge is no visible
+/// character.
+fn is_word_joining(body: &[char], i: usize) -> bool {
     let visible = |ch: char| {
         !is_edition_ws(ch)
             && !Edition::U18_0_2026
                 .classes(ch)
                 .contains(text_policy::Class::DefaultIgnorable)
     };
-    !(before.is_some_and(is_jamo) && after.is_some_and(is_jamo))
-        && before.is_some_and(visible)
-        && after.is_some_and(|ch| {
+    let opens = |ch: Option<&char>| ch.is_some_and(|&ch| visible(ch));
+    let closes = |ch: Option<&char>| {
+        ch.is_some_and(|&ch| {
             visible(ch) && Edition::U18_0_2026.unicode().major_category(ch) != MajorCategory::Mark
         })
+    };
+    let at = |k: isize| i.checked_add_signed(k).and_then(|j| body.get(j));
+    let (before, after) = (at(-1), at(1));
+    if after == Some(&'\u{2009}') {
+        return opens(before) && at(2) == Some(&'\u{2060}') && closes(at(3));
+    }
+    if before == Some(&'\u{2009}') {
+        return closes(after) && at(-2) == Some(&'\u{2060}') && opens(at(-3));
+    }
+    !(before.is_some_and(|&c| is_jamo(c)) && after.is_some_and(|&c| is_jamo(c)))
+        && opens(before)
+        && closes(after)
 }
 
 /// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
@@ -1689,7 +1702,7 @@ fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
 /// A body with the field's declared spellings substituted, as `core-1.md` defines them: first
 /// delete what the field's earlier passes delete (for `label@1`, U+00AD and the direction
 /// marks); then U+FEFF is empty; U+2060 is empty unless the field is `prose@1` and it joins two
-/// visible characters; a maximal run of U+200B, U+2060 and U+FEFF between a Southeast Asian
+/// visible characters or brackets a thin space between them; a maximal run of U+200B, U+2060 and U+FEFF between a Southeast Asian
 /// letter or mark and a Southeast Asian letter keeps one U+200B and any other U+200B is empty;
 /// and U+200C is empty beside a space, punctuation or a body edge, unless a combining mark
 /// directly follows it. Only `label@1` folds the space and hyphen variants.
@@ -1709,7 +1722,7 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
             '\u{FEFF}' => {}
             '\u{2060}' => {
                 let jamo = before.is_some_and(is_jamo) && after.is_some_and(is_jamo);
-                if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(before, after)) {
+                if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(&body, i)) {
                     out.push(ch);
                 }
             }

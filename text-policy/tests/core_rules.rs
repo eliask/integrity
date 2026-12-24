@@ -1792,10 +1792,11 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         .unwrap();
     assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
     // The other letterlike compatibility forms tagged <compat> stay outside the rule: the numero
-    // and Celsius signs, a parenthesized letter, a Kangxi radical and the long s.
+    // and Celsius signs, a Kangxi radical, the long s, Thai SARA AM, the Armenian ligature ECH
+    // YIWN and a CJK telegraph hour.
     assert!(passes(
         &profile,
-        "\u{2116} \u{2103} \u{249C} \u{2F00} \u{017F}"
+        "\u{2116} \u{2103} \u{2F00} \u{017F} \u{0E33} \u{0587} \u{3358}"
     ));
 
     for (text, scalar, tag) in [
@@ -1807,6 +1808,14 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         ("㎞", '㎞', DecompositionTag::Square),
         ("\u{2160}", '\u{2160}', DecompositionTag::Compat),
         ("\u{217F}", '\u{217F}', DecompositionTag::Compat),
+        // The enclosed and punctuated letters and digits: a parenthesized digit, a digit with a
+        // full stop, a parenthesized letter, a digit with a comma and a bracketed capital.
+        ("\u{2474}", '\u{2474}', DecompositionTag::Compat),
+        ("\u{2488}", '\u{2488}', DecompositionTag::Compat),
+        ("\u{249C}", '\u{249C}', DecompositionTag::Compat),
+        ("\u{24B5}", '\u{24B5}', DecompositionTag::Compat),
+        ("\u{1F101}", '\u{1F101}', DecompositionTag::Compat),
+        ("\u{1F12A}", '\u{1F12A}', DecompositionTag::Compat),
     ] {
         let draft = format!("é{text}");
         let refused = refuse(&profile, draft.as_str());
@@ -2858,7 +2867,6 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "a \u{0EB3} \nb",
         "a \u{FF9E} \n",
         "\u{00A0}\u{1F3FB}\u{2009}",
-        "\u{1F3FB}",
         " \u{FF9F} \n",
     ] {
         let refused = refuse(&prose_unr, witness);
@@ -2870,7 +2878,18 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     }
     let ref_ff9f = refuse(&profile, " \u{FF9F}");
     assert_eq!(witnesses(&ref_ff9f), ["detached-marks@1 E[1,4)"]);
-    for ok in ["กำ", "ກຳ", "ｶﾞ", "👍🏻", "กำ ", "👍🏻\n"] {
+    // A skin-tone swatch alone, not after white space, is a symbol of its own.
+    for ok in [
+        "กำ",
+        "ກຳ",
+        "ｶﾞ",
+        "👍🏻",
+        "กำ ",
+        "👍🏻\n",
+        "\u{1F3FB}",
+        "\u{1F3FB} \n",
+        "(\u{1F3FB}) ",
+    ] {
         let acc1 = accept(&prose_unr, ok);
         let acc2 = accept(&prose_unr, acc1.as_str());
         assert_eq!(acc2.as_str(), acc1.as_str());
@@ -3640,25 +3659,41 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
 fn detached_marks_pass_over_format_extenders() {
     let detached = unrestricted_policy([(RuleId::DETACHED_MARKS_V1, Action::Reject)]);
     // Tag characters and U+200C extend a cluster but are format characters, which other rules
-    // judge; a variation selector, an emoji modifier and a halfwidth voicing mark are not.
+    // judge; a variation selector and a halfwidth voicing mark are not. An emoji modifier with no
+    // base is a skin-tone swatch of its own, as a CLDR annotation key writes it.
     for text in [
         "noon!\u{E0068}\u{E0069}",
         "! \u{E0068}",
         "\u{E0068}",
         "a \u{200C}b",
         "\u{200C}a",
+        "\u{1F3FF}",
+        "(\u{1F3FB})",
+        "cp=\"\u{1F3FB}\"",
+        "\u{1F3FB}\u{1F3FC}",
+        "\u{1F44B}\u{1F3FD}",
     ] {
         assert!(passes(&detached, text), "{text:?}");
     }
     for (text, span) in [
         ("! \u{0301}", "detached-marks@1 E[2,4)"),
         ("! \u{FE0F}", "detached-marks@1 E[2,5)"),
-        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
         (" \u{FF9E}", "detached-marks@1 E[1,4)"),
+        // The swatch exemption covers the modifier alone, not a mark or selector before it, and
+        // not one directly after white space, whose grapheme cluster it extends.
+        (" \u{0301}\u{1F3FB}", "detached-marks@1 E[1,3)"),
+        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
+        ("a\u{00A0}\u{1F3FB}", "detached-marks@1 E[3,7)"),
         ("!\u{E0068}\u{0301}", "detached-marks@1 E[5,7)"),
     ] {
         assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
     }
+    // A field that refuses emoji still refuses the swatch.
+    let emoji = unrestricted_policy([(RuleId::EMOJI_V1, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&emoji, "(\u{1F3FB})")),
+        ["emoji@1 E[1,5)"]
+    );
 }
 
 #[test]

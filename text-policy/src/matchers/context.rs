@@ -287,20 +287,44 @@ pub(crate) const fn is_jamo_separation(before: Option<char>, after: Option<char>
     )
 }
 
-/// Whether a U+2060 WORD JOINER between `before` and `after`, its immediate neighbours, joins two
-/// visible characters: neither is white space or default ignorable, `after` is not a combining
-/// mark, and they are not two Hangul compatibility jamo, which it keeps apart instead. A run of
-/// word joiners, or one beside a space, a line break or an edge of the text, is not;
-/// `paste-debris@1` deletes it.
-pub(crate) fn is_word_joining(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
+/// Whether the U+2060 WORD JOINER at byte `at` of `text` asks that no line break fall beside a
+/// visible character. Either it joins its two immediate neighbours: neither is white space or
+/// default ignorable, the one after it is not a combining mark, and they are not two Hangul
+/// compatibility jamo, which it keeps apart instead. Or it is one side of the complete bracket
+/// visible, U+2060, U+2009 THIN SPACE, U+2060, visible, which keeps the thin space, a space with
+/// no nonbreaking variant, from breaking on either side (The Unicode Standard, section 23.2, "Word
+/// Joiner"). Both joiners of a bracket are judged on the same text, so a repair deletes both or
+/// neither. A run of word joiners, an incomplete or repeated bracket, or one beside another space,
+/// a line break or an edge of the text, is neither; `paste-debris@1` deletes it.
+pub(crate) fn is_word_joining(edition: Edition, text: &str, at: usize) -> bool {
     let visible = |scalar: char| {
         let classes = edition.classes(scalar);
         !classes.contains(Class::WhiteSpace) && !classes.contains(Class::DefaultIgnorable)
     };
-    !is_jamo_separation(before, after)
-        && before.is_some_and(visible)
-        && after.is_some_and(|next| visible(next) && !edition.unicode().is_mark(next))
+    let opens = |scalar: Option<char>| scalar.is_some_and(visible);
+    let closes =
+        |scalar: Option<char>| scalar.is_some_and(|c| visible(c) && !edition.unicode().is_mark(c));
+    let mut back = text.get(..at).unwrap_or_default().chars().rev();
+    let mut ahead = text
+        .get(at + '\u{2060}'.len_utf8()..)
+        .unwrap_or_default()
+        .chars();
+    let (before, after) = (back.next(), ahead.next());
+    match (before, after) {
+        // The opening joiner of a bracket.
+        (_, Some(THIN_SPACE)) => {
+            opens(before) && ahead.next() == Some('\u{2060}') && closes(ahead.next())
+        }
+        // The closing joiner of a bracket.
+        (Some(THIN_SPACE), _) => {
+            closes(after) && back.next() == Some('\u{2060}') && opens(back.next())
+        }
+        _ => !is_jamo_separation(before, after) && opens(before) && closes(after),
+    }
 }
+
+/// U+2009 THIN SPACE, which a word joiner on each side keeps from breaking.
+const THIN_SPACE: char = '\u{2009}';
 
 /// Whether a U+200C or U+200D after `base`, the latest scalar that is not a combining mark, and
 /// directly before `next` puts an Arabic-script combining mark after the joiner, where it belongs

@@ -31,7 +31,7 @@ pub(super) fn paste_debris(
                 ZeroWidthSpaceContext::WordBreak | ZeroWidthSpaceContext::JamoSeparation
             ),
             '\u{200C}' => non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris,
-            '\u{2060}' => !is_word_joining(edition, prev, next) && !is_jamo_separation(prev, next),
+            '\u{2060}' => !is_word_joining(edition, text, at) && !is_jamo_separation(prev, next),
             '\u{FEFF}' => true,
             _ => false,
         };
@@ -50,18 +50,15 @@ pub(super) fn paste_debris(
     Ok(())
 }
 
-/// Every U+2060 whose neighbours are both visible, as `is_word_joining` defines; the repair
-/// deletes it.
+/// Every U+2060 between two visible characters, or bracketing a thin space between them, as
+/// `is_word_joining` defines; the repair deletes it.
 pub(super) fn word_joiners(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
-    let mut prev = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, scalar)) = chars.next() {
-        let next = chars.peek().map(|&(_, next)| next);
-        if scalar == '\u{2060}' && is_word_joining(edition, prev, next) {
+    for (at, scalar) in text.char_indices() {
+        if scalar == '\u{2060}' && is_word_joining(edition, text, at) {
             let classes = edition.classes(scalar);
             emit(Event::repair(
                 at..at + scalar.len_utf8(),
@@ -69,7 +66,6 @@ pub(super) fn word_joiners(
                 "",
             ))?;
         }
-        prev = Some(scalar);
     }
     Ok(())
 }

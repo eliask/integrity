@@ -362,7 +362,8 @@ pub enum DecompositionTag {
     Sub,
     Circle,
     Square,
-    /// `<compat>`, which the Roman numerals U+2160 to U+217F carry.
+    /// `<compat>`, which the Roman numerals U+2160 to U+217F and the enclosed and punctuated
+    /// letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A carry.
     Compat,
 }
 

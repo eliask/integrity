@@ -29,6 +29,11 @@ W7|not||Western|CGJ blocks Slovak ch contraction in collation|TUS 23.2.4 CGJ and
 W6n|not||Western|CGJ between marks already in canonical order|near miss of W6|0074 0301 034F 0361 0073|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 W8|legit|W8n|Western|NNBSP before ! in French|TUS 6.2 espace fine insecable|0042 006F 006E 006A 006F 0075 0072 202F 0021|pass|repair:space-variants@1=0042 006F 006E 006A 006F 0075 0072 0020 0021|pass|
 W8n|not||Western|two narrow no-break spaces|near miss of W8|0042 006F 006E 006A 006F 0075 0072 202F 202F 0021|pass|refuse:repeated-spaces@1|pass|
+W9|legit|W9n|Western|WJ bracketing a thin space, no break on either side|TUS 23.2 Word Joiner|0061 2060 2009 2060 0062|pass|repair:space-variants@1+word-joiners@1=0061 0020 0062|refuse:word-joiners@1|
+W9n|not||Western|a thin space with a word joiner on one side only|near miss of W9|0061 2060 2009 0062|repair:paste-debris@1=0061 2009 0062|repair:paste-debris@1+space-variants@1=0061 0020 0062|refuse:invisibles@1|
+W9r|not||Western|a thin space between two runs of word joiners|near miss of W9|0061 2060 2060 2009 2060 2060 0062|repair:paste-debris@1=0061 2009 0062|repair:paste-debris@1+space-variants@1=0061 0020 0062|refuse:invisibles@1|
+W10|legit|W10n|Western|WJ bracketing a horizontal bar|TUS 23.2 Word Joiner|0061 2060 2015 2060 0062|pass|repair:word-joiners@1=0061 2015 0062|refuse:word-joiners@1|
+W10n|not||Western|a bracketed horizontal bar between spaces|near miss of W10|0061 0020 2060 2015 2060 0020 0062|repair:paste-debris@1=0061 0020 2015 0020 0062|repair:paste-debris@1=0061 0020 2015 0020 0062|refuse:invisibles@1|
 C1|legit|C1n|CJK|ZWSP word break in Japanese|TUS 23.2.1 Zero Width Space|65E5 672C 8A9E 200B 306E 6587 7AE0|pass|pass|pass|
 C1n|not||CJK|ZWSP between two ideographs|near miss of C1|65E5 672C 200B 8A9E|repair:paste-debris@1=65E5 672C 8A9E|repair:paste-debris@1=65E5 672C 8A9E|refuse:invisibles@1|
 C1b|legit|C1bn|CJK|ZWSP between kana words|TUS 23.2.1 Zero Width Space|3053 308C 200B 306F 3000|repair:line-end-whitespace@1=3053 308C 200B 306F|repair:outer-whitespace@1=3053 308C 200B 306F|pass|

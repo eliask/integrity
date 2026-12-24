@@ -158,6 +158,17 @@ fn class_5_is_described_only() {
     // hyphen offers one.
     assert_reasons("base\u{2060}+delta", Outcome::Clear, &[WordJoiner]);
     assert_reasons("pay\u{2060}pal", Outcome::Clear, &[WordJoiner]);
+    // Word joiners that bracket a thin space keep it from breaking on either side; one alone
+    // beside the thin space is a stray joiner.
+    let bracket = string("a\u{2060}\u{2009}\u{2060}b");
+    assert_eq!(bracket.outcome(), Outcome::Clear);
+    assert_eq!(
+        bracket.reason_counts().filter(|&(_, n)| n > 0).collect::<Vec<_>>(),
+        [(SpaceVariant, 1), (WordJoiner, 2)]
+    );
+    assert!(reasons(&string("a\u{2060}\u{2009}b")).contains(&Joiner));
+    // A skin-tone swatch alone is an emoji, not a detached mark.
+    assert_reasons("cp=\"\u{1F3FB}\"", Outcome::Clear, &[Emoji]);
     // Registered emoji sequences, joiners after a virama and Thai word breaks are no finding.
     assert_reasons("\u{1F469}\u{200D}\u{1F4BB}", Outcome::Clear, &[Emoji]);
     assert_reasons("\u{915}\u{94D}\u{200D}\u{937}", Outcome::Clear, &[]);

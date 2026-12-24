@@ -241,9 +241,9 @@ pub(super) fn invisibles(
                 // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").
                 let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
                     && is_mark_after_joiner(edition, prev_base, next);
-                // A word joiner between two visible characters is `word-joiners@1`'s.
-                let word_joiner =
-                    scalar == '\u{2060}' && is_word_joining(edition, prev_scalar, next);
+                // A word joiner between two visible characters, or bracketing a thin space
+                // between them, is `word-joiners@1`'s.
+                let word_joiner = scalar == '\u{2060}' && is_word_joining(edition, text, at);
                 // One presentation selector ending the cluster after any emoji, as emoji pickers
                 // write it, registered or not.
                 let emoji_selector = offset > 0

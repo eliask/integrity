@@ -71,7 +71,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
-| `rule/styled-alphanumerics@1` | 2,139 | 126 | Ll 505, So 505, Lu 467, Lm 325 |
+| `rule/styled-alphanumerics@1` | 2,243 | 126 | So 558, Ll 505, Lu 467, Lm 325 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
@@ -87,7 +87,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
 | `rule/outer-whitespace@1` | 25 | 10 | Zs 17, Cc 6, Zl 1, Zp 1 |
 | `rule/repeated-spaces@1` | 0 | 0 |  |
-| `rule/detached-marks@1` | 2,589 | 335 | Mn 2,090, Mc 477, Me 13, Sk 5 |
+| `rule/detached-marks@1` | 2,584 | 334 | Mn 2,090, Mc 477, Me 13, Lm 2 |
 | `rule/excessive-marks@1` | 0 | 0 |  |
 | `rule/blank@1` | 4,203 | 26 | Cn 3,769, Mn 263, Cf 138, Zs 17 |
 | `rule/blank-substitutes@1` | 4 | 3 | Lo 2, So 2 |
@@ -162,7 +162,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/Noncharacter_Code_Point@1` | 66 | rule | `unassigned@1` | subset |  |
 | `prop/gc/So@1` | 7,561 | rule | `emoji@1` | overlap |  |
 | `rule/emoji@1` | 1,202 | rule | `emoji@1` | conditional: [emoji-sequences](#mechanisms) |  |
-| `rule/styled-alphanumerics@1` | 2,139 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match. |
+| `rule/styled-alphanumerics@1` | 2,243 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match. |
 | `rule/non-nfc@1` | 1,120 | rule | `non-nfc@1` | conditional: [nfc-segments](#mechanisms) |  |
 | `prop/gc/Mn@1` | 2,090 | rule | `detached-marks@1` | subset |  |
 | `prop/gc/Mc@1` | 477 | rule | `detached-marks@1` | subset |  |

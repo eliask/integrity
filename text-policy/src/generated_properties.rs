@@ -41,6 +41,7 @@ pub(super) static STYLED_COMPATIBILITY: &[(u32, u32, Option<DecompositionTag>)] 
     (0x2145, 0x2149, Some(DecompositionTag::Font)),
     (0x2160, 0x217F, Some(DecompositionTag::Compat)),
     (0x2460, 0x2473, Some(DecompositionTag::Circle)),
+    (0x2474, 0x24B5, Some(DecompositionTag::Compat)),
     (0x24B6, 0x24EA, Some(DecompositionTag::Circle)),
     (0x2C7C, 0x2C7C, Some(DecompositionTag::Sub)),
     (0x2C7D, 0x2C7D, Some(DecompositionTag::Super)),
@@ -136,6 +137,8 @@ pub(super) static STYLED_COMPATIBILITY: &[(u32, u32, Option<DecompositionTag>)] 
     (0x1EEA1, 0x1EEA3, Some(DecompositionTag::Font)),
     (0x1EEA5, 0x1EEA9, Some(DecompositionTag::Font)),
     (0x1EEAB, 0x1EEBB, Some(DecompositionTag::Font)),
+    (0x1F100, 0x1F10A, Some(DecompositionTag::Compat)),
+    (0x1F110, 0x1F12A, Some(DecompositionTag::Compat)),
     (0x1F12B, 0x1F12E, Some(DecompositionTag::Circle)),
     (0x1F130, 0x1F14F, Some(DecompositionTag::Square)),
     (0x1F16A, 0x1F16C, Some(DecompositionTag::Super)),
@@ -313,6 +316,11 @@ pub(super) static EMOJI: &[(u32, u32, bool)] = &[
 ];
 
 #[rustfmt::skip]
+pub(super) static EMOJI_MODIFIERS: &[(u32, u32, bool)] = &[
+    (0x1F3FB, 0x1F3FF, true),
+];
+
+#[rustfmt::skip]
 pub(super) static LATIN_LIGATURES: &[(u32, &str)] = &[
     (0xFB00, "ff"),
     (0xFB01, "fi"),
@@ -374,7 +382,6 @@ pub(super) static COMPATIBILITY_NOTES: &[(u32, u32, bool)] = &[
     (0x2189, 0x2189, true),
     (0x222C, 0x222D, true),
     (0x222F, 0x2230, true),
-    (0x2474, 0x24B5, true),
     (0x2A0C, 0x2A0C, true),
     (0x2A74, 0x2A76, true),
     (0x2E9F, 0x2E9F, true),
@@ -419,8 +426,6 @@ pub(super) static COMPATIBILITY_NOTES: &[(u32, u32, bool)] = &[
     (0x1D7A9, 0x1D7A9, true),
     (0x1D7C3, 0x1D7C3, true),
     (0x1DF95, 0x1DF95, true),
-    (0x1F100, 0x1F10A, true),
-    (0x1F110, 0x1F12A, true),
     (0x1F240, 0x1F248, true),
 ];
 

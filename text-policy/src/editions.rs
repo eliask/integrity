@@ -23,6 +23,8 @@ pub(crate) struct PolicyTables {
     pub(crate) width_forms: &'static [(u32, u32, bool)],
     /// Scalars with the Emoji property.
     pub(crate) emoji: &'static [(u32, u32, bool)],
+    /// Scalars with the Emoji_Modifier property.
+    pub(crate) emoji_modifiers: &'static [(u32, u32, bool)],
     /// The Latin ligatures and the letters of their compatibility decomposition.
     pub(crate) latin_ligatures: &'static [(u32, &'static str)],
     /// Scalars the review notes as compatibility characters.
@@ -154,6 +156,7 @@ macro_rules! install {
                 styled_compatibility: crate::$tables::STYLED_COMPATIBILITY,
                 width_forms: crate::$tables::WIDTH_FORMS,
                 emoji: crate::$tables::EMOJI,
+                emoji_modifiers: crate::$tables::EMOJI_MODIFIERS,
                 latin_ligatures: crate::$tables::LATIN_LIGATURES,
                 compatibility_notes: crate::$tables::COMPATIBILITY_NOTES,
                 word_script_groups: &$groups,
