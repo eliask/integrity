@@ -80,13 +80,6 @@ XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written
 - **See it:** `printf '<a>GNU\fLGPL</a>\n' | xmllint --noout -` prints `parser error : PCDATA invalid Char value 12`. [XML 1.0 Fifth Edition, production [2] Char](https://www.w3.org/TR/2008/REC-xml-20081126/#NT-Char)
 - **Do:** remove or replace C0 controls other than TAB, LF and CR before you write XML; escaping them does not help. `controls-except-tab-lf@1` refuses them. [Control characters](../text-policy/docs/policies.md#control-characters)
 
-### A whole-file check blames the next person who edits the file
-
-A zero-width space pasted into a changelog stays there, invisible, until someone looks for it. A CI check that inspects every changed file then fails each later commit that touches that file, for a character its author never typed. Replaying 300 commits of one large CLI project as pull-request checks, 6 of 299 commits would have failed this way: 3 for U+200B ZERO WIDTH SPACE in the changelog, 2 for a byte-order mark inside a bundled-licence file and 1 for a test file. None of the 6 findings was on a line the commit changed.
-
-- **See it:** `printf -- '- \u200B\u200B**Experimental:** todos\n' | text-inspect` prints `warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)`.
-- **Do:** fail a pull request only for findings on lines it adds, and report the rest as a count so they can be fixed in their own commit. `text-inspect --policy source@1 --changed-lines change.diff`, given the output of `git diff -U0 BASE...HEAD`, does that: after a commit that only adds a plain line to such a changelog, it prints `nothing refused on the changed lines; 2 places refused on other lines` and exits 0. [Check a pull request](../text-policy/docs/recipes.md#check-a-pull-request)
-
 ### A byte-order mark in the middle of a file comes from concatenation
 
 U+FEFF at the start of a file is a signature that some Windows tools write. In the middle of a file it is almost always a second file appended to the first: in a notices file, a bundled package's licence began with one. There it is an invisible character inside a line, and a check reports it as such.
@@ -121,13 +114,6 @@ JavaScript counts U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR as line t
 
 - **See it:** `printf 'let x = "safe"; // note\u2028x = "ran";\nconsole.log(x);\n' > ls.js && node ls.js` prints `ran`. [ECMA-262 2025, section 12.3, Line Terminators](https://tc39.es/ecma262/2025/#sec-line-terminators)
 - **Do:** refuse U+2028 and U+2029 in source files, as `source@1` does with `nonstandard-separators@1`. [Unexpected hard breaks](failure-classes.md#controls-and-layout)
-
-### An issue body inside a workflow's `run:` is part of the script
-
-In GitHub Actions, `${{ github.event.issue.body }}` inside `run:` is pasted into the shell script before it runs, so whoever writes the issue writes shell code. Workflow annotations have their own escaping too: a value in `file=` or `title=` must encode `%`, CR, LF, `:` and `,` as percent escapes.
-
-- **See it:** GitHub's [security hardening guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions) recommends an intermediate environment variable; `escapeProperty` in the [actions toolkit's command.ts](https://github.com/actions/toolkit/blob/01538f29fbbf970ef8b044790b8c4f5139406db2/packages/core/src/command.ts) shows the five escapes.
-- **Do:** pass untrusted text through `env:` and quote the variable in the script; escape annotation properties as the toolkit does.
 
 ## Terminals and pastes
 
