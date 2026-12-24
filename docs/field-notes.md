@@ -71,7 +71,7 @@ When UTF-8 bytes are decoded as Windows-1252 and saved again, bytes 0x81, 0x8D, 
 The GNU Library and Lesser GPL version 2.0 and 2.1 texts contain nine U+000C FORM FEED characters as page breaks, in GNU's own copy and in copies vendored into projects. A check that refuses control characters refuses the licence file.
 
 - **See it:** `tr -cd '\f' < lgpl-2.1.txt | wc -c` prints `9` for [GNU's copy](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt). `printf 'GNU LGPL\fsection 2\n' | text-inspect --policy source@1` prints `error[controls-except-tab-lf@1]: U+000C FORM FEED (FF)`.
-- **Do:** leave licence files out of the check with a pathspec, as in `git ls-files -z -- . ':(exclude,glob)**/LICENSE*' ':(exclude,glob)**/COPYING*'`. [Scan a repository in CI](../text-policy/docs/recipes.md#scan-a-repository-in-ci)
+- **Do:** leave licence files out of the check with a pathspec, as in `git ls-files -z -- . ':(exclude,glob)**/LICENSE*' ':(exclude,glob)**/COPYING*'`. [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
 
 ### XML refuses C0 control characters, even written as `&#12;`
 
@@ -85,7 +85,7 @@ XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written
 A zero-width space pasted into a changelog stays there, invisible, until someone looks for it. A CI check that inspects every changed file then fails each later commit that touches that file, for a character its author never typed. Replaying 300 commits of one large CLI project as pull-request checks, 6 of 299 commits would have failed this way: 3 for U+200B ZERO WIDTH SPACE in the changelog, 2 for a byte-order mark inside a bundled-licence file and 1 for a test file. None of the 6 findings was on a line the commit changed.
 
 - **See it:** `printf -- '- \u200B\u200B**Experimental:** todos\n' | text-inspect` prints `warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)`.
-- **Do:** fail a pull request only for findings on lines it adds, which `git diff -U0 BASE...HEAD` lists, and report the rest as a count so they can be fixed in their own commit.
+- **Do:** fail a pull request only for findings on lines it adds, and report the rest as a count so they can be fixed in their own commit. `text-inspect --policy source@1 --changed-lines change.diff`, given the output of `git diff -U0 BASE...HEAD`, does that: after a commit that only adds a plain line to such a changelog, it prints `nothing refused on the changed lines; 2 places refused on other lines` and exits 0. [Check a pull request](../text-policy/docs/recipes.md#check-a-pull-request)
 
 ### A byte-order mark in the middle of a file comes from concatenation
 
@@ -113,7 +113,7 @@ A file opened with `encoding="utf-8"` keeps a leading U+FEFF as a character. `js
 Snapshot tests of terminal programs store their output, and in two large projects those files hold `ESC ] 8` hyperlink sequences and colour codes; captured logs hold colour codes and carriage returns. `cat` on such a file sends the sequences to your terminal, which acts on them: it can set the window title, change colours or move the cursor.
 
 - **See it:** `printf 'ok \033]0;owned\007 done\n' > t.log && text-inspect target terminal-output t.log` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `cat -v t.log` shows the sequence as `^[]0;owned^G`.
-- **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#fidelity-and-display)
+- **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#fidelity-and-display); [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
 
 ### U+2028 ends a line in JavaScript source
 
@@ -165,14 +165,14 @@ A shell's line editor places its cursor by its own count of the columns each cha
 
 NFC is usually described as composing, but it also decomposes: U+0958 to U+095F, the precomposed Devanagari nukta letters, become a letter and U+093C DEVANAGARI SIGN NUKTA. 88 of 997 Hindi sentences in FLORES-200 grow under NFC. A length limit checked before normalization passes text that is too long after it.
 
-- **See it:** `printf '\u0958' | text-inspect measure` prints `1 scalar`; `printf '\u0958' | text-inspect --policy prose@1 --limit scalars=..1` prints `refused: 1 place (scalars: 2, maximum 1)`, because the limit counts the NFC output.
+- **See it:** `printf '\u0958' | text-inspect measure` prints `1 scalar`; `printf '\u0958' | text-inspect --policy prose@1 --limit scalars=..1` prints `refused: 1 place (scalars: 2, maximum 1)` and `the repairs made the text longer, from 1 scalar`, because the limit counts the NFC output.
 - **Do:** check limits on the text you store, after normalization. [NFC output expansion](failure-classes.md#normalization); [Choose a count](../text-policy/docs/design.md#choose-a-count)
 
 ### NFKC changes ordinary Thai, Korean and Japanese text
 
 NFKC folds compatibility characters, and some of them are everyday spelling. U+0E33 THAI CHARACTER SARA AM becomes two characters; 545 of 997 Thai sentences in FLORES-200 contain it. Korean U+314B HANGUL LETTER KHIEUKH, typed twice as laughter, becomes conjoining jamo; U+FF5E FULLWIDTH TILDE, the range mark in 16 of 997 Japanese sentences, becomes `~`; U+00B2 SUPERSCRIPT TWO becomes `2` and U+2122 TRADE MARK SIGN becomes `TM`.
 
-- **See it:** `printf '\u0E19\u0E49\u0E33 \u314B\u314B 1\uFF5E3 m\u00B2\u2122\n' | text-inspect clean --policy prose@1 --nfkc -` lists `replaced U+0E33 THAI CHARACTER SARA AM with U+0E4D U+0E32`, `replaced U+314B U+314B with U+110F U+110F`, `replaced U+FF5E FULLWIDTH TILDE with U+007E TILDE` and `replaced U+00B2 U+2122 with "2TM"`.
+- **See it:** `printf '\u0E19\u0E49\u0E33 \u314B\u314B 1\uFF5E3 m\u00B2\u2122\n' | text-inspect clean --policy prose@1 --nfkc -` lists `replaced U+0E33 THAI CHARACTER SARA AM with U+0E4D THAI CHARACTER NIKHAHIT, U+0E32 THAI CHARACTER SARA AA`, `replaced 2 x U+314B HANGUL LETTER KHIEUKH with 2 x U+110F HANGUL CHOSEONG KHIEUKH`, `replaced U+FF5E FULLWIDTH TILDE with U+007E TILDE` and `replaced U+00B2 SUPERSCRIPT TWO, U+2122 TRADE MARK SIGN with "2TM"`.
 - **Do:** store text in NFC, and keep NFKC for comparison keys and identifiers. text-policy applies only NFC; `--nfkc` is an explicit cleaning step. [Compatibility folding](failure-classes.md#normalization); [Compatibility tables](../text-policy/docs/cleaning.md#compatibility-tables)
 
 ### A textarea counts a line break once, and the form sends two characters

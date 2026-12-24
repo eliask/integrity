@@ -63,6 +63,10 @@ The incident began with a character nobody could see: on screen, U+0003 looked l
 
 Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md). See what readers receive under each setting in Markdown posts, narrow columns and browser form fields in the [destination results](destinations/README.md).
 
+What text does in practice that you would not expect, from emoji selectors in READMEs to NFKC rewriting Thai, each with a one-line way to see it: [field notes](docs/field-notes.md).
+
+The ways text is hidden from language models and reviewers, and which of them a character check closes: [hidden-text techniques](docs/hidden-text-techniques.md).
+
 ## License
 
 Project code is MIT-licensed. When redistributing `text-policy`, include the notices listed for the components and tests you ship. [License](LICENSE) · [text-policy redistribution notices](bounded-unicode/src/normalization/LICENSES.md)
