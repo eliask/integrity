@@ -82,186 +82,155 @@ export function formatCategoryLabel(code) {
   return CATEGORY_NAMES[code] ?? code;
 }
 
-// Controls with no printable form get a short token and a plain name like the other special
-// characters, so a chip never shows a raw control character.
+// Controls with no printable form get a short token like the other special characters, so a chip
+// never shows a raw control character. Their names come from the engine.
 const C0_CONTROLS = Object.freeze([
-  [0x01, "SOH", "Start of heading"],
-  [0x02, "STX", "Start of text"],
-  [0x04, "EOT", "End of transmission"],
-  [0x05, "ENQ", "Enquiry"],
-  [0x06, "ACK", "Acknowledge"],
-  [0x07, "BEL", "Bell"],
-  [0x08, "BS", "Backspace"],
-  [0x0b, "VT", "Vertical tab"],
-  [0x0c, "FF", "Form feed"],
-  [0x0e, "SO", "Shift out"],
-  [0x0f, "SI", "Shift in"],
-  [0x10, "DLE", "Data link escape"],
-  [0x11, "DC1", "Device control 1"],
-  [0x12, "DC2", "Device control 2"],
-  [0x13, "DC3", "Device control 3"],
-  [0x14, "DC4", "Device control 4"],
-  [0x15, "NAK", "Negative acknowledge"],
-  [0x16, "SYN", "Synchronous idle"],
-  [0x17, "ETB", "End of transmission block"],
-  [0x18, "CAN", "Cancel"],
-  [0x19, "EM", "End of medium"],
-  [0x1a, "SUB", "Substitute"],
-  [0x1c, "FS", "File separator"],
-  [0x1d, "GS", "Group separator"],
-  [0x1e, "RS", "Record separator"],
-  [0x1f, "US", "Unit separator"],
-  [0x7f, "DEL", "Delete"],
-  [0x85, "NEL", "Next line"],
+  [0x01, "SOH"],
+  [0x02, "STX"],
+  [0x04, "EOT"],
+  [0x05, "ENQ"],
+  [0x06, "ACK"],
+  [0x07, "BEL"],
+  [0x08, "BS"],
+  [0x0b, "VT"],
+  [0x0c, "FF"],
+  [0x0e, "SO"],
+  [0x0f, "SI"],
+  [0x10, "DLE"],
+  [0x11, "DC1"],
+  [0x12, "DC2"],
+  [0x13, "DC3"],
+  [0x14, "DC4"],
+  [0x15, "NAK"],
+  [0x16, "SYN"],
+  [0x17, "ETB"],
+  [0x18, "CAN"],
+  [0x19, "EM"],
+  [0x1a, "SUB"],
+  [0x1c, "FS"],
+  [0x1d, "GS"],
+  [0x1e, "RS"],
+  [0x1f, "US"],
+  [0x7f, "DEL"],
+  [0x85, "NEL"],
 ]);
 
 const CONTROL_GLOSS = "A control character, not printable text. Terminals and some programs act on it.";
 
 export const SPECIAL_SCALARS = Object.freeze({
   ...Object.fromEntries(
-    C0_CONTROLS.map(([cp, token, shortName]) => [
-      cp,
-      Object.freeze({ token, shortName: `${shortName} control`, gloss: CONTROL_GLOSS }),
-    ]),
+    C0_CONTROLS.map(([cp, token]) => [cp, Object.freeze({ token, gloss: CONTROL_GLOSS })]),
   ),
   0x034f: Object.freeze({
     token: "CGJ",
-    shortName: "Combining grapheme joiner",
     gloss: "An invisible character that keeps neighboring marks in order and can stop text from matching.",
   }),
   0x061c: Object.freeze({
     token: "ALM",
-    shortName: "Arabic letter mark",
     gloss: "An invisible mark that makes neighboring symbols and numbers behave as right-to-left text.",
   }),
   0x200e: Object.freeze({
     token: "LRM",
-    shortName: "Left-to-right mark",
     gloss: "An invisible mark that makes neighboring symbols and numbers behave as left-to-right text.",
   }),
   0x200f: Object.freeze({
     token: "RLM",
-    shortName: "Right-to-left mark",
     gloss: "An invisible mark that makes neighboring symbols and numbers behave as right-to-left text.",
   }),
   0x2028: Object.freeze({
     token: "LS",
-    shortName: "Line separator",
     gloss: "A line break that many programs do not treat as a line feed.",
   }),
   0x2029: Object.freeze({
     token: "PS",
-    shortName: "Paragraph separator",
     gloss: "A paragraph break that many programs do not treat as a line feed.",
   }),
   0x202f: Object.freeze({
     token: "NNBSP",
-    shortName: "Narrow no-break space",
     gloss: "Looks like a thin space, but prevents line wrapping and compares differently from a space.",
   }),
   0x0000: Object.freeze({
     token: "NUL",
-    shortName: "Null control",
     gloss: "A zero-byte control character that truncates text in C-style APIs.",
   }),
   0x0003: Object.freeze({
     token: "ETX",
-    shortName: "End of text (Ctrl+C)",
     gloss: "A non-printing control character that terminals treat as an interrupt signal.",
   }),
   0x0009: Object.freeze({
     token: "TAB",
-    shortName: "Tab",
     gloss: "A horizontal tab character.",
   }),
   0x000d: Object.freeze({
     token: "CR",
-    shortName: "Carriage return",
     gloss: "A carriage-return line-ending control character.",
   }),
   0x001b: Object.freeze({
     token: "ESC",
-    shortName: "Escape control",
     gloss: "Starts terminal escape sequences that change styling or cursor behavior.",
   }),
   0x00a0: Object.freeze({
     token: "NBSP",
-    shortName: "No-break space",
     gloss: "Looks like an ordinary space, but prevents line wrapping and compares differently.",
   }),
   0x00ad: Object.freeze({
     token: "SHY",
-    shortName: "Soft hyphen",
     gloss: "An invisible optional hyphenation point that can hide inside words.",
   }),
   0x200b: Object.freeze({
     token: "ZWSP",
-    shortName: "Zero-width space",
     gloss: "An invisible character that can mark a word break.",
   }),
   0x200c: Object.freeze({
     token: "ZWNJ",
-    shortName: "Zero-width non-joiner",
     gloss: "An invisible control separating adjacent ligature shapes.",
   }),
   0x200d: Object.freeze({
     token: "ZWJ",
-    shortName: "Zero-width joiner",
     gloss: "An invisible control that joins adjacent characters into one glyph.",
   }),
   0x202a: Object.freeze({
     token: "LRE",
-    shortName: "Left-to-right embedding",
     gloss: "Changes bidirectional text embedding order.",
   }),
   0x202b: Object.freeze({
     token: "RLE",
-    shortName: "Right-to-left embedding",
     gloss: "Changes bidirectional text embedding order.",
   }),
   0x202c: Object.freeze({
     token: "PDF",
-    shortName: "Pop directional formatting",
     gloss: "Ends an earlier bidirectional override or embedding.",
   }),
   0x202d: Object.freeze({
     token: "LRO",
-    shortName: "Left-to-right override",
     gloss: "Forces following characters to display left to right.",
   }),
   0x202e: Object.freeze({
     token: "RLO",
-    shortName: "Right-to-left override",
     gloss: "Reverses the visual order of the characters that follow it.",
   }),
   0x2060: Object.freeze({
     token: "WJ",
-    shortName: "Word joiner",
     gloss: "An invisible non-breaking glue character.",
   }),
   0x2066: Object.freeze({
     token: "LRI",
-    shortName: "Left-to-right isolate",
     gloss: "Isolates a span in left-to-right order.",
   }),
   0x2067: Object.freeze({
     token: "RLI",
-    shortName: "Right-to-left isolate",
     gloss: "Isolates a span in right-to-left order.",
   }),
   0x2068: Object.freeze({
     token: "FSI",
-    shortName: "First strong isolate",
     gloss: "Isolates a span using its first directional character.",
   }),
   0x2069: Object.freeze({
     token: "PDI",
-    shortName: "Pop directional isolate",
     gloss: "Ends an isolated bidirectional span.",
   }),
   0xfeff: Object.freeze({
     token: "BOM",
-    shortName: "Byte-order mark",
     gloss: "An invisible zero-width non-breaking space often inserted at file starts.",
   }),
 });
@@ -337,6 +306,21 @@ export function isTagCharacter(cp) {
 
 export function formatCodePointHex(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+/**
+ * A character as every tool names it, code first: "U+001B ESCAPE", with the engine's display
+ * name, or the code point alone when the engine gave none. The page has no names of its own.
+ */
+export function characterLabel(cp, displayName) {
+  if (typeof cp !== "number") return displayName ?? "";
+  return displayName ? `${formatCodePointHex(cp)} ${displayName}` : formatCodePointHex(cp);
+}
+
+/** The engine's display name in an anatomy item's properties, or null. */
+export function displayNameOf(item) {
+  const value = item?.properties?.find((p) => p.id === "display_name")?.value;
+  return value?.status === "available" && typeof value.value === "string" ? value.value : null;
 }
 
 /**
@@ -545,20 +529,13 @@ export function formatExampleSnippet(raw) {
   return out;
 }
 
-function titleCaseUnicodeName(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  const lower = raw.toLowerCase();
-  return lower.charAt(0).toUpperCase() + lower.slice(1);
-}
-
-function formatNeighborDisplayLabel(textSlice) {
+function formatNeighborDisplayLabel(textSlice, item) {
   if (!textSlice) return "character";
   const cp = textSlice.codePointAt(0);
   if (cp === 0x0a) return "line break";
   if (cp === 0x0d) return "carriage return";
   if (cp === 0x20) return "space";
-  const spec = typeof cp === "number" ? SPECIAL_SCALARS[cp] : null;
-  if (spec) return spec.shortName.toLowerCase();
+  if (typeof cp === "number" && SPECIAL_SCALARS[cp]) return characterLabel(cp, displayNameOf(item));
   return textSlice;
 }
 
@@ -589,16 +566,16 @@ function hasVisibleTargetGlyph(text) {
   return false;
 }
 
-function formatNeighborPair(prevSlice, nextSlice) {
+function formatNeighborPair(prevSlice, nextSlice, prevItem, nextItem) {
   const prevCp = prevSlice.codePointAt(0);
   const nextCp = nextSlice.codePointAt(0);
   if (prevSlice === " " && nextSlice === " ") return "two spaces";
   if (prevCp === 0x09 && nextCp === 0x09) return "two tabs";
   if (prevCp === 0x0a && nextCp === 0x0a) return "two line breaks";
   if (prevCp === nextCp && SPECIAL_SCALARS[prevCp]) {
-    return `two ${SPECIAL_SCALARS[prevCp].shortName.toLowerCase()}s`;
+    return `two ${characterLabel(prevCp, displayNameOf(prevItem))} characters`;
   }
-  return `${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)}`;
+  return `${formatNeighborDisplayLabel(prevSlice, prevItem)} and ${formatNeighborDisplayLabel(nextSlice, nextItem)}`;
 }
 
 function buildAdjacentLineParts(lineStr, relStart, relEnd) {
@@ -693,19 +670,19 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
   }
 
   if (prevSlice && nextSlice) {
-    const pairLabel = formatNeighborPair(prevSlice, nextSlice);
+    const pairLabel = formatNeighborPair(prevSlice, nextSlice, prevItem, nextItem);
     if (!hideSnippetContext && wordSnap) return `Between ${pairLabel} of "${wordSnap}".`;
     if (!hideSnippetContext && lineSnippet) return `Between ${pairLabel} in "${lineSnippet}".`;
     return `Between ${pairLabel}.`;
   }
   if (!prevSlice && nextSlice) {
-    const nextLbl = formatNeighborDisplayLabel(nextSlice);
+    const nextLbl = formatNeighborDisplayLabel(nextSlice, nextItem);
     if (!hideSnippetContext && wordSnap) return `At the start of line before ${nextLbl} ("${wordSnap}").`;
     if (!hideSnippetContext && lineSnippet) return `At the start of line before ${nextLbl} in "${lineSnippet}".`;
     return `At the start before ${nextLbl}.`;
   }
   if (prevSlice && !nextSlice) {
-    const prevLbl = formatNeighborDisplayLabel(prevSlice);
+    const prevLbl = formatNeighborDisplayLabel(prevSlice, prevItem);
     if (!hideSnippetContext && wordSnap) return `After ${prevLbl} ("${wordSnap}").`;
     if (!hideSnippetContext && lineSnippet) return `After ${prevLbl} in "${lineSnippet}".`;
     return `After ${prevLbl}.`;
@@ -720,16 +697,6 @@ export function formatMalformedLabel(unitKind, encoding) {
   return encoding?.startsWith("utf-16")
     ? "Invalid UTF-16 byte sequence"
     : "Invalid UTF-8 byte sequence";
-}
-
-/** A plain name for a hidden scalar the Unicode name data does not name, or null. */
-function hiddenScalarName(cp) {
-  if (!hasNoVisibleGlyph(cp)) return null;
-  const ch = String.fromCodePoint(cp);
-  if (/^\p{Cc}$/u.test(ch)) return "Control character";
-  if (/^\p{Co}$/u.test(ch)) return "Private-use character";
-  if (/^\p{Cn}$/u.test(ch)) return "Unassigned code point";
-  return null;
 }
 
 export function describeScalarForDisplay(item, sourceMap) {
@@ -779,15 +746,8 @@ export function describeScalarForDisplay(item, sourceMap) {
   const glyphOrToken = chipTokenForScalar(cp);
   const isHidden = hasNoVisibleGlyph(cp);
   const isInvisible = Boolean(special || isLineBreak || isOrdinarySpace || isHidden);
-  const plainName =
-    special?.shortName ??
-    (isLineBreak
-      ? "Line feed"
-      : isOrdinarySpace
-        ? "Space"
-        : titleCaseUnicodeName(formalName)) ??
-    hiddenScalarName(cp) ??
-    formatCodePointHex(cp ?? 0);
+  // The name every tool prints, from the engine: "U+001B ESCAPE".
+  const plainName = characterLabel(cp ?? 0, displayNameOf(item));
 
   const showUtf16 =
     (typeof cp === "number" && (cp > 0xffff || (cp >= 0xd800 && cp <= 0xdfff))) ||
@@ -1020,18 +980,41 @@ function describeWhere(location, sourceMap) {
 }
 
 /**
+ * The engine's words for each violation of a refusal, from its `described` findings: each
+ * violation with `words`, the library's description of the finding at its location, such as
+ * "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a
+ * Latin word) after 'Hi p'", or null when the engine gave none for that place.
+ */
+export function withEngineWords(violations, described) {
+  const byLocation = new Map((described ?? []).map((d) => [JSON.stringify(d.location), d.words]));
+  return Object.freeze(
+    violations.map((v) => Object.freeze({ ...v, words: byLocation.get(JSON.stringify(v.location)) ?? null })),
+  );
+}
+
+/** A match the record names by a kind, not by a character: the engine's words say what it is. */
+const namedByKind = (violation) =>
+  (violation.reason.kind === "rule" || violation.reason.kind === "repertoire") &&
+  typeof violation.reason.match?.scalar !== "number" &&
+  typeof violation.words === "string";
+
+/**
  * One violation in a line: what refuses it, what it found and where, such as
- * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)".
+ * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
+ * kind is said in the engine's words, which say where: "Mixed-script words: contains a word that
+ * mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'".
  */
 export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
-  return `${presentReason(violation.reason, catalogueRules)} (${describeWhere(violation.location, sourceMap)})`;
+  const line = presentReason(violation, catalogueRules);
+  return namedByKind(violation) ? line : `${line} (${describeWhere(violation.location, sourceMap)})`;
 }
 
 /**
- * What refuses a text and what it found, such as "Control characters: U+0007 BELL", for a
- * refusal of a text the page does not show, so no place is named.
+ * What refuses a text and what it found, such as "Control characters: U+0007 BELL": a character
+ * by its code point and name, any other match in the engine's words.
  */
-export function presentReason(reason, catalogueRules = null) {
+export function presentReason(violation, catalogueRules = null) {
+  const { reason } = violation;
   let subject;
   let what;
   switch (reason.kind) {
@@ -1040,7 +1023,7 @@ export function presentReason(reason, catalogueRules = null) {
       subject =
         reason.kind === "rule" ? presentRule(reason.rule, catalogueRules).name : "Allowed characters";
       const m = reason.match;
-      what = typeof m.scalar === "number" ? `${formatCodePointHex(m.scalar)} ${m.name}` : m.name;
+      what = typeof m.scalar === "number" ? `${formatCodePointHex(m.scalar)} ${m.name}` : namedByKind(violation) ? violation.words : m.name;
       break;
     }
     case "repair_conflict":
@@ -1091,7 +1074,6 @@ export function presentRefusalExplanation({
   lineNumber,
   totalLines,
   catalogueRules = null,
-  mixedScripts = null,
   rawSlice = null,
   markerLabel = null,
   markerToken = null,
@@ -1100,8 +1082,7 @@ export function presentRefusalExplanation({
   foldedCluster = null,
   foldedMarkName = null,
   hiddenTagCount = 0,
-  oddLetters = null,
-  markedWord = null,
+  engineWords = null,
   prevNeighbor = null,
   nextNeighbor = null,
   matchingRuleCount = 0,
@@ -1150,24 +1131,15 @@ export function presentRefusalExplanation({
       typeof nextNeighbor?.codePoint === "number"
         ? String.fromCodePoint(nextNeighbor.codePoint)
         : null;
-    const targetDesc =
-      markerLabel && typeof codePoint === "number"
-        ? `${markerLabel.toLowerCase()} (${formatCodePointHex(codePoint)})`
-        : markerLabel
-          ? markerLabel.toLowerCase()
-          : "this character";
+    const targetDesc = markerLabel ?? (typeof codePoint === "number" ? formatCodePointHex(codePoint) : "this character");
     if (prevChar && nextChar) {
       const combined = (prevChar + nextChar).normalize("NFC");
       if ([...combined].length === 1 && combined !== prevChar) {
-        const nextCpHex = formatCodePointHex(nextNeighbor.codePoint);
-        const nextDesc =
-          nextNeighbor.unicodeName?.toLowerCase() ??
-          nextNeighbor.plainName?.toLowerCase() ??
-          "combining mark";
+        const nextDesc = nextNeighbor.plainName ?? "combining mark";
         const combinedCpHex = formatCodePointHex(combined.codePointAt(0));
         const prevText = prevNeighbor.codePoint === 0x20 ? "space" : prevChar;
         return {
-          headline: `Removing the ${targetDesc} would attach the ${nextDesc} (${nextCpHex}) to ${prevText}, giving ${combined} (${combinedCpHex}), a different character from what was written. The policy refuses instead of guessing.`,
+          headline: `Removing ${targetDesc} would attach ${nextDesc} to ${prevText}, giving ${combined} (${combinedCpHex}), a different character from what was written. The policy refuses instead of guessing.`,
           orderNote: null,
         };
       }
@@ -1241,21 +1213,9 @@ export function presentRefusalExplanation({
   if (ruleId === "mixed-script-words@1") {
     const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
-    if (Array.isArray(mixedScripts) && mixedScripts.length >= 2) {
-      const shown = markedWord ?? rawSlice;
-      const sample = shown ? ` ("${shown}")` : "";
-      const odd =
-        Array.isArray(oddLetters) && oddLetters.length > 0 && oddLetters.length <= 3
-          ? ` The odd ${oddLetters.length === 1 ? "letter is" : "letters are"} ${formatListPlain(
-              oddLetters.map(
-                (o) => `${o.glyph} (${[o.scriptLabel, [o.codePointHex, o.name].filter(Boolean).join(" ")].filter(Boolean).join(", ")})`,
-              ),
-            )}.`
-          : "";
-      return {
-        headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.${odd}`,
-        orderNote: null,
-      };
+    // The engine names the odd letter, its scripts and the word's script.
+    if (engineWords) {
+      return { headline: `The text ${engineWords}, which ${rule.name} refuses.`, orderNote: null };
     }
     return {
       headline: `A word mixes incompatible writing systems${loc}, which ${rule.name} refuses.`,
@@ -1295,21 +1255,21 @@ export function presentRefusalExplanation({
   if (BIDI_FORMATTING_CONTROLS.has(codePoint)) {
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering and is refused by ${rule.name}.`,
+      headline: `${markerLabel ?? formatCodePointHex(codePoint)}${loc} alters bidirectional ordering and is refused by ${rule.name}.`,
       orderNote: null,
     };
   }
   if (codePoint === 0x0003) {
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: `A hidden control character (End of text, Ctrl+C)${loc} is refused by ${rule.name}.`,
+      headline: `A hidden control character, ${markerLabel ?? formatCodePointHex(codePoint)}${loc}, is refused by ${rule.name}. Pasted into a terminal it acts as Ctrl+C.`,
       orderNote: null,
     };
   }
   if (codePoint !== undefined && SPECIAL_SCALARS[codePoint]) {
     const sp = SPECIAL_SCALARS[codePoint];
     return {
-      headline: `${sp.shortName} is refused by ${rule.name}. ${sp.gloss}`,
+      headline: `${markerLabel ?? formatCodePointHex(codePoint)} is refused by ${rule.name}. ${sp.gloss}`,
       orderNote: null,
     };
   }
@@ -1369,7 +1329,7 @@ function appendSegmentsForRange(segments, sourceMap, repairs, rangeStart, rangeE
         segments.push({
           kind: "token",
           token: spec.token,
-          title: `${spec.shortName} (${formatCodePointHex(cp)})`,
+          title: formatCodePointHex(cp),
         });
       } else if (cp !== 0x20 && hasNoVisibleGlyph(cp)) {
         segments.push({
@@ -1633,7 +1593,7 @@ export function lineBaseDirection(text) {
  * were cut short has none.
  */
 export function findOddLetters(constituents, { complete = true } = {}) {
-  const none = Object.freeze({ indexes: Object.freeze([]), marked: null, letters: Object.freeze([]) });
+  const none = Object.freeze({ indexes: Object.freeze([]), marked: null });
   if (!complete || !Array.isArray(constituents)) return none;
   const scripted = (c) =>
     typeof c.codePoint === "number" && c.scriptCode && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh";
@@ -1657,16 +1617,7 @@ export function findOddLetters(constituents, { complete = true } = {}) {
       marked += glyph;
     }
   });
-  const letters = indexes.map((i) => {
-    const c = constituents[i];
-    return Object.freeze({
-      glyph: String.fromCodePoint(c.codePoint),
-      codePointHex: c.codePointHex,
-      name: c.unicodeName ?? null,
-      scriptLabel: c.scriptLabel ?? null,
-    });
-  });
-  return Object.freeze({ indexes: Object.freeze(indexes), marked, letters: Object.freeze(letters) });
+  return Object.freeze({ indexes: Object.freeze(indexes), marked });
 }
 
 /**

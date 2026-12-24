@@ -224,16 +224,24 @@ impl Temporary {
         };
         let mut name = OsString::from(".");
         name.push(target.file_name().unwrap_or_else(|| OsStr::new("output")));
-        name.push(format!(".text-inspect-{}", std::process::id()));
-        let path = directory.join(name);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        Ok(Self {
-            path,
-            renamed: false,
-        })
+        name.push(".text-inspect-");
+        // A counter rather than the process ID, which WASI lacks; create_new skips names in use.
+        for attempt in 0..100 {
+            let mut candidate = name.clone();
+            candidate.push(attempt.to_string());
+            let path = directory.join(candidate);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => {
+                    return Ok(Self {
+                        path,
+                        renamed: false,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
     }
 
     fn write(&self, bytes: &[u8], permissions: Option<fs::Permissions>) -> io::Result<()> {

@@ -4,7 +4,7 @@
 
 export declare const ABI_VERSION_MAJOR: 1;
 export declare const ABI_VERSION_MINOR: 1;
-export declare const EXPERIMENTAL_ABI_VERSION: 5;
+export declare const EXPERIMENTAL_ABI_VERSION: 6;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -18,22 +18,18 @@ export declare const STATUS_INPUT_TOO_LARGE: 7;
 export declare const STATUS_OUTPUT_CAPACITY: 8;
 export declare const STATUS_STORAGE_CAPACITY: 9;
 
-export declare const OUTCOME_INVALID: 0;
-export declare const OUTCOME_PASS: 1;
-export declare const OUTCOME_REFUSE: 2;
+export declare const OUTCOME_PASS: "pass";
+export declare const OUTCOME_REFUSE: "refuse";
 
-export declare const INSPECTION_INVALID: 0;
-export declare const INSPECTION_COMPLETE: 1;
-export declare const INSPECTION_INVALID_ENCODING: 2;
+export declare const INSPECTION_COMPLETE: "complete";
+export declare const INSPECTION_INVALID_ENCODING: "invalid_encoding";
 
-export declare const CLEANING_INVALID: 0;
-export declare const CLEANING_COMPLETE: 1;
-export declare const CLEANING_INVALID_ENCODING: 2;
+export declare const CLEANING_COMPLETE: "complete";
+export declare const CLEANING_INVALID_ENCODING: "invalid_encoding";
 
-export declare const REVIEW_INVALID: 0;
-export declare const REVIEW_CLEAR: 1;
-export declare const REVIEW_ATTENTION: 2;
-export declare const REVIEW_INVALID_ENCODING: 3;
+export declare const REVIEW_CLEAR: "clear";
+export declare const REVIEW_ATTENTION: "attention";
+export declare const REVIEW_INVALID_ENCODING: "invalid";
 
 export declare const ENCODING_UTF8: 1;
 export declare const ENCODING_UTF16_NATIVE: 2;
@@ -287,6 +283,13 @@ export interface Change {
   replacement: string;
   rules: string[];
 }
+/** Experimental: one finding of a refusal from `Policy.check`, for the person who typed the value: `text`, its words completing a sentence whose subject is the field; `next_step`, the catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering range), or None for the whole field. */
+export interface CheckMessage {
+  id: string;
+  next_step: string;
+  span: number[] | null;
+  text: string;
+}
 /** Experimental: one edit of a recipe operation. `before` is the range it replaced in the text the operation was given, and `after` where its `replacement` lies in the text it made, both in UTF-8 bytes of those texts. */
 export interface TransformEdit {
   after: number[];
@@ -452,6 +455,20 @@ export interface Transformed {
 }
 
 /**
+ * Experimental: what a form shows for a value, from `policy.check`. `text` is the accepted text of
+ * a pass and null for a refusal; `messages` gives a refusal's findings, each with its words, next
+ * step, reason ID and span in UTF-16 code units of a string; `checks_not_run` the checks a refusal
+ * never reached; and `changes` what a pass changed, as an empty-recipe cleaning gives it.
+ */
+export interface Checked {
+  accepted: boolean;
+  text: string | null;
+  messages: CheckMessage[];
+  checks_not_run: string[];
+  changes: Change[];
+}
+
+/**
  * Experimental: what a recipe made of a text and the policy's admission of all of it. Only a
  * pass's `text` is accepted text; the admission's ranges count code units of `proposed`.
  * `changes` runs from the input to the accepted text, and is null for a refusal.
@@ -603,6 +620,8 @@ export interface Policy {
   /** The same settings under another installed edition, as a new policy. */
   withEdition(edition: string): Policy;
   admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  /** Experimental: admit, and give the decision, the accepted text, the words and the changes. */
+  check(input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Checked;
   /** Experimental: run a recipe, given in its text form, then admit the proposed text. */
   clean(recipe: string, input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Cleaned | MalformedInput;
   /** The caps for inputs of up to `maxInputBytes` bytes under this policy. */
@@ -629,16 +648,12 @@ export interface TextPolicy {
   STATUS_INPUT_TOO_LARGE: typeof STATUS_INPUT_TOO_LARGE;
   STATUS_OUTPUT_CAPACITY: typeof STATUS_OUTPUT_CAPACITY;
   STATUS_STORAGE_CAPACITY: typeof STATUS_STORAGE_CAPACITY;
-  OUTCOME_INVALID: typeof OUTCOME_INVALID;
   OUTCOME_PASS: typeof OUTCOME_PASS;
   OUTCOME_REFUSE: typeof OUTCOME_REFUSE;
-  INSPECTION_INVALID: typeof INSPECTION_INVALID;
   INSPECTION_COMPLETE: typeof INSPECTION_COMPLETE;
   INSPECTION_INVALID_ENCODING: typeof INSPECTION_INVALID_ENCODING;
-  CLEANING_INVALID: typeof CLEANING_INVALID;
   CLEANING_COMPLETE: typeof CLEANING_COMPLETE;
   CLEANING_INVALID_ENCODING: typeof CLEANING_INVALID_ENCODING;
-  REVIEW_INVALID: typeof REVIEW_INVALID;
   REVIEW_CLEAR: typeof REVIEW_CLEAR;
   REVIEW_ATTENTION: typeof REVIEW_ATTENTION;
   REVIEW_INVALID_ENCODING: typeof REVIEW_INVALID_ENCODING;
@@ -673,6 +688,8 @@ export interface TextPolicy {
   catalogue(): Catalogue;
   /** A rule's or reason's explanation and next step, or null for an ID the module does not know. */
   explain(id: string): { explanation: string; nextStep: string } | null;
+  /** Each code point of `text` as `U+XXXX NAME`, named under the installed `edition`. */
+  scalarLabels(edition: string, text: string): string[];
   inspect(
     edition: string,
     input: string | Bytes,

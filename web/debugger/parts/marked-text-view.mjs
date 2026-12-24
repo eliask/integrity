@@ -9,6 +9,11 @@
 
 import { lineBaseDirection } from "../present.mjs";
 
+/** A character's label with its code point, unless the label, the engine's name, starts with it. */
+function namedWithCode(item) {
+  return item.label?.startsWith(item.codePointHex) ? item.label : `${item.label} (${item.codePointHex})`;
+}
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, val] of Object.entries(props)) {
@@ -837,8 +842,8 @@ export function createMarkedTextView(container, callbacks = {}) {
 
       const ariaLabel =
         markers.length > 1
-          ? `${markers.length} marks at this boundary: ${markers.map((m) => `${m.label} (${m.codePointHex})`).join(", ")}`
-          : `${primaryMarker.label} (${primaryMarker.codePointHex})`;
+          ? `${markers.length} marks at this boundary: ${markers.map(namedWithCode).join(", ")}`
+          : namedWithCode(primaryMarker);
 
       const pipNode =
         markers.length > 1
@@ -1079,7 +1084,7 @@ export function createMarkedTextView(container, callbacks = {}) {
           className: `itd-reveal-token is-${seg.markerKind}${isHovered ? " is-hovered" : ""}`,
           textContent: seg.token,
           "data-marker-id": seg.markerId,
-          "aria-label": `${seg.label} (${seg.codePointHex})`,
+          "aria-label": namedWithCode(seg),
           // The strip repeats the text's own markers, which are the keyboard route to each one.
           tabIndex: -1,
           "aria-expanded": String(isSelected),

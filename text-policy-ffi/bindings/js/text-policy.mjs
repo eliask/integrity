@@ -31,7 +31,7 @@ export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
 export const ABI_VERSION_MINOR = 1;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
-export const EXPERIMENTAL_ABI_VERSION = 5;
+export const EXPERIMENTAL_ABI_VERSION = 6;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -46,22 +46,27 @@ export const STATUS_INPUT_TOO_LARGE = 7;
 export const STATUS_OUTPUT_CAPACITY = 8;
 export const STATUS_STORAGE_CAPACITY = 9;
 
-export const OUTCOME_INVALID = 0;
-export const OUTCOME_PASS = 1;
-export const OUTCOME_REFUSE = 2;
+// Each result's `outcome` is a name, which a log line shows as it is: an admission's "pass" or
+// "refuse", an inspection's or cleaning's "complete" or "invalid_encoding", and a review's "clear",
+// "attention" or "invalid", the review document's own word.
+export const OUTCOME_PASS = "pass";
+export const OUTCOME_REFUSE = "refuse";
 
-export const INSPECTION_INVALID = 0;
-export const INSPECTION_COMPLETE = 1;
-export const INSPECTION_INVALID_ENCODING = 2;
+export const INSPECTION_COMPLETE = "complete";
+export const INSPECTION_INVALID_ENCODING = "invalid_encoding";
 
-export const REVIEW_INVALID = 0;
-export const REVIEW_CLEAR = 1;
-export const REVIEW_ATTENTION = 2;
-export const REVIEW_INVALID_ENCODING = 3;
+export const REVIEW_CLEAR = "clear";
+export const REVIEW_ATTENTION = "attention";
+export const REVIEW_INVALID_ENCODING = "invalid";
 
-export const CLEANING_INVALID = 0;
-export const CLEANING_COMPLETE = 1;
-export const CLEANING_INVALID_ENCODING = 2;
+export const CLEANING_COMPLETE = "complete";
+export const CLEANING_INVALID_ENCODING = "invalid_encoding";
+
+// The library's outcome codes, `TP_OUTCOME_*` and the like, by the name each result carries.
+const ADMISSION_OUTCOMES = { 1: OUTCOME_PASS, 2: OUTCOME_REFUSE };
+const INSPECTION_OUTCOMES = { 1: INSPECTION_COMPLETE, 2: INSPECTION_INVALID_ENCODING };
+const CLEANING_OUTCOMES = { 1: CLEANING_COMPLETE, 2: CLEANING_INVALID_ENCODING };
+const REVIEW_OUTCOMES = { 1: REVIEW_CLEAR, 2: REVIEW_ATTENTION, 3: REVIEW_INVALID_ENCODING };
 
 export const ENCODING_UTF8 = 1;
 export const ENCODING_UTF16_NATIVE = 2;
@@ -238,11 +243,14 @@ function toU64BigInt(value, name) {
     }
     return BigInt(value);
   }
-  throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${name} must be a number or BigInt`);
+  throw new TypeError(`${name} must be a number or BigInt, got ${describe(value)}`);
 }
 
 function toU32(value, name) {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
+  if (typeof value !== "number") {
+    throw new TypeError(`${name} must be a number, got ${describe(value)}`);
+  }
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
     throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${name} must be a uint32`);
   }
   return value >>> 0;
@@ -262,7 +270,10 @@ function checkStatus(status, context, detail) {
 }
 
 function choice(table, value, kind) {
-  if (typeof value !== "string" || !Object.hasOwn(table, value)) {
+  if (typeof value !== "string") {
+    throw new TypeError(`${kind} must be a string, got ${describe(value)}`);
+  }
+  if (!Object.hasOwn(table, value)) {
     const names = Object.keys(table)
       .map((name) => JSON.stringify(name))
       .join(", ");
@@ -274,8 +285,10 @@ function choice(table, value, kind) {
   return table[value];
 }
 
-// The members each options object takes. Any other member throws STATUS_INVALID_ARGUMENT, so a
-// misspelled or guessed name, such as `rules` for `actions`, is never silently ignored.
+// The members each options object takes. Any other member throws a TypeError, as an unknown
+// keyword does in Python, so a misspelled or guessed name, such as `rules` for `actions`, is never
+// silently ignored. A bounds object is data, like Python's dict, so an unknown member of one
+// throws STATUS_INVALID_ARGUMENT instead.
 const BUILD_MEMBERS = ["edition", "repertoire", "preset", "actions", "limits", "bom"];
 const OPTIONS_MEMBERS = ["inputBytes", "outputBytes", "storageBytes"];
 const ADMIT_MEMBERS = ["encoding", "diagnostic"];
@@ -295,22 +308,23 @@ const BOUND_MEMBERS = ["min", "max"];
 /** `TP_MEDIUM_*`: where a reviewed text came from. */
 const MEDIUMS = { file: 1, string: 2 };
 
-/** Throw STATUS_INVALID_ARGUMENT unless `value` is a plain object. */
+/** Throw a TypeError unless `value` is a plain object. */
 function plainObject(value, what) {
   if (Object.prototype.toString.call(value) !== "[object Object]") {
-    throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${what} must be a plain object`);
+    throw new TypeError(`${what} must be a plain object, got ${describe(value)}`);
   }
   return value;
 }
 
-/** Throw STATUS_INVALID_ARGUMENT unless every own member of `value` is in `allowed`. */
-function checkMembers(value, allowed, what) {
+/**
+ * Throw unless every own member of `value` is in `allowed`: a TypeError, or for a data object such
+ * as a bounds object STATUS_INVALID_ARGUMENT.
+ */
+function checkMembers(value, allowed, what, data = false) {
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
   if (unknown !== undefined) {
-    throw new TextPolicyError(
-      STATUS_INVALID_ARGUMENT,
-      `${what} has no member ${JSON.stringify(unknown)}; its members are ${allowed.join(", ")}`,
-    );
+    const message = `${what} has no member ${JSON.stringify(unknown)}; its members are ${allowed.join(", ")}`;
+    throw data ? new TextPolicyError(STATUS_INVALID_ARGUMENT, message) : new TypeError(message);
   }
   return value;
 }
@@ -325,6 +339,9 @@ function normalizeEncoding(encoding) {
   }
   if (typeof encoding === "string" && Object.hasOwn(ENCODINGS, encoding)) {
     return ENCODINGS[encoding];
+  }
+  if (typeof encoding !== "string" && typeof encoding !== "number") {
+    throw new TypeError(`encoding must be a string or an ENCODING_ constant, got ${describe(encoding)}`);
   }
   const names = Object.keys(ENCODINGS)
     .map((name) => JSON.stringify(name))
@@ -348,10 +365,7 @@ function describe(value) {
 function asInput(input, what) {
   if (typeof input === "string" || input instanceof Uint8Array) return input;
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  throw new TextPolicyError(
-    STATUS_INVALID_ARGUMENT,
-    `${what} must be a string, a Uint8Array or an ArrayBuffer, got ${describe(input)}`,
-  );
+  throw new TypeError(`${what} must be a string, a Uint8Array or an ArrayBuffer, got ${describe(input)}`);
 }
 
 /**
@@ -370,11 +384,14 @@ function keptList(record) {
 /** The longest string, in UTF-16 code units, options from `policy.optionsForText` take. */
 const TEXT_LIMITS = new WeakMap();
 
+/** The most bytes `tp_scalar_name` writes. */
+const NAME_CAP = 128;
+
 /**
  * Caps for one call, matching `tp_options_t`: the input (2 bytes per UTF-16 code unit), the
  * output text and the working storage, in bytes. Zero caps refuse every non-empty input. Any
  * member but `inputBytes`, `outputBytes` and `storageBytes`, given to the constructor or added
- * later, throws STATUS_INVALID_ARGUMENT.
+ * later, throws a TypeError.
  */
 export class Options {
   constructor(fields = {}) {
@@ -387,8 +404,7 @@ export class Options {
 
 function requireOptions(options, context) {
   if (!(options instanceof Options)) {
-    throw new TextPolicyError(
-      STATUS_INVALID_ARGUMENT,
+    throw new TypeError(
       `${context} takes an Options, such as tp.Options.forMaxInput(maxInputBytes), got ${describe(options)}`,
     );
   }
@@ -831,10 +847,41 @@ class WasmRuntime {
     );
   }
 
+  /** Each code point of `text` as `U+XXXX NAME`, named under the installed `edition`. */
+  scalarLabels(edition, text) {
+    this.checkExperimental();
+    if (typeof text !== "string") {
+      throw new TypeError(`the text must be a string, got ${describe(text)}`);
+    }
+    return this.withId(edition, "edition", (edPtr, edLen) =>
+      this.withAlloc(NAME_CAP + 4, (buf) => {
+        const labels = [];
+        for (const ch of text) {
+          const scalar = ch.codePointAt(0);
+          const code = `U+${scalar.toString(16).toUpperCase().padStart(4, "0")}`;
+          if (scalar >= 0xd800 && scalar <= 0xdfff) {
+            labels.push(code);
+            continue;
+          }
+          const status = this.exports.tp_scalar_name(edPtr, edLen, scalar, buf, NAME_CAP, buf + NAME_CAP) >>> 0;
+          if (status === STATUS_UNSUPPORTED) {
+            throw this.editionError(status, edition);
+          }
+          checkStatus(status, "tp_scalar_name");
+          const name = utf8Decoder.decode(
+            new Uint8Array(this.memory.buffer, buf, this.view().getUint32(buf + NAME_CAP, true)),
+          );
+          labels.push(name === code ? code : `${code} ${name}`);
+        }
+        return labels;
+      }),
+    );
+  }
+
   /** Run `fn(ptr, len)` with the UTF-8 bytes of the ID `id` in WASM memory. */
   withId(id, kind, fn) {
     if (typeof id !== "string") {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${kind} must be a string`);
+      throw new TypeError(`${kind} must be a string, got ${describe(id)}`);
     }
     const { ptr, len } = this.copyBytesToWasm(utf8Encoder.encode(id));
     try {
@@ -906,15 +953,17 @@ class WasmRuntime {
           );
           check(status, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
         }
-      } else if (repertoire !== undefined) {
+      } else if (typeof repertoire === "string") {
         throw new TextPolicyError(
           STATUS_INVALID_ARGUMENT,
           `repertoire must be "any" or an array of pack IDs, got ${JSON.stringify(repertoire)}`,
         );
+      } else if (repertoire !== undefined) {
+        throw new TypeError(`repertoire must be "any" or an array of pack IDs, got ${describe(repertoire)}`);
       }
       for (const [unit, bounds] of Object.entries(limits)) {
         const code = choice(UNITS, unit, "unit");
-        checkMembers(plainObject(bounds, `the ${unit} bounds object`), BOUND_MEMBERS, `the ${unit} bounds object`);
+        checkMembers(plainObject(bounds, `the ${unit} bounds object`), BOUND_MEMBERS, `the ${unit} bounds object`, true);
         const min = bounds.min ?? null;
         const max = bounds.max ?? null;
         const status = this.exports.tp_policy_builder_limit(
@@ -993,6 +1042,33 @@ class WasmRuntime {
     }
   }
 
+  check(policyPtr, input, options, args) {
+    this.checkExperimental();
+    requireOptions(options, "check");
+    checkMembers(plainObject(args, "check's third argument"), CLEAN_MEMBERS, "check's third argument");
+    const { encoding } = args;
+    input = asInput(input, "the input");
+    const { units, enc } = inputForm(input, encoding, options);
+    const record = this.withInput(input, units, (inPtr, len) =>
+      this.withOptions(options, (optionsPtr) =>
+        this.readJson((buf, cap, outLen) => {
+          const status = units
+            ? this.exports.tp_check_utf16(policyPtr, inPtr, len, optionsPtr, buf, cap, outLen)
+            : this.exports.tp_check_bytes(policyPtr, enc, inPtr, len, optionsPtr, buf, cap, outLen);
+          checkCapacity(status >>> 0, options);
+          return status;
+        }, "tp_check"),
+      ),
+    );
+    if (record.changes.length > 0) {
+      inUtf16Units(
+        record.changes.map((change) => change.output),
+        utf8Encoder.encode(record.text),
+      );
+    }
+    return record;
+  }
+
   admit(policyPtr, input, options, args) {
     requireOptions(options, "admit");
     checkMembers(plainObject(args, "admit's third argument"), ADMIT_MEMBERS, "admit's third argument");
@@ -1040,7 +1116,8 @@ class WasmRuntime {
         record.ingress.offset_unit = "utf16_units";
       }
     }
-    const outcome = this.exports.tp_admission_outcome(handle) >>> 0;
+    const code = this.exports.tp_admission_outcome(handle) >>> 0;
+    const outcome = ADMISSION_OUTCOMES[code];
     if (outcome === OUTCOME_PASS) {
       const accepted = this.readBorrowedBytes(
         (outPtr, outLen) => this.exports.tp_admission_accepted_utf8(handle, outPtr, outLen),
@@ -1080,13 +1157,13 @@ class WasmRuntime {
         descriptions,
       };
     }
-    throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${outcome}`);
+    throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_admission_outcome returned ${code}`);
   }
 
   /**
    * Run `recipe` over `input` and, with `policyPtr` nonzero, admit the proposed text under that
-   * policy: `{ outcome: CLEANING_COMPLETE, proposed, changes, history }`, with `admission` for a
-   * cleaning, or `{ outcome: CLEANING_INVALID_ENCODING, error, location }`.
+   * policy: `{ outcome: "complete", proposed, changes, history }`, with `admission` for a
+   * cleaning, or `{ outcome: "invalid_encoding", error, location }`.
    */
   runRecipe(policyPtr, recipe, input, options, args, context) {
     this.checkExperimental();
@@ -1138,12 +1215,13 @@ class WasmRuntime {
         (buf, cap, outLen) => this.exports.tp_cleaning_json(handle, buf, cap, outLen),
         "tp_cleaning_json",
       );
-      const outcome = this.exports.tp_cleaning_outcome(handle) >>> 0;
+      const code = this.exports.tp_cleaning_outcome(handle) >>> 0;
+      const outcome = CLEANING_OUTCOMES[code];
       if (outcome === CLEANING_INVALID_ENCODING) {
         return { outcome, ...record };
       }
       if (outcome !== CLEANING_COMPLETE) {
-        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_cleaning_outcome returned ${outcome}`);
+        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_cleaning_outcome returned ${code}`);
       }
       const proposed = this.readBorrowedBytes(
         (outPtr, outLen) => this.exports.tp_cleaning_proposed_utf8(handle, outPtr, outLen),
@@ -1205,7 +1283,7 @@ class WasmRuntime {
       scalars: toU32(scalars, "scalars"),
     };
     if (rules !== null && !(Array.isArray(rules) && rules.every((rule) => typeof rule === "string"))) {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "rules must be an array of rule ID strings or null");
+      throw new TypeError("rules must be an array of rule ID strings or null");
     }
     input = asInput(input, "the input");
     const { units, enc } = inputForm(input, encoding, options);
@@ -1252,9 +1330,10 @@ class WasmRuntime {
         (buf, cap, outLen) => this.exports.tp_inspection_json(handle, buf, cap, outLen),
         "tp_inspection_json",
       );
-      const outcome = this.exports.tp_inspection_outcome(handle) >>> 0;
-      if (outcome !== INSPECTION_COMPLETE && outcome !== INSPECTION_INVALID_ENCODING) {
-        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_inspection_outcome returned ${outcome}`);
+      const code = this.exports.tp_inspection_outcome(handle) >>> 0;
+      const outcome = INSPECTION_OUTCOMES[code];
+      if (outcome === undefined) {
+        throw new TextPolicyError(STATUS_INTERNAL_ERROR, `tp_inspection_outcome returned ${code}`);
       }
       return { outcome, ...record };
     } finally {
@@ -1267,6 +1346,9 @@ class WasmRuntime {
     requireOptions(options, "review");
     checkMembers(plainObject(request, "review's fourth argument"), REVIEW_MEMBERS, "review's fourth argument");
     const { encoding, medium = "string", shown = 64 } = request;
+    if (typeof medium !== "string") {
+      throw new TypeError(`medium must be "file" or "string", got ${describe(medium)}`);
+    }
     if (!Object.hasOwn(MEDIUMS, medium)) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `medium must be "file" or "string", got ${describe(medium)}`);
     }
@@ -1294,12 +1376,11 @@ class WasmRuntime {
         (buf, cap, outLen) => this.exports.tp_review_json(handle, buf, cap, outLen),
         "tp_review_json",
       );
-      const outcome = this.exports.tp_review_outcome(handle) >>> 0;
-      const expected = { clear: REVIEW_CLEAR, attention: REVIEW_ATTENTION, invalid: REVIEW_INVALID_ENCODING };
-      if (expected[document.outcome] !== outcome || document.format !== INSPECTION_FORMAT) {
+      const code = this.exports.tp_review_outcome(handle) >>> 0;
+      if (REVIEW_OUTCOMES[code] !== document.outcome || document.format !== INSPECTION_FORMAT) {
         throw new TextPolicyError(
           STATUS_INTERNAL_ERROR,
-          `tp_review_outcome returned ${outcome} for a ${JSON.stringify(document.outcome)} review in ${JSON.stringify(document.format)}`,
+          `tp_review_outcome returned ${code} for a ${JSON.stringify(document.outcome)} review in ${JSON.stringify(document.format)}`,
         );
       }
       return document;
@@ -1378,8 +1459,8 @@ class WasmPolicy {
    * an ArrayBuffer, are UTF-8 unless `encoding` says otherwise, located in bytes, or in code
    * units for "utf-16".
    * Repair `surviving` is a range of UTF-16 code units of the accepted `text` whatever the
-   * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: OUTCOME_PASS, text, counts, ingress,
-   * repairs }`, or a refusal, `{ outcome: OUTCOME_REFUSE, at, counts, violations, diagnostic }`,
+   * input; `before` counts UTF-8 bytes of the repair pass's input. Returns a pass, `{ outcome: "pass", text, counts, ingress,
+   * repairs }`, or a refusal, `{ outcome: "refuse", at, counts, violations, diagnostic }`,
    * with `violations` an array that has `total` and `truncated`, where `diagnostic` is the refused text at the failing
    * stage when `diagnostic: true` asked for it, else null; it is never accepted text. Only these
    * two carry a decision: on any thrown error, withhold the text. An input longer than its cap
@@ -1391,16 +1472,33 @@ class WasmPolicy {
   }
 
   /**
+   * Experimental: admit `input` and give what a form shows, in one call:
+   * `check(input, options, { encoding })` returns `{ accepted, text, messages, checks_not_run,
+   * changes }`. `accepted` is true for a pass, and `text` is then the accepted text, the only text
+   * to store, else null. `messages` gives each finding of a refusal as `{ id, next_step, span,
+   * text }`: the reason's catalogue ID, its next step, its range in the input's units (null for the
+   * whole field) and the words a refusal's `descriptions` gives; it is empty for a pass.
+   * `checks_not_run` lists the checks a refusal never reached. `changes`
+   * lists what a pass changed, as `clean` with an empty recipe gives it, and is empty for a
+   * refusal. It gives exactly what `admit`, `descriptions` and that cleaning give one at a time.
+   * The input, the encoding and the caps throw as in `admit`; a module whose experimental version
+   * is not this binding's throws STATUS_UNSUPPORTED.
+   */
+  check(input, options, args = {}) {
+    return this.#rt.check(this.#requirePtr(), input, options, args);
+  }
+
+  /**
    * Experimental: run `recipe`, a recipe's text form such as
    * "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003", over `input`, then admit the
    * whole proposed text under this policy: `clean(recipe, input, options, { encoding })`.
-   * Returns `{ outcome: CLEANING_COMPLETE, proposed, admission, changes, history }`, where
+   * Returns `{ outcome: "complete", proposed, admission, changes, history }`, where
    * `admission` is a pass or refusal as `admit` gives them, with ranges in UTF-16 code units of
    * `proposed`. Only a pass's `text` is accepted text; show `proposed` only labelled as proposed.
    * `changes` lists what changed from the input to the accepted text, null when the policy refused
    * the proposed text: each `original` range counts the input as `admit` does, each `output` code
    * units of the accepted text. `history` gives each operation's edits in UTF-8 bytes. A
-   * malformed input gives `{ outcome: CLEANING_INVALID_ENCODING, error, location }`: no recipe
+   * malformed input gives `{ outcome: "invalid_encoding", error, location }`: no recipe
    * ran. Throws STATUS_POLICY_ERROR for a recipe that does not parse, STATUS_UNSUPPORTED for a
    * recipe edition the module does not install (with `requestedEdition` and `installedEditions`)
    * or an operation it cannot run, and STATUS_INVALID_ARGUMENT for a recipe under another edition
@@ -1480,8 +1578,7 @@ async function instantiateWasm(wasmSource) {
     return instantiateWasm(response);
   }
 
-  throw new TextPolicyError(
-    STATUS_INVALID_ARGUMENT,
+  throw new TypeError(
     "unsupported wasmSource; pass Uint8Array, ArrayBuffer, WebAssembly.Module, Response, or path/URL",
   );
 }
@@ -1518,16 +1615,12 @@ export async function loadTextPolicy(wasmSource) {
     STATUS_INPUT_TOO_LARGE,
     STATUS_OUTPUT_CAPACITY,
     STATUS_STORAGE_CAPACITY,
-    OUTCOME_INVALID,
     OUTCOME_PASS,
     OUTCOME_REFUSE,
-    INSPECTION_INVALID,
     INSPECTION_COMPLETE,
     INSPECTION_INVALID_ENCODING,
-    CLEANING_INVALID,
     CLEANING_COMPLETE,
     CLEANING_INVALID_ENCODING,
-    REVIEW_INVALID,
     REVIEW_CLEAR,
     REVIEW_ATTENTION,
     REVIEW_INVALID_ENCODING,
@@ -1567,7 +1660,7 @@ export async function loadTextPolicy(wasmSource) {
        * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
        * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" (the default)
        * or "strip", which removes an exact initial signature of the declared encoding. Any other
-       * member, here or in a bounds object, throws STATUS_INVALID_ARGUMENT.
+       * member throws a TypeError, and in a bounds object STATUS_INVALID_ARGUMENT.
        */
       build(options) {
         return rt.buildPolicy(options);
@@ -1594,6 +1687,17 @@ export async function loadTextPolicy(wasmSource) {
       return rt.explain(id);
     },
     /**
+     * Each code point of `text` as `U+XXXX NAME`, with its name under the installed `edition`,
+     * such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for "e\u0301": a
+     * way to show a change whose removed and replacement texts look alike. A scalar without a
+     * name gets a label such as `PRIVATE USE`, and a lone surrogate, or any scalar in a module
+     * without names, only its `U+XXXX`. Experimental. Throws STATUS_UNSUPPORTED for an edition the
+     * module does not install, or a module whose experimental version is not this binding's.
+     */
+    scalarLabels(edition, text) {
+      return rt.scalarLabels(edition, text);
+    },
+    /**
      * Count what `input` contains under the installed `edition`, with no policy:
      * `inspect(edition, input, options, { encoding, rules, packs, occurrences,
      * occurrencesPerFeature, characters, skipPlainWhitespace, scalars })`. Experimental: the
@@ -1603,9 +1707,9 @@ export async function loadTextPolicy(wasmSource) {
      * pack's repertoire matches. Each rule and pack counted runs a matcher over the text. The
      * detail counts keep that many occurrences in all and of each feature, that many characters
      * with an inspection class, and the facts of the lowest `scalars` distinct scalars. Returns
-     * `{ outcome: INSPECTION_COMPLETE, characters, counts, features, format, ingress,
+     * `{ outcome: "complete", characters, counts, features, format, ingress,
      * occurrences, scalars, scripts }`, with `scalars` null unless asked for, or `{ outcome:
-     * INSPECTION_INVALID_ENCODING, error, format, location }` for a malformed input. Locations
+     * "invalid_encoding", error, format, location }` for a malformed input. Locations
      * count as in `admit`. Throws STATUS_UNSUPPORTED when the module's inspection ABI or format
      * is not the one this binding reads (before calling its inspection), for an edition it does
      * not install or a rule ID it does not know; the caps throw as in `admit`.
@@ -1632,11 +1736,11 @@ export async function loadTextPolicy(wasmSource) {
     },
     /**
      * Experimental: run `recipe`, a recipe's text form, over `input` with no policy:
-     * `transform(recipe, input, options, { encoding })`. Returns `{ outcome: CLEANING_COMPLETE,
+     * `transform(recipe, input, options, { encoding })`. Returns `{ outcome: "complete",
      * proposed, changes, history }`, as `policy.clean` without `admission`; `proposed` is no
      * accepted text, so admit it, or use `policy.clean`, before storing it. Each change's
      * `output` counts code units of `proposed`. A malformed input gives `{ outcome:
-     * CLEANING_INVALID_ENCODING, error, location }`. Throws as `policy.clean` does.
+     * "invalid_encoding", error, location }`. Throws as `policy.clean` does.
      */
     transform(recipe, input, options, args = {}) {
       return rt.runRecipe(0, recipe, input, options, args, "transform");
