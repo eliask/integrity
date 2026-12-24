@@ -321,8 +321,11 @@ located by its byte offset too.
 \"results\"), jsonl (one document per input, per line) or github (workflow annotations,
 ::warning, or ::error with --github-level error); JSON reports have schema {SCHEMA}, and every
 error is a JSON document or a github ::error command too. --quiet prints nothing but errors:
-the exit status is the answer. --detail adds an excerpt of the line around each finding, lists
-more and names the Unicode edition; --full-source adds the whole input escaped.
+the exit status is the answer. --detail adds an excerpt of the line around each finding, marked
+[[...]], lists more and names the Unicode edition; --full-source adds the whole input. Reports
+always escape what acts on a terminal or hides, as \\u{202E}; the text format also escapes
+combining marks, emoji and right-to-left letters, whose width a terminal may get wrong, unless
+--raw-unicode is given.
 --encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
 and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.

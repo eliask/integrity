@@ -27,6 +27,7 @@ use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
 use super::policy_label::{Detail, policy_label as shared_label};
 use super::records::{self, Style};
+use super::shown::{self as shown_mod, Shown};
 use super::terminal::Check;
 use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, change_list, names};
 
@@ -312,6 +313,16 @@ impl<'a> Head<'a> {
 /// Whether the report is for people, with headlines and indented detail.
 const fn text(args: &Args) -> bool {
     matches!(args.format, Format::Text)
+}
+
+/// How the report shows the input's characters to its reader.
+pub(super) const fn reader_shown(args: &Args) -> Shown {
+    match args.format {
+        Format::Github => Shown::BROWSER,
+        _ => Shown {
+            raw: args.raw_unicode,
+        },
+    }
 }
 
 /// Write a report of `head`, its input `paths` and what `body` writes after them, within the
@@ -1331,11 +1342,19 @@ pub(super) fn utf16_without_signature(
 
 /// The refused value at the failing stage, which `--full-source` asks for. It is never
 /// accepted text.
-pub(super) fn human_diagnostic(out: &mut impl Write, refused: &Refused) -> fmt::Result {
+pub(super) fn human_diagnostic(
+    out: &mut impl Write,
+    args: &Args,
+    refused: &Refused,
+) -> fmt::Result {
     if let Some(diagnostic) = refused.diagnostic() {
         out.write_str("  Refused value at ")?;
         stage_words(out, diagnostic.at())?;
-        writeln!(out, "  {}", escape(diagnostic.text().as_bytes()))?;
+        writeln!(
+            out,
+            "  {}",
+            reader_shown(args).bytes(diagnostic.text().as_bytes())
+        )?;
     }
     Ok(())
 }
@@ -2169,7 +2188,7 @@ fn finding(
     };
     diagnostic::line(out, style, name, severity, position, id, message)?;
     if let (Some(range), true, diagnostic::Style::Text) = (range, args.detail, style) {
-        locator.excerpt(out, "    ", range)?;
+        locator.excerpt(out, "    ", range, reader_shown(args))?;
     }
     Ok(())
 }
@@ -2439,16 +2458,20 @@ pub(super) fn admission(
         }
         if args.full_source && cut.detail() {
             if let Admission::Refuse(refused) = admission {
-                human_diagnostic(out, refused)?;
+                human_diagnostic(out, args, refused)?;
             }
             writeln!(
                 out,
                 "  Source {}  {}",
                 super::quote(source.name),
-                escape(input)
+                reader_shown(args).bytes(input)
             )?;
             if let Admission::Pass(accepted) = admission {
-                writeln!(out, "  Output  {}", escape(accepted.as_str().as_bytes()))?;
+                writeln!(
+                    out,
+                    "  Output  {}",
+                    reader_shown(args).bytes(accepted.as_str().as_bytes())
+                )?;
             }
         }
         Ok(())
@@ -2669,7 +2692,7 @@ pub(super) fn measure(
                 out,
                 "  Source {}  {}",
                 super::quote(source.name),
-                escape(input)
+                reader_shown(args).bytes(input)
             )?;
         }
         Ok(())
@@ -2780,7 +2803,7 @@ pub(super) fn review(
                         out,
                         "  Source {}  {}",
                         super::quote(source.name),
-                        escape(input)
+                        reader_shown(args).bytes(input)
                     )?;
                 }
                 return Ok(());
@@ -2917,7 +2940,7 @@ pub(super) fn review(
                 out,
                 "  Source {}  {}",
                 super::quote(source.name),
-                escape(input)
+                reader_shown(args).bytes(input)
             )?;
         }
         Ok(())
@@ -3007,8 +3030,8 @@ fn review_advice(
             writeln!(
                 out,
                 "    stored as \"{}{cut}\", displays as \"{cut}{}\"",
-                escape(stored.as_bytes()),
-                escape(displayed.as_bytes())
+                reader_shown(args).bytes(stored.as_bytes()),
+                reader_shown(args).bytes(displayed.as_bytes())
             )?;
         }
     }
@@ -3262,7 +3285,7 @@ pub(super) fn terminal(
                 out,
                 "  Source {}  {}",
                 super::quote(source.name),
-                escape(bytes)
+                reader_shown(args).bytes(bytes)
             )?;
         }
         Ok(())
@@ -3480,7 +3503,7 @@ pub(super) fn compare(
             let Some(aligned) = aligned else {
                 return Ok(());
             };
-            let name = diagnostic::display_name(after.as_encoded_bytes());
+            let name = diagnostic::github_name(after.as_encoded_bytes());
             let total = aligned.hunks.len();
             let kept = cut.keep(total, args.findings_cap, 0);
             for hunk in aligned.hunks.iter().take(kept) {
@@ -3526,32 +3549,48 @@ pub(super) fn compare(
         } else {
             out.write_char('\n')?;
         }
+        // Each input around the first difference, with the character there marked inline and
+        // escaped, so no display width can move the mark.
         if let (true, Some(offset)) = (args.detail, difference) {
             for (word, bytes) in [("Before", a), ("After ", b)] {
                 let (start, excerpt) = around(bytes, offset);
-                let mut lead = String::new();
-                write!(
-                    lead,
-                    "{}",
-                    escape(
-                        bytes
-                            .get(start..offset.min(bytes.len()))
-                            .unwrap_or_default()
-                    )
-                )?;
+                let split = offset.saturating_sub(start).min(excerpt.len());
+                let (lead, rest) = excerpt.split_at(split);
+                let width = std::str::from_utf8(rest).map_or(1.min(rest.len()), |text| {
+                    text.chars().next().map_or(0, char::len_utf8)
+                });
+                let (at, tail) = rest.split_at(width.min(rest.len()));
+                let mut marked = String::new();
+                for c in String::from_utf8_lossy(at).chars() {
+                    if std::str::from_utf8(at).is_ok() {
+                        shown_mod::escaped(&mut marked, c)?;
+                    }
+                }
+                if std::str::from_utf8(at).is_err() {
+                    marked = escape(at).to_string();
+                }
                 let ellipsis = if start > 0 { "..." } else { "" };
-                writeln!(out, "  {word}  {ellipsis}{}", escape(excerpt))?;
                 writeln!(
                     out,
-                    "  {:width$}^",
-                    "",
-                    width = 8 + ellipsis.len() + lead.len()
+                    "  {word}  {ellipsis}{}[[{marked}]]{}",
+                    reader_shown(args).bytes(lead),
+                    reader_shown(args).bytes(tail)
                 )?;
             }
         }
         if args.full_source && cut.detail() {
-            writeln!(out, "  Before {}  {}", super::quote(before), escape(a))?;
-            writeln!(out, "  After  {}  {}", super::quote(after), escape(b))?;
+            writeln!(
+                out,
+                "  Before {}  {}",
+                super::quote(before),
+                reader_shown(args).bytes(a)
+            )?;
+            writeln!(
+                out,
+                "  After  {}  {}",
+                super::quote(after),
+                reader_shown(args).bytes(b)
+            )?;
         }
         Ok(())
     })

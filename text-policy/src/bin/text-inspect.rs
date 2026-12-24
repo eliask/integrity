@@ -62,6 +62,8 @@ mod render;
 #[allow(dead_code)]
 #[path = "../sha256.rs"]
 mod sha256;
+#[path = "inspector/shown.rs"]
+mod shown;
 #[path = "inspector/terminal.rs"]
 mod terminal;
 #[path = "inspector/write.rs"]
@@ -312,6 +314,9 @@ struct Args {
     /// `--changed-lines DIFF`: the inputs are the files the diff changes, and only findings on
     /// the lines it adds are reported.
     changed_lines: Option<OsString>,
+    /// `--raw-unicode`: the text format shows combining marks, emoji and right-to-left letters
+    /// as they are.
+    raw_unicode: bool,
 }
 
 /// What each input is checked by.
@@ -392,7 +397,7 @@ impl Args {
 }
 
 fn quote(s: &OsStr) -> String {
-    format!("\"{}\"", text_policy::escape(s.as_encoded_bytes()))
+    format!("\"{}\"", shown::Shown::TERMINAL.bytes(s.as_encoded_bytes()))
 }
 
 /// The arguments with each `--option=value` split in two where `takes_value` names the option,
@@ -511,6 +516,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--changed-lines", true),
     ("--null", false),
     ("--skip-binary", false),
+    ("--raw-unicode", false),
     ("--stdin-filename", true),
     ("--range", true),
     ("--encoding", true),
@@ -1202,6 +1208,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         github_level: "warning",
         skip_binary: false,
         changed_lines: None,
+        raw_unicode: false,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1365,6 +1372,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             }
             "--null" => null = true,
             "--skip-binary" => options.skip_binary = true,
+            "--raw-unicode" => options.raw_unicode = true,
             "--stdin-filename" => {
                 once(options.stdin_name.is_some())?;
                 if value.is_empty() {
@@ -1536,6 +1544,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     options.report_bytes =
         usize::try_from(report_bytes.unwrap_or_else(|| default_report_bytes(input_bytes)))
             .unwrap_or(usize::MAX);
+    if options.raw_unicode && options.format != Format::Text {
+        return Err(
+            "--raw-unicode changes how the text format shows the input; JSON escapes \
+                    every character it must, and GitHub annotations show these raw already"
+                .into(),
+        );
+    }
     if options.quiet && options.format != Format::Text {
         return Err("--quiet reports nothing, so it cannot be combined with --format".into());
     }
@@ -2246,6 +2261,7 @@ impl<'a> Source<'a> {
         stdin_name: Option<&'a OsStr>,
         skip_binary: bool,
         changed: Option<&'a changed_lines::ChangedFile>,
+        (format, raw_unicode): (Format, bool),
     ) -> Self {
         let stdin = !listed && path == "-";
         let name = match stdin_name {
@@ -2254,8 +2270,10 @@ impl<'a> Source<'a> {
         };
         let display = if stdin && name == "-" {
             "<stdin>".to_owned()
+        } else if format == Format::Github {
+            diagnostic::github_name(name.as_encoded_bytes())
         } else {
-            diagnostic::display_name(name.as_encoded_bytes())
+            diagnostic::display_name(name.as_encoded_bytes(), shown::Shown { raw: raw_unicode })
         };
         Self {
             path,
@@ -3023,6 +3041,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             args.stdin_name.as_deref(),
             args.skip_binary,
             file,
+            (args.format, args.raw_unicode),
         );
         let mut out = render::Output::new(args.report_bytes);
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {

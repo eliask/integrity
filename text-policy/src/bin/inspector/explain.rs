@@ -363,7 +363,7 @@ impl Explained<'_> {
                 }
                 further_violations(out, kept, refused, self.args.findings_cap)?;
                 if self.args.full_source && cut.detail() {
-                    human_diagnostic(out, refused)?;
+                    human_diagnostic(out, self.args, refused)?;
                 }
             }
         }

@@ -934,8 +934,8 @@ fn compare_reports_a_length_difference_with_source_detail() {
     assert_eq!(
         text(&output),
         "compare: bytes differ at byte 4 (before ends there; after is 6 bytes) | 1 difference: 1 \
-         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd\n  \
-         \x20           ^\n  After   abcdef\n              ^\n"
+         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd[[]]\n  After   \
+         abcd[[e]]f\n"
     );
 
     let _ = std::fs::remove_file(a);
@@ -3551,7 +3551,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     );
     assert_eq!(
         text(&output),
-        "::warning file=evil\\u{001B}[31m\\u{000A}%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
+        "::warning file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
          START OF HEADING\n"
     );
     let _ = std::fs::remove_dir_all(dir);
@@ -3895,7 +3895,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     let report = text(&detail);
     assert!(
         report.contains(&format!(
-            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}\\u{{202E}}{}...\n",
+            "<stdin>:1:301: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}[[\\u{{202E}}]]{}...\n",
             "a".repeat(60),
             "b".repeat(60)
         )),
@@ -4466,32 +4466,52 @@ mod hostile {
     /// findings, changes, refusals and cleaning hints.
     const CONTENT: &[u8] = b"ok\tx\x03y a\xe2\x80\x8bb  c\r\n\x1b]0;T\x07 \x1b[31m \xc2\x9b \xe2\x80\xae \
         \xe2\x81\xa6 \x7f \xe2\x80\xa8 \xef\xbb\xbf\n\xf3\xa0\x81\x93\xf3\xa0\x80\x9b\xf3\xa0\x81\x99 \
-        ::error::x %0A p\xd0\xb0ypal\n";
+        ::error::x %0A p\xd0\xb0ypal\ne\xcc\x81 \xf0\x9f\x98\x80 \xd7\xa9\xd7\x9c \xd8\xa7 a\xc2\xa0b \xe2\x80\x9cq\xe2\x80\x9d\n";
 
     fn os(parts: &[&[u8]]) -> OsString {
         OsString::from_vec(parts.concat())
     }
 
-    /// A character that must never reach a terminal or a log raw: a control other than LF, a
-    /// format, surrogate, private-use or unassigned character, or a line or paragraph separator.
+    /// A character that must never reach a terminal or a log raw, the safety set: a control
+    /// other than LF, a format, surrogate, private-use or unassigned character, a separator other
+    /// than U+0020, a default-ignorable character, a variation selector or a noncharacter.
     fn hazard(c: char) -> bool {
-        if c == '\n' {
+        if c == '\n' || c == ' ' {
             return false;
         }
-        let edition = text_policy::Edition::newest().unwrap();
-        edition
-            .unicode()
-            .general_category(c)
-            .is_none_or(|gc| gc.code().starts_with('C') || matches!(gc.code(), "Zl" | "Zp"))
+        let data = text_policy::Edition::newest().unwrap().unicode();
+        let classes = data.scalar_classes(c);
+        [
+            bounded_unicode::ScalarClasses::DEFAULT_IGNORABLE,
+            bounded_unicode::ScalarClasses::VARIATION_SELECTOR,
+            bounded_unicode::ScalarClasses::NONCHARACTER,
+        ]
+        .into_iter()
+        .any(|class| classes.contains(class))
+            || data
+                .general_category(c)
+                .is_none_or(|gc| gc.code().starts_with(['C', 'Z']))
     }
 
-    /// The first raw hazard in `bytes`, if any, with the text around it.
-    fn raw_hazard(bytes: &[u8]) -> Option<String> {
+    /// A character the text format escapes unless --raw-unicode is given: a combining mark, an
+    /// emoji or a letter of a right-to-left script, here the ones the sweep's content holds.
+    fn display_dependent(c: char) -> bool {
+        matches!(
+            c,
+            '\u{0301}' | '\u{1F600}' | '\u{05E9}' | '\u{05DC}' | '\u{0627}'
+        )
+    }
+
+    /// The first raw hazard in `bytes`, if any, with the text around it; for a terminal, a
+    /// character whose display depends on it counts too.
+    fn raw_hazard(bytes: &[u8], terminal: bool) -> Option<String> {
         let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
             Err(error) => return Some(format!("malformed UTF-8 at byte {}", error.valid_up_to())),
         };
-        let (at, c) = text.char_indices().find(|&(_, c)| hazard(c))?;
+        let (at, c) = text
+            .char_indices()
+            .find(|&(_, c)| hazard(c) || (terminal && display_dependent(c)))?;
         let start = text.floor_char_boundary(at.saturating_sub(60));
         Some(format!(
             "U+{:04X} after {:?}",
@@ -4867,6 +4887,25 @@ mod hostile {
                 group(&dir, base, b"", &FORMATS);
             }
         }
+        // Raw letters in the text format: the safety set stays escaped.
+        for base in [
+            vec![
+                os(&[b"--raw-unicode"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+            ],
+            vec![
+                os(&[b"--raw-unicode"]),
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--full-source"]),
+                name.clone(),
+            ],
+        ] {
+            group(&dir, base, b"", &FORMATS[..1]);
+        }
         // Writing: the report goes to standard error beside the accepted bytes.
         for base in [
             vec![
@@ -4921,8 +4960,12 @@ mod hostile {
                 ("stdout", &one.output.stdout, !one.writes_bytes),
                 ("stderr", &one.output.stderr, true),
             ];
+            // A text report and every standard error reach a terminal.
+            let text_format = one.args.get(1).is_some_and(|format| format == "text")
+                && !one.args.iter().any(|arg| arg == "--raw-unicode");
             for (stream, bytes, checked) in streams {
-                if let (true, Some(found)) = (checked, raw_hazard(bytes)) {
+                let terminal = stream == "stderr" || text_format;
+                if let (true, Some(found)) = (checked, raw_hazard(bytes, terminal)) {
                     leaks.push(format!("{:?} {stream}: {found}", one.args));
                 }
             }
@@ -5542,7 +5585,7 @@ fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
     let detail = pipe(&["--detail", "-"], "invoice\u{202E}fdp.exe\n".as_bytes());
     assert!(
         text(&detail).contains(
-            "    invoice\\u{202E}fdp.exe\n           ^\n    stored as \"fdp.exe\", displays as \
+            "    invoice[[\\u{202E}]]fdp.exe\n    stored as \"fdp.exe\", displays as \
              \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
              stored.\n"
         ),
@@ -5793,4 +5836,46 @@ fn near_miss_arguments_say_what_was_meant() {
         .contains("takes its inputs from the diff")
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
+    let line =
+        "caf\u{00E9} \u{05E9}\u{05DC} \u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a\u{200B}b\n";
+    let detail = pipe(&["--detail", "-"], line.as_bytes());
+    assert!(
+        text(&detail).contains(
+            "    caf\u{00E9} \\u{05E9}\\u{05DC} \\u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
+        ),
+        "{}",
+        text(&detail)
+    );
+    let raw = pipe(&["--detail", "--raw-unicode", "-"], line.as_bytes());
+    assert!(
+        text(&raw).contains(
+            "    caf\u{00E9} \u{05E9}\u{05DC} \u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
+        ),
+        "{}",
+        text(&raw)
+    );
+    let json = pipe(&["--raw-unicode", "--format", "json", "-"], line.as_bytes());
+    assert_eq!(json.status.code(), Some(2));
+    // A GitHub annotation names the real file: CR and LF in percent escapes, letters raw.
+    let named = pipe(
+        &[
+            "--format",
+            "github",
+            "--reject",
+            "controls@1",
+            "--stdin-filename",
+            "\u{05E9}\nx,\u{200B}.txt",
+            "-",
+        ],
+        b"\x01",
+    );
+    assert!(
+        text(&named).starts_with("::warning file=\u{05E9}%0Ax%2C\\u{200B}.txt,line=1,"),
+        "{}",
+        text(&named)
+    );
 }

@@ -1,0 +1,153 @@
+//! How a report shows the input's own characters: what must never reach a reader raw, what the
+//! reader's display decides, and everything else, which prints as it is.
+//!
+//! - The safety set is always escaped, in every format: characters that act or hide, such as
+//!   controls and ESC, direction controls, format and other invisible characters, tag
+//!   characters, variation selectors, noncharacters, private-use and unassigned code points,
+//!   spaces other than U+0020, and malformed bytes. A finding's own characters are escaped too.
+//! - The readability set: combining marks, emoji and letters of right-to-left scripts. A
+//!   terminal draws them with widths and an order that its width table, the program's and a
+//!   multiplexer's own grid may each disagree on, and one disagreement corrupts the screen beyond
+//!   the line. The text format escapes them unless `--raw-unicode` is given; GitHub annotations,
+//!   read in a browser, show them raw. This default reverses when common terminals and
+//!   multiplexers agree on grapheme widths.
+//! - Every other letter, digit, punctuation mark and symbol prints raw, so Latin, Greek,
+//!   Cyrillic and CJK text reads normally.
+//!
+//! The escaped notation is the library's: `\\` for a backslash, `\u{202E}` for a character and
+//! `\xFF` for a malformed byte.
+
+use std::fmt::{self, Write};
+
+use bounded_unicode::ScalarClasses;
+use text_policy::Edition;
+
+/// The ISO 15924 codes of the right-to-left scripts, from the script metadata of CLDR, whose
+/// letters a terminal may reorder.
+const RIGHT_TO_LEFT: &[&str] = &[
+    "Adlm", "Arab", "Armi", "Avst", "Chrs", "Cprt", "Elym", "Gara", "Hatr", "Hebr", "Hung", "Khar",
+    "Lydi", "Mand", "Mani", "Mend", "Merc", "Mero", "Narb", "Nbat", "Nkoo", "Orkh", "Ougr", "Palm",
+    "Phli", "Phlp", "Phnx", "Prti", "Rohg", "Samr", "Sarb", "Sidt", "Sogd", "Sogo", "Syrc", "Thaa",
+    "Yezi",
+];
+
+/// Whether `c` is in the safety set: it acts on a terminal or hides what it is.
+fn unsafe_char(edition: Option<Edition>, c: char) -> bool {
+    if (' '..='~').contains(&c) {
+        return false;
+    }
+    let Some(edition) = edition else {
+        return true;
+    };
+    let data = edition.unicode();
+    let classes = data.scalar_classes(c);
+    let hiding = [
+        ScalarClasses::DEFAULT_IGNORABLE,
+        ScalarClasses::VARIATION_SELECTOR,
+        ScalarClasses::NONCHARACTER,
+        ScalarClasses::TAG_PAYLOAD,
+        ScalarClasses::LANGUAGE_TAG,
+        ScalarClasses::CANCEL_TAG,
+    ];
+    hiding.into_iter().any(|class| classes.contains(class))
+        || data
+            .general_category(c)
+            .is_none_or(|gc| gc.code().starts_with(['C', 'Z']))
+}
+
+/// Whether `c` is in the readability set: a combining mark, the start of an emoji or a letter of
+/// a right-to-left script.
+fn display_dependent(edition: Option<Edition>, c: char) -> bool {
+    if c.is_ascii() {
+        return false;
+    }
+    let Some(edition) = edition else {
+        return true;
+    };
+    let data = edition.unicode();
+    data.is_mark(c)
+        || data
+            .emoji_cursor()
+            .step(c)
+            .is_some_and(|next| !next.facts().is_empty() || !next.continuation_facts().is_empty())
+        || data
+            .raw_script(c)
+            .is_some_and(|script| RIGHT_TO_LEFT.contains(&script.code()))
+}
+
+/// How a report shows input text: whether the readability set prints raw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shown {
+    pub(super) raw: bool,
+}
+
+impl Shown {
+    /// For a terminal: the readability set escaped unless `--raw-unicode`.
+    pub(super) const TERMINAL: Self = Self { raw: false };
+    /// For a browser: the readability set raw.
+    pub(super) const BROWSER: Self = Self { raw: true };
+
+    /// Whether `c` prints as it is.
+    pub(super) fn shows(self, c: char) -> bool {
+        let edition = Edition::newest();
+        c != '\\' && !unsafe_char(edition, c) && (self.raw || !display_dependent(edition, c))
+    }
+
+    /// `bytes` in the escaped notation, keeping raw what this reader can read raw.
+    pub(super) fn bytes(self, bytes: &[u8]) -> String {
+        let mut out = String::new();
+        let _ = self.write(&mut out, bytes);
+        out
+    }
+
+    pub(super) fn write(self, out: &mut impl Write, bytes: &[u8]) -> fmt::Result {
+        for chunk in bytes.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                self.char(out, c)?;
+            }
+            for byte in chunk.invalid() {
+                write!(out, "\\x{byte:02X}")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn char(self, out: &mut impl Write, c: char) -> fmt::Result {
+        match c {
+            '\\' => out.write_str("\\\\"),
+            _ if self.shows(c) => out.write_char(c),
+            _ => escaped(out, c),
+        }
+    }
+}
+
+/// `c` escaped whatever it is, as a finding's own characters are.
+pub(super) fn escaped(out: &mut impl Write, c: char) -> fmt::Result {
+    match c {
+        '\\' => out.write_str("\\\\"),
+        ' '..='~' => out.write_char(c),
+        _ => write!(out, "\\u{{{:04X}}}", u32::from(c)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_safety_set_is_always_escaped_and_the_readability_set_by_reader() {
+        let text = "a\u{1B}[31m \u{202E}\u{200B}\u{00A0}\u{FE0F}\u{E0041}\u{E000}\u{FFFF}\\";
+        assert_eq!(
+            Shown::BROWSER.bytes(text.as_bytes()),
+            "a\\u{001B}[31m \\u{202E}\\u{200B}\\u{00A0}\\u{FE0F}\\u{E0041}\\u{E000}\\u{FFFF}\\\\"
+        );
+        let readable =
+            "e\u{0301} \u{1F600} \u{05D0}\u{0627} \u{201C}\u{03B1}\u{0436}\u{4E2D}\u{2014}";
+        assert_eq!(
+            Shown::TERMINAL.bytes(readable.as_bytes()),
+            "e\\u{0301} \\u{1F600} \\u{05D0}\\u{0627} \u{201C}\u{03B1}\u{0436}\u{4E2D}\u{2014}"
+        );
+        assert_eq!(Shown::BROWSER.bytes(readable.as_bytes()), readable);
+        assert_eq!(Shown::TERMINAL.bytes(b"ok\xFF"), "ok\\xFF");
+    }
+}
