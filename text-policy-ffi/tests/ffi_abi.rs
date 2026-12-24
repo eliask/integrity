@@ -399,7 +399,7 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!((TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), (1, 2));
     assert_eq!(
         (tp_experimental_abi_version(), TP_EXPERIMENTAL_ABI_VERSION),
-        (5, 5)
+        (6, 6)
     );
     assert_eq!(library_format(), "inspection-experimental-3");
     assert_eq!(library_format(), text_policy::inspection::INSPECTION_FORMAT);

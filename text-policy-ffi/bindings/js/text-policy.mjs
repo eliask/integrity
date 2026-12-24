@@ -31,7 +31,7 @@ export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
 export const ABI_VERSION_MINOR = 2;
 /** The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`. */
-export const EXPERIMENTAL_ABI_VERSION = 5;
+export const EXPERIMENTAL_ABI_VERSION = 6;
 /** The inspection result format this binding reads, which every inspection result carries. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 
@@ -1041,6 +1041,33 @@ class WasmRuntime {
     }
   }
 
+  check(policyPtr, input, options, args) {
+    this.checkExperimental();
+    requireOptions(options, "check");
+    checkMembers(plainObject(args, "check's third argument"), CLEAN_MEMBERS, "check's third argument");
+    const { encoding } = args;
+    input = asInput(input, "the input");
+    const { units, enc } = inputForm(input, encoding, options);
+    const record = this.withInput(input, units, (inPtr, len) =>
+      this.withOptions(options, (optionsPtr) =>
+        this.readJson((buf, cap, outLen) => {
+          const status = units
+            ? this.exports.tp_check_utf16(policyPtr, inPtr, len, optionsPtr, buf, cap, outLen)
+            : this.exports.tp_check_bytes(policyPtr, enc, inPtr, len, optionsPtr, buf, cap, outLen);
+          checkCapacity(status >>> 0, options);
+          return status;
+        }, "tp_check"),
+      ),
+    );
+    if (record.changes.length > 0) {
+      inUtf16Units(
+        record.changes.map((change) => change.output),
+        utf8Encoder.encode(record.text),
+      );
+    }
+    return record;
+  }
+
   admit(policyPtr, input, options, args) {
     requireOptions(options, "admit");
     checkMembers(plainObject(args, "admit's third argument"), ADMIT_MEMBERS, "admit's third argument");
@@ -1441,6 +1468,21 @@ class WasmPolicy {
    */
   admit(input, options, args = {}) {
     return this.#rt.admit(this.#requirePtr(), input, options, args);
+  }
+
+  /**
+   * Experimental: admit `input` and give what a form shows, in one call:
+   * `check(input, options, { encoding })` returns `{ accepted, text, messages, changes }`.
+   * `accepted` is true for a pass, and `text` is then the accepted text, the only text to store,
+   * else null. `messages` gives each finding of a refusal in words that complete a sentence whose
+   * subject is the field, as a refusal's `descriptions` does, and is empty for a pass. `changes`
+   * lists what a pass changed, as `clean` with an empty recipe gives it, and is empty for a
+   * refusal. It gives exactly what `admit`, `descriptions` and that cleaning give one at a time.
+   * The input, the encoding and the caps throw as in `admit`; a module whose experimental version
+   * is not this binding's throws STATUS_UNSUPPORTED.
+   */
+  check(input, options, args = {}) {
+    return this.#rt.check(this.#requirePtr(), input, options, args);
   }
 
   /**

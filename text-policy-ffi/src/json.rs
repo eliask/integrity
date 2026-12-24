@@ -206,6 +206,44 @@ pub(crate) fn cleaning(
     out.write_char('}')
 }
 
+/// `{"accepted":B,"changes":[{...},...],"messages":["...",...],"text":"..."|null}`: a check, with
+/// each change's original range in the input's units by `offsets`.
+pub(crate) fn check(
+    out: &mut Sink<'_>,
+    style: Style,
+    text: Option<&str>,
+    messages: &[String],
+    changes: Option<&Changes<'_>>,
+    mut offsets: InputOffsets<'_>,
+) -> fmt::Result {
+    write!(out, "{{\"accepted\":{},\"changes\":[", text.is_some())?;
+    for (i, change) in changes
+        .iter()
+        .flat_map(|changes| changes.iter())
+        .enumerate()
+    {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        let range = change.original_range();
+        let original = offsets.at(range.start)?..offsets.at(range.end)?;
+        records::change_in(out, style, &change, original)?;
+    }
+    out.write_str("],\"messages\":[")?;
+    for (i, message) in messages.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        records::string(out, message, style.ascii)?;
+    }
+    out.write_str("],\"text\":")?;
+    match text {
+        Some(text) => records::string(out, text, style.ascii)?,
+        None => out.write_str("null")?,
+    }
+    out.write_char('}')
+}
+
 /// `{"actions":{...},"bom":"text","edition":"...","limits":{...},"repertoire":"any"|[...]}`: what
 /// a policy is made of, in the form the bindings' builders take, with every key in sorted order.
 pub(crate) fn settings(out: &mut Sink<'_>, policy: &Policy) -> fmt::Result {

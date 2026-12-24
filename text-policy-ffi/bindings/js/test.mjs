@@ -86,7 +86,7 @@ const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATU
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
-    [1, 2, 5, "inspection-experimental-3"],
+    [1, 2, 6, "inspection-experimental-3"],
   );
   assert.deepEqual(
     [tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT],
@@ -101,7 +101,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
-  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 5);
+  assert.equal(tpFromModule.EXPERIMENTAL_ABI_VERSION, 6);
 
   const eds = tp.editions();
   assert.ok(Array.isArray(eds) && eds.length >= 1);
@@ -632,6 +632,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "tp.review": (group) => tp.review(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
     "tp.transform": (group) => tp.transform(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
     "policy.clean": (group) => policy.clean(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
+    "policy.check": (group) => policy.check("a", tp.Options.forMaxInput(8), group),
   };
   for (const [path, params] of documented) {
     if (params === null) continue;
@@ -1225,7 +1226,7 @@ test("a module of another ABI is refused when it loads", async () => {
 test("inspection of another version or format is refused before the module inspects", async () => {
   const caps = new Options({ inputBytes: 64, outputBytes: 256, storageBytes: 1 << 20 });
   for (const [inspectionAbi, tag, message] of [
-    [6, INSPECTION_FORMAT, "the module implements experimental ABI 6; this binding uses 5"],
+    [7, INSPECTION_FORMAT, "the module implements experimental ABI 7; this binding uses 6"],
     [
       EXPERIMENTAL_ABI_VERSION,
       "inspection-experimental-4",
@@ -1392,6 +1393,66 @@ test("scalarLabels tells apart a change whose texts look alike", () => {
   );
   assert.throws(() => tp.scalarLabels(EDITION_ID, 5), TypeError);
   assert.throws(() => tp.scalarLabels(null, "a"), TypeError);
+});
+
+test("a check gives what admit, descriptions and an empty-recipe cleaning give", () => {
+  const texts = [
+    "Alice",
+    "  Jo\u200Bhn\u00A0Smith  ",
+    "a\u200Fb",
+    "\u200Ex",
+    "Jose\u0301",
+    "Ali\u202Ece",
+    "e\u200B\u0301",
+    "",
+    "   ",
+    "a\r\nb",
+    "line\u0003feed",
+    "\u{1F469}\u200D\u{1F52C} and \u{1F1EB}\u{1F1EE}",
+    "p\u0430ypal",
+    "x\u{E0041}\u{E0042}y",
+    "a\uD800b",
+    "a very long name that is over the limit of twenty graphemes",
+  ];
+  const label = tp.catalogue().presets.find((preset) => preset.id === "label@1").rules;
+  const rejecting = Object.fromEntries(
+    Object.entries(label)
+      .filter(([, action]) => action === "repair")
+      .map(([rule]) => [rule, "reject"]),
+  );
+  const settings = [
+    { ...LABEL_ANY, limits: { graphemes: { min: 1, max: 20 } } },
+    { edition: EDITION_ID, preset: "prose@1" },
+    { edition: EDITION_ID, preset: "label@1", repertoire: ["latin-text@1"] },
+    { ...LABEL_ANY, actions: rejecting },
+  ];
+  const options = tp.Options.forMaxInput(4096);
+  for (const each of settings) {
+    withPolicy(each, (policy) => {
+      for (const text of texts) {
+        for (const input of [text, new TextEncoder().encode(text)]) {
+          const admitted = policy.admit(input, options);
+          const expected =
+            admitted.outcome === "pass"
+              ? {
+                  accepted: true,
+                  changes: policy.clean(`tx-experimental-1:${EDITION_ID}:`, input, options).changes,
+                  messages: [],
+                  text: admitted.text,
+                }
+              : { accepted: false, changes: [], messages: admitted.descriptions, text: null };
+          assert.deepEqual(policy.check(input, options), expected, JSON.stringify(text));
+        }
+      }
+    });
+  }
+  withPolicy(LABEL_ANY, (policy) => {
+    assert.throws(
+      () => policy.check("too long", policy.optionsForText(2)),
+      (err) => err.status === STATUS_INPUT_TOO_LARGE,
+    );
+    assert.throws(() => policy.check("a", tp.Options.forMaxInput(8), { diagnostic: true }), TypeError);
+  });
 });
 
 test("review gives the review@1 document, located in the input's units", () => {

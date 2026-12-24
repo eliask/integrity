@@ -56,7 +56,7 @@ pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MI
 /// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*`, `tp_review_*`,
 /// `tp_transform_*` and `tp_clean_*` entry points and the findings of an admission. Inspection
 /// results' meaning is the inspection format tag's.
-pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 5;
+pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 6;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -3160,6 +3160,139 @@ pub unsafe extern "C" fn tp_cleaning_json(
             write_json(out_buf, out_cap, out_len, |sink| {
                 sink.write_str(&cleaning.record)
             })
+        }
+    })
+}
+
+/// Admit `input` under `policy` and write the check as JSON ([`text_policy::check`]).
+///
+/// # Safety
+/// `policy` and `options` must be `NULL` or valid for reads for the call, `out_len` `NULL` or
+/// writable, and `out_buf` writable for `out_cap` bytes when `out_cap > 0`.
+unsafe fn check_json(
+    policy: *const TpPolicy,
+    input: Result<Input<'_>, TpStatus>,
+    options: *const tp_options_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    if !out_len.is_null() {
+        // SAFETY: Upheld by the caller.
+        unsafe { *out_len = 0 };
+    }
+    // SAFETY: Upheld by the caller.
+    let Some(policy) = (unsafe { policy.as_ref() }) else {
+        return TP_STATUS_INVALID_ARGUMENT;
+    };
+    // SAFETY: Upheld by the caller.
+    let options = match unsafe { options_from_ffi(options) } {
+        Ok(options) => options,
+        Err(status) => return status,
+    };
+    let input = match input {
+        Ok(input) => input,
+        Err(status) => return status,
+    };
+    let unit = InputUnit::of(&input);
+    let checked = match text_policy::check::check(&policy.policy, input, &options) {
+        Ok(checked) => checked,
+        Err(text_policy::check::CheckError::Operation(error)) => return operation_status(error),
+        Err(_) => return TP_STATUS_INTERNAL_ERROR,
+    };
+    let changes = match checked
+        .cleaned()
+        .map(|cleaned| change_view::cleaned_changes(cleaned, &options))
+    {
+        Some(Some(Ok(changes))) => Some(changes),
+        Some(Some(Err(error))) => return changes_status(error),
+        Some(None) => return TP_STATUS_INTERNAL_ERROR,
+        None => None,
+    };
+    let (original, base) = checked.cleaned().map_or(("", 0), |cleaned| {
+        let transformed = cleaned.transformed();
+        (
+            transformed.original(),
+            transformed
+                .consumed_signature()
+                .map_or(0, |signature| signature.end),
+        )
+    });
+    let style = Style {
+        edition: policy.policy.edition(),
+        ascii: false,
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        write_json(out_buf, out_cap, out_len, |sink| {
+            json::check(
+                sink,
+                style,
+                checked.text(),
+                checked.messages(),
+                changes.as_ref(),
+                InputOffsets::new(original, unit, base),
+            )
+        })
+    }
+}
+
+/// Experimental: admit raw encoded bytes under `policy` and write what a form shows as JSON: whether
+/// the policy accepted the value, the accepted text, each finding of a refusal in words and the
+/// changes of a pass. A buffer too small gets `TP_STATUS_BUFFER_TOO_SMALL` and the size needed;
+/// the call is repeated in full on a retry.
+///
+/// # Safety
+/// - `policy` and `options` must be non-null and valid for reads.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_check_bytes(
+    policy: *const TpPolicy,
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    options: *const tp_options_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        unsafe {
+            let input = slice_from_raw_bytes(input_ptr, input_len)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT)
+                .and_then(|bytes| byte_input(encoding, bytes));
+            check_json(policy, input, options, out_buf, out_cap, out_len)
+        }
+    })
+}
+
+/// Experimental: [`tp_check_bytes`] for native-endian UTF-16 code units.
+///
+/// # Safety
+/// - `policy` and `options` must be non-null and valid for reads.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
+/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+///   `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_check_utf16(
+    policy: *const TpPolicy,
+    units_ptr: *const u16,
+    units_len: usize,
+    options: *const tp_options_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        unsafe {
+            let input = slice_from_raw_u16(units_ptr, units_len)
+                .map(Input::Utf16Units)
+                .ok_or(TP_STATUS_INVALID_ARGUMENT);
+            check_json(policy, input, options, out_buf, out_cap, out_len)
         }
     })
 }

@@ -40,7 +40,7 @@ ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
 ABI_VERSION_MINOR = 2
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
-EXPERIMENTAL_ABI_VERSION = 5
+EXPERIMENTAL_ABI_VERSION = 6
 """The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
@@ -781,6 +781,20 @@ class Cleaned:
 
 
 @dataclass(frozen=True)
+class Checked:
+    """Experimental: what a form shows for a value, from `Policy.check`. `accepted` is True for a
+    pass, and `text` is then the accepted text, the only text to store, else None. `messages`
+    gives each finding of a refusal in words that complete a sentence whose subject is the field,
+    as `Refused.descriptions` does, and is empty for a pass. `changes` lists what a pass changed,
+    as `Policy.clean` with an empty recipe gives it, and is empty for a refusal."""
+
+    accepted: bool
+    text: str | None
+    messages: list[str]
+    changes: list[Change]
+
+
+@dataclass(frozen=True)
 class MalformedInput:
     """Experimental: an input malformed in its encoding, so no recipe ran and nothing was replaced:
     the `error` and the `location` of the first malformed subsequence."""
@@ -1120,6 +1134,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_transform_utf16", u32, u8_ptr, size, u16_ptr, size, *tail)
     declare("tp_clean_bytes", u32, _TpPolicyPtr, u8_ptr, size, u32, u8_ptr, size, *tail)
     declare("tp_clean_utf16", u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, *tail)
+    declare("tp_check_bytes", u32, _TpPolicyPtr, u32, u8_ptr, size, options_ptr, u8_ptr, size, size_ptr)
+    declare("tp_check_utf16", u32, _TpPolicyPtr, u16_ptr, size, options_ptr, u8_ptr, size, size_ptr)
     declare("tp_cleaning_free", None, _TpCleaningPtr)
     declare("tp_cleaning_outcome", u32, _TpCleaningPtr)
     declare("tp_cleaning_proposed_utf8", u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)
@@ -1589,6 +1605,41 @@ class Policy:
             return _read_admission(lib, out, describe, input_data if isinstance(input_data, str) else None)
         finally:
             lib.tp_admission_free(out)
+
+    def check(
+        self,
+        input_data: str | bytes | bytearray | memoryview,
+        options: Options,
+        *,
+        encoding: str | int | None = None,
+    ) -> Checked:
+        """Experimental: admit `input_data` and give what a form shows, in one call: whether the
+        policy accepted it, the accepted text, each finding of a refusal in words, and what a pass
+        changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with the
+        recipe `tx-experimental-1:EDITION:` give one at a time, with ranges counted as `clean`
+        counts them. The input, the encoding and the caps raise as in `admit`; a library whose
+        experimental version is not this binding's raises `UNSUPPORTED`."""
+        ptr = self._require_ptr()
+        lib = self._lib
+        _check_experimental(lib)
+        _check_options(options)
+        units, enc, buf, length = _input_buffer(input_data, encoding, options)
+
+        def call(b: Any, c: int, n: Any) -> int:
+            if units:
+                status = lib.tp_check_utf16(ptr, buf, length, ctypes.byref(options), b, c, n)
+            else:
+                status = lib.tp_check_bytes(ptr, int(enc), buf, length, ctypes.byref(options), b, c, n)
+            _check_capacity(status, options)
+            return int(status)
+
+        record = _read_json(call, "tp_check")
+        changes = record["changes"]
+        if isinstance(input_data, str) and changes:
+            _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
+        if changes:
+            _to_code_points([change["output"] for change in changes], record["text"], _NON_ASCII, _utf8_width)
+        return Checked(**record)
 
     def clean(
         self,
@@ -2205,6 +2256,7 @@ __all__ = [
     "Change",
     "Character",
     "CheckStage",
+    "Checked",
     "Cleaned",
     "CleaningOutcome",
     "Counts",

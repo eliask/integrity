@@ -4,7 +4,7 @@
 
 export declare const ABI_VERSION_MAJOR: 1;
 export declare const ABI_VERSION_MINOR: 2;
-export declare const EXPERIMENTAL_ABI_VERSION: 5;
+export declare const EXPERIMENTAL_ABI_VERSION: 6;
 export declare const INSPECTION_FORMAT: "inspection-experimental-3";
 
 export declare const STATUS_OK: 0;
@@ -448,6 +448,18 @@ export interface Transformed {
 }
 
 /**
+ * Experimental: what a form shows for a value, from `policy.check`. `text` is the accepted text of
+ * a pass and null for a refusal; `messages` gives a refusal's findings in words and `changes` what
+ * a pass changed, as an empty-recipe cleaning gives it.
+ */
+export interface Checked {
+  accepted: boolean;
+  text: string | null;
+  messages: string[];
+  changes: Change[];
+}
+
+/**
  * Experimental: what a recipe made of a text and the policy's admission of all of it. Only a
  * pass's `text` is accepted text; the admission's ranges count code units of `proposed`.
  * `changes` runs from the input to the accepted text, and is null for a refusal.
@@ -599,6 +611,8 @@ export interface Policy {
   /** The same settings under another installed edition, as a new policy. */
   withEdition(edition: string): Policy;
   admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  /** Experimental: admit, and give the decision, the accepted text, the words and the changes. */
+  check(input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Checked;
   /** Experimental: run a recipe, given in its text form, then admit the proposed text. */
   clean(recipe: string, input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Cleaned | MalformedInput;
   /** The caps for inputs of up to `maxInputBytes` bytes under this policy. */

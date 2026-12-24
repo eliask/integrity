@@ -116,7 +116,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 2, 5, "inspection-experimental-3"),
+            (1, 2, 6, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
@@ -1423,6 +1423,68 @@ class _WithoutExperimental:
         return getattr(self._lib, name)
 
 
+# Field-trial texts: hidden characters, direction marks, decomposed accents, emoji, lookalikes,
+# hidden tag text, lengths over and under a limit, and line breaks.
+CHECK_TEXTS = [
+    "Alice",
+    "  Jo\u200bhn\u00a0Smith  ",
+    "a\u200fb",
+    "\u200ex",
+    "Jose\u0301",
+    "Ali\u202ece",
+    "e\u200b\u0301",
+    "",
+    "   ",
+    "a\r\nb",
+    "line\u0003feed",
+    "\U0001F469\u200d\U0001F52C and \U0001F1EB\U0001F1EE",
+    "p\u0430ypal",
+    "x\U000E0041\U000E0042y",
+    "a very long name that is over the limit of twenty graphemes",
+]
+
+
+def check_policies() -> list[tp.Policy]:
+    label = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == "label@1")
+    rejecting = {rule: "reject" for rule, action in label.items() if action == "repair"}
+    return [
+        tp.Policy.build(**LABEL_ANY, limits={"graphemes": {"min": 1, "max": 20}}),
+        tp.Policy.build(edition=EDITION_ID, preset="prose@1"),
+        tp.Policy.build(edition=EDITION_ID, preset="label@1", repertoire=["latin-text@1"]),
+        tp.Policy.build(**LABEL_ANY, actions=rejecting),
+    ]
+
+
+class TestCheck(unittest.TestCase):
+    """`Policy.check` gives exactly what admit, descriptions and an empty-recipe cleaning give."""
+
+    def test_a_check_gives_what_the_three_steps_give(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        for policy in check_policies():
+            empty = f"tx-experimental-1:{EDITION_ID}:"
+            with policy:
+                for text in CHECK_TEXTS:
+                    for data in (text, text.encode("utf-8"), b"a\xffb"):
+                        with self.subTest(policy=policy.policy_string[-16:], data=data):
+                            checked = policy.check(data, options)
+                            admitted = policy.admit(data, options)
+                            if isinstance(admitted, tp.Accepted):
+                                cleaned = policy.clean(empty, data, options)
+                                assert isinstance(cleaned, tp.Cleaned)
+                                expected = tp.Checked(True, admitted.text, [], cleaned.changes or [])
+                            else:
+                                expected = tp.Checked(False, None, admitted.descriptions or [], [])
+                            self.assertEqual(checked, expected)
+
+    def test_a_check_refuses_what_admit_refuses(self) -> None:
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.check("too long", policy.options_for_text(2))
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+            with self.assertRaises(TypeError):
+                policy.check("a", None)  # type: ignore[arg-type]
+
+
 class TestCompatibility(unittest.TestCase):
     """The binding refuses a library it was not written for before it makes a call it cannot
     make safely."""
@@ -1459,7 +1521,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
         cases = [
-            ({"tp_experimental_abi_version": lambda: 6}, "the library implements experimental ABI 6; this binding uses 5"),
+            ({"tp_experimental_abi_version": lambda: 7}, "the library implements experimental ABI 7; this binding uses 6"),
             (
                 {"tp_inspection_format": _lending(b"inspection-experimental-4")},
                 "the library writes inspection format 'inspection-experimental-4'; "
@@ -1483,7 +1545,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to clean"))
         calls = {name: never for name in ("tp_transform_bytes", "tp_transform_utf16", "tp_clean_bytes", "tp_clean_utf16")}
-        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 6, **calls), tp.Policy.build(**NO_RULES) as policy:
+        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 7, **calls), tp.Policy.build(**NO_RULES) as policy:
             for clean in (lambda: tp.transform(REMOVE_ETX, "a", options), lambda: policy.clean(REMOVE_ETX, b"a", options)):
                 with self.assertRaises(tp.TextPolicyError) as ctx:
                     clean()

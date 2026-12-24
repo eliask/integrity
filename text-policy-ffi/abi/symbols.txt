@@ -18,6 +18,8 @@ tp_admission_violation 1.0
 tp_admit_bytes 1.0
 tp_admit_utf16 1.0
 tp_catalogue_json 1.0
+tp_check_bytes experimental
+tp_check_utf16 experimental
 tp_clean_bytes experimental
 tp_clean_utf16 experimental
 tp_cleaning_admission experimental

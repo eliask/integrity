@@ -613,7 +613,29 @@ int main(void) {
     free(record);
     tp_cleaning_free(cleaned);
 
-    /* 9. WASM allocator sanity check. */
+    /* 9. One-call check (experimental): a refusal's words, and a pass's text and changes. */
+    {
+        char check_buf[1024];
+        size_t check_len = 0;
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+                             2, &check_len) == TP_STATUS_BUFFER_TOO_SMALL,
+              "check sizes its JSON");
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+                             sizeof check_buf, &check_len) == TP_STATUS_OK,
+              "check a refusal");
+        const char *refused = "{\"accepted\":false,\"changes\":[],\"messages\":[\"contains a direction control "
+                              "(RIGHT-TO-LEFT OVERRIDE, U+202E) after 'a'\"],\"text\":null}";
+        check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
+        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,
+                             sizeof check_buf, &check_len) == TP_STATUS_OK,
+              "check a pass");
+        const char *passed = "{\"accepted\":true,\"changes\":[{\"operations\":[],\"original\":[2,3],\"output\":[2,2],"
+                             "\"precision\":\"exact\",\"removed\":\" \",\"replacement\":\"\",\"rules\":"
+                             "[\"line-end-whitespace@1\"]}],\"messages\":[],\"text\":\"ok\\n\"}";
+        check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
+    }
+
+    /* 10. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);
     check(z != NULL && (((uintptr_t)z) % 8u) == 0u, "wasm alloc(0) aligned non-null");
     tp_wasm_dealloc(z, 0);

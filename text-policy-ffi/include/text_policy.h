@@ -26,12 +26,13 @@ extern "C" {
  *   functions, constants, members at the end of a struct and members of a JSON
  *   record. Anything else, such as a removed function or a changed layout, is a
  *   new major version and a new library name.
- * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 5, and for inspection results
+ * - Experimental (`TP_EXPERIMENTAL_ABI_VERSION`, 6, and for inspection results
  *   the format tag `tp_inspection_format()` returns): inspection, which counts
  *   what a text contains under one edition with no policy, review with the
  *   `review@1` warning classification, a refusal's findings grouped by
- *   location, and cleaning, which runs a recipe of transforms the caller chose
- *   and admits the result. Its calls and results can change in any release; a
+ *   location, cleaning, which runs a recipe of transforms the caller chose
+ *   and admits the result, and the one-call check of a value. Its calls and
+ *   results can change in any release; a
  *   change gets a new `TP_EXPERIMENTAL_ABI_VERSION`, and a new inspection result
  *   shape a new format tag.
  *
@@ -801,7 +802,7 @@ tp_status_t tp_admission_json(
  * every inspection request.
  */
 
-#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(5)
+#define TP_EXPERIMENTAL_ABI_VERSION UINT32_C(6)
 
 /* Return the experimental ABI version implemented by this library (`TP_EXPERIMENTAL_ABI_VERSION`). */
 uint32_t tp_experimental_abi_version(void);
@@ -1285,6 +1286,43 @@ const TpAdmission *tp_cleaning_admission(const TpCleaning *cleaning);
  */
 tp_status_t tp_cleaning_json(
     const TpCleaning *cleaning,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Experimental: admit raw encoded bytes under `policy` and write what a form
+ * shows, in one call, as canonical JSON:
+ * `{"accepted":B,"changes":[C,...],"messages":["...",...],"text":"..."|null}`.
+ * `accepted` is true for a pass; `text` is the accepted text, the only text to
+ * store, and null for a refusal; `messages` gives each finding of a refusal in
+ * the words `tp_admission_finding_describe()` writes, completing a sentence
+ * whose subject is the field, and is empty for a pass; `changes` lists what a
+ * pass changed, each `C` as a cleaning with an empty recipe gives it
+ * (`tp_cleaning_json()`), and is empty for a refusal. It gives exactly what
+ * `tp_admit_bytes()`, the findings' descriptions and `tp_clean_bytes()` with
+ * the recipe `tx-experimental-1:EDITION:` give one at a time. A buffer too
+ * small gets `TP_STATUS_BUFFER_TOO_SMALL` with the size needed in `*out_len`,
+ * and a retry runs the check again. The caps fail as in `tp_admit_bytes()`.
+ */
+tp_status_t tp_check_bytes(
+    const TpPolicy *policy,
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    const tp_options_t *options,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/* Experimental: `tp_check_bytes()` for native-endian UTF-16 code units. */
+tp_status_t tp_check_utf16(
+    const TpPolicy *policy,
+    const uint16_t *units_ptr,
+    size_t units_len,
+    const tp_options_t *options,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len
