@@ -3799,6 +3799,10 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
         "\u{06A9}\u{200D}",
         "\u{06A9}\u{200D} \u{0628}",
         "\u{0628}\u{064E}\u{200D}.",
+        // ZWJ between a dual-joining letter and one that joins on its right, which means ZWJ
+        // ZWNJ ZWJ: both joined, no ligature.
+        "\u{06A9}\u{200D}\u{062A}",
+        "\u{0644}\u{064E}\u{200D}\u{0627}",
     ] {
         assert!(passes(&invisibles, text), "{text:?}");
     }
@@ -3810,13 +3814,22 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
         // ZWNJ after an ASCII digit, or after an Arabic digit before a Latin letter.
         ("12\u{200C}ab", "invisibles@1 E[2,5)"),
         ("\u{0661}\u{200C}a", "invisibles@1 E[2,5)"),
-        // ZWJ between letters, after a right-joining letter, or after a Latin letter.
-        ("\u{06A9}\u{200D}\u{062A}", "invisibles@1 E[2,5)"),
+        // ZWJ before a letter that does not join, between a right-joining letter and a letter,
+        // before a Latin letter, after a right-joining letter at a word end, or after a
+        // Latin letter.
+        ("\u{06A9}\u{200D}\u{0621}", "invisibles@1 E[2,5)"),
+        ("\u{062F}\u{200D}\u{0645}", "invisibles@1 E[2,5)"),
+        ("\u{06A9}\u{200D}b", "invisibles@1 E[2,5)"),
         ("\u{062F}\u{200D}", "invisibles@1 E[2,5)"),
         ("pay\u{200D}", "invisibles@1 E[3,6)"),
     ] {
         assert_eq!(witnesses(&refuse(&invisibles, text)), [refused], "{text:?}");
     }
+    // A doubled ZWJ between joining letters is no ligature control: both are refused.
+    assert_eq!(
+        witnesses(&refuse(&invisibles, "\u{06A9}\u{200D}\u{200D}\u{062A}")),
+        ["invisibles@1 E[2,5)", "invisibles@1 E[5,8)"]
+    );
 }
 
 #[test]

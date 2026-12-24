@@ -24,6 +24,8 @@ Each row is a plain spelling and a variant that can display the same. **Kept** m
 | U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text | `a b` | `a\u{200E} b` | **Kept** | Refuses (`direction-marks@1`) | Refuses (`direction-marks@1`) |
 | Two left-to-right marks for one | `a\u{200E} b` | `a\u{200E}\u{200E} b` | **Kept** | Refuses both | Refuses both |
 | U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right | `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}` | `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}` | **Kept** | **Kept** | **Kept** |
+| U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
+| ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{200C}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
 | U+200B ZERO WIDTH SPACE between Khmer syllables | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}` | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{200B}\u{1787}\u{17B6}` | **Kept** | **Kept** | **Kept** |
 | U+200B ZERO WIDTH SPACE between Thai words | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}` | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{200B}\u{0E14}\u{0E35}` | **Kept** | **Kept** | **Kept** |
 | U+FE00 after a right single quotation mark, a registered variant | `it\u{2019}s` | `it\u{2019}\u{FE00}s` | **Kept** | **Kept** | **Kept** |
@@ -38,7 +40,7 @@ Each row is a plain spelling and a variant that can display the same. **Kept** m
 | U+FB01 LATIN SMALL LIGATURE FI for fi | `file` | `\u{FB01}le` | **Kept** | Repairs to the plain spelling (`latin-ligatures@1`) | **Kept** |
 | A decomposed accent for a precomposed letter | `caf\u{00E9}` | `cafe\u{0301}` | Repairs to the plain spelling (`non-nfc@1`) | Repairs to the plain spelling (`non-nfc@1`) | **Kept** |
 
-Of these 26 choices, `prose@1` keeps 23, `label@1` keeps 10 and `source@1` keeps 22.
+Of these 28 choices, `prose@1` keeps 25, `label@1` keeps 12 and `source@1` keeps 24.
 <!-- END GENERATED: admission -->
 
 ## Which of them look identical

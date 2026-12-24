@@ -61,13 +61,15 @@ P3n|not||Arabic|ZWNJ between an Arabic and a Latin letter|near miss of P3|0635 2
 P4|documented|P4n|Arabic|ZWJ hijri marker heh after year|TUS 9.2 Arabic, The Non-joiner and the Joiner, Figure 9-2|0661 0664 0661 0665 0020 0647 200D|pass|pass|pass|
 P4n|not||Arabic|ZWJ after a right-joining letter at a word end|near miss of P4|0627 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P5|documented|P4n|Arabic|ZWJ hijri marker heh before full stop|TUS 9.2 Arabic, The Non-joiner and the Joiner, Figure 9-2|0647 200D 002E|pass|pass|pass|
-P5n|documented|P6n|Arabic|ZWJ between two joining letters: blocks a ligature, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0647 200D 0645|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|decide
+P5n|documented|P20n|Arabic|ZWJ between two joining letters: both joined, no ligature, as ZWJ ZWNJ ZWJ, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0647 200D 0645|pass|pass|pass|
 P6|documented|P6n|Arabic|ZWJ ghain ZWJ: medial form in isolation|TUS 23.2.2 Cursive Connection and Ligatures, Figure 23-2|200D 063A 200D|pass|pass|pass|
 P6n|not||Arabic|ZWJ before a non-joining letter|near miss of P6|200D 0621|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P7|documented|P6n|Arabic|ZWJ before heh: final form in isolation|TUS 9.2 Arabic, The Non-joiner and the Joiner|200D 0647|pass|pass|pass|
 P7n|restricted||Arabic|ZWJ before a Latin letter: a cursive connection only handwriting-like Latin fonts show|TUS 23.2.2 Cursive Connection and Ligatures|200D 0061|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P8|documented|P6n|Arabic|ZWJ between lam and alef: connected, no ligature|TUS 23.2.2 Cursive Connection and Ligatures|0644 200D 0627|pass|pass|pass|
-P8n|documented|P6n|Arabic|ZWJ between lam and meem: blocks a ligature, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0644 200D 0645|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|decide
+P8n|documented|P20n|Arabic|ZWJ between lam and meem: both joined, no ligature, as ZWJ ZWNJ ZWJ, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0644 200D 0645|pass|pass|pass|
+P19n|not||Arabic|ZWJ after a letter that joins on its right only, before a joining letter|near miss of P5n, P8n and X14|062F 200D 0645|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+P20n|not||Arabic|ZWJ between a joining letter and a non-joining letter|near miss of P5n, P8n and X14|0647 200D 0621|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P9|documented|P10n|Arabic|X ZWJ ZWNJ Y: X cursive, Y isolated|TUS 23.2.2 Cursive Connection and Ligatures, Non-joiner|0644 200D 200C 0645|pass|pass|pass|
 P9n|restricted||Arabic|ZWJ ZWNJ between Latin letters: cursive joining control only handwriting-like Latin fonts show|TUS 23.2.2 Cursive Connection and Ligatures, Non-joiner|0061 200D 200C 0062|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P10|documented|P10n|Arabic|X ZWJ ZWNJ ZWJ Y: no ligature, both cursive|TUS 23.2.2 Cursive Connection and Ligatures, Non-joiner|0644 200D 200C 200D 0627|pass|pass|pass|
@@ -194,7 +196,7 @@ X10|not||Khmer|Khmer inherent vowel U+17B4|TUS 16.4 Khmer, Characters Whose Use 
 X11|not||Emoji|Tags outside a flag|TUS 23.9 Tag Characters; UTS 51 Annex C|0061 E0068 E0069 E007F|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|
 X12|not||Emoji|VS16 on ASCII letter|emoji-variation-sequences.txt (no entry for U+0061)|0061 FE0F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 X13|not||Emoji|Two variation selectors stacked|TUS 23.4 Variation Selectors|2764 FE0F FE0F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-X14|documented|P6n|Persian|ZWJ between already-joining Persian letters inside a word: blocks a ligature, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0628 200D 0633 062A|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|decide
+X14|documented|P19n|Persian|ZWJ between already-joining Persian letters inside a word: no ligature, as ZWJ ZWNJ ZWJ, for backward compatibility|TUS 23.2.2 Cursive Connection and Ligatures|0628 200D 0633 062A|pass|pass|pass|
 X15|not||Mongolian|MVS between two Latin letters|TUS 13.5 Mongolian, Special Shaping for Separated Suffixes|0061 180E 0062|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 X16|not||Western|CGJ as blank name|No primary source found|034F|refuse:detached-marks@1+invisibles@1|refuse:blank@1+detached-marks@1+invisibles@1|refuse:invisibles@1|
 X17|documented|I11n|Bengali|Legacy khanda ta, the representation before Unicode 4.1|TUS 12.2 Bengali, Khanda Ta (use U+09CE in new text)|0989 09A4 09CD 200D 09B8 09AC|pass|pass|pass|
