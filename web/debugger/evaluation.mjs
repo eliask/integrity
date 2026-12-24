@@ -10,6 +10,8 @@
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
 
+import { withEngineWords } from "./present.mjs";
+
 export class EvaluationError extends Error {
   constructor(code, message, details = undefined) {
     super(message);
@@ -68,7 +70,7 @@ export function deriveEvaluationViewModel(settled) {
       refusal = Object.freeze({
         at,
         counts: Object.freeze([...counts]),
-        violations: Object.freeze([...violations.items]),
+        violations: withEngineWords(violations.items, core.described),
         total: violations.total,
         truncated: violations.truncated,
       });

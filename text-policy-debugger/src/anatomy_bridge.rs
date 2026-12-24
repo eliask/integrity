@@ -655,6 +655,21 @@ fn serialize_anatomy_token(
                 // 1. name
                 write_scalar_name_prop(anat.edition, ch, &mut out)?;
 
+                // The name every tool prints for the character, as `U+001B ESCAPE`: the page
+                // labels a character with it and nothing else.
+                out.write_str(",{\"id\":\"display_name\",\"value\":")?;
+                match anat.edition.unicode().scalar_display_name(ch) {
+                    Some(name) => {
+                        out.write_str("{\"status\":\"available\",\"value\":")?;
+                        write_str(&mut out, &name)?;
+                        out.write_char('}')?;
+                    }
+                    None => out.write_str(
+                        "{\"reason\":\"no name for this scalar in this build\",\"status\":\"unsupported\"}",
+                    )?,
+                }
+                out.write_char('}')?;
+
                 // 2. general_category
                 out.write_str(",{\"id\":\"general_category\",\"value\":")?;
                 match anat.edition.unicode().general_category(ch) {
