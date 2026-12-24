@@ -77,6 +77,9 @@ fn class_1_direction_formatting_escape_and_controls() {
         ("a\u{85}b", Control),
         ("a\u{7F}b", Control),
         ("a\u{0C}b", Control),
+        // A CR with no LF after it returns a terminal to the start of the line, so the text
+        // after it covers the text before; a CRLF is only layout.
+        ("rm -rf /\rls", LoneCarriageReturn),
     ] {
         assert_reasons(text, Outcome::Attention, &[reason]);
         assert_eq!(reason.class(), ReviewClass::DirectionAndControls);
@@ -87,7 +90,9 @@ fn class_1_direction_formatting_escape_and_controls() {
 fn class_2_hidden_content() {
     use Reason::*;
     assert_reasons("pay\u{200B}pal", Outcome::Attention, &[ZeroWidthSpace]);
-    assert_reasons("pay\u{2060}pal", Outcome::Attention, &[ZeroWidthSpace]);
+    // A word joiner is a joiner, never counted under the zero width space.
+    assert_reasons("pay\u{2060}pal", Outcome::Attention, &[Joiner]);
+    assert_reasons("pay\u{FEFF}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200C}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("pay\u{200D}pal", Outcome::Attention, &[Joiner]);
     assert_reasons("a\u{180E}b", Outcome::Attention, &[Invisible]);
@@ -147,6 +152,46 @@ fn class_5_is_described_only() {
     assert_reasons("\u{1F469}\u{200D}\u{1F4BB}", Outcome::Clear, &[Emoji]);
     assert_reasons("\u{915}\u{94D}\u{200D}\u{937}", Outcome::Clear, &[]);
     assert_reasons("\u{E2A}\u{E21}\u{200B}\u{E43}\u{E08}", Outcome::Clear, &[]);
+}
+
+#[test]
+fn compatibility_characters_are_noted_unless_another_reason_or_an_orthography_covers_them() {
+    use Reason::*;
+    // A ligature, a Roman numeral, a spacing acute standing for a tone mark and an ellipsis:
+    // NFKC spells each with other characters.
+    for text in [
+        "\u{FB02}ow",
+        "Henry \u{2160}",
+        "\u{1EB9}l\u{1EB9}\u{B4}",
+        "wait\u{2026}",
+        "\u{FEFB}",
+    ] {
+        assert_reasons(text, Outcome::Clear, &[Typography]);
+    }
+    // Curly quotes and dashes have no compatibility decomposition, and get no note.
+    assert_reasons("\u{201C}a\u{201D} \u{2014} b", Outcome::Clear, &[]);
+    // Thai SARA AM, Armenian ech-yiwn and standalone Hangul are ordinary spelling; East Asian
+    // width forms are ordinary in East Asian text.
+    assert_reasons("\u{E17}\u{E33}", Outcome::Clear, &[]);
+    assert_reasons("\u{587}", Outcome::Clear, &[]);
+    assert_reasons("\u{314B}\u{314B}", Outcome::Clear, &[]);
+    assert_reasons("\u{FF08}\u{30C6}\u{FF09}", Outcome::Clear, &[]);
+    // Other reasons keep theirs: no-break and width spaces, superscripts, emoji.
+    assert_reasons("a\u{2009}b", Outcome::Clear, &[SpaceVariant]);
+    assert_reasons("m\u{B2}", Outcome::Clear, &[Typography]);
+    assert_reasons("p\u{1D41A}ypal", Outcome::Attention, &[StyledLetter]);
+    assert_reasons("\u{203C}\u{FE0F}", Outcome::Clear, &[Emoji]);
+}
+
+#[test]
+fn selectors_that_read_as_no_byte_give_no_reading() {
+    // Mongolian free variation selectors after a letter with no registered variant.
+    let review = string("\u{1820}\u{180B}\u{180B}");
+    let location = &review.locations().items()[0];
+    assert_eq!(location.reason(), Reason::VariationSelectors);
+    assert!(location.possible_bytes().is_none());
+    let review = string("x\u{FE01}y");
+    assert!(review.locations().items()[0].possible_bytes().is_some());
 }
 
 /// A direction mark directly between two letters or digits can reorder what right-to-left
@@ -269,7 +314,12 @@ fn braille_blank_inside_braille_is_quiet() {
 fn class_6_layout_is_described_only() {
     use Reason::*;
     assert_reasons("a\tb", Outcome::Clear, &[Tab]);
-    assert_reasons("a\r\nb\rc", Outcome::Clear, &[LineEnding, LineEnding]);
+    assert_reasons("a\r\nb\r\nc", Outcome::Clear, &[LineEnding, LineEnding]);
+    assert_reasons(
+        "a\r\nb\rc",
+        Outcome::Attention,
+        &[Reason::LoneCarriageReturn, LineEnding],
+    );
     assert_reasons("a  b", Outcome::Clear, &[RepeatedSpaces]);
     assert_reasons(" a", Outcome::Clear, &[OuterWhitespace]);
     assert_reasons("a \nb", Outcome::Clear, &[LineEndWhitespace]);
@@ -320,12 +370,9 @@ fn the_medium_decides_a_leading_byte_order_mark() {
     assert_eq!(reasons(&file), [Reason::FileSignature]);
     let copied = string("\u{FEFF}# title\n");
     assert_eq!(copied.outcome(), Outcome::Attention);
-    assert_eq!(reasons(&copied)[0], Reason::ZeroWidthSpace);
-    // Anywhere else it is hidden spacing in a file too.
-    assert_eq!(
-        reasons(&run(Medium::File, "a\u{FEFF}b")),
-        [Reason::ZeroWidthSpace]
-    );
+    assert_eq!(reasons(&copied)[0], Reason::Invisible);
+    // Anywhere else it works as a word joiner, in a file too.
+    assert_eq!(reasons(&run(Medium::File, "a\u{FEFF}b")), [Reason::Joiner]);
 }
 
 /// The scalars of the direction-mark, Braille-blank and placeholder rules get their reason from

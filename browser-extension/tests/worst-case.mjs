@@ -94,10 +94,10 @@ const AT_CAP = {
   "decomposed-e": "clear not-nfc=174762 outer-whitespace=1",
   "hangul-jamo": "clear not-nfc=262144",
   "repeated-spaces": "clear repeated-spaces=1",
-  "spaces-before-crs": "clear line-ending=262143 line-end-whitespace=262143",
+  "spaces-before-crs": "attention lone-carriage-return=262143 line-end-whitespace=262143",
   "distinct-ideographs": "clear",
-  "distinct-common": "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=94 zero-width-space=94 invisible=517 styled-letter=56529 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=1222 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
-  "distinct-supplementary": "attention invisible=30 mixed-script-word=6 styled-letter=1418 detached-mark=64 excessive-marks=33 unassigned=145355 typography=19 emoji=1133 not-nfc=8",
+  "distinct-common": "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=141 zero-width-space=47 invisible=517 styled-letter=56529 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=11459 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
+  "distinct-supplementary": "attention invisible=30 mixed-script-word=6 styled-letter=1418 detached-mark=64 excessive-marks=33 unassigned=145355 typography=81 emoji=1133 not-nfc=8",
   "distinct-marks": "attention variation-selectors=92416 invisible=386 unassigned=11580 not-nfc=7720",
 };
 

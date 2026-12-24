@@ -514,7 +514,7 @@ pub(crate) const RESOURCE_STORAGE: usize = 14;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 37] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -549,6 +549,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
         next_step: "Remove the escape character before pasting the text into a terminal.",
         noun: "a terminal escape character",
         found: "contains a terminal escape character",
+    },
+    Explanation {
+        id: "lone-carriage-return",
+        explanation: "A carriage return with no line feed after it. Printed to a terminal it moves back to the start of the line, so the text after it covers the text before.",
+        next_step: "Replace it with a line feed, or remove it.",
+        noun: "a carriage return without a line feed",
+        found: "contains a carriage return without a line feed",
     },
     Explanation {
         id: "control",
@@ -664,10 +671,10 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
     },
     Explanation {
         id: "typography",
-        explanation: "Ordinary typography, such as a superscript, a symbol or a letterlike form.",
-        next_step: "Nothing, unless the destination accepts only plain letters.",
-        noun: "special typography",
-        found: "contains special typography, such as a superscript or a symbol",
+        explanation: "A compatibility character, such as a ligature, a superscript or a letterlike symbol: it looks like ordinary characters but searches and compares differently.",
+        next_step: "Nothing for reading. Normalize the text to NFKC, or retype it, where it must match plain letters.",
+        noun: "a compatibility character",
+        found: "contains a compatibility character, such as a ligature or a superscript",
     },
     Explanation {
         id: "emoji",
@@ -727,10 +734,10 @@ pub(crate) static REVIEW_REASONS: [Explanation; 36] = [
     },
     Explanation {
         id: "line-ending",
-        explanation: "A carriage return line ending, from Windows or old Mac text.",
+        explanation: "A Windows line ending, a carriage return before the line feed.",
         next_step: "Convert the line endings to LF if the destination expects them.",
-        noun: "a carriage return line ending",
-        found: "contains a carriage return line ending",
+        noun: "a Windows line ending",
+        found: "contains a Windows line ending",
     },
     Explanation {
         id: "repeated-spaces",

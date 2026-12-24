@@ -9,7 +9,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bounded-unicode/tools"))
 from generate_properties import (
-    LIMIT, chunked_table, concrete_script_indices, contiguous, edition, edition_manifest,
+    CLASSES, LIMIT, chunked_table, concrete_script_indices, contiguous, edition, edition_manifest,
     property_values, rows, rust_string_literal, scalar_masks, scripts, span, table,
     unicode_ranges,
 )
@@ -58,10 +58,32 @@ def unihan_points(data, filename, property_name):
                     yield int(code_point[2:], 16)
 
 
+# Ordinals U+00AA and U+00BA, trade mark U+2122 and information sign U+2139: ordinary typography that
+# styled-alphanumerics@1 allows.
+STYLED_ALLOWED = {0xAA, 0xBA, 0x2122, 0x2139}
+
+# Characters with a compatibility decomposition that are a writing system's ordinary spelling,
+# so the review notes none of them.
+ORDINARY_COMPATIBILITY = {
+    # THAI CHARACTER SARA AM and LAO VOWEL SIGN AM, the vowel AM as Thai and Lao text encodes it.
+    # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-16/ (sections 16.4, 16.5)
+    0x0E33, 0x0EB3,
+    # LAO HO NO and LAO HO MO, letters of Lao text.
+    # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-16/ (section 16.5)
+    0x0EDC, 0x0EDD,
+    # ARMENIAN SMALL LIGATURE ECH YIWN, a letter of the reformed Armenian orthography.
+    # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-7/ (section 7.6)
+    0x0587,
+    # Hangul compatibility jamo: standalone Hangul letters for letter names, shapes and grammar
+    # descriptions, as ORTHOGRAPHY_ADDITIONS cites; U+3164 HANGUL FILLER is invisibles@1's.
+    *range(0x3131, 0x3164), *range(0x3165, 0x318F),
+}
+
+
 def styled_table(out, unicode_data):
     styles = {"<font>": "Font", "<super>": "Super", "<sub>": "Sub",
               "<circle>": "Circle", "<square>": "Square"}
-    allowed = {0xAA, 0xBA, 0x2122, 0x2139}
+    allowed = STYLED_ALLOWED
     alphanumeric = bytearray(LIMIT)
     for start, end, _, category, _ in unicode_data:
         if category.startswith("L") or category == "Nd":
@@ -91,6 +113,29 @@ def width_table(out, unicode_data):
     ))
 
 
+def compatibility_table(out, unicode_data, masks, styled, emoji):
+    """Scalars the review notes as compatibility characters: every scalar whose decomposition
+    has a compatibility tag (UnicodeData.txt), so that NFKC changes it, except the scalars other
+    rules and decisions cover: styled-alphanumerics@1's and the characters it allows, the
+    <wide> and <narrow> forms (width-forms@1, ordinary in East Asian text), the <noBreak> forms
+    and the spaces (space-variants@1, hyphen-variants@1), the emoji such as U+203C, which the
+    review names as emoji, and ORDINARY_COMPATIBILITY."""
+    white_space = CLASSES["White_Space"]
+    noted = [False] * LIMIT
+    for _, cp, _, _, fields in unicode_data:
+        tag = fields[2].partition(" ")[0]
+        if not tag.startswith("<") or tag in ("<wide>", "<narrow>", "<noBreak>"):
+            continue
+        if styled[cp] or cp in STYLED_ALLOWED or cp in ORDINARY_COMPATIBILITY:
+            continue
+        if masks[cp] & white_space or emoji[cp]:
+            continue
+        noted[cp] = True
+    table(out, "COMPATIBILITY_NOTES", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(noted)
+    ))
+
+
 def emoji_table(out, data):
     """Scalars with the Emoji property (emoji-data.txt), the bases after which `invisibles@1`
     passes one presentation selector."""
@@ -100,6 +145,7 @@ def emoji_table(out, data):
     table(out, "EMOJI", "(u32, u32, bool)", (
         f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(emoji)
     ))
+    return emoji
 
 
 def transform_tables(out, unicode_data):
@@ -583,7 +629,8 @@ def generate(data, out):
     masks = scalar_masks(data, unicode_data)
     styled = styled_table(out, unicode_data)
     width_table(out, unicode_data)
-    emoji_table(out, data)
+    emoji = emoji_table(out, data)
+    compatibility_table(out, unicode_data, masks, styled, emoji)
     repertoire_tables(data, out, unicode_data, masks, styled)
 
 
