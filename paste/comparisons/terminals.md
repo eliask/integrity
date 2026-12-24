@@ -8,21 +8,19 @@ Results at default settings cover the three usual Linux signal characters. **Vis
 
 <!-- BEGIN TABLE: terminal-defaults -->
 
-| Terminal | Clipboard | Middle-click | Text drop | Filtering setting |
-| --- | --- | --- | --- | --- |
-| xterm 398-1 | [Spaces][gui-terminals] | [Spaces][gui-terminals] | [No text delivered][gui-terminals] | [Yes, clipboard and middle-click](../mitigations/terminals.md#xterm) |
-| GNOME Terminal 3.56.2-2 | [Visible symbols][gui-terminals] | [Visible symbols][gui-terminals] | [Visible symbols][gui-terminals] | [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| Xfce Terminal 1.1.4-1 | [Visible symbols][gui-terminals] | [Visible symbols][gui-terminals] | [Passed through][gui-terminals] | [No setting for drops](../mitigations/terminals.md#xfce-terminal) |
-| Konsole 4:25.04.2-1 | [Prompt, default Cancel; removed or kept by choice][gui-terminals] | [Prompt, default Cancel; removed or kept by choice][gui-terminals] | [Prompt, default Cancel; removed or kept by choice][gui-terminals] | [Yes, all three gestures](../mitigations/terminals.md#konsole) |
-| Alacritty 0.15.1-3 | [Off: passed through. On: Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through.][gui-terminals] | [Off: passed through. On: Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through.][gui-terminals] | [No text delivered][gui-terminals] | [No setting](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| kitty 0.41.1-2+deb13u2 | [Prompt, default visible symbols; **Paste anyway** keeps them][gui-terminals] | [Prompt, default visible symbols; **Paste anyway** keeps them][gui-terminals] | [Passed through][gui-terminals] | [Yes, clipboard and middle-click](../mitigations/terminals.md#kitty) |
-| foot 1.21.0-2 | [Removed][gui-terminals] | [Removed][gui-terminals] | [Removed][gui-terminals] | [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| st 0.9.2-1 | [Passed through][gui-terminals] | [Passed through][gui-terminals] | [No text delivered][gui-terminals] | [No setting](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| rxvt-unicode 9.31-3+b2 | [Prompt, no default; `y` spaces, `p` kept][gui-terminals] | [Prompt, no default; `y` spaces, `p` kept][gui-terminals] | [No text delivered][gui-terminals] | [Choose `y`, clipboard and middle-click](../mitigations/terminals.md#rxvt-unicode) |
-| Sakura 3.8.9-1 | [Visible symbols][gui-terminals] | [Visible symbols][gui-terminals] | [No text delivered][gui-terminals] | [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| LXTerminal 0.4.1-1 | [Visible symbols][gui-terminals] | [Visible symbols][gui-terminals] | [No text delivered][gui-terminals] | [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| WezTerm 20240203-110809-5046fc22 | [Passed through][gui-terminals] | [Passed through][gui-terminals] | [No text delivered][gui-terminals] | [No setting](../mitigations/terminals.md#terminals-with-no-setting-available) |
-| Ghostty 1.3.0 (advisory and source, unmeasured) | [Spaces][ghostty] | [Spaces][ghostty] | [Spaces][ghostty] | [Built-in since 1.3.0][ghostty-advisory] |
+- **xterm 398-1**. Clipboard and middle-click: [Spaces][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Yes, clipboard and middle-click](../mitigations/terminals.md#xterm).
+- **GNOME Terminal 3.56.2-2**. Clipboard, middle-click and text drop: [Visible symbols][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **Xfce Terminal 1.1.4-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [Passed through][gui-terminals]. Filtering setting: [No setting for drops](../mitigations/terminals.md#xfce-terminal).
+- **Konsole 4:25.04.2-1**. Clipboard, middle-click and text drop: [Prompt, default Cancel; removed or kept by choice][gui-terminals]. Filtering setting: [Yes, all three gestures](../mitigations/terminals.md#konsole).
+- **Alacritty 0.15.1-3**. Clipboard and middle-click: [Off: passed through. On: Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through.][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **kitty 0.41.1-2+deb13u2**. Clipboard and middle-click: [Prompt, default visible symbols; **Paste anyway** keeps them][gui-terminals]. Text drop: [Passed through][gui-terminals]. Filtering setting: [Yes, clipboard and middle-click](../mitigations/terminals.md#kitty).
+- **foot 1.21.0-2**. Clipboard, middle-click and text drop: [Removed][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **st 0.9.2-1**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **rxvt-unicode 9.31-3+b2**. Clipboard and middle-click: [Prompt, no default; `y` spaces, `p` kept][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Choose `y`, clipboard and middle-click](../mitigations/terminals.md#rxvt-unicode).
+- **Sakura 3.8.9-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **LXTerminal 0.4.1-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **WezTerm 20240203-110809-5046fc22**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **Ghostty 1.3.0 (advisory and source, unmeasured)**. Clipboard, middle-click and text drop: [Spaces][ghostty]. Filtering setting: [Built-in since 1.3.0][ghostty-advisory].
 
 <!-- END TABLE: terminal-defaults -->
 
@@ -42,13 +40,26 @@ For these additional terminals, each result covers Ctrl+C, Ctrl+backslash and Ct
 
 <!-- BEGIN TABLE: terminals -->
 
-| Terminal and revision | Bracketed on | Bracketed off | Sources |
-| --- | --- | --- | --- |
-| ghostty-web (`835eb274`) | Emits all three through browser paste and `Terminal.paste()`, with markers. | Emits all three through both paths without markers. | [Browser paste][ghostty-web-browser] · [API paste][ghostty-web-api] · [Open PR #193][ghostty-web] |
-| Windows Terminal (`5f3c142d`) | Removes all three. | Same. | [Filter][windows-filter] · [Caller][windows-caller] |
-| iTerm2 (`0827dc94`) | Removes all three. | Same. | [Character set][iterm-set] · [Default flags][iterm-default] · [Encoding][iterm-encoding] |
-| xterm.js 6.0.0 (`f447274f`) | Emits all three between paste markers. | Emits all three. | [6.0.0 paste code][xtermjs-6] |
-| xterm.js master (`196f7bca`) | Emits all three. Replaces Escape with `␛`. | Emits all three. | [Master paste code][xtermjs-master] |
+- **ghostty-web (`835eb274`)**
+  - **Bracketed on.** Emits all three through browser paste and `Terminal.paste()`, with markers.
+  - **Bracketed off.** Emits all three through both paths without markers.
+  - **Sources.** [Browser paste][ghostty-web-browser] · [API paste][ghostty-web-api] · [Open PR #193][ghostty-web]
+- **Windows Terminal (`5f3c142d`)**
+  - **Bracketed on.** Removes all three.
+  - **Bracketed off.** Same.
+  - **Sources.** [Filter][windows-filter] · [Caller][windows-caller]
+- **iTerm2 (`0827dc94`)**
+  - **Bracketed on.** Removes all three.
+  - **Bracketed off.** Same.
+  - **Sources.** [Character set][iterm-set] · [Default flags][iterm-default] · [Encoding][iterm-encoding]
+- **xterm.js 6.0.0 (`f447274f`)**
+  - **Bracketed on.** Emits all three between paste markers.
+  - **Bracketed off.** Emits all three.
+  - **Sources.** [6.0.0 paste code][xtermjs-6]
+- **xterm.js master (`196f7bca`)**
+  - **Bracketed on.** Emits all three. Replaces Escape with `␛`.
+  - **Bracketed off.** Emits all three.
+  - **Sources.** [Master paste code][xtermjs-master]
 
 <!-- END TABLE: terminals -->
 
@@ -60,11 +71,18 @@ A multiplexer forwards terminal input into panes. Host terminal markers let it r
 
 <!-- BEGIN TABLE: multiplexers -->
 
-| Multiplexer and revision | Pane bracketed on | Pane bracketed off | Sources |
-| --- | --- | --- | --- |
-| tmux 3.6 and 3.8a, host terminal paste | Forwards the body with all three controls and sends the markers. | Forwards the body and drops the markers. | [3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md) |
-| Zellij upstream main (`34193e275`, reports 0.47.0), recognized host paste | Forwards all three and sends the markers. | Forwards all three and drops the markers. | [Interactive dispatch][zellij-input] · [Pane write][zellij-pane] |
-| Zellij (eliask/zellij `c4b878f1f`), recognized host paste | Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits. | Same filter and refusal check. No markers are sent, so their ESC is not counted. | [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) |
+- **tmux 3.6 and 3.8a, host terminal paste**
+  - **Pane bracketed on.** Forwards the body with all three controls and sends the markers.
+  - **Pane bracketed off.** Forwards the body and drops the markers.
+  - **Sources.** [3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md)
+- **Zellij upstream main (`34193e275`, reports 0.47.0), recognized host paste**
+  - **Pane bracketed on.** Forwards all three and sends the markers.
+  - **Pane bracketed off.** Forwards all three and drops the markers.
+  - **Sources.** [Interactive dispatch][zellij-input] · [Pane write][zellij-pane]
+- **Zellij (eliask/zellij `c4b878f1f`), recognized host paste**
+  - **Pane bracketed on.** Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits.
+  - **Pane bracketed off.** Same filter and refusal check. No markers are sent, so their ESC is not counted.
+  - **Sources.** [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)
 
 <!-- END TABLE: multiplexers -->
 
@@ -76,10 +94,8 @@ The counts show pastes in which a later line ran without a separate press of Ent
 
 <!-- BEGIN TABLE: terminal-tests -->
 
-| Version and test method | Result |
-| --- | --- |
-| xterm.js 6.0.0 npm package, bracketed browser paste into Bash 5.3.9 | A later line ran in 5/5 valid attempts with Ctrl+C and 0/5 without it. Each case had zero invalid attempts. [Browser-to-Bash results](../evidence/xtermjs-e2e/README.md#bash-behind-xtermjs) |
-| Zellij upstream main and eliask/zellij, pastes into unguarded `cat` in Bash and zsh | With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on eliask/zellij, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) |
+- **xterm.js 6.0.0 npm package, bracketed browser paste into Bash 5.3.9**: A later line ran in 5/5 valid attempts with Ctrl+C and 0/5 without it. Each case had zero invalid attempts. [Browser-to-Bash results](../evidence/xtermjs-e2e/README.md#bash-behind-xtermjs)
+- **Zellij upstream main and eliask/zellij, pastes into unguarded `cat` in Bash and zsh**: With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on eliask/zellij, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)
 
 <!-- END TABLE: terminal-tests -->
 

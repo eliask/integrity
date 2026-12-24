@@ -34,149 +34,681 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 
 <!-- BEGIN TABLE: ledger -->
 
-| ID | Found | Layer | Component | Finding | Class | Property | Status | Evidence |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| F-001 | 2026-12-09 | PDF extraction | pdf.js development revision c1e4e22a; Firefox Developer Edition 162.0b5 (pdf.js 7.0.182) | A Type 1 font whose Unicode map has any entries skips the built-in glyph names, so a printed bracket copies as the raw font code, U+0003. | defect | fidelity | [merged](../paste/reports/pdfjs.md) | [Incident, from the bracket to U+0003](../paste/cases/pdf-to-terminal.md#from--on-the-page-to-u0003-on-the-clipboard) · [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text) |
-| F-002 | 2026-12-09 | PDF extraction | Poppler 26.01.0 and 26.12.90 (pdftotext) | Sixteen TeX sized-delimiter glyph names are missing from the name table, so pdftotext emits raw font codes as control characters and drops the first parenthesis. | defect | fidelity | [confirmed](../paste/reports/poppler.md) | [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text) |
-| F-003 | 2026-12-09 | PDF extraction | Ghostscript 10.08.1 (txtwrite) | Unmapped TeX delimiters are written as raw font codes: control characters, including NUL, in text output and invalid character references in XML output. | defect | fidelity | [confirmed](../paste/reports/ghostscript.md) | [Patch test](../paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710206--tex-delimiters) |
-| F-004 | 2026-12-09 | PDF extraction | Ghostscript 10.08.1 (txtwrite) | Characters above U+FFFF are written as invalid UTF-8 in TextFormat 3 and as invalid XML references in formats 0 and 1. | defect | fidelity | [confirmed](../paste/reports/ghostscript.md) | [Patch test](../paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710207--supplementary-unicode-characters) |
-| F-005 | 2026-12-09 | PDF extraction | PyMuPDF 2.2 (MuPDF 1.28.6) | The default get_text() returns raw font codes, including U+0000, for glyphs without a Unicode mapping. | defect | fidelity | [disputed](../paste/reports/mupdf-pymupdf.md) | [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text) |
-| F-006 | 2026-12-09 | PDF extraction | MuPDF 1.27.0 (mutool) | With the raw-code option, mutool writes code 0 as the bytes C0 80, an invalid overlong encoding of U+0000. | defect | fidelity | [confirmed](../paste/reports/mupdf-pymupdf.md) | [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text) |
-| F-007 | 2026-12-09 | PDF extraction | PDFium 159.0.8149.0 | Page text includes seven of the ten unresolved delimiter codes as controls and drops the other three, so both brackets in equation (7) vanish. | defect | fidelity | [disputed](../paste/reports/pdfium.md) | [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text) |
-| F-008 | 2026-12-09 | PDF extraction | newtxmath 1.754 (2024-09-22) | NewTX math glyph names, including barex, bardblex, wide hats and tildes, have no Unicode mapping in the PDF, so extractors fall back to raw font codes. | defect | fidelity | [confirmed](../paste/reports/newtxmath-latex.md) | [NewTX and LaTeX report](../paste/reports/newtxmath-latex.md) |
-| F-009 | 2026-12-09 | Terminal | WezTerm 20240203-110809-5046fc22 and main b3ad8bfe | An ordinary paste forwards U+0003, U+001C and U+001A unchanged, with bracketed paste on or off. | defect | interpretation | [confirmed](../paste/reports/wezterm.md) | [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Incident](../paste/cases/pdf-to-terminal.md#from-cat-back-to-bash) |
-| F-010 | 2026-12-10 | Shell and line editor | Bash 5.3.9 (Readline) | A pasted U+0003, U+001C or U+001A makes the tty discard the unread opening paste marker, so Bash treats the rest of the paste as typing and runs later lines. | defect | framing | [confirmed](../paste/reports/readline-bash.md) | [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line) |
-| F-011 | 2026-12-10 | Shell and line editor | zsh 5.9 (ZLE) | A pasted U+0003 makes the tty discard the opening paste marker before ZLE reads it, so later lines run; ZLE turns quit and suspend off while editing, so those two do not. | defect | framing | [disputed](../paste/reports/zsh.md) | [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line) · [NOFLSH in ZLE](../paste/evidence/2026-12-16-zle-noflsh.md) · [NOFLSH and a typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt) · [Terminal paste shortcuts into zsh](../paste/evidence/2026-12-17-real-terminal-zsh.md) |
-| F-012 | 2026-12-10 | Multiplexer | Zellij 0.45.1 and upstream main 34193e275, before #6155 | Pasted interrupt, quit, suspend, end-of-input, erase and flow-control characters reach the pane's tty as typed, and a pasted Ctrl+C also closed floating panes, answered prompts and reran held panes. | defect | interpretation | [merged](../paste/reports/zellij.md) | [Which pastes ran a later line](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) · [Before and after #6155](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-013 | 2026-12-10 | Multiplexer | tmux 3.6 | A bracketed paste from the outer terminal reaches the pane with U+0003, U+001C and U+001A intact. | defect | interpretation | [merged](../paste/reports/tmux.md) | [tmux by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage) |
-| F-014 | 2026-12-10 | Shell and line editor | Bash 5.3.9 and zsh 5.9, with cat and head | When the program reading a paste exits normally, the rest of the paste reaches the shell and runs, in every trial. | limitation | recipient continuity | confirmed | [When the program ends without a signal](../paste/evidence/2026-12-10-guard-configurations.md#when-the-program-ends-without-a-signal) · [Holding a paste for the foreground job](../paste/evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader) |
-| F-015 | 2026-12-10 | Shell and line editor | Bash and zsh paste guards in this repository | A local guard cannot stop a late part of a paste: a delayed write outlasts the drain, the default zsh guard has a gap as a command ends, and a drain discards typed keys. | limitation | state lifetime | confirmed | [Guard results](../paste/evidence/2026-12-10-default-guard.md) · [Timing limits](../paste/evidence/2026-12-10-races.md) |
-| F-016 | 2026-12-10 | Terminal | xterm.js 6.0.0 and master 196f7bca | Pasted U+0003, U+001C and U+001A pass through with bracketed paste on or off, and a later line ran in every valid attempt with U+0003 relayed to Bash. | defect | interpretation | [confirmed](../paste/reports/xtermjs.md) | [Browser to Bash](../paste/evidence/xtermjs-e2e/README.md#bash-behind-xtermjs) |
-| F-017 | 2026-12-10 | Terminal | ghostty-web 835eb274 | Browser paste and Terminal.paste() emit U+0003, U+001C and U+001A unchanged, with bracketed paste on or off. | defect | interpretation | [confirmed](../paste/reports/ghostty-web.md) | [Terminal comparison](../paste/comparisons/terminals.md#terminals) |
-| F-018 | 2026-12-11 | Terminal | Alacritty 0.15.1-3 and master 3eb15387 | Bracketed paste strips ESC and U+0003 but passes U+001C and U+001A, and a paste without bracketed paste passes all three; on master, Bash ran the next line after a pasted quit or suspend character. | defect | interpretation | [disputed](../paste/reports/alacritty.md) | [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Reproduction on master](../paste/evidence/alacritty-9131/README.md) |
-| F-019 | 2026-12-11 | Terminal | st 0.9.2-1 (0.9.3 source) | Selection paste forwards ESC, U+0003, U+001C and U+001A unchanged, with bracketed paste on or off. | defect | interpretation | [confirmed](../paste/reports/st.md) | [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) |
-| F-020 | 2026-12-11 | Terminal | Xfce Terminal 1.1.4-1 and kitty 0.41.1 | A text drop skips the filter that the same terminal applies to clipboard and middle-click paste. | defect | interpretation | confirmed | [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Terminal settings](../paste/mitigations/terminals.md) |
-| F-021 | 2026-12-11 | Terminal | xterm 398-1 | The default filter follows the ASCII control characters assigned on the local tty but not a printable reassignment such as a percent sign, and a remote session can have different assignments. | limitation | interpretation | confirmed | [Terminal paste details](../paste/comparisons/terminals.md#terminal-paste-details) |
-| F-022 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5, after #6155 | With the interrupt character reassigned or with seven-bit input, a pasted percent sign or UTF-8 byte still raises a signal. | defect | interpretation | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Before and after #6155](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) · [Remapped signal attempts](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) |
-| F-023 | 2026-12-14 | Multiplexer | Zellij 0.45.1 and main f5cd002b5 | A paste that ends in invalid UTF-8 trips an assertion that ends the client, and ends the web server for any logged-in web client, including one with a read-only token. | defect | implementation | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Byte classes by route](../paste/evidence/2026-12-14-conformance.md#what-each-route-does-with-each-byte) |
-| F-024 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5 (web client) | The browser client forwards an end marker inside the pasted text, so the paste ends early. | defect | framing | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-025 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5 (web client) | When a paste and a key arrive in one WebSocket frame, the unfiltered paste reaches the pane a second time as the key's raw bytes. | defect | interpretation | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-026 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5 | The client decodes terminal replies, focus reports and kitty-encoded keys before it recognizes a paste, so a focus report inside a paste disappears and a kitty-encoded Ctrl+C reaches the pane as a real one. | defect | interpretation | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-027 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5 (zellij action paste) | An untargeted command-line paste now goes into the tab, pane, search or session name that the attached client is editing; before #6155 it went to the pane. | defect | recipient continuity | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-028 | 2026-12-14 | Multiplexer | Zellij main f5cd002b5 (zellij action paste) | The command exits 0 for a missing pane, a partial delivery and synchronized panes that did not all receive the paste, and above 10 MiB of pending input the pty writer discards the queue and still reports success. | defect | delivery | [confirmed](../paste/reports/zellij.md#what-still-fails) | [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) |
-| F-029 | 2026-12-14 | Multiplexer | tmux master b0b0698d | A paste still acts as keys: it submits command prompts, answers confirmations, picks menu items, closes dead panes, and terminal replies and focus reports inside it are decoded. | defect | interpretation | [confirmed](../paste/reports/tmux.md) | [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review) · [Conformance by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage) |
-| F-030 | 2026-12-14 | Multiplexer | tmux master b0b0698d | With the interrupt character reassigned or with seven-bit input, a pasted percent sign or UTF-8 byte still raises a signal. | defect | interpretation | [disputed](../paste/reports/tmux.md#later-changes) | [tmux stage by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage) |
-| F-031 | 2026-12-14 | Multiplexer | tmux master b0b0698d, Zellij main f5cd002b5 and GNU Screen 5.0.3 | A paste that began in one pane follows focus and reaches another pane, and detaching or suspending mid-paste leaves the pane inside the paste in tmux and GNU Screen. | defect | recipient continuity | [confirmed](../paste/reports/tmux.md#later-changes) | [Routes](../paste/evidence/2026-12-14-conformance.md#routes) · [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md) |
-| F-032 | 2026-12-14 | Multiplexer | tmux master b0b0698d | paste-buffer exits 0 when the reader takes part of the paste and exits, and send-keys to a dead pane exits 0. | defect | delivery | [confirmed](../paste/reports/tmux.md#what-remains) | [Routes](../paste/evidence/2026-12-14-conformance.md#routes) |
-| F-033 | 2026-12-14 | Multiplexer | tmux master b0b0698d | After five seconds tmux stops treating input as paste for its own key handling, but the pane never receives the missing end marker. | defect | state lifetime | [disputed](../paste/reports/tmux.md#what-remains) | [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) · [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review) |
-| F-034 | 2026-12-14 | Multiplexer | GNU Screen 5.0.3 | Screen passes pasted erase, stop and signal characters to the pane's tty, reads its command character inside a bracketed paste so the rest becomes a Screen command, and its own paste command sends no markers. | defect | interpretation | confirmed | [GNU Screen 5.0.3](../paste/evidence/2026-12-14-conformance.md#gnu-screen-503) |
-| F-035 | 2026-12-14 | Multiplexer | GNU Screen 5.0.3 | A large paste to a slow reader loses 3 to 11 bytes, and a paste command aimed at a missing or dead window exits 0. | defect | delivery | confirmed | [GNU Screen 5.0.3](../paste/evidence/2026-12-14-conformance.md#gnu-screen-503) |
-| F-036 | 2026-12-14 | Multiplexer | dvtm 0.15 | dvtm never asks the outer terminal for bracketed paste and never frames a paste, so a pasted Enter or key binding acts as typed. | defect | framing | confirmed | [dvtm 0.15](../paste/evidence/2026-12-14-conformance.md#dvtm-015) |
-| F-037 | 2026-12-14 | Multiplexer | herdr 0.9.5 | Invalid UTF-8 in a paste loses the keys typed after it, and a 1 MiB paste never reached the pane within 60 seconds. | defect | delivery | confirmed | [herdr 0.9.5](../paste/evidence/2026-12-14-conformance.md#herdr-095) |
-| F-038 | 2026-12-14 | Multiplexer | TUIOS 0.13.3 | A paste split inside its start marker arrives as typed text, a split inside a four-byte character drops the character, terminal reports inside a paste are dropped, and most high bytes are refused. | defect | fidelity | merged | [TUIOS 0.13.3](../paste/evidence/2026-12-14-conformance.md#tuios-0133) |
-| F-039 | 2026-12-14 | Multiplexer | tmux, Zellij, herdr and TUIOS | A host paste split inside its start marker, with the rest arriving 50 ms later, is delivered as typed input, and a kitty-encoded Ctrl+C inside it can reach the pane as a real one. | defect | framing | [confirmed](../paste/reports/tmux.md#what-remains) | [Split pastes by route](../paste/evidence/2026-12-14-conformance.md#routes) |
-| F-040 | 2026-12-14 | Multiplexer | every route measured | A paste whose text contains the end marker ends early, and no receiver can tell where it really ends. | specification gap | framing | confirmed | [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) |
-| F-041 | 2026-12-14 | Multiplexer | every route measured | A receiver cannot tell a stalled paste from a finished one: ending it after a timeout lets a late tail run as typed input, and holding it open swallows typed input. | specification gap | observability | confirmed | [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) |
-| F-042 | 2026-12-14 | Multiplexer | every route measured | A pane is not a reader: a paste reaches whatever program reads the tty when each byte is written, and an exit status cannot say that the program consumed the paste. | specification gap | recipient continuity | confirmed | [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) · [What remains exposed](../paste/evidence/2026-12-11-recipient-bound.md#what-remains-exposed) |
-| F-043 | 2026-12-15 | Multiplexer | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | A shell and a multiplexer count the columns of emoji sequences, flags and Devanagari conjuncts differently, so the screen can show a different command from the one the shell runs. | specification gap | interoperability | confirmed | [Edit-line results](../paste/evidence/2026-12-15-edit-line.md) |
-| F-044 | 2026-12-15 | Terminal | kitty 0.41.1 | Sanitized paste shows DEL as U+247F, which reads as a number, instead of U+2421. | defect | observability | [confirmed](../paste/reports/kitty.md) | [kitty report](../paste/reports/kitty.md) |
-| F-045 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | While ZLE runs a widget, completion function or hook, a line typed ahead of Ctrl+C survives and runs, where stock zsh discards it. | trade-off | state lifetime | [disputed](../paste/reports/zsh.md#what-the-change-leaves-open) | [While ZLE runs code](../paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code) · [A typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt) |
-| F-046 | 2026-12-16 | Shell and line editor | zsh 5.9 and master 9f2a94f1a | A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z, Ctrl+backslash and the discard and literal-next characters, and get INLCR. | defect | state lifetime | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [During a command](../paste/evidence/2026-12-16-zle-noflsh.md#during-a-command) · [Leak and fix on master](../paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget) · [Settings after the editor ran code](../paste/evidence/2026-12-14-conformance.md#shell-builds) · [zsh master](../paste/evidence/2026-12-14-conformance.md#zsh-master) |
-| F-047 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | NOFLSH stops the discard but not the signal: the tty still removes Ctrl+C before ZLE reads it, so ESC, a bracket, Ctrl+C and 201~ inside a paste still ends the paste early. | limitation | framing | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [Bytes the terminal removes](../paste/evidence/2026-12-16-zle-noflsh.md#bytes-the-terminal-removes) |
-| F-048 | 2026-12-17 | Linux tty | Linux 6.18 (termios(3), VLNEXT) | termios(3type) says VLNEXT is recognized when IEXTEN is set, without the ICANON condition its IEXTEN entry states; Linux honours it only in canonical mode, where OpenBSD, FreeBSD and XNU honour it in both. | defect | implementation | [confirmed](../paste/reports/linux-man-pages.md) | [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux VLNEXT handling, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825) · [termios(3type) VLNEXT entry](https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n637) |
-| F-049 | 2026-12-17 | Linux tty | Linux 6.18 (packet mode) | TIOCPKT_IOCTL is a bare change signal that fires only when EXTPROC is set and carries no settings, and TIOCPKT(2const) documents neither it nor EXTPROC. | specification gap | observability | [confirmed](../paste/reports/linux-man-pages.md) | [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux pty_set_termios, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272) · [TIOCPKT(2const)](https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html) |
-| F-050 | 2026-12-17 | Linux tty | Linux 6.18 (noncanonical mode) | termios(3type) says noncanonical mode does no input processing, but Linux still applies ISIG, IXON, carriage-return and newline mapping and ISTRIP. | defect | implementation | [confirmed](../paste/reports/linux-man-pages.md) | [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux receive path, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1806-L1845) · [termios(3type) noncanonical mode](https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n804) |
-| F-051 | 2026-12-17 | Linux tty | Linux 6.18 (canonical mode) | A canonical line longer than 4,095 bytes arrives as its first 4,095 bytes plus the terminator, and the excess is dropped while the master's write succeeds. | limitation | delivery | confirmed | [Linux canonical overflow, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1704-L1714) · [termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html) |
-| F-052 | 2026-12-17 | Linux tty | Linux 6.2 to 6.5 (TIOCSTI) | With the 6.2 restriction switch off, TIOCSTI returned EIO to every caller, including one with CAP_SYS_ADMIN, until 6.5; the manual's error list names only EPERM. | defect | implementation | confirmed | [Linux 6.2 TIOCSTI](https://github.com/torvalds/linux/blob/v6.2/drivers/tty/tty_io.c#L2277-L2278) · [Linux 6.5 TIOCSTI](https://github.com/torvalds/linux/blob/v6.5/drivers/tty/tty_io.c#L2288) · [TIOCSTI(2const)](https://man7.org/linux/man-pages/man2/TIOCSTI.2const.html) |
-| F-053 | 2026-12-17 | BSD kernel | NetBSD 10.1 (TIOCREMOTE) | A master write in remote mode goes back to the master and the slave reads nothing, so the records that pty(4) describes are never delivered. | defect | implementation | confirmed | [NetBSD ptcwrite, remote path](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L748-L781) · [NetBSD tty_pty.c revision 1.130](https://cvsweb.netbsd.org/bsdweb.cgi/src/sys/kern/tty_pty.c.diff?r1=1.129&r2=1.130) |
-| F-054 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | When the source buffer of a write faults partway, the record loses a byte or splits in two, and the write reports success or only EFAULT. | defect | delivery | confirmed | [OpenBSD ptcwrite, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L516-L543) · [OpenBSD sentinel test, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L315-L316) |
-| F-055 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A read of exactly the record's length cannot be told from a partial read, FIONREAD counts the end marker and showed the next record in 23 of 40 trials, and an empty record reads as end-of-file. | specification gap | observability | confirmed | [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) · [pty(4), 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/share/man/man4/pty.4#L220-L238) |
-| F-056 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | poll and FIONREAD report nothing for a two-byte record when VMIN is 4, although read returns both bytes. | defect | implementation | confirmed | [OpenBSD ttnread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty.c#L1208-L1221) |
-| F-057 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | Toggling remote mode, the reader leaving canonical mode, tcsetattr with TCSAFLUSH or tcflush on the input, a master-side flush, the last close of the slave and closing the master without CLOCAL each discard a pending record after the write reported success. | limitation | delivery | confirmed | [OpenBSD remote-mode ioctls, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L847-L853) |
-| F-058 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A write longer than 8,191 bytes returns 8,191 with no error, so a loop that writes until done produces separate records. | specification gap | delivery | confirmed | [OpenBSD ptcwrite size limit, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L519-L522) |
-| F-059 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A successor reader receives the unread rest of its predecessor's record, in every trial, so records give no recipient isolation. | limitation | recipient continuity | confirmed | [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) |
-| F-060 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (packet mode) | TIOCPKT_IOCTL reports settings only under external processing and only as a snapshot: three changes before one read give one packet, a read buffer under 45 bytes truncates the copy, and stop then start after a change leaves only START. | limitation | observability | confirmed | [OpenBSD ptcread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463) · [NetBSD ptcread, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683) |
-| F-061 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (external processing) | The slave can switch on external processing with TIOCEXT although pty(4) says the master only, and setting EXTPROC through tcsetattr is silently ignored. | defect | implementation | confirmed | [OpenBSD TIOCEXT, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817) · [NetBSD TIOCEXT, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093) |
-| F-062 | 2026-12-17 | Linux tty | Linux v6.18 and v7.4-rc7 (n_tty, external processing) | With ICANON and EXTPROC set, n_tty keeps only 4,096 bytes of a longer write without a newline and overwrites input it has already handed to the reader; after a full buffer is drained, clearing EXTPROC or toggling ICANON makes later reads return stale buffer contents repeatedly. | defect | fidelity | confirmed | [Patch and test summary](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) |
-| F-063 | 2026-12-21 | Shell and line editor | Bash devel fbf37032 and Readline devel dc3ab2d5; Bash 5.3 patch 20 on OpenBSD 7.7 and NetBSD 10.1 | A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD 7.7 it abandons it too, because the wait in rl_getc() fails with EINTR and rl_getc() then calls Bash's event hook. On NetBSD 10.1, Bash 5.3 ran the later line in 61 of 80 attempts stock and 80 of 80 with the rltty.c commit. Of 100 gdb-traced attempts on stock, the 96 that ran the line took the OpenBSD path; in 3 of the 4 that did not, the wait did not fail with EINTR, Readline handled SIGINT in rl_read_key(), which calls no event hook, and Bash 5.3 kept reading the paste. With NOFLSH set, by the rltty.c commit or stty noflsh, the wait failed with EINTR in all 98 traced attempts. | defect | framing | [confirmed](../paste/reports/readline-bash.md) | [Bug 1, devel abandons a paste](../paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives) · [Devel rl_getc() post-processing](https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862) · [OpenBSD 7.7](../paste/evidence/2026-12-14-conformance.md#openbsd-77) · [NetBSD 10.1](../paste/evidence/2026-12-14-conformance.md#netbsd-101) |
-| F-064 | 2026-12-21 | Shell and line editor | Bash 5.3 patch 20 and Bash devel fbf37032 (Readline) | A ^C followed by more input in one write costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps. Measured on Linux; on OpenBSD 7.7 and NetBSD 10.1 it did not occur in 3 attempts per build. | defect | fidelity | [confirmed](../paste/reports/readline-bash.md) | [Bug 2, the lost character](../paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character) |
-| F-065 | 2026-12-22 | Shell and line editor | zsh 5.9 and master 9f2a94f1a | A ^C followed by more input in one write costs the next command its first character: the read after the interrupt returns it, selfinsert() puts it in the line ZLE is aborting, and zleread() drops that line; Enter then runs the line as shown. | defect | fidelity | [confirmed](../paste/reports/zsh.md) | [Text typed after ^C, across shell builds](../paste/evidence/2026-12-14-conformance.md#shell-builds) · [zsh master and the gdb trace](../paste/evidence/2026-12-14-conformance.md#zsh-master) |
-| F-066 | 2026-12-22 | Shell and line editor | Bash 5.3 patch 20 and Bash devel fbf37032 (Readline), zsh 5.9 (ZLE) | Readline and ZLE turn each CR LF in a bracketed paste into two line breaks, so when Enter runs it, a backslash continuation ends early and its next line runs as a command of its own, and here-documents and quoted strings gain a blank line at each line ending. | defect | interpretation | confirmed | [A pasted CRLF once Enter runs it](../paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it) · [Line endings in the edit line](../paste/evidence/2026-12-14-conformance.md#the-line-editor-around-an-interrupt-line-endings-and-tty-settings) |
-| F-067 | 2026-12-22 | Terminal | xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2 | A clipboard CR LF reaches the pty as CR CR, with bracketed paste on or off, so a shell makes two line breaks of each one: a pasted continuation's next line runs as a command of its own, and here-documents and quoted strings gain blank lines. | defect | fidelity | confirmed | [Changes to tagged bytes](../paste/evidence/gui-terminals/results/matrix-2026-12-11/summary.md#changes-to-tagged-bytes) · [A pasted CRLF once Enter runs it](../paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it) |
+- **F-001.** A Type 1 font whose Unicode map has any entries skips the built-in glyph names, so a printed bracket copies as the raw font code, U+0003.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** pdf.js development revision c1e4e22a; Firefox Developer Edition 162.0b5 (pdf.js 7.0.182).
+  - **Class.** defect. **Property.** fidelity. **Status.** [merged](../paste/reports/pdfjs.md).
+  - **Evidence.** [Incident, from the bracket to U+0003](../paste/cases/pdf-to-terminal.md#from--on-the-page-to-u0003-on-the-clipboard) · [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text)
+- **F-002.** Sixteen TeX sized-delimiter glyph names are missing from the name table, so pdftotext emits raw font codes as control characters and drops the first parenthesis.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** Poppler 26.01.0 and 26.12.90 (pdftotext).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/poppler.md).
+  - **Evidence.** [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text)
+- **F-003.** Unmapped TeX delimiters are written as raw font codes: control characters, including NUL, in text output and invalid character references in XML output.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** Ghostscript 10.08.1 (txtwrite).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/ghostscript.md).
+  - **Evidence.** [Patch test](../paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710206--tex-delimiters)
+- **F-004.** Characters above U+FFFF are written as invalid UTF-8 in TextFormat 3 and as invalid XML references in formats 0 and 1.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** Ghostscript 10.08.1 (txtwrite).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/ghostscript.md).
+  - **Evidence.** [Patch test](../paste/evidence/ghostscript/2026-12-10-patch-test.md#bug-710207--supplementary-unicode-characters)
+- **F-005.** The default get_text() returns raw font codes, including U+0000, for glyphs without a Unicode mapping.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** PyMuPDF 2.2 (MuPDF 1.28.6).
+  - **Class.** defect. **Property.** fidelity. **Status.** [disputed](../paste/reports/mupdf-pymupdf.md).
+  - **Evidence.** [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text)
+- **F-006.** With the raw-code option, mutool writes code 0 as the bytes C0 80, an invalid overlong encoding of U+0000.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** MuPDF 1.27.0 (mutool).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/mupdf-pymupdf.md).
+  - **Evidence.** [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text)
+- **F-007.** Page text includes seven of the ten unresolved delimiter codes as controls and drops the other three, so both brackets in equation (7) vanish.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** PDFium 159.0.8149.0.
+  - **Class.** defect. **Property.** fidelity. **Status.** [disputed](../paste/reports/pdfium.md).
+  - **Evidence.** [Extraction comparison](../paste/comparisons/text-extraction.md#extracted-text)
+- **F-008.** NewTX math glyph names, including barex, bardblex, wide hats and tildes, have no Unicode mapping in the PDF, so extractors fall back to raw font codes.
+  - **Found.** 2026-12-09. **Layer.** PDF extraction. **Component.** newtxmath 1.754 (2024-09-22).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/newtxmath-latex.md).
+  - **Evidence.** [NewTX and LaTeX report](../paste/reports/newtxmath-latex.md)
+- **F-009.** An ordinary paste forwards U+0003, U+001C and U+001A unchanged, with bracketed paste on or off.
+  - **Found.** 2026-12-09. **Layer.** Terminal. **Component.** WezTerm 20240203-110809-5046fc22 and main b3ad8bfe.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/wezterm.md).
+  - **Evidence.** [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Incident](../paste/cases/pdf-to-terminal.md#from-cat-back-to-bash)
+- **F-010.** A pasted U+0003, U+001C or U+001A makes the tty discard the unread opening paste marker, so Bash treats the rest of the paste as typing and runs later lines.
+  - **Found.** 2026-12-10. **Layer.** Shell and line editor. **Component.** Bash 5.3.9 (Readline).
+  - **Class.** defect. **Property.** framing. **Status.** [confirmed](../paste/reports/readline-bash.md).
+  - **Evidence.** [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line)
+- **F-011.** A pasted U+0003 makes the tty discard the opening paste marker before ZLE reads it, so later lines run; ZLE turns quit and suspend off while editing, so those two do not.
+  - **Found.** 2026-12-10. **Layer.** Shell and line editor. **Component.** zsh 5.9 (ZLE).
+  - **Class.** defect. **Property.** framing. **Status.** [disputed](../paste/reports/zsh.md).
+  - **Evidence.** [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line) · [NOFLSH in ZLE](../paste/evidence/2026-12-16-zle-noflsh.md) · [NOFLSH and a typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt) · [Terminal paste shortcuts into zsh](../paste/evidence/2026-12-17-real-terminal-zsh.md)
+- **F-012.** Pasted interrupt, quit, suspend, end-of-input, erase and flow-control characters reach the pane's tty as typed, and a pasted Ctrl+C also closed floating panes, answered prompts and reran held panes.
+  - **Found.** 2026-12-10. **Layer.** Multiplexer. **Component.** Zellij 0.45.1 and upstream main 34193e275, before #6155.
+  - **Class.** defect. **Property.** interpretation. **Status.** [merged](../paste/reports/zellij.md).
+  - **Evidence.** [Which pastes ran a later line](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) · [Before and after #6155](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-013.** A bracketed paste from the outer terminal reaches the pane with U+0003, U+001C and U+001A intact.
+  - **Found.** 2026-12-10. **Layer.** Multiplexer. **Component.** tmux 3.6.
+  - **Class.** defect. **Property.** interpretation. **Status.** [merged](../paste/reports/tmux.md).
+  - **Evidence.** [tmux by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage)
+- **F-014.** When the program reading a paste exits normally, the rest of the paste reaches the shell and runs, in every trial.
+  - **Found.** 2026-12-10. **Layer.** Shell and line editor. **Component.** Bash 5.3.9 and zsh 5.9, with cat and head.
+  - **Class.** limitation. **Property.** recipient continuity. **Status.** confirmed.
+  - **Evidence.** [When the program ends without a signal](../paste/evidence/2026-12-10-guard-configurations.md#when-the-program-ends-without-a-signal) · [Holding a paste for the foreground job](../paste/evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader)
+- **F-015.** A local guard cannot stop a late part of a paste: a delayed write outlasts the drain, the default zsh guard has a gap as a command ends, and a drain discards typed keys.
+  - **Found.** 2026-12-10. **Layer.** Shell and line editor. **Component.** Bash and zsh paste guards in this repository.
+  - **Class.** limitation. **Property.** state lifetime. **Status.** confirmed.
+  - **Evidence.** [Guard results](../paste/evidence/2026-12-10-default-guard.md) · [Timing limits](../paste/evidence/2026-12-10-races.md)
+- **F-016.** Pasted U+0003, U+001C and U+001A pass through with bracketed paste on or off, and a later line ran in every valid attempt with U+0003 relayed to Bash.
+  - **Found.** 2026-12-10. **Layer.** Terminal. **Component.** xterm.js 6.0.0 and master 196f7bca.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/xtermjs.md).
+  - **Evidence.** [Browser to Bash](../paste/evidence/xtermjs-e2e/README.md#bash-behind-xtermjs)
+- **F-017.** Browser paste and Terminal.paste() emit U+0003, U+001C and U+001A unchanged, with bracketed paste on or off.
+  - **Found.** 2026-12-10. **Layer.** Terminal. **Component.** ghostty-web 835eb274.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/ghostty-web.md).
+  - **Evidence.** [Terminal comparison](../paste/comparisons/terminals.md#terminals)
+- **F-018.** Bracketed paste strips ESC and U+0003 but passes U+001C and U+001A, and a paste without bracketed paste passes all three; on master, Bash ran the next line after a pasted quit or suspend character.
+  - **Found.** 2026-12-11. **Layer.** Terminal. **Component.** Alacritty 0.15.1-3 and master 3eb15387.
+  - **Class.** defect. **Property.** interpretation. **Status.** [disputed](../paste/reports/alacritty.md).
+  - **Evidence.** [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Reproduction on master](../paste/evidence/alacritty-9131/README.md)
+- **F-019.** Selection paste forwards ESC, U+0003, U+001C and U+001A unchanged, with bracketed paste on or off.
+  - **Found.** 2026-12-11. **Layer.** Terminal. **Component.** st 0.9.2-1 (0.9.3 source).
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/st.md).
+  - **Evidence.** [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action)
+- **F-020.** A text drop skips the filter that the same terminal applies to clipboard and middle-click paste.
+  - **Found.** 2026-12-11. **Layer.** Terminal. **Component.** Xfce Terminal 1.1.4-1 and kitty 0.41.1.
+  - **Class.** defect. **Property.** interpretation. **Status.** confirmed.
+  - **Evidence.** [Terminal captures](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action) · [Terminal settings](../paste/mitigations/terminals.md)
+- **F-021.** The default filter follows the ASCII control characters assigned on the local tty but not a printable reassignment such as a percent sign, and a remote session can have different assignments.
+  - **Found.** 2026-12-11. **Layer.** Terminal. **Component.** xterm 398-1.
+  - **Class.** limitation. **Property.** interpretation. **Status.** confirmed.
+  - **Evidence.** [Terminal paste details](../paste/comparisons/terminals.md#terminal-paste-details)
+- **F-022.** With the interrupt character reassigned or with seven-bit input, a pasted percent sign or UTF-8 byte still raises a signal.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5, after #6155.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Before and after #6155](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155) · [Remapped signal attempts](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)
+- **F-023.** A paste that ends in invalid UTF-8 trips an assertion that ends the client, and ends the web server for any logged-in web client, including one with a read-only token.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij 0.45.1 and main f5cd002b5.
+  - **Class.** defect. **Property.** implementation. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Byte classes by route](../paste/evidence/2026-12-14-conformance.md#what-each-route-does-with-each-byte)
+- **F-024.** The browser client forwards an end marker inside the pasted text, so the paste ends early.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5 (web client).
+  - **Class.** defect. **Property.** framing. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-025.** When a paste and a key arrive in one WebSocket frame, the unfiltered paste reaches the pane a second time as the key's raw bytes.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5 (web client).
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-026.** The client decodes terminal replies, focus reports and kitty-encoded keys before it recognizes a paste, so a focus report inside a paste disappears and a kitty-encoded Ctrl+C reaches the pane as a real one.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-027.** An untargeted command-line paste now goes into the tab, pane, search or session name that the attached client is editing; before #6155 it went to the pane.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5 (zellij action paste).
+  - **Class.** defect. **Property.** recipient continuity. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-028.** The command exits 0 for a missing pane, a partial delivery and synchronized panes that did not all receive the paste, and above 10 MiB of pending input the pty writer discards the queue and still reports success.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** Zellij main f5cd002b5 (zellij action paste).
+  - **Class.** defect. **Property.** delivery. **Status.** [confirmed](../paste/reports/zellij.md#what-still-fails).
+  - **Evidence.** [Zellij rows](../paste/evidence/2026-12-14-conformance.md#zellij-before-and-after-6155)
+- **F-029.** A paste still acts as keys: it submits command prompts, answers confirmations, picks menu items, closes dead panes, and terminal replies and focus reports inside it are decoded.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux master b0b0698d.
+  - **Class.** defect. **Property.** interpretation. **Status.** [confirmed](../paste/reports/tmux.md).
+  - **Evidence.** [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review) · [Conformance by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage)
+- **F-030.** With the interrupt character reassigned or with seven-bit input, a pasted percent sign or UTF-8 byte still raises a signal.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux master b0b0698d.
+  - **Class.** defect. **Property.** interpretation. **Status.** [disputed](../paste/reports/tmux.md#later-changes).
+  - **Evidence.** [tmux stage by stage](../paste/evidence/2026-12-14-conformance.md#tmux-stage-by-stage)
+- **F-031.** A paste that began in one pane follows focus and reaches another pane, and detaching or suspending mid-paste leaves the pane inside the paste in tmux and GNU Screen.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux master b0b0698d, Zellij main f5cd002b5 and GNU Screen 5.0.3.
+  - **Class.** defect. **Property.** recipient continuity. **Status.** [confirmed](../paste/reports/tmux.md#later-changes).
+  - **Evidence.** [Routes](../paste/evidence/2026-12-14-conformance.md#routes) · [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md)
+- **F-032.** paste-buffer exits 0 when the reader takes part of the paste and exits, and send-keys to a dead pane exits 0.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux master b0b0698d.
+  - **Class.** defect. **Property.** delivery. **Status.** [confirmed](../paste/reports/tmux.md#what-remains).
+  - **Evidence.** [Routes](../paste/evidence/2026-12-14-conformance.md#routes)
+- **F-033.** After five seconds tmux stops treating input as paste for its own key handling, but the pane never receives the missing end marker.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux master b0b0698d.
+  - **Class.** defect. **Property.** state lifetime. **Status.** [disputed](../paste/reports/tmux.md#what-remains).
+  - **Evidence.** [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) · [tmux stage by stage](../paste/evidence/2026-12-15-tmux-stages.md#pr1-as-revised-after-review)
+- **F-034.** Screen passes pasted erase, stop and signal characters to the pane's tty, reads its command character inside a bracketed paste so the rest becomes a Screen command, and its own paste command sends no markers.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** GNU Screen 5.0.3.
+  - **Class.** defect. **Property.** interpretation. **Status.** confirmed.
+  - **Evidence.** [GNU Screen 5.0.3](../paste/evidence/2026-12-14-conformance.md#gnu-screen-503)
+- **F-035.** A large paste to a slow reader loses 3 to 11 bytes, and a paste command aimed at a missing or dead window exits 0.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** GNU Screen 5.0.3.
+  - **Class.** defect. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [GNU Screen 5.0.3](../paste/evidence/2026-12-14-conformance.md#gnu-screen-503)
+- **F-036.** dvtm never asks the outer terminal for bracketed paste and never frames a paste, so a pasted Enter or key binding acts as typed.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** dvtm 0.15.
+  - **Class.** defect. **Property.** framing. **Status.** confirmed.
+  - **Evidence.** [dvtm 0.15](../paste/evidence/2026-12-14-conformance.md#dvtm-015)
+- **F-037.** Invalid UTF-8 in a paste loses the keys typed after it, and a 1 MiB paste never reached the pane within 60 seconds.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** herdr 0.9.5.
+  - **Class.** defect. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [herdr 0.9.5](../paste/evidence/2026-12-14-conformance.md#herdr-095)
+- **F-038.** A paste split inside its start marker arrives as typed text, a split inside a four-byte character drops the character, terminal reports inside a paste are dropped, and most high bytes are refused.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** TUIOS 0.13.3.
+  - **Class.** defect. **Property.** fidelity. **Status.** merged.
+  - **Evidence.** [TUIOS 0.13.3](../paste/evidence/2026-12-14-conformance.md#tuios-0133)
+- **F-039.** A host paste split inside its start marker, with the rest arriving 50 ms later, is delivered as typed input, and a kitty-encoded Ctrl+C inside it can reach the pane as a real one.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** tmux, Zellij, herdr and TUIOS.
+  - **Class.** defect. **Property.** framing. **Status.** [confirmed](../paste/reports/tmux.md#what-remains).
+  - **Evidence.** [Split pastes by route](../paste/evidence/2026-12-14-conformance.md#routes)
+- **F-040.** A paste whose text contains the end marker ends early, and no receiver can tell where it really ends.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** every route measured.
+  - **Class.** specification gap. **Property.** framing. **Status.** confirmed.
+  - **Evidence.** [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
+- **F-041.** A receiver cannot tell a stalled paste from a finished one: ending it after a timeout lets a late tail run as typed input, and holding it open swallows typed input.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** every route measured.
+  - **Class.** specification gap. **Property.** observability. **Status.** confirmed.
+  - **Evidence.** [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
+- **F-042.** A pane is not a reader: a paste reaches whatever program reads the tty when each byte is written, and an exit status cannot say that the program consumed the paste.
+  - **Found.** 2026-12-14. **Layer.** Multiplexer. **Component.** every route measured.
+  - **Class.** specification gap. **Property.** recipient continuity. **Status.** confirmed.
+  - **Evidence.** [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass) · [What remains exposed](../paste/evidence/2026-12-11-recipient-bound.md#what-remains-exposed)
+- **F-043.** A shell and a multiplexer count the columns of emoji sequences, flags and Devanagari conjuncts differently, so the screen can show a different command from the one the shell runs.
+  - **Found.** 2026-12-15. **Layer.** Multiplexer. **Component.** tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9.
+  - **Class.** specification gap. **Property.** interoperability. **Status.** confirmed.
+  - **Evidence.** [Edit-line results](../paste/evidence/2026-12-15-edit-line.md)
+- **F-044.** Sanitized paste shows DEL as U+247F, which reads as a number, instead of U+2421.
+  - **Found.** 2026-12-15. **Layer.** Terminal. **Component.** kitty 0.41.1.
+  - **Class.** defect. **Property.** observability. **Status.** [confirmed](../paste/reports/kitty.md).
+  - **Evidence.** [kitty report](../paste/reports/kitty.md)
+- **F-045.** While ZLE runs a widget, completion function or hook, a line typed ahead of Ctrl+C survives and runs, where stock zsh discards it.
+  - **Found.** 2026-12-16. **Layer.** Shell and line editor. **Component.** zsh 5.9 with NOFLSH set in ZLE's settings.
+  - **Class.** trade-off. **Property.** state lifetime. **Status.** [disputed](../paste/reports/zsh.md#what-the-change-leaves-open).
+  - **Evidence.** [While ZLE runs code](../paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code) · [A typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt)
+- **F-046.** A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z, Ctrl+backslash and the discard and literal-next characters, and get INLCR.
+  - **Found.** 2026-12-16. **Layer.** Shell and line editor. **Component.** zsh 5.9 and master 9f2a94f1a.
+  - **Class.** defect. **Property.** state lifetime. **Status.** [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open).
+  - **Evidence.** [During a command](../paste/evidence/2026-12-16-zle-noflsh.md#during-a-command) · [Leak and fix on master](../paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget) · [Settings after the editor ran code](../paste/evidence/2026-12-14-conformance.md#shell-builds) · [zsh master](../paste/evidence/2026-12-14-conformance.md#zsh-master)
+- **F-047.** NOFLSH stops the discard but not the signal: the tty still removes Ctrl+C before ZLE reads it, so ESC, a bracket, Ctrl+C and 201~ inside a paste still ends the paste early.
+  - **Found.** 2026-12-16. **Layer.** Shell and line editor. **Component.** zsh 5.9 with NOFLSH set in ZLE's settings.
+  - **Class.** limitation. **Property.** framing. **Status.** [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open).
+  - **Evidence.** [Bytes the terminal removes](../paste/evidence/2026-12-16-zle-noflsh.md#bytes-the-terminal-removes)
+- **F-048.** termios(3type) says VLNEXT is recognized when IEXTEN is set, without the ICANON condition its IEXTEN entry states; Linux honours it only in canonical mode, where OpenBSD, FreeBSD and XNU honour it in both.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux 6.18 (termios(3), VLNEXT).
+  - **Class.** defect. **Property.** implementation. **Status.** [confirmed](../paste/reports/linux-man-pages.md).
+  - **Evidence.** [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux VLNEXT handling, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825) · [termios(3type) VLNEXT entry](https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n637)
+- **F-049.** TIOCPKT_IOCTL is a bare change signal that fires only when EXTPROC is set and carries no settings, and TIOCPKT(2const) documents neither it nor EXTPROC.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux 6.18 (packet mode).
+  - **Class.** specification gap. **Property.** observability. **Status.** [confirmed](../paste/reports/linux-man-pages.md).
+  - **Evidence.** [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux pty_set_termios, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272) · [TIOCPKT(2const)](https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html)
+- **F-050.** termios(3type) says noncanonical mode does no input processing, but Linux still applies ISIG, IXON, carriage-return and newline mapping and ISTRIP.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux 6.18 (noncanonical mode).
+  - **Class.** defect. **Property.** implementation. **Status.** [confirmed](../paste/reports/linux-man-pages.md).
+  - **Evidence.** [Check on the running kernel](../paste/evidence/linux-man-pages/check.py) · [Linux receive path, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1806-L1845) · [termios(3type) noncanonical mode](https://git.kernel.org/pub/scm/docs/man-pages/man-pages.git/tree/man/man3type/termios.3type?id=5196d0a232e39b64bb1d1f3a479cafcedef6a387#n804)
+- **F-051.** A canonical line longer than 4,095 bytes arrives as its first 4,095 bytes plus the terminator, and the excess is dropped while the master's write succeeds.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux 6.18 (canonical mode).
+  - **Class.** limitation. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [Linux canonical overflow, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1704-L1714) · [termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html)
+- **F-052.** With the 6.2 restriction switch off, TIOCSTI returned EIO to every caller, including one with CAP_SYS_ADMIN, until 6.5; the manual's error list names only EPERM.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux 6.2 to 6.5 (TIOCSTI).
+  - **Class.** defect. **Property.** implementation. **Status.** confirmed.
+  - **Evidence.** [Linux 6.2 TIOCSTI](https://github.com/torvalds/linux/blob/v6.2/drivers/tty/tty_io.c#L2277-L2278) · [Linux 6.5 TIOCSTI](https://github.com/torvalds/linux/blob/v6.5/drivers/tty/tty_io.c#L2288) · [TIOCSTI(2const)](https://man7.org/linux/man-pages/man2/TIOCSTI.2const.html)
+- **F-053.** A master write in remote mode goes back to the master and the slave reads nothing, so the records that pty(4) describes are never delivered.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** NetBSD 10.1 (TIOCREMOTE).
+  - **Class.** defect. **Property.** implementation. **Status.** confirmed.
+  - **Evidence.** [NetBSD ptcwrite, remote path](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L748-L781) · [NetBSD tty_pty.c revision 1.130](https://cvsweb.netbsd.org/bsdweb.cgi/src/sys/kern/tty_pty.c.diff?r1=1.129&r2=1.130)
+- **F-054.** When the source buffer of a write faults partway, the record loses a byte or splits in two, and the write reports success or only EFAULT.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** defect. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ptcwrite, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L516-L543) · [OpenBSD sentinel test, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L315-L316)
+- **F-055.** A read of exactly the record's length cannot be told from a partial read, FIONREAD counts the end marker and showed the next record in 23 of 40 trials, and an empty record reads as end-of-file.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** specification gap. **Property.** observability. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) · [pty(4), 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/share/man/man4/pty.4#L220-L238)
+- **F-056.** poll and FIONREAD report nothing for a two-byte record when VMIN is 4, although read returns both bytes.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** defect. **Property.** implementation. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ttnread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty.c#L1208-L1221)
+- **F-057.** Toggling remote mode, the reader leaving canonical mode, tcsetattr with TCSAFLUSH or tcflush on the input, a master-side flush, the last close of the slave and closing the master without CLOCAL each discard a pending record after the write reported success.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** limitation. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [OpenBSD remote-mode ioctls, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L847-L853)
+- **F-058.** A write longer than 8,191 bytes returns 8,191 with no error, so a loop that writes until done produces separate records.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** specification gap. **Property.** delivery. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ptcwrite size limit, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L519-L522)
+- **F-059.** A successor reader receives the unread rest of its predecessor's record, in every trial, so records give no recipient isolation.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 (TIOCREMOTE).
+  - **Class.** limitation. **Property.** recipient continuity. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319)
+- **F-060.** TIOCPKT_IOCTL reports settings only under external processing and only as a snapshot: three changes before one read give one packet, a read buffer under 45 bytes truncates the copy, and stop then start after a change leaves only START.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 and NetBSD 10.1 (packet mode).
+  - **Class.** limitation. **Property.** observability. **Status.** confirmed.
+  - **Evidence.** [OpenBSD ptcread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463) · [NetBSD ptcread, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683)
+- **F-061.** The slave can switch on external processing with TIOCEXT although pty(4) says the master only, and setting EXTPROC through tcsetattr is silently ignored.
+  - **Found.** 2026-12-17. **Layer.** BSD kernel. **Component.** OpenBSD 7.7 and NetBSD 10.1 (external processing).
+  - **Class.** defect. **Property.** implementation. **Status.** confirmed.
+  - **Evidence.** [OpenBSD TIOCEXT, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817) · [NetBSD TIOCEXT, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093)
+- **F-062.** With ICANON and EXTPROC set, n_tty keeps only 4,096 bytes of a longer write without a newline and overwrites input it has already handed to the reader; after a full buffer is drained, clearing EXTPROC or toggling ICANON makes later reads return stale buffer contents repeatedly.
+  - **Found.** 2026-12-17. **Layer.** Linux tty. **Component.** Linux v6.18 and v7.4-rc7 (n_tty, external processing).
+  - **Class.** defect. **Property.** fidelity. **Status.** confirmed.
+  - **Evidence.** [Patch and test summary](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/)
+- **F-063.** A SIGINT that arrives after Readline has started reading a bracketed paste abandons the paste and leaves its unread rest to be read as typed input, so a later pasted line runs. On Linux, Bash 5.3 keeps reading the paste; on OpenBSD 7.7 it abandons it too, because the wait in rl_getc() fails with EINTR and rl_getc() then calls Bash's event hook. On NetBSD 10.1, Bash 5.3 ran the later line in 61 of 80 attempts stock and 80 of 80 with the rltty.c commit. Of 100 gdb-traced attempts on stock, the 96 that ran the line took the OpenBSD path; in 3 of the 4 that did not, the wait did not fail with EINTR, Readline handled SIGINT in rl_read_key(), which calls no event hook, and Bash 5.3 kept reading the paste. With NOFLSH set, by the rltty.c commit or stty noflsh, the wait failed with EINTR in all 98 traced attempts.
+  - **Found.** 2026-12-21. **Layer.** Shell and line editor. **Component.** Bash devel fbf37032 and Readline devel dc3ab2d5; Bash 5.3 patch 20 on OpenBSD 7.7 and NetBSD 10.1.
+  - **Class.** defect. **Property.** framing. **Status.** [confirmed](../paste/reports/readline-bash.md).
+  - **Evidence.** [Bug 1, devel abandons a paste](../paste/evidence/2026-12-22-readline-noflsh.md#bug-1-devel-abandons-a-paste-it-is-reading-when-sigint-arrives) · [Devel rl_getc() post-processing](https://cgit.git.savannah.gnu.org/cgit/readline.git/tree/input.c?id=dc3ab2d52bdbccedfcbab44f252ab805f1532805#n862) · [OpenBSD 7.7](../paste/evidence/2026-12-14-conformance.md#openbsd-77) · [NetBSD 10.1](../paste/evidence/2026-12-14-conformance.md#netbsd-101)
+- **F-064.** A ^C followed by more input in one write costs the next command its first character: Bash 5.3 loses it in the parser after the pending interrupt throws, and devel loses it in rl_getc() when Bash's event hook longjmps. Measured on Linux; on OpenBSD 7.7 and NetBSD 10.1 it did not occur in 3 attempts per build.
+  - **Found.** 2026-12-21. **Layer.** Shell and line editor. **Component.** Bash 5.3 patch 20 and Bash devel fbf37032 (Readline).
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/readline-bash.md).
+  - **Evidence.** [Bug 2, the lost character](../paste/evidence/2026-12-22-readline-noflsh.md#bug-2-c-followed-by-more-input-costs-the-next-command-its-first-character)
+- **F-065.** A ^C followed by more input in one write costs the next command its first character: the read after the interrupt returns it, selfinsert() puts it in the line ZLE is aborting, and zleread() drops that line; Enter then runs the line as shown.
+  - **Found.** 2026-12-22. **Layer.** Shell and line editor. **Component.** zsh 5.9 and master 9f2a94f1a.
+  - **Class.** defect. **Property.** fidelity. **Status.** [confirmed](../paste/reports/zsh.md).
+  - **Evidence.** [Text typed after ^C, across shell builds](../paste/evidence/2026-12-14-conformance.md#shell-builds) · [zsh master and the gdb trace](../paste/evidence/2026-12-14-conformance.md#zsh-master)
+- **F-066.** Readline and ZLE turn each CR LF in a bracketed paste into two line breaks, so when Enter runs it, a backslash continuation ends early and its next line runs as a command of its own, and here-documents and quoted strings gain a blank line at each line ending.
+  - **Found.** 2026-12-22. **Layer.** Shell and line editor. **Component.** Bash 5.3 patch 20 and Bash devel fbf37032 (Readline), zsh 5.9 (ZLE).
+  - **Class.** defect. **Property.** interpretation. **Status.** confirmed.
+  - **Evidence.** [A pasted CRLF once Enter runs it](../paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it) · [Line endings in the edit line](../paste/evidence/2026-12-14-conformance.md#the-line-editor-around-an-interrupt-line-endings-and-tty-settings)
+- **F-067.** A clipboard CR LF reaches the pty as CR CR, with bracketed paste on or off, so a shell makes two line breaks of each one: a pasted continuation's next line runs as a command of its own, and here-documents and quoted strings gain blank lines.
+  - **Found.** 2026-12-22. **Layer.** Terminal. **Component.** xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2.
+  - **Class.** defect. **Property.** fidelity. **Status.** confirmed.
+  - **Evidence.** [Changes to tagged bytes](../paste/evidence/gui-terminals/results/matrix-2026-12-11/summary.md#changes-to-tagged-bytes) · [A pasted CRLF once Enter runs it](../paste/evidence/2026-12-14-conformance.md#a-pasted-crlf-once-enter-runs-it)
 
 <!-- END TABLE: ledger -->
 
 <!-- BEGIN TABLE: provenance -->
 
-| ID | Earliest occurrence established | Basis | Upstream | Measured again | Found through |
-| --- | --- | --- | --- | --- | --- |
-| F-001 | Observed in Firefox Developer Edition 162.0b5 and pdfjs-dist 6.5.438; older versions not run. | Observed on a release | [pdf.js #22718](https://github.com/mozilla/pdf.js/issues/22718) · [PR #22721](https://github.com/mozilla/pdf.js/pull/22721) | No. The merged lookup is read from code; Firefox clipboard output with it is unverified. | the incident |
-| F-002 | Observed on Poppler 26.01.0 and 26.12.90; older versions not run. | Observed on a release | [Poppler #1892](https://gitlab.freedesktop.org/poppler/poppler/-/work_items/1892) · [Poppler #191](https://gitlab.freedesktop.org/poppler/poppler/-/work_items/191) | No. | F-001 |
-| F-003 | Observed on Ghostscript 10.08.1; older versions not run. | Observed on a release | [Bug 710206](https://bugs.ghostscript.com/show_bug.cgi?id=710206) | Yes, with the attached patch applied. | F-001 |
-| F-004 | Observed on Ghostscript 10.08.1; older versions not run. | Observed on a release | [Bug 710207](https://bugs.ghostscript.com/show_bug.cgi?id=710207) | Yes, with the attached patch applied. | F-003 |
-| F-005 | Observed on PyMuPDF 2.2; older versions not run. | Observed on a release | [PyMuPDF #5350](https://github.com/pymupdf/PyMuPDF/issues/5350) | Yes, with the flag cleared. | F-001 |
-| F-006 | Observed on MuPDF 1.27.0; older versions not run. | Observed on a release | — | No. | F-005 |
-| F-007 | Observed on PDFium 159.0.8149.0; older versions not run. | Observed on a release | [Chromium 594838299](https://issues.chromium.org/issues/594838299) · [Chromium 42271103](https://issues.chromium.org/issues/42271103) | No. | F-001 |
-| F-008 | Observed on newtxmath 1.754, released 2024-09-22; older versions not run. | Observed on a release | [msharpe #7](https://github.com/LaTeX-Package-Repositories/msharpe/issues/7) · [LaTeX PR #2010](https://github.com/latex3/latex2e/pull/2010) | No. | F-001 |
-| F-009 | Observed on WezTerm 20240203-110809-5046fc22, built 2024-02-03; older versions not run. | Observed on a release | [WezTerm #8455](https://github.com/wezterm/wezterm/issues/8455) | Yes, the 2026-12-11 captures read the delivered bytes directly. | the incident |
-| F-010 | Observed on Bash 5.3.9; older versions not run. | Observed on a release | private correspondence | Yes, with NOFLSH set the later line ran in none of the trials. | F-009 |
-| F-011 | Observed on zsh 5.9; older versions not run. | Observed on a release | private correspondence | Yes, in a patched build. | F-010 |
-| F-012 | Observed on Zellij 0.45.1 and main 34193e275; older versions not run. | Observed on a release | [Zellij #6114](https://github.com/zellij-org/zellij/issues/6114) · [PR #6155](https://github.com/zellij-org/zellij/pull/6155) | Yes, on main f5cd002b5 after #6155. | F-009 |
-| F-013 | Observed on tmux 3.6; older versions not run. | Observed on a release | [tmux #6003](https://github.com/tmux/tmux/issues/6003) · [PR #6006](https://github.com/tmux/tmux/pull/6006) | Yes, tmux master passes the signal cases. | F-012 |
-| F-014 | Observed on Bash 5.3.9 and zsh 5.9; the stream gives the tty no way to tell which program a paste was for. | Not traced | — | Yes. Line-by-line delivery with two Linux /proc checks stopped later commands in the full-line cases, and the remainder of a partly read line still ran. | F-010 |
-| F-015 | Measured on the guards written here, Bash 5.3.9 and zsh 5.9. | Not traced | — | Yes, the guards were measured in several configurations. | F-010 |
-| F-016 | Observed on xterm.js 6.0.0; master still forwards all three. | Observed on a release | [xterm.js #6402](https://github.com/xtermjs/xterm.js/issues/6402) · [PR #5716](https://github.com/xtermjs/xterm.js/pull/5716) | Yes, master's paste code was read; PR #5716 replaces only ESC. | F-009 |
-| F-017 | Read at commit 835eb274; not run. | Not traced | [PR #193](https://github.com/coder/ghostty-web/pull/193) · private correspondence | No. | F-009 |
-| F-018 | Observed on Alacritty 0.15.1-3 and master 3eb15387; older versions not run. | Observed on a release | [Alacritty #9131](https://github.com/alacritty/alacritty/issues/9131) · [PR #6729](https://github.com/alacritty/alacritty/pull/6729) | Yes, end to end on master. | F-009 |
-| F-019 | Observed on st 0.9.2-1; older versions not run. | Observed on a release | — | No. | F-009 |
-| F-020 | Observed on Xfce Terminal 1.1.4-1 and kitty 0.41.1; kitty 0.46.0 applies its paste actions to drops. | Observed on a release | — | No. | F-009 |
-| F-021 | Read in the xterm snapshot fe8ad111; not run with a reassigned character. | Not traced | — | No. | F-009 |
-| F-022 | Observed on main f5cd002b5; also on 34193e275 before #6155. | Observed on a development revision | [PR #6155](https://github.com/zellij-org/zellij/pull/6155) | Yes, eliask/zellij refuses such pastes. | F-012 |
-| F-023 | Observed on Zellij 0.45.1 and main f5cd002b5. | Observed on a release | — | Yes, eliask/zellij replaces invalid bytes with U+FFFD. | F-012 |
-| F-024 | Observed on main f5cd002b5. | Observed on a development revision | [Zellij #5997](https://github.com/zellij-org/zellij/issues/5997) | Yes, eliask/zellij drops the markers in the browser. | F-012 |
-| F-025 | Observed on main f5cd002b5. | Observed on a development revision | — | Yes, eliask/zellij keeps the paste out of other keys' raw bytes. | F-024 |
-| F-026 | Observed on main f5cd002b5. | Observed on a development revision | — | Yes, eliask/zellij recognizes the paste first. | F-012 |
-| F-027 | Introduced by #6155; observed on main f5cd002b5. | Observed on a development revision | [PR #6155](https://github.com/zellij-org/zellij/pull/6155) | Yes, eliask/zellij sends it to the pane. | F-012 |
-| F-028 | Observed on main f5cd002b5. | Observed on a development revision | — | Yes, eliask/zellij reports these cases. | F-012 |
-| F-029 | Observed on master b0b0698d and a2302ae0. | Observed on a development revision | [PR #6029](https://github.com/tmux/tmux/pull/6029) | Yes, the revised patch passes these probes. | F-013 |
-| F-030 | Observed on master b0b0698d. | Observed on a development revision | — | Yes, a fourth patch in the series refuses such pastes. | F-013 |
-| F-031 | Observed on the builds named. | Not traced | — | Yes, a patch in the tmux series and eliask/zellij keep the paste with its pane. | F-014 |
-| F-032 | Observed on master b0b0698d. | Observed on a development revision | — | No. | F-013 |
-| F-033 | Observed on master b0b0698d. | Observed on a development revision | [PR #6029](https://github.com/tmux/tmux/pull/6029) | Yes, an earlier version of the patch ended the paste itself and passed. | F-013 |
-| F-034 | Observed on Screen 5.0.3; older versions not run. | Observed on a release | — | No. | F-012 |
-| F-035 | Observed on Screen 5.0.3; older versions not run. | Observed on a release | — | No. | F-034 |
-| F-036 | Observed on dvtm 0.15; older versions not run. | Observed on a release | — | No. | F-012 |
-| F-037 | Observed on herdr 0.9.5; older versions not run. | Observed on a release | [herdr discussion #6461](https://github.com/herdrdev/herdr/discussions/6461) | No. | F-012 |
-| F-038 | Observed on TUIOS 0.13.3; older versions not run. | Observed on a release | [TUIOS discussion #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145) | No. The maintainer's fixes on main are not yet re-measured. | F-012 |
-| F-039 | Observed on tmux master, Zellij main, herdr 0.9.5 and TUIOS 0.13.3. | Not traced | — | Yes, eliask/zellij 08276e29a recognizes a marker split after ESC and a bracket; a split right after ESC still fails. | F-012 |
-| F-040 | Bracketed paste has had no framing that content cannot forge since xterm introduced it on 2002-08-24; this is a reading of the protocol, not a test of that release. | Read from the protocol | [WezTerm #7784](https://github.com/wezterm/wezterm/issues/7784) | Yes, every route fails in the suite. | F-024 |
-| F-041 | A consequence of bracketed paste as specified; not traced to a release. | Read from the protocol | — | Yes, in the timing cases. | F-033 |
-| F-042 | A consequence of writing pastes to a tty as bytes; not traced to a release. | Read from the protocol | — | Yes. | F-014 |
-| F-043 | Observed on the builds named; Zellij 0.45.1 and main differ. | Not traced | — | Yes, the results cover Zellij 0.45.1 and main. | F-012 |
-| F-044 | Observed on kitty 0.41.1; older versions not run. | Observed on a release | [kitty #11116](https://github.com/kovidgoyal/kitty/issues/11116) | No. | F-020 |
-| F-045 | Observed in a patched build of zsh 5.9. | Not traced | — | Yes. | F-011 |
-| F-046 | Observed on stock zsh 5.9 and on master of 2026-12-16 and 2026-12-21; older versions not run. | Observed on a release | — | No. The fix restores all five settings on zsh master 9f2a94f1a, but it is not an upstream change. | F-045 |
-| F-047 | Observed in a patched build of zsh 5.9. | Not traced | — | Yes. | F-045 |
-| F-048 | Read in the v6.18 source; earlier versions not read. | Not traced | — | Partly. A first check on Linux 6.18 agrees, and the full measurement is still running. | F-042 |
-| F-049 | Read in the v6.18 source; earlier versions not read. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
-| F-050 | Read in the v6.18 source; earlier versions not read. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
-| F-051 | Read in the v6.18 source; the manual describes the same limit. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
-| F-052 | Read in the v6.2, v6.5 and v6.18 sources. | Traced in source history | — | No. | F-042 |
-| F-053 | Revision 1.130 of tty_pty.c, from 2011, put the data on the wrong queue, and it is unchanged in 10.1. The failure itself was run on 10.1 only. | Traced in source history | — | No. | F-042 |
-| F-054 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
-| F-055 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
-| F-056 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-055 |
-| F-057 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
-| F-058 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
-| F-059 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
-| F-060 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-049 |
-| F-061 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-060 |
-| F-062 | Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run. | Observed on a release | [Patch to the TTY maintainers](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/) | Yes, in a patched v7.4-rc7 build. | F-051 |
-| F-063 | Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it. | Observed on a development revision | private correspondence | No. | F-010 |
-| F-064 | Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run. | Observed on a release | private correspondence | Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it. | F-010 |
-| F-065 | Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings, and on master 9f2a94f1a; older versions not run. | Observed on a release | — | No. | F-064 |
-| F-066 | Observed on Bash 5.3 patch 20, Bash devel of December 21, 2026 and zsh 5.9; older versions not run. | Observed on a release | — | No. | F-043 |
-| F-067 | Observed on xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2 (Debian 13); older versions not run. | Observed on a release | — | No. | F-066 |
+- **F-001**
+  - **Earliest occurrence established.** Observed in Firefox Developer Edition 162.0b5 and pdfjs-dist 6.5.438; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [pdf.js #22718](https://github.com/mozilla/pdf.js/issues/22718) · [PR #22721](https://github.com/mozilla/pdf.js/pull/22721)
+  - **Measured again.** No. The merged lookup is read from code; Firefox clipboard output with it is unverified.
+  - **Found through.** the incident
+- **F-002**
+  - **Earliest occurrence established.** Observed on Poppler 26.01.0 and 26.12.90; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Poppler #1892](https://gitlab.freedesktop.org/poppler/poppler/-/work_items/1892) · [Poppler #191](https://gitlab.freedesktop.org/poppler/poppler/-/work_items/191)
+  - **Measured again.** No.
+  - **Found through.** F-001
+- **F-003**
+  - **Earliest occurrence established.** Observed on Ghostscript 10.08.1; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Bug 710206](https://bugs.ghostscript.com/show_bug.cgi?id=710206)
+  - **Measured again.** Yes, with the attached patch applied.
+  - **Found through.** F-001
+- **F-004**
+  - **Earliest occurrence established.** Observed on Ghostscript 10.08.1; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Bug 710207](https://bugs.ghostscript.com/show_bug.cgi?id=710207)
+  - **Measured again.** Yes, with the attached patch applied.
+  - **Found through.** F-003
+- **F-005**
+  - **Earliest occurrence established.** Observed on PyMuPDF 2.2; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [PyMuPDF #5350](https://github.com/pymupdf/PyMuPDF/issues/5350)
+  - **Measured again.** Yes, with the flag cleared.
+  - **Found through.** F-001
+- **F-006**
+  - **Earliest occurrence established.** Observed on MuPDF 1.27.0; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-005
+- **F-007**
+  - **Earliest occurrence established.** Observed on PDFium 159.0.8149.0; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Chromium 594838299](https://issues.chromium.org/issues/594838299) · [Chromium 42271103](https://issues.chromium.org/issues/42271103)
+  - **Measured again.** No.
+  - **Found through.** F-001
+- **F-008**
+  - **Earliest occurrence established.** Observed on newtxmath 1.754, released 2024-09-22; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [msharpe #7](https://github.com/LaTeX-Package-Repositories/msharpe/issues/7) · [LaTeX PR #2010](https://github.com/latex3/latex2e/pull/2010)
+  - **Measured again.** No.
+  - **Found through.** F-001
+- **F-009**
+  - **Earliest occurrence established.** Observed on WezTerm 20240203-110809-5046fc22, built 2024-02-03; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [WezTerm #8455](https://github.com/wezterm/wezterm/issues/8455)
+  - **Measured again.** Yes, the 2026-12-11 captures read the delivered bytes directly.
+  - **Found through.** the incident
+- **F-010**
+  - **Earliest occurrence established.** Observed on Bash 5.3.9; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** private correspondence
+  - **Measured again.** Yes, with NOFLSH set the later line ran in none of the trials.
+  - **Found through.** F-009
+- **F-011**
+  - **Earliest occurrence established.** Observed on zsh 5.9; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** private correspondence
+  - **Measured again.** Yes, in a patched build.
+  - **Found through.** F-010
+- **F-012**
+  - **Earliest occurrence established.** Observed on Zellij 0.45.1 and main 34193e275; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Zellij #6114](https://github.com/zellij-org/zellij/issues/6114) · [PR #6155](https://github.com/zellij-org/zellij/pull/6155)
+  - **Measured again.** Yes, on main f5cd002b5 after #6155.
+  - **Found through.** F-009
+- **F-013**
+  - **Earliest occurrence established.** Observed on tmux 3.6; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [tmux #6003](https://github.com/tmux/tmux/issues/6003) · [PR #6006](https://github.com/tmux/tmux/pull/6006)
+  - **Measured again.** Yes, tmux master passes the signal cases.
+  - **Found through.** F-012
+- **F-014**
+  - **Earliest occurrence established.** Observed on Bash 5.3.9 and zsh 5.9; the stream gives the tty no way to tell which program a paste was for.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes. Line-by-line delivery with two Linux /proc checks stopped later commands in the full-line cases, and the remainder of a partly read line still ran.
+  - **Found through.** F-010
+- **F-015**
+  - **Earliest occurrence established.** Measured on the guards written here, Bash 5.3.9 and zsh 5.9.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes, the guards were measured in several configurations.
+  - **Found through.** F-010
+- **F-016**
+  - **Earliest occurrence established.** Observed on xterm.js 6.0.0; master still forwards all three.
+  - **Basis.** Observed on a release
+  - **Upstream.** [xterm.js #6402](https://github.com/xtermjs/xterm.js/issues/6402) · [PR #5716](https://github.com/xtermjs/xterm.js/pull/5716)
+  - **Measured again.** Yes, master's paste code was read; PR #5716 replaces only ESC.
+  - **Found through.** F-009
+- **F-017**
+  - **Earliest occurrence established.** Read at commit 835eb274; not run.
+  - **Basis.** Not traced
+  - **Upstream.** [PR #193](https://github.com/coder/ghostty-web/pull/193) · private correspondence
+  - **Measured again.** No.
+  - **Found through.** F-009
+- **F-018**
+  - **Earliest occurrence established.** Observed on Alacritty 0.15.1-3 and master 3eb15387; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Alacritty #9131](https://github.com/alacritty/alacritty/issues/9131) · [PR #6729](https://github.com/alacritty/alacritty/pull/6729)
+  - **Measured again.** Yes, end to end on master.
+  - **Found through.** F-009
+- **F-019**
+  - **Earliest occurrence established.** Observed on st 0.9.2-1; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-009
+- **F-020**
+  - **Earliest occurrence established.** Observed on Xfce Terminal 1.1.4-1 and kitty 0.41.1; kitty 0.46.0 applies its paste actions to drops.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-009
+- **F-021**
+  - **Earliest occurrence established.** Read in the xterm snapshot fe8ad111; not run with a reassigned character.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-009
+- **F-022**
+  - **Earliest occurrence established.** Observed on main f5cd002b5; also on 34193e275 before #6155.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** [PR #6155](https://github.com/zellij-org/zellij/pull/6155)
+  - **Measured again.** Yes, eliask/zellij refuses such pastes.
+  - **Found through.** F-012
+- **F-023**
+  - **Earliest occurrence established.** Observed on Zellij 0.45.1 and main f5cd002b5.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** Yes, eliask/zellij replaces invalid bytes with U+FFFD.
+  - **Found through.** F-012
+- **F-024**
+  - **Earliest occurrence established.** Observed on main f5cd002b5.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** [Zellij #5997](https://github.com/zellij-org/zellij/issues/5997)
+  - **Measured again.** Yes, eliask/zellij drops the markers in the browser.
+  - **Found through.** F-012
+- **F-025**
+  - **Earliest occurrence established.** Observed on main f5cd002b5.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** —
+  - **Measured again.** Yes, eliask/zellij keeps the paste out of other keys' raw bytes.
+  - **Found through.** F-024
+- **F-026**
+  - **Earliest occurrence established.** Observed on main f5cd002b5.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** —
+  - **Measured again.** Yes, eliask/zellij recognizes the paste first.
+  - **Found through.** F-012
+- **F-027**
+  - **Earliest occurrence established.** Introduced by #6155; observed on main f5cd002b5.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** [PR #6155](https://github.com/zellij-org/zellij/pull/6155)
+  - **Measured again.** Yes, eliask/zellij sends it to the pane.
+  - **Found through.** F-012
+- **F-028**
+  - **Earliest occurrence established.** Observed on main f5cd002b5.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** —
+  - **Measured again.** Yes, eliask/zellij reports these cases.
+  - **Found through.** F-012
+- **F-029**
+  - **Earliest occurrence established.** Observed on master b0b0698d and a2302ae0.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** [PR #6029](https://github.com/tmux/tmux/pull/6029)
+  - **Measured again.** Yes, the revised patch passes these probes.
+  - **Found through.** F-013
+- **F-030**
+  - **Earliest occurrence established.** Observed on master b0b0698d.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** —
+  - **Measured again.** Yes, a fourth patch in the series refuses such pastes.
+  - **Found through.** F-013
+- **F-031**
+  - **Earliest occurrence established.** Observed on the builds named.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes, a patch in the tmux series and eliask/zellij keep the paste with its pane.
+  - **Found through.** F-014
+- **F-032**
+  - **Earliest occurrence established.** Observed on master b0b0698d.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-013
+- **F-033**
+  - **Earliest occurrence established.** Observed on master b0b0698d.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** [PR #6029](https://github.com/tmux/tmux/pull/6029)
+  - **Measured again.** Yes, an earlier version of the patch ended the paste itself and passed.
+  - **Found through.** F-013
+- **F-034**
+  - **Earliest occurrence established.** Observed on Screen 5.0.3; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-012
+- **F-035**
+  - **Earliest occurrence established.** Observed on Screen 5.0.3; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-034
+- **F-036**
+  - **Earliest occurrence established.** Observed on dvtm 0.15; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-012
+- **F-037**
+  - **Earliest occurrence established.** Observed on herdr 0.9.5; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [herdr discussion #6461](https://github.com/herdrdev/herdr/discussions/6461)
+  - **Measured again.** No.
+  - **Found through.** F-012
+- **F-038**
+  - **Earliest occurrence established.** Observed on TUIOS 0.13.3; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [TUIOS discussion #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145)
+  - **Measured again.** No. The maintainer's fixes on main are not yet re-measured.
+  - **Found through.** F-012
+- **F-039**
+  - **Earliest occurrence established.** Observed on tmux master, Zellij main, herdr 0.9.5 and TUIOS 0.13.3.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes, eliask/zellij 08276e29a recognizes a marker split after ESC and a bracket; a split right after ESC still fails.
+  - **Found through.** F-012
+- **F-040**
+  - **Earliest occurrence established.** Bracketed paste has had no framing that content cannot forge since xterm introduced it on 2002-08-24; this is a reading of the protocol, not a test of that release.
+  - **Basis.** Read from the protocol
+  - **Upstream.** [WezTerm #7784](https://github.com/wezterm/wezterm/issues/7784)
+  - **Measured again.** Yes, every route fails in the suite.
+  - **Found through.** F-024
+- **F-041**
+  - **Earliest occurrence established.** A consequence of bracketed paste as specified; not traced to a release.
+  - **Basis.** Read from the protocol
+  - **Upstream.** —
+  - **Measured again.** Yes, in the timing cases.
+  - **Found through.** F-033
+- **F-042**
+  - **Earliest occurrence established.** A consequence of writing pastes to a tty as bytes; not traced to a release.
+  - **Basis.** Read from the protocol
+  - **Upstream.** —
+  - **Measured again.** Yes.
+  - **Found through.** F-014
+- **F-043**
+  - **Earliest occurrence established.** Observed on the builds named; Zellij 0.45.1 and main differ.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes, the results cover Zellij 0.45.1 and main.
+  - **Found through.** F-012
+- **F-044**
+  - **Earliest occurrence established.** Observed on kitty 0.41.1; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [kitty #11116](https://github.com/kovidgoyal/kitty/issues/11116)
+  - **Measured again.** No.
+  - **Found through.** F-020
+- **F-045**
+  - **Earliest occurrence established.** Observed in a patched build of zsh 5.9.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes.
+  - **Found through.** F-011
+- **F-046**
+  - **Earliest occurrence established.** Observed on stock zsh 5.9 and on master of 2026-12-16 and 2026-12-21; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No. The fix restores all five settings on zsh master 9f2a94f1a, but it is not an upstream change.
+  - **Found through.** F-045
+- **F-047**
+  - **Earliest occurrence established.** Observed in a patched build of zsh 5.9.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Yes.
+  - **Found through.** F-045
+- **F-048**
+  - **Earliest occurrence established.** Read in the v6.18 source; earlier versions not read.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** Partly. A first check on Linux 6.18 agrees, and the full measurement is still running.
+  - **Found through.** F-042
+- **F-049**
+  - **Earliest occurrence established.** Read in the v6.18 source; earlier versions not read.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** No. The measurement on Linux is still running.
+  - **Found through.** F-042
+- **F-050**
+  - **Earliest occurrence established.** Read in the v6.18 source; earlier versions not read.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** No. The measurement on Linux is still running.
+  - **Found through.** F-042
+- **F-051**
+  - **Earliest occurrence established.** Read in the v6.18 source; the manual describes the same limit.
+  - **Basis.** Not traced
+  - **Upstream.** —
+  - **Measured again.** No. The measurement on Linux is still running.
+  - **Found through.** F-042
+- **F-052**
+  - **Earliest occurrence established.** Read in the v6.2, v6.5 and v6.18 sources.
+  - **Basis.** Traced in source history
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-053**
+  - **Earliest occurrence established.** Revision 1.130 of tty_pty.c, from 2011, put the data on the wrong queue, and it is unchanged in 10.1. The failure itself was run on 10.1 only.
+  - **Basis.** Traced in source history
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-054**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-055**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-056**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-055
+- **F-057**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-058**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-059**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-042
+- **F-060**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-049
+- **F-061**
+  - **Earliest occurrence established.** Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-060
+- **F-062**
+  - **Earliest occurrence established.** Observed on v6.18 and v7.4-rc7. The overwrite dates to fb5ef9e7da39 (2015), but older kernels were not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** [Patch to the TTY maintainers](https://lore.kernel.org/all/20261218000214.3642672-1-elias.kunnas@gmail.com/)
+  - **Measured again.** Yes, in a patched v7.4-rc7 build.
+  - **Found through.** F-051
+- **F-063**
+  - **Earliest occurrence established.** Observed on Bash devel of December 21, 2026 and Readline devel of December 11, 2026; Bash 5.3 patch 20 does not do it.
+  - **Basis.** Observed on a development revision
+  - **Upstream.** private correspondence
+  - **Measured again.** No.
+  - **Found through.** F-010
+- **F-064**
+  - **Earliest occurrence established.** Observed on Bash 5.3 patch 20 and on Bash devel of December 21, 2026; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** private correspondence
+  - **Measured again.** Yes: with the input.c commit of the NOFLSH patch, devel kept the character; patched Bash 5.3 still lost it.
+  - **Found through.** F-010
+- **F-065**
+  - **Earliest occurrence established.** Observed on zsh 5.9, stock and with NOFLSH set in ZLE's settings, and on master 9f2a94f1a; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-064
+- **F-066**
+  - **Earliest occurrence established.** Observed on Bash 5.3 patch 20, Bash devel of December 21, 2026 and zsh 5.9; older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-043
+- **F-067**
+  - **Earliest occurrence established.** Observed on xterm 398-1, st 0.9.2-1 and rxvt-unicode 9.31-3+b2 (Debian 13); older versions not run.
+  - **Basis.** Observed on a release
+  - **Upstream.** —
+  - **Measured again.** No.
+  - **Found through.** F-066
 
 <!-- END TABLE: provenance -->
 
@@ -437,36 +969,112 @@ The states below come from the status column of the ledger. A reason is shown wh
 
 <!-- BEGIN TABLE: adoption -->
 
-| State | Finding | Component | Why, or what is left |
-| --- | --- | --- | --- |
-| Merged upstream | F-001 | pdf.js development revision c1e4e22a; Firefox Developer Edition 162.0b5 (pdf.js 7.0.182) | Release 6.5.438 predates the merge, and Firefox clipboard output with the merged lookup is unverified. |
-| Merged upstream | F-012 | Zellij 0.45.1 and upstream main 34193e275, before #6155 | Main has the change; the current release, Zellij 0.45.1, does not. |
-| Merged upstream | F-013 | tmux 3.6 | tmux master has the change; the 3.6 release does not. |
-| Merged upstream | F-038 | TUIOS 0.13.3 | The maintainer fixed the input path on main; the fixes are not yet measured here. |
-| Declined or disputed | F-005 | PyMuPDF 2.2 (MuPDF 1.28.6) | PyMuPDF kept the raw-code default for compatibility and closed the issue; callers can clear the flag. |
-| Declined or disputed | F-007 | PDFium 159.0.8149.0 | The maintainer treats the report as a feature request and raised a possible API change; an earlier issue for printable raw codes closed as working as intended. |
-| Declined or disputed | F-011 | zsh 5.9 (ZLE) | The zsh maintainers consider the trade-off of the NOFLSH change already known and are not pursuing it. |
-| Declined or disputed | F-018 | Alacritty 0.15.1-3 and master 3eb15387 | The issue was closed on 2026-12-16 without a change; in #7328 a maintainer argued for leaving ordinary pastes unfiltered. |
-| Declined or disputed | F-030 | tmux master b0b0698d | The fix needs tmux to read the pane's termios, which the maintainer has argued against. |
-| Declined or disputed | F-033 | tmux master b0b0698d | The maintainer's view is that applications must handle a missing or unexpected end marker, which can happen without tmux too. |
-| Declined or disputed | F-045 | zsh 5.9 with NOFLSH set in ZLE's settings | The maintainers consider the trade-off known and are not pursuing the change. |
-| Reported, pending | F-008 | newtxmath 1.754 (2024-09-22) | The standard math-extension names shipped for pdfLaTeX in LaTeX 2026-06-01; the NewTX-specific names still need package mappings. |
-| Reported, pending | F-017 | ghostty-web 835eb274 | PR #193 is open. |
-| Not yet reported | F-053 | NetBSD 10.1 (TIOCREMOTE) | A one-word change in the remote path of ptcwrite, from t_outq to t_canq, is the candidate fix. |
-| Not yet reported | F-057 | OpenBSD 7.7 (TIOCREMOTE) | Packet mode reports none of these except a flush of both queues. |
-| Not yet reported | F-059 | OpenBSD 7.7 (TIOCREMOTE) | A record is a unit of framing and literal delivery, not of recipient. |
-| No upstream report linked | F-014 | Bash 5.3.9 and zsh 5.9, with cat and head | Nothing in the byte stream identifies the intended reader, and no macOS equivalent of the Linux checks was found. |
-| No upstream report linked | F-015 | Bash and zsh paste guards in this repository | A shell-side guard sees only the byte stream, so it cannot tell a late tail from new typing. |
-| No upstream report linked | F-021 | xterm 398-1 | A terminal that filters before the tty write cannot see the assignments of a remote session or a pane. |
-| No upstream report linked | F-031 | tmux master b0b0698d, Zellij main f5cd002b5 and GNU Screen 5.0.3 | The tmux patch for this is being reworked on the revised first patch. |
-| No upstream report linked | F-040 | every route measured | Fixing it takes framing the content cannot forge, such as a length prefix or a per-session nonce in the markers. |
-| No upstream report linked | F-041 | every route measured | Closing the gap for every tail needs the sender to declare the paste's length up front or send a heartbeat. |
-| No upstream report linked | F-042 | every route measured | Binding a paste to a program needs the reader to identify itself, for example by acknowledging the paste start. |
-| No upstream report linked | F-043 | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either. |
-| No upstream report linked | F-047 | zsh 5.9 with NOFLSH set in ZLE's settings | The tty acts on the byte before any user-space program sees it. |
-| Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062, F-063, F-064 |  |  |
-| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061, F-065, F-066, F-067 |  |  |
-| No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052 |  |  |
+- **F-001**
+  - **State.** Merged upstream
+  - **Component.** pdf.js development revision c1e4e22a; Firefox Developer Edition 162.0b5 (pdf.js 7.0.182)
+  - **Why, or what is left.** Release 6.5.438 predates the merge, and Firefox clipboard output with the merged lookup is unverified.
+- **F-012**
+  - **State.** Merged upstream
+  - **Component.** Zellij 0.45.1 and upstream main 34193e275, before #6155
+  - **Why, or what is left.** Main has the change; the current release, Zellij 0.45.1, does not.
+- **F-013**
+  - **State.** Merged upstream
+  - **Component.** tmux 3.6
+  - **Why, or what is left.** tmux master has the change; the 3.6 release does not.
+- **F-038**
+  - **State.** Merged upstream
+  - **Component.** TUIOS 0.13.3
+  - **Why, or what is left.** The maintainer fixed the input path on main; the fixes are not yet measured here.
+- **F-005**
+  - **State.** Declined or disputed
+  - **Component.** PyMuPDF 2.2 (MuPDF 1.28.6)
+  - **Why, or what is left.** PyMuPDF kept the raw-code default for compatibility and closed the issue; callers can clear the flag.
+- **F-007**
+  - **State.** Declined or disputed
+  - **Component.** PDFium 159.0.8149.0
+  - **Why, or what is left.** The maintainer treats the report as a feature request and raised a possible API change; an earlier issue for printable raw codes closed as working as intended.
+- **F-011**
+  - **State.** Declined or disputed
+  - **Component.** zsh 5.9 (ZLE)
+  - **Why, or what is left.** The zsh maintainers consider the trade-off of the NOFLSH change already known and are not pursuing it.
+- **F-018**
+  - **State.** Declined or disputed
+  - **Component.** Alacritty 0.15.1-3 and master 3eb15387
+  - **Why, or what is left.** The issue was closed on 2026-12-16 without a change; in #7328 a maintainer argued for leaving ordinary pastes unfiltered.
+- **F-030**
+  - **State.** Declined or disputed
+  - **Component.** tmux master b0b0698d
+  - **Why, or what is left.** The fix needs tmux to read the pane's termios, which the maintainer has argued against.
+- **F-033**
+  - **State.** Declined or disputed
+  - **Component.** tmux master b0b0698d
+  - **Why, or what is left.** The maintainer's view is that applications must handle a missing or unexpected end marker, which can happen without tmux too.
+- **F-045**
+  - **State.** Declined or disputed
+  - **Component.** zsh 5.9 with NOFLSH set in ZLE's settings
+  - **Why, or what is left.** The maintainers consider the trade-off known and are not pursuing the change.
+- **F-008**
+  - **State.** Reported, pending
+  - **Component.** newtxmath 1.754 (2024-09-22)
+  - **Why, or what is left.** The standard math-extension names shipped for pdfLaTeX in LaTeX 2026-06-01; the NewTX-specific names still need package mappings.
+- **F-017**
+  - **State.** Reported, pending
+  - **Component.** ghostty-web 835eb274
+  - **Why, or what is left.** PR #193 is open.
+- **F-053**
+  - **State.** Not yet reported
+  - **Component.** NetBSD 10.1 (TIOCREMOTE)
+  - **Why, or what is left.** A one-word change in the remote path of ptcwrite, from t_outq to t_canq, is the candidate fix.
+- **F-057**
+  - **State.** Not yet reported
+  - **Component.** OpenBSD 7.7 (TIOCREMOTE)
+  - **Why, or what is left.** Packet mode reports none of these except a flush of both queues.
+- **F-059**
+  - **State.** Not yet reported
+  - **Component.** OpenBSD 7.7 (TIOCREMOTE)
+  - **Why, or what is left.** A record is a unit of framing and literal delivery, not of recipient.
+- **F-014**
+  - **State.** No upstream report linked
+  - **Component.** Bash 5.3.9 and zsh 5.9, with cat and head
+  - **Why, or what is left.** Nothing in the byte stream identifies the intended reader, and no macOS equivalent of the Linux checks was found.
+- **F-015**
+  - **State.** No upstream report linked
+  - **Component.** Bash and zsh paste guards in this repository
+  - **Why, or what is left.** A shell-side guard sees only the byte stream, so it cannot tell a late tail from new typing.
+- **F-021**
+  - **State.** No upstream report linked
+  - **Component.** xterm 398-1
+  - **Why, or what is left.** A terminal that filters before the tty write cannot see the assignments of a remote session or a pane.
+- **F-031**
+  - **State.** No upstream report linked
+  - **Component.** tmux master b0b0698d, Zellij main f5cd002b5 and GNU Screen 5.0.3
+  - **Why, or what is left.** The tmux patch for this is being reworked on the revised first patch.
+- **F-040**
+  - **State.** No upstream report linked
+  - **Component.** every route measured
+  - **Why, or what is left.** Fixing it takes framing the content cannot forge, such as a length prefix or a per-session nonce in the markers.
+- **F-041**
+  - **State.** No upstream report linked
+  - **Component.** every route measured
+  - **Why, or what is left.** Closing the gap for every tail needs the sender to declare the paste's length up front or send a heartbeat.
+- **F-042**
+  - **State.** No upstream report linked
+  - **Component.** every route measured
+  - **Why, or what is left.** Binding a paste to a program needs the reader to identify itself, for example by acknowledging the paste start.
+- **F-043**
+  - **State.** No upstream report linked
+  - **Component.** tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9
+  - **Why, or what is left.** Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either.
+- **F-047**
+  - **State.** No upstream report linked
+  - **Component.** zsh 5.9 with NOFLSH set in ZLE's settings
+  - **Why, or what is left.** The tty acts on the byte before any user-space program sees it.
+- **F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044, F-062, F-063, F-064**
+  - **State.** Reported, pending
+- **F-054, F-055, F-056, F-058, F-060, F-061, F-065, F-066, F-067**
+  - **State.** Not yet reported
+- **F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052**
+  - **State.** No upstream report linked
 
 <!-- END TABLE: adoption -->
 
