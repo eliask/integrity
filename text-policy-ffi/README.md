@@ -58,7 +58,7 @@ print(found.scalars["items"][1])
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
-RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control. Right-to-left text displays correctly without it.
+RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
@@ -125,7 +125,7 @@ console.log(found.scalars.items[1]);
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
-RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control. Right-to-left text displays correctly without it.
+RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
@@ -263,7 +263,7 @@ int main(void) {
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :59276dcd57a50e55
 accept "Café de Paris"
 refuse: bidi-controls@1 at bytes 5..8
-Remove the direction control. Right-to-left text displays correctly without it.
+Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
 {"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
@@ -316,7 +316,7 @@ for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
 
 ```text
 store 'Al Smith' [['outer-whitespace@1'], ['space-variants@1'], ['outer-whitespace@1']]
-Your name contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'. Remove the direction control. Right-to-left text displays correctly without it. bidi-controls@1 [2, 3]
+Your name contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'. Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. bidi-controls@1 [2, 3]
 The length was not checked yet.
 ```
 

@@ -281,7 +281,7 @@ fn the_design_guide_example_runs() {
     assert!(
         explanation
             .next_step
-            .starts_with("Remove the direction control.")
+            .starts_with("Remove the direction control:")
     );
     assert_eq!(
         format!("Your name {}.", explanation.found),

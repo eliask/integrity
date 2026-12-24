@@ -34,7 +34,7 @@ pub(crate) static RULES: [RuleText; 29] = [
         description: "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the direction control. Right-to-left text displays correctly without it.",
+        next_step: "Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.",
         noun: "a direction control",
         found: "contains a direction control",
     },
@@ -150,7 +150,7 @@ pub(crate) static RULES: [RuleText; 29] = [
     },
     RuleText {
         id: "non-nfc@1",
-        title: "Combining accent normalization",
+        title: "Spellings not in NFC",
         summary: "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
         content_label: Some("Characters in a nonstandard spelling"),

@@ -3902,7 +3902,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         "{report}"
     );
     assert!(
-        report.contains("    what to do: Remove the direction control."),
+        report.contains("    what to do: Remove the direction control:"),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
