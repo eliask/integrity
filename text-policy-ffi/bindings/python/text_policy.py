@@ -5,11 +5,13 @@ stable admission ABI, version `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a
 another major version, or of an earlier minor version, raises `TextPolicyError` with
 `Status.UNSUPPORTED` before any other call.
 
-A refusal's `findings` and `descriptions`, `inspect` and cleaning (`transform` and
-`Policy.clean`) are experimental: the binding checks that the library implements experimental ABI
-`EXPERIMENTAL_ABI_VERSION` (and for inspection the format `INSPECTION_FORMAT`). `inspect`,
-`transform` and `Policy.clean` raise `TextPolicyError` with `Status.UNSUPPORTED` otherwise,
-without calling the library, and a refusal's `findings` and `descriptions` are then None.
+A refusal's `findings` and `descriptions`, `inspect`, cleaning (`transform` and `Policy.clean`),
+`Policy.check` and `scalar_labels` are experimental: the binding reaches them through the table
+of experimental tier `EXPERIMENTAL_ABI_VERSION` the library gives when it loads, and checks the
+inspection format `INSPECTION_FORMAT` before inspecting. Without that tier, `inspect`,
+`transform`, `Policy.clean`, `Policy.check` and `scalar_labels` raise `TextPolicyError` with
+`Status.UNSUPPORTED` without calling the library, and a refusal's `findings` and `descriptions`
+are None; admission keeps working.
 
 `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
 keyed by IDs that stay when the words change.
@@ -40,8 +42,8 @@ ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
 ABI_VERSION_MINOR = 1
 """The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`."""
-EXPERIMENTAL_ABI_VERSION = 6
-"""The experimental layouts and calls this binding uses: `TP_EXPERIMENTAL_ABI_VERSION`."""
+EXPERIMENTAL_ABI_VERSION = 7
+"""The experimental tier this binding uses: the table `tp_experimental_api(7)` returns."""
 INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
 
@@ -538,10 +540,12 @@ class Finding(TypedDict):
 class Findings(TypedDict):
     """Experimental: a refusal's kept violations, one finding per location (`items`), and the
     checks of the policy the refusal left unrun (`checks_not_run`: `"repairs"`, `"rules"`,
-    `"normalization"`, `"limits"`). `total` and `truncated` are the refusal's violations."""
+    `"normalization"`, `"limits"`). `ingress` is the refusal's, naming the unit of every range.
+    `total` and `truncated` are the refusal's violations."""
 
     at: Stage
     checks_not_run: list[str]
+    ingress: Ingress
     items: list[Finding]
     total: int
     truncated: bool
@@ -573,7 +577,8 @@ class Change(_ChangeFields, total=False):
 
 class CheckMessage(TypedDict):
     """Experimental: one finding of a refusal from `Policy.check`, for the person who typed the
-    value: `text`, its words completing a sentence whose subject is the field; `next_step`, the
+    value: `text`, its words completing a sentence whose subject is the field, followed by the
+    text before it on its line (`Refused.descriptions` gives the words alone); `next_step`, the
     catalogue's next step; `id`, the primary reason's catalogue ID to key translations by; and
     `span`, where it is, counted as `admit` counts the input (a disjoint location as its covering
     range), or None for the whole field."""
@@ -718,18 +723,23 @@ class Accepted:
 @dataclass(frozen=True)
 class Refused:
     """A refusal: the stage that failed (`at`), the exact number of violations of each subject
-    (`counts`), the first violations in order (`violations`, with `total` and `truncated`), the
-    refused text at the failing stage when asked for and kept (`diagnostic`), and, experimental,
-    the violations grouped by location with the checks left unrun (`findings`; None when the
-    library's experimental ABI is not `EXPERIMENTAL_ABI_VERSION`), and each finding in words for
-    the person who typed the text (`descriptions`, one per item of `findings`, in order; None with
-    it). A description completes a sentence whose subject is the field, as in
-    `f"Your display name {description}."`: "contains an invisible character (U+200B ZERO
-    WIDTH SPACE) after 'Jo'"."""
+    (`counts`), the input's form and the unit of every range (`ingress`, as a pass gives it), the
+    first violations in order (`violations`, with `total` and `truncated`), the refused text at
+    the failing stage when asked for and kept (`diagnostic`), and, experimental, the violations
+    grouped by location with the checks left unrun (`findings`; None when the library has no
+    experimental tier `EXPERIMENTAL_ABI_VERSION`), and each finding in words for the person who
+    typed the text (`descriptions`, one per item of `findings`, in order; None with it).
+
+    A description completes a sentence whose subject is the field, as in
+    `f"Your display name {description}."`: "contains an invisible character (U+200B ZERO WIDTH
+    SPACE)". It comes from the refusal alone, without the input, so it never quotes the text
+    around the finding; `Policy.check` gives the same words followed by that context, as in
+    "... after 'Jo'"."""
 
     outcome: ClassVar[Outcome] = Outcome.REFUSE
     at: Stage
     counts: list[SubjectCount]
+    ingress: Ingress
     violations: KeptList[Violation]
     diagnostic: Diagnostic | None
     findings: Findings | None
@@ -769,13 +779,14 @@ class InvalidEncoding:
 @dataclass(frozen=True)
 class Transformed:
     """Experimental: what a recipe made of a text. `proposed` is the proposed text, never accepted
-    text; `changes` lists what changed from the input to it, and `history` what each operation
-    changed."""
+    text; `changes` lists what changed from the input to it, `history` what each operation
+    changed, and `ingress` the input's form and the unit each change's `original` counts."""
 
     outcome: ClassVar[CleaningOutcome] = CleaningOutcome.COMPLETE
     proposed: str
     changes: list[Change]
     history: TransformHistory
+    ingress: Ingress
 
 
 @dataclass(frozen=True)
@@ -784,13 +795,15 @@ class Cleaned:
     `Accepted` admission's `text` is accepted text; show `proposed` only labelled as proposed.
     The admission's ranges count code points of `proposed`. `changes` lists what changed from the
     input to the accepted text, transforms and repairs together, and is None when the policy
-    refused the proposed text; `history` gives what each operation changed."""
+    refused the proposed text; `history` gives what each operation changed, and `ingress` the
+    input's form and the unit each change's `original` counts."""
 
     outcome: ClassVar[CleaningOutcome] = CleaningOutcome.COMPLETE
     proposed: str
     admission: Accepted | Refused
     changes: list[Change] | None
     history: TransformHistory
+    ingress: Ingress
 
 
 @dataclass(frozen=True)
@@ -798,15 +811,18 @@ class Checked:
     """Experimental: what a form shows for a value, from `Policy.check`. `accepted` is True for a
     pass, and `text` is then the accepted text, the only text to store, else None. `messages`
     gives each finding of a refusal as a `CheckMessage`, with the words `Refused.descriptions`
-    gives, and is empty for a pass; `checks_not_run` lists the checks a refusal never reached, as
-    its findings do. `changes` lists what a pass changed, as `Policy.clean` with an empty recipe
-    gives it, and is empty for a refusal."""
+    gives followed by the text before the finding on its line, and its line number after the
+    first line, and is empty for a pass; `checks_not_run` lists the checks a refusal never
+    reached, as its findings do. `changes` lists what a pass changed, as `Policy.clean` with an
+    empty recipe gives it, and is empty for a refusal. `ingress` is the input's form and the unit
+    of every range into it, as `admit` gives it."""
 
     accepted: bool
     text: str | None
     messages: list[CheckMessage]
     checks_not_run: list[str]
     changes: list[Change]
+    ingress: Ingress
 
 
 @dataclass(frozen=True)
@@ -933,11 +949,58 @@ class _tp_policy_error_t(ctypes.Structure):
     ]
 
 
-class _tp_inspection_request_t(ctypes.Structure):
-    """`tp_inspection_request_t` of experimental ABI `EXPERIMENTAL_ABI_VERSION`: `version` first."""
+class _tp_diagnostic_t(ctypes.Structure):
+    """`tp_diagnostic_t`: the words about a failure, written as every text writer writes."""
 
     _fields_ = [
-        ("version", ctypes.c_uint32),
+        ("size", ctypes.c_uint32),
+        ("status", ctypes.c_uint32),
+        ("buf", ctypes.POINTER(ctypes.c_uint8)),
+        ("cap", ctypes.c_size_t),
+        ("len", ctypes.c_size_t),
+    ]
+
+
+class _tp_violation_t(ctypes.Structure):
+    """`tp_violation_t` of ABI 1.1, for the signatures of the experimental table."""
+
+    _fields_ = [
+        ("size", ctypes.c_uint32),
+        ("location", ctypes.c_uint32),
+        ("reason", ctypes.c_uint32),
+        ("scalar", ctypes.c_uint32),
+        ("start", ctypes.c_uint64),
+        ("end", ctypes.c_uint64),
+        ("rule", ctypes.POINTER(ctypes.c_uint8)),
+        ("rule_len", ctypes.c_size_t),
+        ("reason_id", ctypes.POINTER(ctypes.c_uint8)),
+        ("reason_id_len", ctypes.c_size_t),
+        ("unit", ctypes.c_uint32),
+        ("bound", ctypes.c_uint64),
+        ("actual", ctypes.c_uint64),
+    ]
+
+
+class _tp_finding_t(ctypes.Structure):
+    """`tp_finding_t` of experimental tier `EXPERIMENTAL_ABI_VERSION`, for the table's signatures."""
+
+    _fields_ = [
+        ("location", ctypes.c_uint32),
+        ("start", ctypes.c_uint64),
+        ("end", ctypes.c_uint64),
+        ("scalar", ctypes.c_uint32),
+        ("reasons", ctypes.c_uint32),
+        ("edited_location", ctypes.c_uint32),
+        ("edited_scalar", ctypes.c_uint32),
+        ("edited_start", ctypes.c_uint64),
+        ("edited_end", ctypes.c_uint64),
+    ]
+
+
+class _tp_inspection_request_t(ctypes.Structure):
+    """`tp_inspection_request_t` of experimental tier `EXPERIMENTAL_ABI_VERSION`."""
+
+    _fields_ = [
         ("occurrences", ctypes.c_uint32),
         ("occurrences_per_feature", ctypes.c_uint32),
         ("characters", ctypes.c_uint32),
@@ -948,6 +1011,62 @@ class _tp_inspection_request_t(ctypes.Structure):
         ("rules", ctypes.POINTER(ctypes.c_uint8)),
         ("rules_len", ctypes.c_size_t),
     ]
+
+
+class _TpReview(ctypes.Structure):
+    pass
+
+
+def _experimental_table() -> type[ctypes.Structure]:
+    """`tp_experimental_v7_t`: the calls of experimental tier `EXPERIMENTAL_ABI_VERSION`, as
+    function pointers in the header's member order and types."""
+    u8, u32, size = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_size_t
+    u8_ptr, u16_ptr, size_ptr = ctypes.POINTER(u8), ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(size)
+    options = ctypes.POINTER(Options)
+    request = ctypes.POINTER(_tp_inspection_request_t)
+    diagnostic = ctypes.POINTER(_tp_diagnostic_t)
+    review = ctypes.POINTER(_TpReview)
+    out_inspection = ctypes.POINTER(_TpInspectionPtr)
+    out_review = ctypes.POINTER(review)
+    out_cleaning = ctypes.POINTER(_TpCleaningPtr)
+    fn = ctypes.CFUNCTYPE
+    writer = (u8_ptr, size, size_ptr)
+    members = [
+        ("admission_checks_not_run", fn(u32, _TpAdmissionPtr)),
+        ("admission_finding_count", fn(u32, _TpAdmissionPtr, size_ptr)),
+        ("admission_finding", fn(u32, _TpAdmissionPtr, size, ctypes.POINTER(_tp_finding_t))),
+        ("admission_finding_reason", fn(u32, _TpAdmissionPtr, size, size, ctypes.POINTER(_tp_violation_t))),
+        ("admission_finding_name", fn(u32, _TpAdmissionPtr, size, *writer)),
+        ("admission_finding_describe", fn(u32, _TpAdmissionPtr, size, *writer)),
+        ("admission_findings_json", fn(u32, _TpAdmissionPtr, *writer)),
+        ("inspection_format", fn(u32, ctypes.POINTER(u8_ptr), size_ptr)),
+        ("inspect_bytes", fn(u32, u8_ptr, size, u32, u8_ptr, size, request, options, out_inspection)),
+        ("inspect_utf16", fn(u32, u8_ptr, size, u16_ptr, size, request, options, out_inspection)),
+        ("inspection_outcome", fn(u32, _TpInspectionPtr)),
+        ("inspection_json", fn(u32, _TpInspectionPtr, *writer)),
+        ("inspection_free", fn(None, _TpInspectionPtr)),
+        ("review_bytes", fn(u32, u8_ptr, size, u32, u8_ptr, size, u32, u32, options, out_review)),
+        ("review_utf16", fn(u32, u8_ptr, size, u16_ptr, size, u32, u32, options, out_review)),
+        ("review_outcome", fn(u32, review)),
+        ("review_json", fn(u32, review, *writer)),
+        ("review_free", fn(None, review)),
+        ("transform_bytes", fn(u32, u8_ptr, size, u32, u8_ptr, size, options, out_cleaning, diagnostic)),
+        ("transform_utf16", fn(u32, u8_ptr, size, u16_ptr, size, options, out_cleaning, diagnostic)),
+        ("clean_bytes", fn(u32, _TpPolicyPtr, u8_ptr, size, u32, u8_ptr, size, options, out_cleaning, diagnostic)),
+        ("clean_utf16", fn(u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, options, out_cleaning, diagnostic)),
+        ("cleaning_outcome", fn(u32, _TpCleaningPtr)),
+        ("cleaning_proposed_utf8", fn(u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)),
+        ("cleaning_admission", fn(_TpAdmissionPtr, _TpCleaningPtr)),
+        ("cleaning_json", fn(u32, _TpCleaningPtr, *writer)),
+        ("cleaning_free", fn(None, _TpCleaningPtr)),
+        ("check_bytes", fn(u32, _TpPolicyPtr, u32, u8_ptr, size, options, *writer)),
+        ("check_utf16", fn(u32, _TpPolicyPtr, u16_ptr, size, options, *writer)),
+        ("scalar_name", fn(u32, u8_ptr, size, u32, *writer)),
+    ]
+    return type("_tp_experimental_v7_t", (ctypes.Structure,), {"_fields_": members})
+
+
+_tp_experimental_v7_t = _experimental_table()
 
 
 def _check_u64(value: int, name: str) -> int:
@@ -1039,7 +1158,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     u16_ptr = ctypes.POINTER(ctypes.c_uint16)
     size_ptr = ctypes.POINTER(size)
     options_ptr = ctypes.POINTER(Options)
-    request_ptr = ctypes.POINTER(_tp_inspection_request_t)
+    diagnostic_ptr = ctypes.POINTER(_tp_diagnostic_t)
 
     def declare(name: str, restype: Any, *argtypes: Any) -> None:
         fn = getattr(cdll, name)
@@ -1072,9 +1191,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size,
         ctypes.POINTER(_TpPolicyPtr),
         ctypes.POINTER(_tp_policy_error_t),
-        u8_ptr,
-        size,
-        size_ptr,
+        diagnostic_ptr,
     )
     declare("tp_policy_error_is_unavailable", u8, u32)
     declare("tp_policy_free", None, _TpPolicyPtr)
@@ -1087,9 +1204,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         u8_ptr,
         size,
         ctypes.POINTER(_TpPolicyPtr),
-        u8_ptr,
-        size,
-        size_ptr,
+        diagnostic_ptr,
     )
 
     declare("tp_policy_builder_new", u32, u8_ptr, size, ctypes.POINTER(_TpPolicyBuilderPtr))
@@ -1101,15 +1216,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         "tp_policy_builder_limit", u32, _TpPolicyBuilderPtr, u32, u8, ctypes.c_uint64, u8, ctypes.c_uint64
     )
     declare("tp_policy_builder_bom", u32, _TpPolicyBuilderPtr, u32)
-    declare(
-        "tp_policy_builder_build",
-        u32,
-        _TpPolicyBuilderPtr,
-        ctypes.POINTER(_TpPolicyPtr),
-        u8_ptr,
-        size,
-        size_ptr,
-    )
+    declare("tp_policy_builder_build", u32, _TpPolicyBuilderPtr, ctypes.POINTER(_TpPolicyPtr))
     declare("tp_policy_builder_message", u32, _TpPolicyBuilderPtr, u8_ptr, size, size_ptr)
     declare("tp_policy_builder_free", None, _TpPolicyBuilderPtr)
 
@@ -1121,41 +1228,11 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_admission_accepted_utf8", u32, _TpAdmissionPtr, ctypes.POINTER(u8_ptr), size_ptr)
     declare("tp_admission_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
 
-    # The experimental calls change with the experimental version, and a library of another one may
-    # lack them: the binding then makes none of them, and admission still works.
-    declare("tp_experimental_abi_version", u32)
-    if cdll.tp_experimental_abi_version() != EXPERIMENTAL_ABI_VERSION:
-        return cdll
-    declare("tp_admission_findings_json", u32, _TpAdmissionPtr, u8_ptr, size, size_ptr)
-    declare(
-        "tp_admission_finding_describe", u32, _TpAdmissionPtr, size, u32, u8_ptr, size, u8_ptr, size, size_ptr
-    )
-    declare(
-        "tp_admission_finding_describe_utf16", u32, _TpAdmissionPtr, size, u16_ptr, size, u8_ptr, size, size_ptr
-    )
-    declare("tp_inspection_format", u32, ctypes.POINTER(u8_ptr), size_ptr)
-    out_inspection = ctypes.POINTER(_TpInspectionPtr)
-    declare(
-        "tp_inspect_bytes", u32, u8_ptr, size, u32, u8_ptr, size, request_ptr, options_ptr, out_inspection
-    )
-    declare("tp_inspect_utf16", u32, u8_ptr, size, u16_ptr, size, request_ptr, options_ptr, out_inspection)
-    declare("tp_inspection_free", None, _TpInspectionPtr)
-    declare("tp_inspection_outcome", u32, _TpInspectionPtr)
-    declare("tp_inspection_json", u32, _TpInspectionPtr, u8_ptr, size, size_ptr)
-    out_cleaning = ctypes.POINTER(_TpCleaningPtr)
-    tail = (options_ptr, out_cleaning, u8_ptr, size, size_ptr)
-    declare("tp_transform_bytes", u32, u8_ptr, size, u32, u8_ptr, size, *tail)
-    declare("tp_transform_utf16", u32, u8_ptr, size, u16_ptr, size, *tail)
-    declare("tp_clean_bytes", u32, _TpPolicyPtr, u8_ptr, size, u32, u8_ptr, size, *tail)
-    declare("tp_clean_utf16", u32, _TpPolicyPtr, u8_ptr, size, u16_ptr, size, *tail)
-    declare("tp_check_bytes", u32, _TpPolicyPtr, u32, u8_ptr, size, options_ptr, u8_ptr, size, size_ptr)
-    declare("tp_check_utf16", u32, _TpPolicyPtr, u16_ptr, size, options_ptr, u8_ptr, size, size_ptr)
-    declare("tp_scalar_name", u32, u8_ptr, size, u32, u8_ptr, size, size_ptr)
-    declare("tp_cleaning_free", None, _TpCleaningPtr)
-    declare("tp_cleaning_outcome", u32, _TpCleaningPtr)
-    declare("tp_cleaning_proposed_utf8", u32, _TpCleaningPtr, ctypes.POINTER(u8_ptr), size_ptr)
-    declare("tp_cleaning_admission", _TpAdmissionPtr, _TpCleaningPtr)
-    declare("tp_cleaning_json", u32, _TpCleaningPtr, u8_ptr, size, size_ptr)
+    # The experimental calls are reachable only through the table of their tier; a library without
+    # tier `EXPERIMENTAL_ABI_VERSION` gives none, and admission still works.
+    declare("tp_experimental_api", ctypes.c_void_p, u32)
+    table = cdll.tp_experimental_api(EXPERIMENTAL_ABI_VERSION)
+    cdll.experimental = _tp_experimental_v7_t.from_address(table) if table else None
     return cdll
 
 
@@ -1287,29 +1364,43 @@ def _check_setter(lib: ctypes.CDLL, builder: Any, status: int, context: str, wha
     _check_status(status, context, what)
 
 
+def _diagnosed(call: Callable[[Any], int], cap: int = 1024) -> tuple[int, str]:
+    """Run `call(diagnostic)`, a pure call that takes a `tp_diagnostic_t *`, and return its status
+    and its words, whole: when they did not fit, the call runs once more with the size they need."""
+    for _ in range(2):
+        buf = (ctypes.c_uint8 * max(cap, 1))()
+        diagnostic = _tp_diagnostic_t(
+            size=ctypes.sizeof(_tp_diagnostic_t), buf=ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint8)), cap=cap
+        )
+        status = int(call(ctypes.byref(diagnostic)))
+        if diagnostic.status != STATUS_BUFFER_TOO_SMALL:
+            break
+        cap = diagnostic.len
+    words = ""
+    if diagnostic.status == STATUS_OK and diagnostic.len:
+        words = ctypes.string_at(buf, diagnostic.len).decode("utf-8", "replace")
+    return status, words
+
+
 def _make_policy(
     lib: ctypes.CDLL,
-    call: Callable[[Any, Any, int, Any], int],
+    call: Callable[..., int],
     context: str,
     pinned: bytes | None = None,
 ) -> _TpPolicyPtr:
-    """Run a call that makes a policy, raising its full diagnostic on a policy error. For the
-    refused pin `pinned`, the error has the kind, the span and the edition the pin names."""
+    """Run `call(out_policy, diagnostic)`, a call that makes a policy, raising its whole diagnostic
+    on a policy error. For the refused pin `pinned`, `call` also takes the `tp_policy_error_t *`
+    after `out_policy`, and the error has the kind, the span and the edition the pin names."""
     error = _tp_policy_error_t(size=ctypes.sizeof(_tp_policy_error_t))
-    if pinned is not None:
-        run = call
-        call = lambda out, buf, cap, out_len: run(out, ctypes.byref(error), buf, cap, out_len)  # noqa: E731
-    err_cap = 4096
-    err_buf = (ctypes.c_uint8 * err_cap)()
-    err_len = ctypes.c_size_t(0)
     out_policy = _TpPolicyPtr()
-    status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > err_cap:
-        err_cap = err_len.value
-        err_buf = (ctypes.c_uint8 * err_cap)()
-        status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
-    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and err_len.value > 0:
-        detail = ctypes.string_at(err_buf, min(err_len.value, err_cap)).decode("utf-8", errors="replace")
+
+    def run(diagnostic: Any) -> int:
+        if pinned is None:
+            return call(ctypes.byref(out_policy), diagnostic)
+        return call(ctypes.byref(out_policy), ctypes.byref(error), diagnostic)
+
+    status, detail = _diagnosed(run)
+    if status in (STATUS_POLICY_ERROR, STATUS_UNSUPPORTED) and detail:
         if pinned is None or status != STATUS_POLICY_ERROR:
             raise TextPolicyError(status, detail)
         named = pinned[error.edition_start : error.edition_end].decode("ascii")
@@ -1376,9 +1467,7 @@ class Policy:
             lib,
             _make_policy(
                 lib,
-                lambda out, error, err_buf, err_cap, err_len: lib.tp_policy_parse(
-                    buf, length, out, error, err_buf, err_cap, err_len
-                ),
+                lambda out, error, diagnostic: lib.tp_policy_parse(buf, length, out, error, diagnostic),
                 "tp_policy_parse",
                 data,
             ),
@@ -1472,16 +1561,9 @@ class Policy:
                     f"{unit} bounds",
                 )
             check(lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom", "")
-            return cls(
-                lib,
-                _make_policy(
-                    lib,
-                    lambda out, err_buf, err_cap, err_len: lib.tp_policy_builder_build(
-                        builder, out, err_buf, err_cap, err_len
-                    ),
-                    "tp_policy_builder_build",
-                ),
-            )
+            out = _TpPolicyPtr()
+            _check_status(lib.tp_policy_builder_build(builder, ctypes.byref(out)), "tp_policy_builder_build")
+            return cls(lib, out)
         finally:
             lib.tp_policy_builder_free(builder)
 
@@ -1541,9 +1623,7 @@ class Policy:
                 lib,
                 _make_policy(
                     lib,
-                    lambda out, err_buf, err_cap, err_len: lib.tp_policy_with_edition(
-                        ptr, buf, length, out, err_buf, err_cap, err_len
-                    ),
+                    lambda out, diagnostic: lib.tp_policy_with_edition(ptr, buf, length, out, diagnostic),
                     "tp_policy_with_edition",
                 ),
             )
@@ -1611,13 +1691,8 @@ class Policy:
             status = lib.tp_admit_bytes(ptr, int(enc), buf, length, ctypes.byref(options), keep, ctypes.byref(out))
         _check_capacity(status, options)
         _check_status(status, "tp_admit")
-        def describe(index: int, b: Any, c: int, n: Any) -> int:
-            if units:
-                return int(lib.tp_admission_finding_describe_utf16(out, index, buf, length, b, c, n))
-            return int(lib.tp_admission_finding_describe(out, index, int(enc), buf, length, b, c, n))
-
         try:
-            return _read_admission(lib, out, describe, input_data if isinstance(input_data, str) else None)
+            return _read_admission(lib, out, input_data if isinstance(input_data, str) else None)
         finally:
             lib.tp_admission_free(out)
 
@@ -1630,33 +1705,30 @@ class Policy:
     ) -> Checked:
         """Experimental: admit `input_data` and give what a form shows, in one call: whether the
         policy accepted it, the accepted text, each finding of a refusal in words, and what a pass
-        changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with the
-        recipe `tx-experimental-1:EDITION:` give one at a time, with ranges counted as `clean`
-        counts them. The input, the encoding and the caps raise as in `admit`; a library whose
-        experimental version is not this binding's raises `UNSUPPORTED`."""
+        changed. It gives what `admit` and `clean` with the recipe `tx-experimental-1:EDITION:`
+        give one at a time, with ranges and `ingress` as `admit` gives them; each message's words
+        are the refusal's `descriptions` followed by the text before the finding on its line, which
+        only this call, holding the input, can quote. The input, the encoding and the caps raise as
+        in `admit`; a library without this binding's experimental tier raises `UNSUPPORTED`."""
         ptr = self._require_ptr()
         lib = self._lib
-        _check_experimental(lib)
+        x = _tier(lib)
         _check_options(options)
         units, enc, buf, length = _input_buffer(input_data, encoding, options)
 
         def call(b: Any, c: int, n: Any) -> int:
             if units:
-                status = lib.tp_check_utf16(ptr, buf, length, ctypes.byref(options), b, c, n)
+                status = x.check_utf16(ptr, buf, length, ctypes.byref(options), b, c, n)
             else:
-                status = lib.tp_check_bytes(ptr, int(enc), buf, length, ctypes.byref(options), b, c, n)
+                status = x.check_bytes(ptr, int(enc), buf, length, ctypes.byref(options), b, c, n)
             _check_capacity(status, options)
             return int(status)
 
         record = _read_json(call, "tp_check")
-        changes = record["changes"]
-        if isinstance(input_data, str) and changes:
-            _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
-        if changes:
-            _to_code_points([change["output"] for change in changes], record["text"], _NON_ASCII, _utf8_width)
         if isinstance(input_data, str):
-            spans = [message["span"] for message in record["messages"] if message["span"] is not None]
-            _to_code_points(spans, input_data, _SUPPLEMENTARY, _utf16_width)
+            _locate_input_in_code_points(record, input_data)
+        if record["changes"]:
+            _to_code_points([change["output"] for change in record["changes"]], record["text"], _NON_ASCII, _utf8_width)
         return Checked(**record)
 
     def clean(
@@ -1712,19 +1784,19 @@ def inspect(
     is kept. Locations follow `Policy.admit`: code-point indices for a `str`.
 
     Returns `Inspection`, or `InvalidEncoding` for a malformed input. Raises `TextPolicyError`
-    with `STATUS_UNSUPPORTED` when the library's inspection ABI or format is not the one this
-    binding reads (before calling its inspection), for an edition it does not install or a rule
-    ID it does not know; the caps in `options` raise as in `Policy.admit`.
+    with `STATUS_UNSUPPORTED` when the library has no experimental tier `EXPERIMENTAL_ABI_VERSION`
+    or writes another inspection format than this binding reads (before calling its inspection),
+    for an edition it does not install or a rule ID it does not know; the caps in `options` raise
+    as in `Policy.admit`.
     """
     lib = _get_library(lib_path)
-    _check_inspection(lib)
+    x = _check_inspection(lib)
     _check_options(options)
     if rules is not None and (isinstance(rules, str) or not all(isinstance(rule, str) for rule in rules)):
         raise TypeError("rules must be a sequence of rule ID strings or None")
     units, enc, buf, length = _input_buffer(input_data, encoding, options)
     rule_buf, rule_len = _bytes_arg(",".join(rules or ()).encode("utf-8", "surrogatepass"))
     request = _tp_inspection_request_t(
-        version=EXPERIMENTAL_ABI_VERSION,
         occurrences=_check_u32(occurrences, "occurrences"),
         occurrences_per_feature=_check_u32(occurrences_per_feature, "occurrences_per_feature"),
         characters=_check_u32(characters, "characters"),
@@ -1738,11 +1810,11 @@ def inspect(
     edition_buf, edition_len = _id_arg(edition, "edition")
     out = _TpInspectionPtr()
     if units:
-        status = lib.tp_inspect_utf16(
+        status = x.inspect_utf16(
             edition_buf, edition_len, buf, length, ctypes.byref(request), ctypes.byref(options), ctypes.byref(out)
         )
     else:
-        status = lib.tp_inspect_bytes(
+        status = x.inspect_bytes(
             edition_buf,
             edition_len,
             int(enc),
@@ -1759,30 +1831,24 @@ def inspect(
     _check_capacity(status, options)
     _check_status(status, "tp_inspect")
     try:
-        record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")
+        record = _read_json(lambda b, c, n: x.inspection_json(out, b, c, n), "tp_inspection_json")
         if isinstance(input_data, str):
             _locate_input_in_code_points(record, input_data)
-        outcome = lib.tp_inspection_outcome(out)
+        outcome = x.inspection_outcome(out)
         if outcome == INSPECTION_COMPLETE:
             return Inspection(**record)
         if outcome == INSPECTION_INVALID_ENCODING:
             return InvalidEncoding(**record)
         raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_inspection_outcome returned {outcome}")
     finally:
-        lib.tp_inspection_free(out)
+        x.inspection_free(out)
 
 
-def _read_admission(
-    lib: ctypes.CDLL,
-    out: Any,
-    describe: Callable[[int, Any, int, Any], int],
-    located_in: str | None,
-    utf8: bool = False,
-) -> Accepted | Refused:
+def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bool = False) -> Accepted | Refused:
     """The result the admission handle `out` holds. Its ranges into the admitted text count code
     points of `located_in` when it is given: the library counts them in UTF-16 code units of it,
-    or in UTF-8 bytes when `utf8`. `describe(index, buf, cap, len)` writes finding `index` in
-    words, quoting the admitted input."""
+    or in UTF-8 bytes when `utf8`. A refusal's findings and their context-free descriptions come
+    from the refusal alone, through the experimental table when the library has one."""
     record = _read_json(lambda b, c, n: lib.tp_admission_json(out, b, c, n), "tp_admission_json")
     if located_in is not None:
         _locate_input_in_code_points(record, located_in, utf8)
@@ -1796,21 +1862,25 @@ def _read_admission(
     if outcome == OUTCOME_REFUSE:
         findings = None
         descriptions = None
-        if lib.tp_experimental_abi_version() == EXPERIMENTAL_ABI_VERSION:
-            findings = _read_json(
-                lambda b, c, n: lib.tp_admission_findings_json(out, b, c, n), "tp_admission_findings_json"
-            )
+        x = lib.experimental
+        if x is not None:
+            findings = _read_json(lambda b, c, n: x.admission_findings_json(out, b, c, n), "tp_admission_findings_json")
+            count = ctypes.c_size_t(0)
+            _check_status(x.admission_finding_count(out, ctypes.byref(count)), "tp_admission_finding_count")
             descriptions = [
                 _read_sized_bytes(
-                    lambda b, c, n, index=index: describe(index, b, c, n), "tp_admission_finding_describe", 256
+                    lambda b, c, n, index=index: x.admission_finding_describe(out, index, b, c, n),
+                    "tp_admission_finding_describe",
+                    256,
                 ).decode("utf-8")
-                for index in range(len(findings["items"]))
+                for index in range(count.value)
             ]
             if located_in is not None:
-                _to_code_points(_finding_spans(findings), located_in, *_encoded_widths(utf8))
+                _locate_input_in_code_points(findings, located_in, utf8)
         return Refused(
             at=record["at"],
             counts=record["counts"],
+            ingress=record["ingress"],
             violations=_kept(record["violations"]),
             diagnostic=record.get("diagnostic"),
             findings=findings,
@@ -1848,92 +1918,76 @@ def _run_recipe(
     encoding: str | int | None,
 ) -> Any:
     """Run `recipe` over `input_data` and, with `policy`, admit the proposed text under it."""
-    _check_experimental(lib)
+    x = _tier(lib)
     _check_options(options)
     recipe_buf, recipe_len = _id_arg(recipe, "recipe")
     units, enc, buf, length = _input_buffer(input_data, encoding, options)
     out = _TpCleaningPtr()
-    err_cap = 1024
-    err_buf = (ctypes.c_uint8 * err_cap)()
-    err_len = ctypes.c_size_t(0)
-    tail = (ctypes.byref(options), ctypes.byref(out), err_buf, err_cap, ctypes.byref(err_len))
-    if policy is None:
-        context = "tp_transform"
+
+    def run(diagnostic: Any) -> int:
+        tail = (ctypes.byref(options), ctypes.byref(out), diagnostic)
+        if policy is None:
+            if units:
+                return x.transform_utf16(recipe_buf, recipe_len, buf, length, *tail)
+            return x.transform_bytes(recipe_buf, recipe_len, int(enc), buf, length, *tail)
         if units:
-            status = lib.tp_transform_utf16(recipe_buf, recipe_len, buf, length, *tail)
-        else:
-            status = lib.tp_transform_bytes(recipe_buf, recipe_len, int(enc), buf, length, *tail)
-    else:
-        context = "tp_clean"
-        if units:
-            status = lib.tp_clean_utf16(policy, recipe_buf, recipe_len, buf, length, *tail)
-        else:
-            status = lib.tp_clean_bytes(policy, recipe_buf, recipe_len, int(enc), buf, length, *tail)
+            return x.clean_utf16(policy, recipe_buf, recipe_len, buf, length, *tail)
+        return x.clean_bytes(policy, recipe_buf, recipe_len, int(enc), buf, length, *tail)
+
+    status, words = _diagnosed(run)
     if status == STATUS_UNSUPPORTED:
         named = recipe.split(":", 2)
         if len(named) == 3 and named[1] not in (entry["id"] for entry in _editions(lib)):
             raise _edition_error(lib, status, named[1])
-    if err_len.value > 0:
-        raise TextPolicyError(status, ctypes.string_at(err_buf, min(err_len.value, err_cap)).decode("utf-8", "replace"))
+    if words:
+        raise TextPolicyError(status, words)
     _check_capacity(status, options)
-    _check_status(status, context)
+    _check_status(status, "tp_transform" if policy is None else "tp_clean")
     try:
-        record = _read_json(lambda b, c, n: lib.tp_cleaning_json(out, b, c, n), "tp_cleaning_json")
-        outcome = lib.tp_cleaning_outcome(out)
+        record = _read_json(lambda b, c, n: x.cleaning_json(out, b, c, n), "tp_cleaning_json")
+        if isinstance(input_data, str):
+            _locate_input_in_code_points(record, input_data)
+        outcome = x.cleaning_outcome(out)
         if outcome == CLEANING_INVALID_ENCODING:
-            if isinstance(input_data, str):
-                _locate_input_in_code_points(record, input_data)
             return MalformedInput(**record)
         if outcome != CLEANING_COMPLETE:
             raise TextPolicyError(STATUS_INTERNAL_ERROR, f"tp_cleaning_outcome returned {outcome}")
         proposed = _read_borrowed_bytes(
-            lambda p, n: lib.tp_cleaning_proposed_utf8(out, p, n), "tp_cleaning_proposed_utf8"
+            lambda p, n: x.cleaning_proposed_utf8(out, p, n), "tp_cleaning_proposed_utf8"
         ).decode("utf-8")
         changes = record["changes"]
-        if isinstance(input_data, str) and changes:
-            _to_code_points([change["original"] for change in changes], input_data, _SUPPLEMENTARY, _utf16_width)
         if policy is None:
             _to_code_points([change["output"] for change in changes], proposed, _NON_ASCII, _utf8_width)
-            return Transformed(proposed=proposed, changes=changes, history=record["history"])
-        proposed_bytes = proposed.encode("utf-8")
-        proposed_buf, proposed_len = _bytes_arg(proposed_bytes)
-        cleaned_admission = lib.tp_cleaning_admission(out)
-
-        def describe(index: int, b: Any, c: int, n: Any) -> int:
-            return int(
-                lib.tp_admission_finding_describe(
-                    cleaned_admission, index, int(Encoding.UTF8), proposed_buf, proposed_len, b, c, n
-                )
-            )
-
-        admission = _read_admission(lib, cleaned_admission, describe, proposed, utf8=True)
+            return Transformed(proposed=proposed, **record)
+        admission = _read_admission(lib, x.cleaning_admission(out), proposed, utf8=True)
         if changes is not None and isinstance(admission, Accepted):
             _to_code_points([change["output"] for change in changes], admission.text, _NON_ASCII, _utf8_width)
-        return Cleaned(proposed=proposed, admission=admission, changes=changes, history=record["history"])
+        return Cleaned(proposed=proposed, admission=admission, **record)
     finally:
-        lib.tp_cleaning_free(out)
+        x.cleaning_free(out)
 
 
-def _check_experimental(lib: ctypes.CDLL) -> None:
-    """Raise unless `lib` implements the experimental calls and layouts this binding uses."""
-    version = lib.tp_experimental_abi_version()
-    if version != EXPERIMENTAL_ABI_VERSION:
+def _tier(lib: ctypes.CDLL) -> Any:
+    """`lib`'s table of experimental tier `EXPERIMENTAL_ABI_VERSION`; raise `UNSUPPORTED` without one."""
+    if lib.experimental is None:
         raise TextPolicyError(
             STATUS_UNSUPPORTED,
-            f"the library implements experimental ABI {version}; this binding uses {EXPERIMENTAL_ABI_VERSION}",
+            f"the library has no experimental tier {EXPERIMENTAL_ABI_VERSION}, which this binding uses",
         )
+    return lib.experimental
 
 
-def _check_inspection(lib: ctypes.CDLL) -> None:
-    """Raise unless `lib` takes the inspection request this binding writes and writes the format
-    it reads."""
-    _check_experimental(lib)
-    tag = _read_borrowed_bytes(lib.tp_inspection_format, "tp_inspection_format").decode("utf-8", "replace")
+def _check_inspection(lib: ctypes.CDLL) -> Any:
+    """`lib`'s experimental table, when it writes the inspection format this binding reads; raise
+    `UNSUPPORTED` otherwise."""
+    x = _tier(lib)
+    tag = _read_borrowed_bytes(x.inspection_format, "tp_inspection_format").decode("utf-8", "replace")
     if tag != INSPECTION_FORMAT:
         raise TextPolicyError(
             STATUS_UNSUPPORTED,
             f"the library writes inspection format {tag!r}; this binding reads {INSPECTION_FORMAT!r}",
         )
+    return x
 
 
 _SUPPLEMENTARY = re.compile("[\U00010000-\U0010ffff]")
@@ -1983,7 +2037,8 @@ def _to_code_points(
 
 
 def _input_spans(record: dict[str, Any]) -> list[list[int]]:
-    """Every range of a record into the input: locations, repair sources, a consumed signature."""
+    """Every range of a record into the input: locations (of findings and their edited characters
+    too), repair sources, changes' originals, check messages' spans and a consumed signature."""
     spans: list[list[int]] = []
 
     def add(location: dict[str, Any]) -> None:
@@ -1999,6 +2054,15 @@ def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     for key in ("violations", "occurrences", "characters"):
         for item in record.get(key, {}).get("items", ()):
             add(item["location"])
+    for finding in record.get("items", ()):
+        add(finding["location"])
+        if finding["edited"] is not None:
+            add(finding["edited"]["location"])
+    for change in record.get("changes") or ():
+        spans.append(change["original"])
+    for message in record.get("messages", ()):
+        if message["span"] is not None:
+            spans.append(message["span"])
     if "location" in record:
         add(record["location"])
     return spans
@@ -2020,17 +2084,6 @@ def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: st
     pass's input, which the caller never holds, and stays as it is."""
     surviving = [repair["surviving"] for repair in repairs if repair["surviving"] is not None]
     _to_code_points(surviving, accepted, _NON_ASCII, _utf8_width)
-
-
-def _finding_spans(findings: dict[str, Any]) -> list[list[int]]:
-    """Every range of findings into the input: each finding's location and edited character."""
-    spans: list[list[int]] = []
-    for item in findings["items"]:
-        for location in (item["location"], (item["edited"] or {}).get("location", {})):
-            if "span" in location:
-                spans.append(location["span"])
-            spans.extend(location.get("spans", ()))
-    return spans
 
 
 def _check_capacity(status: int, options: Options) -> None:
@@ -2091,27 +2144,29 @@ def scalar_labels(edition: str, text: str, lib_path: str | os.PathLike[str] | No
     such as `["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"]` for `"e\u0301"`:
     a way to show a change whose removed and replacement texts look alike. A scalar without a name
     gets a label such as `PRIVATE USE`, and a surrogate, or any scalar in a build without names,
-    only its `U+XXXX`. Experimental: raises `UNSUPPORTED` when the library's experimental version
-    is not this binding's."""
+    only its `U+XXXX`. Experimental: raises `UNSUPPORTED` when the library has no experimental
+    tier `EXPERIMENTAL_ABI_VERSION`."""
     if not isinstance(edition, str):
         raise TypeError(f"edition must be a str, got {type(edition).__name__}")
     if not isinstance(text, str):
         raise TypeError(f"text must be a str, got {type(text).__name__}")
     lib = _get_library(lib_path)
-    _check_experimental(lib)
+    x = _tier(lib)
     edition_arg = _bytes_arg(edition.encode("utf-8", "surrogatepass"))
-    buf, out_len = (ctypes.c_uint8 * 128)(), ctypes.c_size_t()
     labels = []
     for ch in text:
         code = f"U+{ord(ch):04X}"
         if 0xD800 <= ord(ch) <= 0xDFFF:
             labels.append(code)
             continue
-        status = lib.tp_scalar_name(*edition_arg, ord(ch), buf, len(buf), ctypes.byref(out_len))
-        if status == STATUS_UNSUPPORTED:
-            raise _edition_error(lib, status, edition)
-        _check_status(status, "tp_scalar_name")
-        name = ctypes.string_at(buf, out_len.value).decode("ascii")
+        try:
+            name = _read_sized_bytes(
+                lambda b, c, n, scalar=ord(ch): x.scalar_name(*edition_arg, scalar, b, c, n), "tp_scalar_name", 128
+            ).decode("ascii")
+        except TextPolicyError as error:
+            if error.status == STATUS_UNSUPPORTED:
+                raise _edition_error(lib, error.status, edition) from None
+            raise
         labels.append(code if name == code else f"{code} {name}")
     return labels
 

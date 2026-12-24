@@ -259,6 +259,7 @@ SHAPES: dict[str, type] = {
             "diagnostic": typing.NotRequired[tp.Diagnostic | None],
             "findings": typing.NotRequired[tp.Findings | None],
             "descriptions": typing.NotRequired[list[str] | None],
+            "ingress": tp.Ingress,
             "violations": kept(tp.Violation),
         },
     ),
@@ -279,7 +280,9 @@ SHAPES: dict[str, type] = {
         "Malformed",
         {"error": tp.InvalidEncodingReason.__annotations__["error"], "format": str, "location": tp.ExactLocation},
     ),
-    "cleaning": typing.TypedDict("Cleaning", {"changes": list[tp.Change] | None, "history": tp.TransformHistory}),
+    "cleaning": typing.TypedDict(
+        "Cleaning", {"changes": list[tp.Change] | None, "history": tp.TransformHistory, "ingress": tp.Ingress}
+    ),
     "malformed_input": typing.TypedDict(
         "MalformedInput", {"error": tp.InvalidEncodingReason.__annotations__["error"], "location": tp.ExactLocation}
     ),

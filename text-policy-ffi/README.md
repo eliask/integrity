@@ -1,8 +1,8 @@
 # Use text-policy from C, Python and JavaScript
 
-Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.1, which later releases only add to; a refusal's findings grouped by location, inspection, review and cleaning are experimental and negotiated on their own. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
+Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.1, which later releases only add to; a refusal's findings grouped by location, inspection, review, cleaning and the one-call check are experimental tier 7, which a later release can replace while admission keeps working. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
-The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. None has dependencies, and all run offline.
+The release has one package per language: `c/` (the header with a shared and a static library), a Python wheel, and a JavaScript package with its WebAssembly module. All run offline and need no other package; the Python wheel and the C shared library need only the system's C runtime ([Dependencies](#dependencies)).
 
 ## Quick start
 
@@ -142,7 +142,7 @@ A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not fo
 
 ### C
 
-Compile with `-std=c11 -Iinclude` (the header also compiles as C++17) and link `lib/libtext_policy_ffi.so`, or `lib/libtext_policy_ffi.a` with `-lpthread -ldl -lm`. The package's `example.c` is this program:
+Compile with `-std=c11 -Iinclude` (the header also compiles as C++17) and link `lib/libtext_policy_ffi.so`, the library to ship ([Dependencies](#dependencies)). The program needs ABI 1.1 and uses experimental tier 7 when the library has it. The package's `example.c` is this program:
 
 <!-- packaged example: c -->
 ```c
@@ -152,109 +152,206 @@ Compile with `-std=c11 -Iinclude` (the header also compiles as C++17) and link `
 #include <stdlib.h>
 #include <string.h>
 
-/* Print an admission's record: measure it, then write it. */
-static void print_admission(const TpAdmission *admission) {
-    size_t len = 0;
-    tp_admission_json(admission, NULL, 0, &len);
-    uint8_t *json = malloc(len);
-    if (json != NULL && tp_admission_json(admission, json, len, &len) == TP_STATUS_OK) {
-        printf("%.*s\n", (int)len, (const char *)json);
+/* Write exactly `len` bytes the library gave: its texts have no NUL terminator. */
+static void put(const uint8_t *bytes, size_t len) {
+    if (len > 0) {
+        fwrite(bytes, 1, len, stdout);
     }
-    free(json);
+}
+
+/* Print the builder's reason for its last refused setting, however long: measure, then write. */
+static void print_builder_message(const TpPolicyBuilder *builder) {
+    size_t len = 0;
+    if (tp_policy_builder_message(builder, NULL, 0, &len) != TP_STATUS_BUFFER_TOO_SMALL) {
+        return; /* no message */
+    }
+    uint8_t *message = malloc(len);
+    if (message != NULL && tp_policy_builder_message(builder, message, len, &len) == TP_STATUS_OK) {
+        fwrite(message, 1, len, stderr);
+        fputc('\n', stderr);
+    }
+    free(message);
 }
 
 /* Stop on a refused builder setting, with the reason the builder gives. */
 static int set(TpPolicyBuilder *builder, tp_status_t status, const char *call) {
     if (status != TP_STATUS_OK) {
-        uint8_t message[256];
-        size_t len = 0;
-        tp_policy_builder_message(builder, message, sizeof message, &len);
-        fprintf(stderr, "%s: %s: %.*s\n", call, tp_status_name(status), (int)len, (const char *)message);
+        fprintf(stderr, "%s: %s: ", call, tp_status_name(status));
+        print_builder_message(builder);
     }
     return status == TP_STATUS_OK;
 }
 
+/* Print an admission's record: measure it, then write it. */
+static void print_record(const TpAdmission *admission) {
+    size_t len = 0;
+    if (tp_admission_json(admission, NULL, 0, &len) != TP_STATUS_BUFFER_TOO_SMALL) {
+        return;
+    }
+    uint8_t *json = malloc(len);
+    if (json != NULL && tp_admission_json(admission, json, len, &len) == TP_STATUS_OK) {
+        put(json, len);
+        putchar('\n');
+    }
+    free(json);
+}
+
+/* Show a refusal: every violation it keeps, located in the input's units, then what to tell the
+   person who typed it, from the findings when tier 7 is there and from the catalogue otherwise. */
+static void show_refusal(const TpAdmission *admission, const tp_experimental_v7_t *x) {
+    tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+    if (tp_admission_refusal_info(admission, &info) != TP_STATUS_OK) {
+        puts("refuse");
+        return;
+    }
+    const char *unit = info.offset_unit == TP_OFFSET_UNIT_UTF16 ? "UTF-16 units" : "bytes";
+    printf("refuse: %llu violations\n", (unsigned long long)info.total);
+    for (size_t i = 0; i < info.kept; i++) {
+        tp_violation_t violation = TP_VIOLATION_INIT;
+        if (tp_admission_violation(admission, i, &violation) != TP_STATUS_OK) {
+            fprintf(stderr, "cannot read violation %zu\n", i);
+            return;
+        }
+        printf("  ");
+        put(violation.reason_id, violation.reason_id_len);
+        printf(" at %s %llu..%llu\n", unit, (unsigned long long)violation.start, (unsigned long long)violation.end);
+        const uint8_t *explanation = NULL, *next_step = NULL;
+        size_t explanation_len = 0, next_step_len = 0;
+        if (x == NULL && tp_explain(violation.reason_id, violation.reason_id_len, &explanation, &explanation_len,
+                                    &next_step, &next_step_len) == TP_STATUS_OK) {
+            printf("  tell the person: ");
+            put(next_step, next_step_len);
+            putchar('\n');
+        }
+    }
+    if (info.total > info.kept) {
+        printf("  and %llu more\n", (unsigned long long)(info.total - info.kept));
+    }
+    size_t findings = 0;
+    if (x == NULL || x->admission_finding_count(admission, &findings) != TP_STATUS_OK) {
+        return;
+    }
+    /* Experimental: one finding per place, in words, with the next step for its first reason. */
+    for (size_t i = 0; i < findings; i++) {
+        uint8_t words[512];
+        size_t words_len = 0;
+        tp_violation_t reason = TP_VIOLATION_INIT;
+        const uint8_t *explanation = NULL, *next_step = NULL;
+        size_t explanation_len = 0, next_step_len = 0;
+        if (x->admission_finding_describe(admission, i, words, sizeof words, &words_len) == TP_STATUS_OK
+            && x->admission_finding_reason(admission, i, 0, &reason) == TP_STATUS_OK
+            && tp_explain(reason.reason_id, reason.reason_id_len, &explanation, &explanation_len, &next_step,
+                          &next_step_len) == TP_STATUS_OK) {
+            printf("  tell the person: the value ");
+            put(words, words_len);
+            printf(". ");
+            put(next_step, next_step_len);
+            putchar('\n');
+        }
+    }
+}
+
 int main(void) {
-    /* The library must have this header's major version and at least its minor version. */
+    /* 1. The library must have this header's major version and at least its minor version. */
     if (!tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)) {
         fprintf(stderr, "library ABI %#x, header ABI %#x\n", tp_abi_version(), TP_ABI_VERSION);
         return 1;
     }
+    /* 2. Experimental tier 7, or NULL: then this program uses the stable calls alone. */
+    const tp_experimental_v7_t *x = tp_experimental_v7();
     const char *edition = "u18.0.0-e18.0-cldr49-r1";
 
-    /* Once, when you configure the field: build its policy and store the pinned string. */
+    /* 3. Once, when you configure the field: build its policy and store the pinned string. */
     TpPolicyBuilder *builder = NULL;
     if (tp_policy_builder_new(TP_STR(edition), &builder) != TP_STATUS_OK) {
         fprintf(stderr, "this library does not install %s\n", edition);
         return 1;
     }
-    TpPolicy *policy = NULL;
+    TpPolicy *built = NULL;
     if (set(builder, tp_policy_builder_preset(builder, TP_STR("label@1")), "preset")
         && set(builder, tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80), "limit")) {
-        uint8_t message[256];
-        size_t len = 0;
-        tp_status_t built = tp_policy_builder_build(builder, &policy, message, sizeof message, &len);
-        if (built != TP_STATUS_OK) {
-            fprintf(stderr, "no policy (%s): %.*s\n", tp_status_name(built), (int)len, (const char *)message);
+        tp_status_t status = tp_policy_builder_build(builder, &built);
+        if (status != TP_STATUS_OK) {
+            fprintf(stderr, "no policy: %s\n", tp_status_name(status));
         }
     }
     tp_policy_builder_free(builder);
-    if (policy == NULL) {
+    if (built == NULL) {
         return 1;
     }
-    const uint8_t *pinned = NULL;
-    size_t pinned_len = 0;
-    tp_policy_string(policy, &pinned, &pinned_len);
-    printf("%.40s ... %.17s\n", (const char *)pinned, (const char *)pinned + pinned_len - 17);
+    const uint8_t *pin = NULL;
+    size_t pin_len = 0;
+    if (tp_policy_string(built, &pin, &pin_len) != TP_STATUS_OK || pin_len < 57) {
+        return 1;
+    }
+    put(pin, 40);
+    printf(" ... ");
+    put(pin + pin_len - 17, 17);
+    putchar('\n');
 
-    /* For each value: admit, then store the accepted text or nothing. */
+    /* For each value: parse the stored pin, with its words on failure, then admit. */
+    TpPolicy *policy = NULL;
+    tp_policy_error_t error = TP_POLICY_ERROR_INIT;
+    uint8_t words[256];
+    tp_diagnostic_t diagnostic = TP_DIAGNOSTIC_INIT;
+    diagnostic.buf = words;
+    diagnostic.cap = sizeof words;
+    tp_status_t parsed = tp_policy_parse(pin, pin_len, &policy, &error, &diagnostic);
+    tp_policy_free(built);
+    if (parsed != TP_STATUS_OK) {
+        fprintf(stderr, "the stored pin is %s: ",
+                tp_policy_error_is_unavailable(error.kind) ? "unavailable here" : "invalid");
+        if (diagnostic.status == TP_STATUS_OK) {
+            fwrite(words, 1, diagnostic.len, stderr);
+        }
+        fputc('\n', stderr);
+        return 1;
+    }
     tp_options_t options = TP_OPTIONS_INIT;
     tp_policy_options_for_input(policy, 4096, &options); /* from the longest value the field takes */
     const char *values[] = {"  Caf\xc3\xa9 de Paris  ", "Caf\xc3\xa9\xe2\x80\xae"};
     for (size_t i = 0; i < 2; i++) {
         TpAdmission *admission = NULL;
         tp_status_t status = tp_admit_bytes(policy, TP_ENCODING_UTF8, TP_STR(values[i]), &options, 0, &admission);
+        /* 4. Store text only on OK with an explicit pass. Anything else is no decision. */
         if (status != TP_STATUS_OK) {
             printf("no decision (%s): withhold the value\n", tp_status_name(status));
         } else if (tp_admission_outcome(admission) == TP_OUTCOME_PASS) {
             const uint8_t *text = NULL;
             size_t text_len = 0;
-            tp_admission_accepted_utf8(admission, &text, &text_len);
-            printf("accept \"%.*s\"\n", (int)text_len, (const char *)text);
-        } else {
-            tp_violation_t first = TP_VIOLATION_INIT;
-            tp_admission_violation(admission, 0, &first);
-            printf("refuse: %.*s at bytes %llu..%llu\n", (int)first.rule_len, (const char *)first.rule,
-                   (unsigned long long)first.start, (unsigned long long)first.end);
-            /* What to tell the person who typed it, from the shared catalogue. */
-            const uint8_t *explanation = NULL, *next_step = NULL;
-            size_t explanation_len = 0, next_step_len = 0;
-            if (tp_explain(first.reason_id, first.reason_id_len, &explanation, &explanation_len, &next_step,
-                           &next_step_len) == TP_STATUS_OK) {
-                printf("%.*s\n", (int)next_step_len, (const char *)next_step);
+            if (tp_admission_accepted_utf8(admission, &text, &text_len) == TP_STATUS_OK) {
+                printf("accept \"");
+                put(text, text_len);
+                printf("\"\n");
             }
-            print_admission(admission);
+        } else if (tp_admission_outcome(admission) == TP_OUTCOME_REFUSE) {
+            /* 5. Every kept violation, with checked calls and its units. */
+            show_refusal(admission, x);
+            print_record(admission);
+        } else {
+            printf("no decision (an outcome this program does not know): withhold the value\n");
         }
+        /* 6. Free each handle once; NULL is a no-op. */
         tp_admission_free(admission);
     }
     tp_policy_free(policy);
 
-    /* Inspection is experimental: check its ABI and format before the first call. */
+    /* Inspection is experimental: check its result format before reading a result. */
     const char *format = "inspection-experimental-3";
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
-    tp_inspection_format(&tag, &tag_len);
-    if (tp_experimental_abi_version() != TP_EXPERIMENTAL_ABI_VERSION || tag_len != strlen(format)
+    if (x == NULL || x->inspection_format(&tag, &tag_len) != TP_STATUS_OK || tag_len != strlen(format)
         || memcmp(tag, format, tag_len) != 0) {
-        fprintf(stderr, "the library's inspection is not the one this program reads\n");
-        return 1;
+        printf("no inspection: this library has no experimental tier 7 with %s\n", format);
+        return 0;
     }
-    tp_inspection_request_t request = {.version = TP_EXPERIMENTAL_ABI_VERSION, .scalars = 3};
+    tp_inspection_request_t request = {0};
+    request.scalars = 3;
     TpInspection *inspection = NULL;
-    tp_status_t status = tp_inspect_bytes(TP_STR(edition), TP_ENCODING_UTF8, TP_STR("Caf\xc3\xa9 \xd0\xb0"), &request, &options,
-                              &inspection);
-    printf("inspection %s, outcome %u\n", tp_status_name(status), tp_inspection_outcome(inspection));
-    tp_inspection_free(inspection);
+    tp_status_t status = x->inspect_bytes(TP_STR(edition), TP_ENCODING_UTF8, TP_STR("Caf\xc3\xa9 \xd0\xb0"), &request,
+                                          &options, &inspection);
+    printf("inspection %s, outcome %u\n", tp_status_name(status), x->inspection_outcome(inspection));
+    x->inspection_free(inspection);
     return 0;
 }
 ```
@@ -262,13 +359,39 @@ int main(void) {
 ```text
 tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
 accept "Café de Paris"
-refuse: bidi-controls@1 at bytes 5..8
-Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+refuse: 2 violations
+  bidi-controls@1 at bytes 5..8
+  invisibles@1 at bytes 5..8
+  tell the person: the value contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE). Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
 
-The refused value is located at UTF-8 bytes 5 to 8 in C and at index 4 in Python and JavaScript, because each binding counts in its own string's units ([Where ranges point](#where-ranges-point)). `TP_STR(s)` from the header passes a NUL-terminated string as the pointer and length every call takes; `tp_admission_violation()` reads a violation without the JSON, and `tp_explain()` its explanation and next step. Every struct you pass starts from its `_INIT` macro, which sets its size ([What stays fixed](#what-stays-fixed)).
+A later 1.x library may replace or drop tier 7. The same program, unchanged, then gets `NULL` from `tp_experimental_v7()` and still admits and refuses, telling the person what to do from the catalogue:
+
+<!-- packaged example output without tier 7: c -->
+```text
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :18b7112d9c7eb61c
+accept "Café de Paris"
+refuse: 2 violations
+  bidi-controls@1 at bytes 5..8
+  tell the person: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it.
+  invisibles@1 at bytes 5..8
+  tell the person: Remove the invisible character; if it is inside a word, retyping the word removes it.
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+no inspection: this library has no experimental tier 7 with inspection-experimental-3
+```
+
+The refused value is located at UTF-8 bytes 5 to 8 in C and at index 4 in Python and JavaScript, because each binding counts in its own string's units, which `offset_unit` names ([Where ranges point](#where-ranges-point)). The program follows the safe path in full:
+
+1. Check stable compatibility before any other call.
+2. Get tier 7 or `NULL`. Never call an experimental function any other way, and never treat its absence as a pass.
+3. Build the policy, and read every text the library writes all or nothing: measure with `NULL` and 0, then write, and print exactly the length given. A parse diagnostic goes into a `tp_diagnostic_t` and never changes the call's status.
+4. Store text only for `TP_STATUS_OK` with `TP_OUTCOME_PASS`. A refusal is `TP_OUTCOME_REFUSE`; any other status or outcome is no decision.
+5. Read a refusal's `kept` violations from `tp_admission_refusal_info()`, checking each call, and say when `total` is larger.
+6. Free each handle once.
+
+`TP_STR(s)` from the header passes a NUL-terminated string as the pointer and length every call takes. Every stable struct you pass starts from its `_INIT` macro, which sets its size ([What stays fixed](#what-stays-fixed)).
 
 ## Make a policy
 
@@ -295,11 +418,11 @@ policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repai
 
 For `label@1` these are `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1` and `space-variants@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u200fb"` by `direction-marks@1` at `[1, 2]` instead of accepted as `"ab"`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
 
-To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `tp_scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
+To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 
 ### Check a value in one call
 
-For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal with its words, next step, reason ID and place, the checks a refusal never reached, and what a pass changed. It gives exactly what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, so the sections below describe its parts. It is experimental.
+For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal with its words, next step, reason ID and place, the checks a refusal never reached, and what a pass changed. It gives what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, and each message's words add where the character is, from the input it holds in the same call; the sections below describe its parts. It is experimental.
 
 ```python
 policy = tp.Policy.build(edition=EDITION, preset="label@1", limits={"graphemes": {"min": 3, "max": 20}})
@@ -320,11 +443,11 @@ Your name contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al
 The length was not checked yet.
 ```
 
-Python returns `tp.Checked(accepted, text, messages, checks_not_run, changes)`, and JavaScript's `policy.check(value, options)` the object `{ accepted, text, messages, checks_not_run, changes }`. `text` is `None` or `null` for a refusal; `messages`, each `{ id, next_step, span, text }`, and `checks_not_run` are empty for a pass, and `changes` for a refusal. A message's `span` counts the input as `admit` counts it, so it selects the character in a form ([Where ranges point](#where-ranges-point)), and is `None` or `null` for a length limit; key translations by its `id`. In C, `tp_check_bytes()` and `tp_check_utf16()` write the same members as JSON, and in Rust `policy.check(input, &options)` returns a `text_policy::check::Checked`.
+Python returns `tp.Checked(accepted, text, messages, checks_not_run, changes, ingress)`, and JavaScript's `policy.check(value, options)` the object `{ accepted, text, messages, checks_not_run, changes, ingress }`, where `ingress` names the units the spans count in. `text` is `None` or `null` for a refusal; `messages`, each `{ id, next_step, span, text }`, and `checks_not_run` are empty for a pass, and `changes` for a refusal. A message's `span` counts the input as `admit` counts it, so it selects the character in a form ([Where ranges point](#where-ranges-point)), and is `None` or `null` for a length limit; key translations by its `id`. In C, the tier-7 members `x->check_bytes()` and `x->check_utf16()` write the same members as JSON, and in Rust `policy.check(input, &options)` returns a `text_policy::check::Checked`.
 
 ### Show a refusal to the person who typed it
 
-A refusal's record lists every violation, and one character can be several: a zero width space in a name that rejects `paste-debris@1` is refused by `invisibles@1`, by `paste-debris@1` and by the Latin pack, three violations at one place. To tell a person what to fix, read the refusal's findings, which are experimental: one per location, with the character and its Unicode name, the primary reason first and the others after it, located in the units of the string you passed. Each finding comes in words too, in `descriptions`, which completes a sentence whose subject is your field, and each reason's `id` is a catalogue ID that `explain` turns into what to do:
+A refusal's record lists every violation, and one character can be several: a zero width space in a name that rejects `paste-debris@1` is refused by `invisibles@1`, by `paste-debris@1` and by the Latin pack, three violations at one place. To tell a person what to fix, read the refusal's findings, which are experimental: one per location, with the character and its Unicode name, the primary reason first and the others after it, located in the units of the string you passed. Each finding comes in words too, in `descriptions`, which completes a sentence whose subject is your field from what the refusal kept, and each reason's `id` is a catalogue ID that `explain` turns into what to do. For words that also quote the text before the character, check the value in one call ([Check a value in one call](#check-a-value-in-one-call)):
 
 ```python
 policy = tp.Policy.build(
@@ -340,16 +463,16 @@ if "limits" in refused.findings["checks_not_run"]:
 ```
 
 ```text
-Your name contains an invisible character (U+200B ZERO WIDTH SPACE) after 'Al'. Remove the invisible character; if it is inside a word, retyping the word removes it. [2, 3]
+Your name contains an invisible character (U+200B ZERO WIDTH SPACE). Remove the invisible character; if it is inside a word, retyping the word removes it. [2, 3]
 The length was not checked yet.
 ```
 
-- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's code point and name when the finding has one, and where it is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line; `at the start`; or a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`.
+- **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's code point and name when the finding has one, and a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". It comes from the refusal alone, so a stored refusal describes itself correctly long after its input is gone. A check's message adds where the character is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line, or `at the start`; and for a word that mixes writing systems, its odd letter. A character in the quoted text that a reader could not see, such as an earlier invisible character or hidden tag text, appears as `<U+200B>`.
 - **What was not checked.** Admission stops at the first stage that fails, so a refusal at the candidate check says nothing about length: `checks_not_run` lists the checks of the policy it never reached, among `repairs`, `rules`, `normalization` and `limits`, and only checks the policy has ([The findings record](#the-findings-record)). Say they are unchecked; never imply the text meets them. To check them anyway, admit the value again once the person has fixed it.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
 - **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules, the packs, the rules with whether each can repair, the units, the checks and every explanation.
 
-In C, `tp_admission_finding()` and `tp_admission_finding_reason()` read the findings without JSON, `tp_admission_finding_name()` writes a finding's name, `tp_admission_finding_describe()` its words from the input you admitted (`tp_admission_finding_describe_utf16()` for UTF-16 units), `tp_admission_checks_not_run()` gives the checks as `TP_CHECK_` bits, `tp_violation_t.reason_id` is each violation's catalogue ID, its `unit`, `bound` and `actual` give a limit's numbers since ABI 1.1, and `tp_explain()` borrows the sentences. JavaScript has `result.findings`, `result.descriptions` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
+In C the findings are members of the tier-7 table `x = tp_experimental_v7()`: `x->admission_finding_count()` says how many there are, `x->admission_finding()` and `x->admission_finding_reason()` read them without JSON, `x->admission_finding_name()` writes a finding's name, `x->admission_finding_describe()` its words, and `x->admission_checks_not_run()` gives the checks as `TP_CHECK_` bits. Without tier 7, `tp_admission_refusal_info()` and `tp_admission_violation()` give every kept violation, `tp_violation_t.reason_id` is each one's catalogue ID, its `unit`, `bound` and `actual` give a limit's numbers since ABI 1.1, and `tp_explain()` borrows the sentences. JavaScript has `result.findings`, `result.descriptions` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
 
 ### Read a policy back and move it to another edition
 
@@ -365,14 +488,14 @@ Every C call that can fail returns a `uint32_t` status. The bindings retry `BUFF
 | --- | --- | --- |
 | `OK` from `tp_admit_*` | A decision: `TP_OUTCOME_PASS` with the accepted text, or `TP_OUTCOME_REFUSE` | The accepted text of a pass; nothing for a refusal |
 | `INPUT_TOO_LARGE` | The input is longer than the input cap and was not read | Nothing; say it is too large to check, with the maximum ([Size the caps](#size-the-caps)) |
-| `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | The call needed a larger output or storage cap | Nothing |
-| `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped | Nothing |
+| `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | A text the call produced was longer than the output cap, or the call needed more working storage than its cap; how much more may be unknown | Nothing |
+| `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped; a larger cap is no remedy for a failed allocation | Nothing |
 | `INVALID_ARGUMENT` | A null or misaligned pointer, an unknown constant, a value out of range, or a struct whose `size` is below its 1.0 size | Nothing; fix the call |
-| `UNSUPPORTED` | From a builder, a move to another edition, an inspection or a cleaning, an edition this build does not install or a rule, pack or preset ID it does not know; a recipe operation that needs Unicode data the build lacks; native UTF-16 passed to `*_bytes`; the accepted text of a refusal or a violation or finding of a pass; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; or an incompatible library or experimental call | Nothing |
+| `UNSUPPORTED` | What the library cannot do or does not have: an edition this build does not install or a rule, pack or preset ID it does not know; a recipe operation that needs Unicode data the build lacks; native UTF-16 passed to `*_bytes`; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; and what a pass lacks: accepted text of a refusal, refusal information, violations and findings of a pass. In Python and JavaScript also an experimental call the library's tier does not provide; in C the tier's table is then `NULL` | Nothing |
 | `POLICY_ERROR` | A refused policy string, with its kind; a builder setting that makes no policy, including a definition the build's features leave out; or a cleaning recipe that does not parse | No policy was made, or nothing was cleaned |
-| `BUFFER_TOO_SMALL` | A JSON writer's buffer is too small; `*out_len` holds the size needed | Retry with that size |
+| `BUFFER_TOO_SMALL` | A text writer's buffer is too small: it is unchanged, and `*out_len` holds the size needed | Retry with that size |
 
-A malformed input is a decision, not an error: admission refuses it at `ingress` with an `invalid_encoding` violation, and inspection returns `TP_INSPECTION_INVALID_ENCODING`. A cap that is too small never changes a decision: all caps under which a call completes give the same result. [Failures and deadlines](../text-policy/docs/guarantees.md#failures-and-deadlines)
+Never retry a capacity failure with caps that grow by themselves: size the caps from what the application accepts ([Size the caps](#size-the-caps)). A malformed input is a decision, not an error: admission refuses it at `ingress` with an `invalid_encoding` violation, and inspection returns `TP_INSPECTION_INVALID_ENCODING`. A cap that is too small never changes a decision: all caps under which a call completes give the same result. [Failures and deadlines](../text-policy/docs/guarantees.md#failures-and-deadlines)
 
 ### Tell unavailable from invalid
 
@@ -388,26 +511,32 @@ The kind says more where the reader has evidence. `FEATURE_DISABLED` means the b
 
 ## What stays fixed
 
-Admission is a stable ABI with a major and a minor version, now 1.1; findings, inspection, review and cleaning are experimental and negotiated on their own.
+Admission is a stable ABI with a major and a minor version, now 1.1; findings, inspection, review, cleaning, the one-call check and scalar names are experimental tier 7, which a release can replace.
 
 - **Admission, stable.** Policies, builders, editions, caps, the catalogue calls, admission and its record. A minor release only adds: functions, constants, members at the end of a struct, and record members, which a reader ignores when it does not know them. Removing or changing anything is a new major version, with a new library name. Before any other call, check `tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)`: the library must have the same major version and a minor version at least the one you need, the header's unless you use only an earlier minor's calls. The bindings check it when they load the library and raise or throw `UNSUPPORTED`.
-- **Experimental.** The findings calls (`tp_admission_finding*` and `tp_admission_checks_not_run`), inspection (`tp_inspect_*`), review (`tp_review_*`), cleaning (`tp_transform_*`, `tp_clean_*` and `tp_cleaning_*`, with the recipe's text form), the one-call check (`tp_check_*`) and scalar names (`tp_scalar_name`), with the layouts of `tp_finding_t` and the inspection request, have their own version, `TP_EXPERIMENTAL_ABI_VERSION` (6), which must match exactly, and inspection results a format tag, `inspection-experimental-3`, which every result carries in `format`. Either can change in any release. Before an experimental call, compare `tp_experimental_abi_version()` with the version you use, and before inspecting `tp_inspection_format()` with the tag you read. The bindings check both: inspection, review and cleaning raise or throw `UNSUPPORTED` without calling the library, and a refusal's `findings` is `None` or `null`; admission keeps working.
+- **Experimental tier 7.** A refusal's findings, with their names, descriptions and the checks left unrun; inspection, with its own result format; review; transforms and cleaning, with the recipe's text form; the one-call check; and scalar names. A native library exports none of these: a C program gets them from the stable `tp_experimental_v7()`, a typed table of functions with exact layouts, or `NULL` when the library has no tier 7. A later release may replace the tier with another table or drop it, and a program built for tier 7 still starts and keeps stable admission, because it imports only stable functions. Inspection results also carry a format tag, `inspection-experimental-3`, in `format`: compare `x->inspection_format()` with the tag you read. Without the tier, show refusals from the stable violations, and report review or cleaning as unavailable rather than skip them. The bindings do the same: inspection, review, cleaning, the check and scalar names raise or throw `UNSUPPORTED` without calling the library, a refusal's `findings` and `descriptions` are `None` or `null`, and admission keeps working.
 
-**Growable structs.** Every struct you pass in or out starts with `uint32_t size`, which its `_INIT` macro sets to `sizeof` the struct your header declares: `TP_OPTIONS_INIT`, `TP_POLICY_ERROR_INIT`, `TP_VIOLATION_INIT` and `TP_FINDING_INIT`. The library reads and writes only the members within that size, so a program built against 1.0 keeps working with a 1.3 library whose structs have grown. A struct the library reads, `tp_options_t`, gives a member your size leaves out its default, and refuses a nonzero member past what the library knows with `UNSUPPORTED`, because it cannot honor it; a struct the library writes keeps your values past what it knows. A size below the struct's 1.0 size, such as a zeroed struct, is `INVALID_ARGUMENT`. The inspection request is the exception: its leading `uint32_t version`, which the library reads before anything else, names its layout, since experimental calls are replaced rather than grown.
+**Growable structs.** Every stable struct you pass in or out starts with `uint32_t size`, which its `_INIT` macro sets to `sizeof` the struct your header declares: `TP_OPTIONS_INIT`, `TP_POLICY_ERROR_INIT`, `TP_VIOLATION_INIT`, `TP_DIAGNOSTIC_INIT` and `TP_REFUSAL_INFO_INIT`. The library reads and writes only the members within that size, so a program built against 1.1 keeps working with a 1.3 library whose structs have grown. A struct the library reads, `tp_options_t`, gives a member your size leaves out its default, and refuses a nonzero member past what the library knows with `UNSUPPORTED`, because it cannot honor it; a struct the library writes keeps your values past what it knows. A size below the struct's first published size, such as a zeroed struct, is `INVALID_ARGUMENT`; `tp_violation_t` grew in 1.1, and its 1.0 size is `TP_VIOLATION_V1_0_SIZE`, 64 bytes on 64-bit Linux and 48 on WebAssembly. Structs have the target's natural C layout: use `sizeof` and `offsetof`, never a packed copy, and store nothing in their padding. The experimental `tp_finding_t` and inspection request have no `size`: their layout is exact for the tier, and their initializers only set defaults.
 
-**Open constants.** A later minor version can add a status, a policy error kind, a reason kind, a location kind or a check. Treat a status you do not know as a failure with no result; a policy error kind as invalid unless `tp_policy_error_is_unavailable()` says otherwise; and a reason or location kind as part of the refusal, showing its range and its `reason_id` as given. A pinned policy string's record never changes, so a value its reader does not know, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown.
+**Open constants.** A later minor version can add a status, an outcome, a policy error kind, a stage, a reason kind, a location kind or a check. Treat a status you do not know as a failure with no result, and an outcome you do not know as no decision; a policy error kind as invalid unless `tp_policy_error_is_unavailable()` says otherwise; and a reason or location kind as part of the refusal, showing its range and its `reason_id` as given. A pinned policy string's record never changes, so a value its reader does not know, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown.
 
-**Library names.** The packaged shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the package's library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. A library from a plain `cargo build` has no SONAME: a program linked against it loads it as `libtext_policy_ffi.so`, whatever its major version, so ship the package. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
+**Library names.** The packaged shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the package's library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. A program that calls a function a later minor version added, such as `tp_admission_refusal_info()` from 1.1, needs a library of at least that minor version to load. A library from a plain `cargo build` has no SONAME: a program linked against it loads it as `libtext_policy_ffi.so`, whatever its major version, so ship the package. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
 
-**Threads.** A `TpPolicy` is immutable: share one between threads, and free it once every call using it has returned. The calls that take no handle, such as `tp_abi_version`, `tp_status_name`, `tp_explain`, `tp_editions_json` and `tp_catalogue_json`, and the strings the library lends are safe from any thread. A builder, an admission, an inspection, a review and a cleaning belong to one thread at a time: use your own lock, or hand one to another thread between calls. [`one_policy_serves_many_threads_at_once` in ffi_abi.rs](tests/ffi_abi.rs)
+**Threads.** A `TpPolicy` is immutable: share one between threads and call with it concurrently, and free it once every call using it, and every use of its pinned string, has finished. Every call that takes no handle, stable or experimental, can run on any thread at once with its own output buffers, and the strings and the table the library lends are immutable until it is unloaded. A builder, an admission, an inspection, a review and a cleaning belong to one thread at a time, readers included: use your own lock, or hand one to another thread between calls. A text borrowed from a handle, and the admission a cleaning lends, follow their handle's rule; never free that admission. A free never runs while another call uses the handle or a view borrowed from it, and `const` in a declaration promises nothing about threads. [`one_policy_serves_many_threads_at_once` in ffi_abi.rs](tests/ffi_abi.rs)
 
-Four identities answer four questions, and none stands in for another: the ABI version says how to make a call, the inspection format how to read an inspection, the edition which Unicode data applies, and the pinned policy what admission does. The committed lists of exported symbols and struct layouts, checked by `scripts/gate.sh`, hold the ABI to these rules. [abi/](abi)
+Four identities answer four questions, and none stands in for another: the ABI version and the experimental table say how to make a call, the inspection format how to read an inspection, the edition which Unicode data applies, and the pinned policy what admission does. The committed lists of exported functions and table members, of every declaration's types and values, and of struct layouts, checked by `scripts/gate.sh`, hold the ABI to these rules, and C programs built and run against the library and against stand-ins for later releases hold the contract. [abi/](abi) · [check_c.py](tests/check_c.py)
+
+### Dependencies
+
+Ship the shared library. The package's `libtext_policy_ffi.so.1`, built for x86_64 Linux with glibc, needs only `libgcc_s.so.1`, `libc.so.6` and the dynamic loader, which every glibc system has, and exports only `tp_` functions. The Python wheel bundles the same library.
+
+The static archive `libtext_policy_ffi.a` also holds the Rust standard library and compiler support objects with their global symbols, such as `rust_eh_personality`. Link it only into a program with no other Rust static library, with `-lpthread -ldl -lm`, as the final link; with several Rust components, link the shared library or build one combined Rust library. A program linked with the archive still needs `libgcc_s.so.1` and the C library: static linking does not make it self-contained. Other targets are built by the release workflow but not checked here.
 
 ## Size the caps
 
 `tp_options_t` caps one call in bytes: the input, the output and the working storage. Size it once from the longest input the field takes, never from the value at hand. From the policy, take `policy.options_for_text(n)` in Python, for a `str` of at most `n` code points, the `len()` a form limit counts, or `policy.optionsForText(n)` in JavaScript, for a string of at most `n` UTF-16 code units, the `length` and `maxlength` count; for bytes, `policy.options_for_input(bytes)`, `policy.optionsForInput(bytes)` or `tp_policy_options_for_input()`. A policy that repairs nothing gets a smaller output cap, one and a half times the input cap rounded down (1001 bytes give 1501); otherwise these are `tp_options_for_max_input(M)` (`Options.for_max_input`, `Options.forMaxInput`). The [cap table](../text-policy/docs/guarantees.md#enforced-limits) gives what each cap bounds, its default and the status when it is too small; a UTF-16 code unit, of a JavaScript string or a Python `str` too, counts two input-cap bytes.
 
-An input over the cap is not read, and no length violation is invented for it, since the policy never measured the text. The error says what to tell the person: "too large to check, maximum 1,000 characters". In Python and JavaScript a cap error carries `resource` (`input`, `output` or `storage`), `limit`, the configured maximum, `actual`, the size needed, exact when `actual_exact` (`actualExact`) and otherwise a lower bound, and `unit`: `code_points` or `utf16_units` for options sized from text, `bytes` otherwise. In C the status names the resource, the `tp_options_t` member is the maximum, and the input you hold is the size. A length limit the text breaks is a refusal, measured on the accepted text.
+An input over the cap is not read, and no length violation is invented for it, since the policy never measured the text. The error says what to tell the person: "too large to check, maximum 1,000 characters". In Python and JavaScript a cap error carries `resource` (`input`, `output` or `storage`), `limit`, the configured maximum, `actual`, the size needed, exact when `actual_exact` (`actualExact`) and otherwise a lower bound, and `unit`: `code_points` or `utf16_units` for options sized from text, `bytes` otherwise. In C the status names the resource and the `tp_options_t` member is the maximum: for `INPUT_TOO_LARGE` the input you hold, in bytes and two per UTF-16 code unit, is the exact size; for `OUTPUT_CAPACITY` and `STORAGE_CAPACITY` the size needed may be unknown, and the cap plus one is a lower bound. The bindings report the same: their `actual` for output and storage is that lower bound, with `actual_exact` false. A length limit the text breaks is a refusal, measured on the accepted text.
 
 ```python
 try:
@@ -421,9 +550,9 @@ The bindings check the input cap before they copy the input. A `tp_options_t` wi
 
 ## Where ranges point
 
-Every range is a half-open pair `[start, end]` in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations, a change's `original`) in the input as passed, a repair's `surviving` in the accepted text and a change's `output` in the result as returned, and a cleaning's admission in its proposed text as returned. Only a repair's `before` and the ranges of a transform history always count UTF-8 bytes, of texts the caller never holds. A pass's record names the input's unit in `ingress.offset_unit`; a refusal's record has no `ingress`, and its ranges count in the unit of the input as passed, as listed below.
+Every range is half-open, from `start` up to but not including `end`, written in JSON as the pair `[start, end]`, in the units of the text it points into, as the caller holds it: input locations (violations, repair sources, a consumed signature, inspection locations, a change's `original`) in the input as passed, a repair's `surviving` in the accepted text and a change's `output` in the result as returned, and a cleaning's admission in its proposed text as returned. Only a repair's `before` and the ranges of a transform history always count UTF-8 bytes, of texts the caller never holds. Every admission record, a pass's and a refusal's, names the input's form in `ingress`: its `encoding` and the `offset_unit` its input ranges count in, so a stored record reads alone. So do the findings, check and cleaning records. The units are:
 
-- **C:** bytes of a byte input and UTF-16 code units of `tp_*_utf16`; `surviving`, a change's `output` and a cleaning's admission in UTF-8 bytes of the text they point into.
+- **C:** bytes of a byte input, any consumed byte-order mark included, and UTF-16 code units of `tp_*_utf16`; `surviving`, a change's `output` and a cleaning's admission in UTF-8 bytes of the text they point into. `tp_refusal_info_t.offset_unit` gives the unit without JSON.
 - **Python:** code points of a `str`, the indices `value[start:end]` takes (`offset_unit` is `code_points`), and bytes of `bytes` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code points of the `str` they point into.
 - **JavaScript:** UTF-16 code units of a string, the indices `value.slice(start, end)` takes, and bytes of a `Uint8Array` or `ArrayBuffer` (code units for `"utf-16"`); `surviving`, a change's `output` and a cleaning's admission in code units of the string they point into.
 
@@ -437,7 +566,7 @@ The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"
 
 ## The admission record
 
-`tp_admission_json()` writes canonical JSON (RFC 8785): sorted keys, no whitespace, UTF-8 strings, integers only. The bindings give the same members, typed: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, violations, diagnostic)`, JavaScript as one object with `outcome`, and `text` for a pass.
+`tp_admission_json()` writes canonical JSON (RFC 8785): sorted keys, no whitespace, UTF-8 strings, integers only. The bindings give the same members, typed: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, ingress, violations, diagnostic)`, JavaScript as one object with `outcome`, and `text` for a pass.
 
 - The records inside are the JSON's dicts and objects, declared once as Python TypedDicts (`tp.Violation`, `tp.Location`, `tp.Reason`, `tp.Repair` and the rest, with the `py.typed` marker), from which [record_types.py](bindings/record_types.py) writes the TypeScript declarations in `text-policy.d.ts`. A union such as `Location` or `Reason` is told apart by its `kind`.
 - A refusal's `violations` iterate over the violations and have `total` and `truncated`: a `tp.KeptList` in Python, an array in JavaScript. `JSON.stringify` writes the JavaScript array in the record's form, `{"items": [...], "total": N, "truncated": B}`, and `dataclasses.asdict` gives that form in Python. An inspection's kept lists, which are experimental, keep the record's form.
@@ -467,7 +596,7 @@ To replay the ledger, take consecutive records with the same `rule` as one pass:
 ### A refusal
 
 ```text
-{"at":P, "counts":[{"count":N, "subject":S}, ...], "diagnostic":D, "violations":{"items":[V, ...], "total":N, "truncated":B}}
+{"at":P, "counts":[{"count":N, "subject":S}, ...], "diagnostic":D, "ingress":I, "violations":{"items":[V, ...], "total":N, "truncated":B}}
 ```
 
 | Member | Content |
@@ -475,6 +604,7 @@ To replay the ledger, take consecutive records with the same `rule` as one pass:
 | `at` | The stage that failed: `{"stage":"ingress"}`, `{"stage":"candidate"}`, `{"stage":"output"}`, or `{"rule":"id","stage":"repair"}` for a repair pass. A refusal reports only that stage's violations. |
 | `counts` | The exact number of violations of each subject that has any, in this order: `{"kind":"encoding"}`; each `{"kind":"rule","rule":"id"}` in catalogue order, with `{"kind":"repertoire"}` just before `mixed-script-words@1`; then each `{"direction":X,"kind":"limit","unit":U}` with `X` `max` or `min`, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`. |
 | `diagnostic` | Present only when asked for (`diagnostic` nonzero in C, `diagnostic=True` in Python, `{ diagnostic: true }` in JavaScript), at a `candidate` or `output` refusal, and when the text fits the output cap: `{"at":P,"text":"..."}`, the value that failed at that stage. Python gives `None` and JavaScript `null` when it is absent. It is evidence for a reviewer, never accepted text: storing it would store what the policy refused. |
+| `ingress` | The input's form, as in a pass: `encoding`, the `offset_unit` every violation's location counts in, and `consumed_signature`. Python adds `ingress` to `Refused`, and JavaScript to the result. |
 | `violations` | The first 64 violations in order. `total` counts all of them, and `truncated` is true when some are left out. |
 
 A violation `V` is `{"at":P, "location":L, "reason":R}`. Violations are ordered by where their location starts, then where it ends, then in catalogue order, then as found; whole-field limits come last, maxima before minima, in unit order.
@@ -509,13 +639,13 @@ A match `M` is `{"classes":[...], "kind":K, "name":"...", "scalar":N, "tag":"...
 
 ### The findings record
 
-A refusal's findings are experimental, built from its record: Python's `Refused.findings` and JavaScript's `result.findings`, or `tp_admission_findings_json()` in C.
+A refusal's findings are experimental, built from its record: Python's `Refused.findings` and JavaScript's `result.findings`, or `x->admission_findings_json()` in C.
 
 ```text
-{"at":P, "checks_not_run":["normalization","limits"], "items":[F, ...], "total":N, "truncated":B}
+{"at":P, "checks_not_run":["normalization","limits"], "ingress":I, "items":[F, ...], "total":N, "truncated":B}
 ```
 
-- `at` is the refusal's stage, `total` and `truncated` its violations: findings come from the kept violations, so a truncated refusal can have locations no finding shows.
+- `at` is the refusal's stage, `ingress` its input's form, `total` and `truncated` its violations: findings come from the kept violations, so a truncated refusal can have locations no finding shows.
 - `checks_not_run` lists the checks of the policy the refusal never reached, in the order admission runs them, and only checks the policy has: `repairs` when a repair pass comes after the stage that failed, `rules` when the policy rejects a rule or allows only packs, `normalization` (NFC and the checks after it) when it repairs `non-nfc@1`, and `limits` when it bounds a length. A refusal at `output` reaches every check, so its list is empty.
 - A finding `F` is `{"edited":E|null, "location":L, "name":"..."|null, "reasons":[{"id":"...","reason":R}, ...], "scalar":N|null}`, one per location, in the order of the violations. `reasons` lists the primary reason, the first in catalogue order, then the others at the same location, each with its catalogue ID. `scalar` is the first character any of its reasons matched, whatever the primary reason: a lone U+2800 refused first by `blank@1` and also by `blank-substitutes@1` is named BRAILLE PATTERN BLANK; with none, the character a repair conflict's repair would edit. `name` is that character's Unicode name; only when there is no such character does `name` say what the primary reason matched, such as `word with incompatible scripts`, with `scalar` null. For a repair that would change how the characters around it combine, `edited` is `{"location":L, "name":"...", "scalar":N}`, the character the repair would remove or replace, and `location` covers the neighbors.
 
@@ -527,7 +657,6 @@ An inspection counts what a text contains under one edition, with no policy and 
 
 | C member | Python, JavaScript | Effect |
 | --- | --- | --- |
-| `version` | set by the binding | `TP_EXPERIMENTAL_ABI_VERSION`; another value gives `UNSUPPORTED` |
 | `every_rule`, `rules`, `rules_len` | `rules`: `None` or `null` (the default) for every rule, a list of IDs, `[]` for none | Which rules' matches are counted. C lists the IDs comma-separated, as `controls@1,cr@1`, and refuses a list beside `every_rule`. |
 | `packs` | `packs`, true by default | Count each pack's repertoire matches |
 | `occurrences`, `occurrences_per_feature` | `occurrences`; `occurrences_per_feature` or `occurrencesPerFeature` | Keep at most this many occurrences in all and of each feature; both apply |
@@ -563,7 +692,7 @@ Nothing is counted. `error` and `location` are as in an admission's `invalid_enc
 
 ## The review document
 
-To learn what in a text deserves a reader's attention, review it: `tp_review_bytes` or `tp_review_utf16` in C, `tp.review(edition, input, options, { medium, shown })` in JavaScript. A review classifies the text with `review@1`, with no policy and no repairs, and gives the JSON document that `text-inspect` and the debugger read too; the [Rust guide](../text-policy/docs/design.md#inspect-a-text-experimental) lists the classes and reasons. `medium` is `"string"` (`TP_MEDIUM_STRING`) for a copied or typed text, where a leading U+FEFF is hidden spacing that warns, or `"file"` (`TP_MEDIUM_FILE`), where it is the file's signature. `shown` (64 in JavaScript unless given) bounds the locations kept; every count stays exact.
+To learn what in a text deserves a reader's attention, review it: `x->review_bytes` or `x->review_utf16` in C, `tp.review(edition, input, options, { medium, shown })` in JavaScript. A review classifies the text with `review@1`, with no policy and no repairs, and gives the JSON document that `text-inspect` and the debugger read too; the [Rust guide](../text-policy/docs/design.md#inspect-a-text-experimental) lists the classes and reasons. `medium` is `"string"` (`TP_MEDIUM_STRING`) for a copied or typed text, where a leading U+FEFF is hidden spacing that warns, or `"file"` (`TP_MEDIUM_FILE`), where it is the file's signature. `shown` (64 in JavaScript unless given) bounds the locations kept; every count stays exact.
 
 ```text
 {"classes":[{"class":1, "id":"direction-and-controls", "locations":N, "warning":true}, ...],
@@ -581,7 +710,7 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 
 ## Clean text before admission
 
-When a policy refuses text whose author wants it changed, such as END OF TEXT (U+0003) pasted from a PDF, run a recipe of transforms and admit the result: `policy.clean(recipe, value, options)` in Python and JavaScript, `tp_clean_bytes` or `tp_clean_utf16` in C. Store only the admission's accepted text. The proposed text is what the recipe made, and the policy can still refuse it. Cleaning is experimental. [Clean text before admission: operations, selectors and recipes for copied text](../text-policy/docs/cleaning.md)
+When a policy refuses text whose author wants it changed, such as END OF TEXT (U+0003) pasted from a PDF, run a recipe of transforms and admit the result: `policy.clean(recipe, value, options)` in Python and JavaScript, `x->clean_bytes` or `x->clean_utf16` in C. Store only the admission's accepted text. The proposed text is what the recipe made, and the policy can still refuse it. Cleaning is experimental. [Clean text before admission: operations, selectors and recipes for copied text](../text-policy/docs/cleaning.md)
 
 ```python
 RECIPE = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"
@@ -598,20 +727,21 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 [7, 8] '\x03' -> '' [0]
 ```
 
-- **The recipe** is its text form, `tx-experimental-1:EDITION:OP,OP,...`, under the policy's edition; only the canonical spelling parses. `tp.transform(recipe, value, options)` in both bindings, or `tp_transform_bytes` and `tp_transform_utf16` in C, runs a recipe with no policy and gives only the proposed text.
-- **The result.** Python gives `tp.Cleaned(proposed, admission, changes, history)`, and JavaScript `{ outcome: "complete", proposed, admission, changes, history }`. `admission` is the pass or refusal `admit` gives, of the proposed text, so its locations point into `proposed`. `changes` lists what changed from the input to the accepted text, transforms and repairs together, and is `None` or `null` when the policy refused the proposed text. Show a refused cleaning's proposed text only labelled as proposed, beside the refusal. A transform's result has no `admission`, and its `changes` run to the proposed text.
+- **The recipe** is its text form, `tx-experimental-1:EDITION:OP,OP,...`, under the policy's edition; only the canonical spelling parses. `tp.transform(recipe, value, options)` in both bindings, or `x->transform_bytes` and `x->transform_utf16` in C, runs a recipe with no policy and gives only the proposed text.
+- **The result.** Python gives `tp.Cleaned(proposed, admission, changes, history, ingress)`, and JavaScript `{ outcome: "complete", proposed, admission, changes, history, ingress }`. `admission` is the pass or refusal `admit` gives, of the proposed text, so its locations point into `proposed`. `changes` lists what changed from the input to the accepted text, transforms and repairs together, and is `None` or `null` when the policy refused the proposed text. Show a refused cleaning's proposed text only labelled as proposed, beside the refusal. A transform's result has no `admission`, and its `changes` run to the proposed text.
 - **Malformed input** gives `tp.MalformedInput(error, location)` in Python, `{ outcome: "invalid_encoding", error, location }` in JavaScript and the outcome `TP_CLEANING_INVALID_ENCODING` in C. No operation ran and nothing was replaced with U+FFFD: decode the input correctly first.
 - **Errors.** A recipe that does not parse raises or returns `POLICY_ERROR`, with the byte where it stops in the message or diagnostic. A recipe naming an edition the build does not install is `UNSUPPORTED`, with `requested_edition` (`requestedEdition`) and the installed editions, and so is an operation that needs Unicode data the build lacks for the recipe's edition, such as `nfkc` outside `u18.0.0-e18.0-cldr49-r1`. A policy under another edition than the recipe's is `INVALID_ARGUMENT`.
-- **In C**, `tp_cleaning_proposed_utf8()` borrows the proposed text, `tp_cleaning_admission()` lends the admission, which every `tp_admission_*()` reader takes and which you never free, and `tp_cleaning_json()` writes the cleaning record. The C call writes a diagnostic for the three errors above, as `tp_policy_parse()` does.
+- **In C**, the calls are members of the tier-7 table: `x->cleaning_proposed_utf8()` borrows the proposed text, `x->cleaning_admission()` lends the admission, which every `tp_admission_*()` reader takes and which you never free, and `x->cleaning_json()` writes the cleaning record. The C call writes words for the three errors above into its optional `tp_diagnostic_t`, as `tp_policy_parse()` does.
 
 ### The cleaning record
 
 ```text
-{"changes":[C, ...]|null, "history":H}
+{"changes":[C, ...]|null, "history":H, "ingress":I}
 ```
 
 - A change `C` is `{"operations":[N, ...], "original":[S,E], "output":[S,E], "precision":"exact"|"composed"|"coarse", "removed":"...", "replacement":"...", "rules":["id", ...]}`: the range of the input it replaced and the range of the result its replacement fills ([Where ranges point](#where-ranges-point)), the text it removed and the text that replaces it, the recipe positions and the admission repairs that contributed, and its precision. `exact` is one edit, `composed` overlapping edits of several steps that cannot be divided, and `coarse` the text from the first difference to the last, when the precise list does not fit the storage cap. Applying the changes in order to the input gives the result exactly. The list is derived, neither unique nor minimal: the history and the repair ledger stay the records.
 - `H` is `{"recipe":"tx-experimental-1:...", "steps":[{"edits":[{"after":[S,E], "before":[S,E], "replacement":"..."}, ...], "index":N, "operation":"remove=U+0003"}, ...]}`: one step per operation in the order they ran, including those that changed nothing, with each edit's range in the text the operation was given (`before`) and in the text it made (`after`), in UTF-8 bytes.
+- `I` is the input's form, as in an admission record, which names the units of each change's `original`.
 - A malformed input gives `{"error":E, "location":{"kind":"exact", "span":[S,E]}}`, with `error` as in an admission's `invalid_encoding` violation.
 
 ## C reference
@@ -627,28 +757,29 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp_policy_options_for_input(policy, max, options)` | The caps `policy` gives inputs up to `max` bytes |
 | `tp_catalogue_json(buf, cap, len)` | The shared catalogue as JSON ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)) |
 | `tp_explain(id, len, explanation, len, next_step, len)` | Borrow the explanation and next step of a rule or reason ID; `UNSUPPORTED` for an ID the library does not know |
-| `tp_scalar_name(edition, len, scalar, buf, cap, len)` | Experimental: write a scalar's name under an installed edition, such as `LATIN SMALL LETTER E WITH ACUTE`, at most 128 bytes; `UNSUPPORTED` for an edition the library does not install, `INVALID_ARGUMENT` for a surrogate or a value above U+10FFFF. |
-| `tp_policy_parse(pin, len, policy, error, buf, cap, len)` | Parse a pinned string; a refusal fills `tp_policy_error_t`: the kind, its range and the range of the edition the pin names |
+| `tp_policy_parse(pin, len, policy, error, diagnostic)` | Parse a pinned string; a refusal fills `tp_policy_error_t`: the kind, its range and the range of the edition the pin names, and the optional `tp_diagnostic_t` with words |
 | `tp_policy_error_is_unavailable(kind)` | 1 when a refused pin is unavailable here, 0 when it is invalid |
 | `tp_policy_string(policy, ptr, len)` | Borrow the pinned string |
 | `tp_policy_settings_json(policy, buf, cap, len)` | The policy's settings as JSON |
-| `tp_policy_with_edition(policy, edition, len, out, buf, cap, len)` | The same settings under another installed edition |
+| `tp_policy_with_edition(policy, edition, len, out, diagnostic)` | The same settings under another installed edition; `UNSUPPORTED`, with words naming the requested and installed editions, for one this build does not install |
 | `tp_policy_builder_new(edition, len, builder)` | Start a builder; `TP_STATUS_UNSUPPORTED` for an edition this build does not install |
 | `tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom` | Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone |
 | `tp_policy_builder_message(builder, buf, cap, len)` | Why the most recent setter call was refused; nothing after one that succeeded |
-| `tp_policy_builder_build(builder, policy, buf, cap, len)` | Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out |
+| `tp_policy_builder_build(builder, policy)` | Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out |
 | `tp_admit_bytes(policy, encoding, input, len, options, diagnostic, admission)`, `tp_admit_utf16(...)` | Admit a value |
-| `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE` |
+| `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`; treat any other value as no decision |
 | `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
-| `tp_admission_violation(admission, index, violation)` | A refusal's violation: its location kind and range, its reason kind, its rule and, for a limit, its unit, bound and actual length (since 1.1); `TP_STATUS_INVALID_ARGUMENT` past the last one kept |
+| `tp_admission_refusal_info(admission, info)` | Since 1.1: how many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, and the input's encoding and offset unit; `UNSUPPORTED` for a pass |
+| `tp_admission_violation(admission, index, violation)` | A refusal's violation, for `index` below `kept`: its location kind and range, its reason kind and catalogue ID, its rule and, for a limit, its unit, bound and actual length (since 1.1); `INVALID_ARGUMENT` at or past `kept`, and for a struct whose `size` was not set |
 | `tp_admission_json(admission, buf, cap, len)` | The whole record as JSON |
-| `tp_experimental_abi_version()` | The experimental version; compare it with `TP_EXPERIMENTAL_ABI_VERSION` before an experimental call |
-| `tp_admission_checks_not_run(admission)`, `tp_admission_finding(admission, index, finding)`, `tp_admission_finding_reason(admission, index, reason, violation)`, `tp_admission_finding_name(admission, index, buf, cap, len)`, `tp_admission_finding_describe(admission, index, encoding, input, len, buf, cap, len)`, `tp_admission_finding_describe_utf16(...)`, `tp_admission_findings_json(admission, buf, cap, len)` | Experimental findings ([The findings record](#the-findings-record)) |
-| `tp_inspection_format(ptr, len)`, `tp_inspect_bytes(...)`, `tp_inspect_utf16(...)`, `tp_inspection_outcome(...)`, `tp_inspection_json(...)` | Experimental inspection ([The inspection record](#the-inspection-record)) |
-| `tp_review_bytes(edition, len, encoding, input, len, medium, shown, options, review)`, `tp_review_utf16(...)`, `tp_review_outcome(...)`, `tp_review_json(...)` | Experimental review with `review@1` ([The review document](#the-review-document)) |
-| `tp_clean_bytes(policy, recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_clean_utf16(...)`, `tp_transform_bytes(recipe, len, encoding, input, len, options, cleaning, buf, cap, len)`, `tp_transform_utf16(...)`, `tp_cleaning_outcome(...)`, `tp_cleaning_proposed_utf8(...)`, `tp_cleaning_admission(...)`, `tp_cleaning_json(...)` | Experimental cleaning ([Clean text before admission](#clean-text-before-admission)) |
-| `tp_check_bytes(policy, encoding, input, len, options, buf, cap, len)`, `tp_check_utf16(policy, units, len, options, buf, cap, len)` | Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
-| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`, `tp_inspection_free`, `tp_review_free`, `tp_cleaning_free` | Free a handle; `NULL` does nothing |
+| `tp_experimental_api(version)`, `tp_experimental_v7()` | Since 1.1: the experimental tier-7 table, or `NULL` when the library has no tier 7; call every experimental function through it |
+| `x->admission_checks_not_run`, `x->admission_finding_count`, `x->admission_finding`, `x->admission_finding_reason`, `x->admission_finding_name`, `x->admission_finding_describe`, `x->admission_findings_json` | Experimental findings ([The findings record](#the-findings-record)) |
+| `x->inspection_format`, `x->inspect_bytes`, `x->inspect_utf16`, `x->inspection_outcome`, `x->inspection_json`, `x->inspection_free` | Experimental inspection ([The inspection record](#the-inspection-record)) |
+| `x->review_bytes`, `x->review_utf16`, `x->review_outcome`, `x->review_json`, `x->review_free` | Experimental review with `review@1` ([The review document](#the-review-document)) |
+| `x->transform_bytes`, `x->transform_utf16`, `x->clean_bytes`, `x->clean_utf16`, `x->cleaning_outcome`, `x->cleaning_proposed_utf8`, `x->cleaning_admission`, `x->cleaning_json`, `x->cleaning_free` | Experimental cleaning ([Clean text before admission](#clean-text-before-admission)), with an optional `tp_diagnostic_t` |
+| `x->check_bytes`, `x->check_utf16` | Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"ingress":I,"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
+| `x->scalar_name(edition, len, scalar, buf, cap, len)` | Experimental: write a scalar's name under an installed edition, such as `LATIN SMALL LETTER E WITH ACUTE`, at most 128 bytes; `UNSUPPORTED` for an edition the library does not install, `INVALID_ARGUMENT` for a surrogate or a value above U+10FFFF |
+| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free` | Free a handle; `NULL` does nothing |
 | `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | WebAssembly hosts' allocator |
 
 ### Handles and ownership
@@ -658,22 +789,22 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `TpPolicy *` | caller | freed | `tp_policy_free()` |
 | `TpPolicyBuilder *` | caller | freed | `tp_policy_builder_free()` |
 | `TpAdmission *` | caller | freed | `tp_admission_free()` |
-| `TpInspection *` | caller | freed | `tp_inspection_free()` |
-| `TpReview *` | caller | freed | `tp_review_free()` |
-| `TpCleaning *` | caller | freed | `tp_cleaning_free()` |
+| `TpInspection *` | caller | freed | `x->inspection_free()` |
+| `TpReview *` | caller | freed | `x->review_free()` |
+| `TpCleaning *` | caller | freed | `x->cleaning_free()` |
 | `tp_policy_string()` bytes | the policy | `tp_policy_free(policy)` | borrowed |
 | `tp_admission_accepted_utf8()` bytes | the admission | `tp_admission_free(admission)` | borrowed |
-| `tp_cleaning_proposed_utf8()` bytes, `tp_cleaning_admission()` admission | the cleaning | `tp_cleaning_free(cleaning)` | borrowed |
-| `tp_inspection_format()` bytes, `tp_status_name()` strings, `tp_explain()` text, `tp_violation_t.rule` and `.reason_id` bytes | the library | the library is unloaded | borrowed |
-| JSON from `*_json()`, diagnostics, builder messages, finding names | caller | your buffer | yours |
+| `x->cleaning_proposed_utf8()` bytes, `x->cleaning_admission()` admission | the cleaning | `x->cleaning_free(cleaning)` | borrowed |
+| The experimental table, `x->inspection_format()` bytes, `tp_status_name()` strings, `tp_explain()` text, `tp_violation_t.rule`, `.reason_id` and `tp_refusal_info_t.repair_rule` bytes | the library | the library is unloaded | borrowed |
+| JSON, diagnostics, builder messages, names and descriptions | caller | your buffer | yours |
 | Input buffers | caller | the call returns | yours |
 
-- A result owns its text, so the input and the policy can be freed or reused once the call returns. `NULL` is a safe no-op for every free function. Borrowed bytes have no NUL terminator.
+- A result owns its text, so the input and the policy can be freed or reused once the call returns. `NULL` is a safe no-op for every free function. Borrowed bytes have no NUL terminator, and an empty borrowed text may come with any pointer: test its length first. Handles and the table belong to the library that made them.
 - Inputs are pointer and length and may contain NUL bytes; `TP_STR(s)` gives both for a NUL-terminated string, and needs `<string.h>`. A pointer may be `NULL` only when its length is zero, and UTF-16 units must be 2-byte aligned.
-- A JSON writer measures its JSON and writes all of it or nothing. Call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len`. Then call it with a buffer of that length, and it returns `OK`. Writers allocate nothing.
+- Every call that writes text into your buffer, JSON, a name, a description, a builder message or a diagnostic, writes all of it or nothing. Call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len` and writes nothing. Then call it with a buffer of that length, and it returns `OK`. Any other status leaves the buffer unchanged and `*out_len` 0. Write out exactly `*out_len` bytes, never a NUL-terminated string. A diagnostic, `tp_diagnostic_t`, reports the same in its `status` and `len`, and never changes the status of the call it belongs to.
 - Discriminants are `uint32_t` constants, never C enums, and zero is never valid: an outcome of 0 is `TP_OUTCOME_INVALID`, and a zero action, unit or BOM mode is `INVALID_ARGUMENT`.
-- A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission, an inspection, a review or a cleaning belongs to one thread at a time ([Threads](#what-stays-fixed)).
-- Every struct you pass starts from its `_INIT` macro, which sets its `size` ([Growable structs](#what-stays-fixed)).
+- A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission, an inspection, a review or a cleaning belongs to one thread at a time, readers included ([Threads](#what-stays-fixed)).
+- Every stable struct you pass starts from its `_INIT` macro, which sets its `size` ([Growable structs](#what-stays-fixed)).
 - WebAssembly hosts allocate with `tp_wasm_alloc(size)`, which returns 8-byte aligned memory, a non-null sentinel for size 0, or `NULL`, and free with `tp_wasm_dealloc(ptr, size)`. Any call can grow memory, so take views of `memory.buffer` again after each call.
 
 ## Python reference
@@ -685,7 +816,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp.editions(lib_path=None)` | The installed editions, oldest first: a list of `{"id": ..., "digest": ...}` | — |
 | `tp.catalogue(lib_path=None)` | The shared catalogue, a `tp.Catalogue` dict ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)) | — |
 | `tp.explain(reason_id, lib_path=None)` | `(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a `review@1` reason; `None` for an ID the library does not know | `TypeError` for an ID that is not a `str` |
-| `tp.scalar_labels(edition, text, lib_path=None)` | Experimental: each code point of `text` as `U+XXXX NAME`, named under `edition`, such as `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` for `"e\u0301"`; a surrogate, or any scalar in a build without names, as `U+XXXX` alone ([Tell the user instead of repairing](#tell-the-user-instead-of-repairing)) | `UNSUPPORTED` with `requested_edition` for an edition the library does not install, and when the library's experimental version is not the binding's; `TypeError` for an `edition` or `text` that is not a `str` |
+| `tp.scalar_labels(edition, text, lib_path=None)` | Experimental: each code point of `text` as `U+XXXX NAME`, named under `edition`, such as `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` for `"e\u0301"`; a surrogate, or any scalar in a build without names, as `U+XXXX` alone ([Tell the user instead of repairing](#tell-the-user-instead-of-repairing)) | `UNSUPPORTED` with `requested_edition` for an edition the library does not install, and when the library has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a `str` |
 | `tp.utf16_range(value, start, end)` | `(start, end)`: a code-point range of the `str` `value` in UTF-16 code units, the range a browser selects ([Where ranges point](#where-ranges-point)); needs no library | `TypeError` for a `value` that is not a `str` or an index that is not an `int`; `INVALID_ARGUMENT` for a range outside `value` |
 | `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
@@ -696,11 +827,11 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
 | `policy.options_for_input(max_input_bytes)` | The caps for inputs of up to `max_input_bytes` bytes under this policy ([Size the caps](#size-the-caps)) | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `policy.options_for_text(max_code_points)` | The caps for a `str` of up to `max_code_points` code points; a longer one raises `INPUT_TOO_LARGE` with `unit` `"code_points"` before it is copied | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library's experimental version is not the binding's, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings` | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
-| `policy.clean(recipe, input_data, options, *, encoding=None)` | Experimental: `tp.Cleaned(proposed, admission, changes, history)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`. | `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library's experimental version is not the binding's; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`. |
-| `policy.check(input_data, options, *, encoding=None)` | Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call)) | As `admit`; `UNSUPPORTED` when the library's experimental version is not the binding's |
+| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, ingress, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library has no experimental tier 7, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings` | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
+| `policy.clean(recipe, input_data, options, *, encoding=None)` | Experimental: `tp.Cleaned(proposed, admission, changes, history, ingress)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`. | `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library has no experimental tier 7; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`. |
+| `policy.check(input_data, options, *, encoding=None)` | Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes, ingress)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives followed by where the character is, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call)) | As `admit`; `UNSUPPORTED` when the library has no experimental tier 7 |
 | `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
-| `tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)` | Experimental: `tp.Transformed(proposed, changes, history)` with no admission, or `tp.MalformedInput` | As `policy.clean`, less the check of the policy's edition |
+| `tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)` | Experimental: `tp.Transformed(proposed, changes, history, ingress)` with no admission, or `tp.MalformedInput` | As `policy.clean`, less the check of the policy's edition |
 | `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
 
 | Parameter | Type and default | Meaning |
@@ -730,7 +861,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 
 ## JavaScript reference
 
-`import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants and `statusName` that constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, `kindName`, that constant's name for a log line, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`, and `span`, the `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python, and a cap error `resource`, `limit`, `actual`, `actualExact` and `unit`; all are `null` otherwise. Arguments fail as Python's do, with a message that names the argument: a wrong type, such as `null` or a `String` object for the input, or an options object with a member its call does not take throws `TypeError`, so a misspelled option never goes unnoticed; a value of the right type that the module does not take, such as an unknown encoding name, a negative cap or a member a bounds object does not have, throws `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, or `STATUS_UNSUPPORTED` for an ID it does not know. Each result's `outcome` is a name: `"pass"` or `"refuse"` for an admission, `"complete"` or `"invalid_encoding"` for an inspection or a cleaning, and `"clear"`, `"attention"` or `"invalid"` for a review; the `OUTCOME_`, `INSPECTION_`, `CLEANING_` and `REVIEW_` constants hold the same names. The package ships `text-policy.d.ts`, declarations of every export and record. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
+`import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants and `statusName` that constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, `kindName`, that constant's name for a log line, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`, and `span`, the half-open `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python, and a cap error `resource`, `limit`, `actual`, `actualExact` and `unit`; all are `null` otherwise. Arguments fail as Python's do, with a message that names the argument: a wrong type, such as `null` or a `String` object for the input, or an options object with a member its call does not take throws `TypeError`, so a misspelled option never goes unnoticed; a value of the right type that the module does not take, such as an unknown encoding name, a negative cap or a member a bounds object does not have, throws `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, or `STATUS_UNSUPPORTED` for an ID it does not know. Each result's `outcome` is a name: `"pass"` or `"refuse"` for an admission, `"complete"` or `"invalid_encoding"` for an inspection or a cleaning, and `"clear"`, `"attention"` or `"invalid"` for a review; the `OUTCOME_`, `INSPECTION_`, `CLEANING_` and `REVIEW_` constants hold the same names. The package ships `text-policy.d.ts`, declarations of every export and record. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
 
 | Call | Returns | Throws |
 | --- | --- | --- |
@@ -738,7 +869,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | `tp.editions()` | The installed editions, oldest first: an array of `{ id, digest }` | — |
 | `tp.catalogue()` | The shared catalogue, as in Python | — |
 | `tp.explain(id)` | `{ explanation, nextStep }` for a rule or reason ID, as in Python; `null` for an ID the module does not know | `TypeError` for an ID that is not a string |
-| `tp.scalarLabels(edition, text)` | Experimental: each code point of `text` as `U+XXXX NAME`, as in Python | `STATUS_UNSUPPORTED` with `requestedEdition` for an edition the module does not install, and when its experimental version is not the binding's; `TypeError` for an `edition` or `text` that is not a string |
+| `tp.scalarLabels(edition, text)` | Experimental: each code point of `text` as `U+XXXX NAME`, as in Python | `STATUS_UNSUPPORTED` with `requestedEdition` for an edition the module does not install, and when the module has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a string |
 | `new tp.Options({ inputBytes, outputBytes, storageBytes })` | Caps for a call; each member defaults to 0 and can be set later | `TypeError` for another member, now or at the call that uses it, or a value that is neither a number nor a BigInt; `STATUS_INVALID_ARGUMENT` for one that is not a non-negative safe integer or a BigInt up to 2<sup>64</sup> − 1 |
 | `tp.Options.forMaxInput(maxInputBytes)` | The default caps for inputs up to `maxInputBytes` bytes, as numbers | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned)` | A policy | `STATUS_POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
@@ -846,7 +977,7 @@ Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [
 
 ### Build the packages
 
-To build the release packages, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It builds offline from the gate's Cargo cache, so [prepare the offline gate](../text-policy/tools/README.md#prepare-the-offline-gate) first. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown. [package-release.py](../scripts/package-release.py)
+To build the release packages, commit your changes and run `uv run --offline --no-project python -I scripts/package-release.py` from the repository root. It builds offline from the gate's Cargo cache, so [prepare the offline gate](../text-policy/tools/README.md#prepare-the-offline-gate) first. It writes `c/`, the wheel, the JavaScript package, the Rust API documentation and `docs/`, the guides and the specification with its vectors, to `target/release-packages/`, each directory with a `SHA256SUMS` of its files. Their links to other repository files name the commit they were built from. It passes only if each package installs offline in a fresh directory and runs this page's example with the output shown, the C example also under the sanitizers with and without tier 7. [package-release.py](../scripts/package-release.py)
 
 To try the bindings in a browser, serve the repository root (for example `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html`.
 

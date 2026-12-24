@@ -2,12 +2,16 @@
 //! it writes around the shared records.
 
 use std::fmt::{self, Write as _};
+use std::ops::Range;
 
 use text_policy::changes::Changes;
 use text_policy::check::Checked;
 use text_policy::inspection::INSPECTION_FORMAT;
 use text_policy::transform::TransformHistory;
-use text_policy::{BomMode, Edition, EncodingFailure, Input, LimitBounds, Location, Policy, Unit};
+use text_policy::{
+    BomMode, Edition, EncodingFailure, Input, LimitBounds, Location, OffsetUnit, Policy,
+    SourceEncoding, Unit,
+};
 
 use crate::records::{self, Style};
 
@@ -44,35 +48,6 @@ impl fmt::Write for Sink<'_> {
                 .copy_from_slice(s.as_bytes());
         }
         self.len = end;
-        Ok(())
-    }
-}
-
-/// A diagnostic for a caller's buffer: as much as fits is written, and all of it is counted.
-pub(crate) struct Clipped<'a> {
-    buf: &'a mut [u8],
-    len: usize,
-}
-
-impl<'a> Clipped<'a> {
-    pub(crate) const fn new(buf: &'a mut [u8]) -> Self {
-        Self { buf, len: 0 }
-    }
-
-    pub(crate) const fn len(&self) -> usize {
-        self.len
-    }
-}
-
-impl fmt::Write for Clipped<'_> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        if let Some(room) = self.buf.get_mut(self.len..) {
-            let fits = room.len().min(s.len());
-            if let (Some(to), Some(from)) = (room.get_mut(..fits), s.as_bytes().get(..fits)) {
-                to.copy_from_slice(from);
-            }
-        }
-        self.len = self.len.checked_add(s.len()).ok_or(fmt::Error)?;
         Ok(())
     }
 }
@@ -176,15 +151,51 @@ impl<'t> InputOffsets<'t> {
     }
 }
 
-/// `{"changes":[{...},...]|null,"history":{...}}`: the net changes of a transform or cleaning,
-/// each original range in the input's units by `offsets`, null for a refused cleaning, and the
-/// transform history.
+/// The form of a transform's input, as a record's `ingress` names it: the encoding, the unit its
+/// original ranges count in and the byte-order mark decoding consumed, if any.
+#[derive(Clone)]
+pub(crate) struct Ingress {
+    pub(crate) encoding: SourceEncoding,
+    pub(crate) unit: OffsetUnit,
+    pub(crate) signature: Option<Range<usize>>,
+}
+
+impl Ingress {
+    pub(crate) const fn of(input: &Input<'_>) -> Self {
+        Self {
+            encoding: input.encoding(),
+            unit: input.offset_unit(),
+            signature: None,
+        }
+    }
+
+    /// `{"consumed_signature":[S,E]|null,"encoding":"utf-8","offset_unit":"bytes"}`, the shape
+    /// of every record's `ingress`.
+    fn write(&self, out: &mut Sink<'_>) -> fmt::Result {
+        out.write_str("{\"consumed_signature\":")?;
+        match &self.signature {
+            Some(span) => write!(out, "[{},{}]", span.start, span.end)?,
+            None => out.write_str("null")?,
+        }
+        write!(
+            out,
+            ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
+            records::encoding_id(self.encoding),
+            records::offset_unit_id(self.unit)
+        )
+    }
+}
+
+/// `{"changes":[{...},...]|null,"history":{...},"ingress":{...}}`: the net changes of a transform
+/// or cleaning, each original range in the input's units by `offsets`, null for a refused
+/// cleaning, the transform history, and the input's form, which names those units.
 pub(crate) fn cleaning(
     out: &mut Sink<'_>,
     style: Style,
     changes: Option<&Changes<'_>>,
     mut offsets: InputOffsets<'_>,
     history: &TransformHistory,
+    ingress: &Ingress,
 ) -> fmt::Result {
     out.write_str("{\"changes\":")?;
     match changes {
@@ -204,12 +215,15 @@ pub(crate) fn cleaning(
     }
     out.write_str(",\"history\":")?;
     records::transform_history(out, style, history)?;
+    out.write_str(",\"ingress\":")?;
+    ingress.write(out)?;
     out.write_char('}')
 }
 
-/// `{"accepted":B,"changes":[{...},...],"checks_not_run":["limits",...],"messages":[{"id":"...",
-/// "next_step":"...","span":[S,E]|null,"text":"..."},...],"text":"..."|null}`: a check, with each
-/// change's original range in the input's units by `offsets`.
+/// `{"accepted":B,"changes":[{...},...],"checks_not_run":["limits",...],"ingress":{...},
+/// "messages":[{"id":"...","next_step":"...","span":[S,E]|null,"text":"..."},...],
+/// "text":"..."|null}`: a check, with each change's original range in the input's units by
+/// `offsets`, and the input's form, which names those units.
 pub(crate) fn check(
     out: &mut Sink<'_>,
     style: Style,
@@ -241,7 +255,9 @@ pub(crate) fn check(
         }
         write!(out, "\"{}\"", check.id())?;
     }
-    out.write_str("],\"messages\":[")?;
+    out.write_str("],\"ingress\":")?;
+    records::ingress(out, checked.ingress())?;
+    out.write_str(",\"messages\":[")?;
     for (i, message) in checked.messages().iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;

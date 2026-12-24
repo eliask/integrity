@@ -13,16 +13,19 @@
 #define SMOKE_HAS_MMAP 1
 #endif
 
-/* The layout the header gives the experimental inspection request: the version first. */
-_Static_assert(offsetof(tp_inspection_request_t, version) == 0, "version first");
-_Static_assert(offsetof(tp_inspection_request_t, scalars) == 16, "scalars");
+/* The layout tier 7 gives the inspection request: the counts, the flags, then the rule list. */
+_Static_assert(offsetof(tp_inspection_request_t, scalars) == 12, "scalars");
 _Static_assert(offsetof(tp_inspection_request_t, rules) == 24, "rules after the counts and flags");
 _Static_assert(sizeof(tp_inspection_request_t) == 24 + 2 * sizeof(void *), "request size");
-/* Every caller-visible struct starts with its size. text-policy-ffi/abi/layout.txt has the rest. */
+/* Every stable struct starts with its size. text-policy-ffi/abi/layout.txt has the rest. */
 _Static_assert(offsetof(tp_options_t, size) == 0, "options size first");
 _Static_assert(offsetof(tp_policy_error_t, size) == 0, "policy error size first");
 _Static_assert(offsetof(tp_violation_t, size) == 0, "violation size first");
-_Static_assert(offsetof(tp_finding_t, size) == 0, "finding size first");
+_Static_assert(offsetof(tp_diagnostic_t, size) == 0, "diagnostic size first");
+_Static_assert(offsetof(tp_refusal_info_t, size) == 0, "refusal info size first");
+
+/* Tier 7's calls, which this program requires: main refuses to run without them. */
+static const tp_experimental_v7_t *x;
 
 static void check(int cond, const char *msg) {
     if (!cond) {
@@ -51,12 +54,12 @@ static char *admission_json(const TpAdmission *admission, size_t *out_size) {
 /* The inspection's JSON, NUL-terminated, in a buffer the caller frees. */
 static char *inspection_json(const TpInspection *inspection) {
     size_t needed = 0;
-    tp_status_t st = tp_inspection_json(inspection, NULL, 0, &needed);
+    tp_status_t st = x->inspection_json(inspection, NULL, 0, &needed);
     check(st == TP_STATUS_BUFFER_TOO_SMALL, "inspection json size probe");
     char *buf = malloc(needed + 1);
     check(buf != NULL, "malloc");
     size_t written = 0;
-    check(tp_inspection_json(inspection, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "inspection json");
+    check(x->inspection_json(inspection, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "inspection json");
     check(written == needed, "written == needed");
     buf[written] = '\0';
     return buf;
@@ -65,11 +68,11 @@ static char *inspection_json(const TpInspection *inspection) {
 /* The review's JSON, NUL-terminated, in a buffer the caller frees. */
 static char *review_json(const TpReview *review) {
     size_t needed = 0;
-    check(tp_review_json(review, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "review json size probe");
+    check(x->review_json(review, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "review json size probe");
     char *buf = malloc(needed + 1);
     check(buf != NULL, "malloc");
     size_t written = 0;
-    check(tp_review_json(review, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "review json");
+    check(x->review_json(review, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "review json");
     check(written == needed, "written == needed");
     buf[written] = '\0';
     return buf;
@@ -78,11 +81,11 @@ static char *review_json(const TpReview *review) {
 /* The cleaning's JSON, NUL-terminated, in a buffer the caller frees. */
 static char *cleaning_json(const TpCleaning *cleaning) {
     size_t needed = 0;
-    check(tp_cleaning_json(cleaning, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "cleaning json size probe");
+    check(x->cleaning_json(cleaning, NULL, 0, &needed) == TP_STATUS_BUFFER_TOO_SMALL, "cleaning json size probe");
     char *buf = malloc(needed + 1);
     check(buf != NULL, "malloc");
     size_t written = 0;
-    check(tp_cleaning_json(cleaning, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "cleaning json");
+    check(x->cleaning_json(cleaning, (uint8_t *)buf, needed, &written) == TP_STATUS_OK, "cleaning json");
     check(written == needed, "written == needed");
     buf[written] = '\0';
     return buf;
@@ -91,15 +94,20 @@ static char *cleaning_json(const TpCleaning *cleaning) {
 int main(void) {
     check(tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR), "abi version");
     check(TP_ABI_VERSION == ((1u << 16) | 1u), "abi version 1.1");
+    /* Negotiate the experimental calls before any of them: the table, then, for inspection, the
+       result format below. */
+    check(tp_experimental_api(6) == NULL && tp_experimental_api(8) == NULL, "only tier 7");
+    x = tp_experimental_v7();
+    check(x != NULL, "tier 7 table");
     {
         /* Experimental: a scalar's name, which tells U+00E9 from e and U+0301. */
         const char *edition = "u18.0.0-e18.0-cldr49-r1";
         uint8_t name[128];
         size_t name_len = 0;
-        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xE9, name, sizeof name, &name_len) == TP_STATUS_OK,
+        check(x->scalar_name((const uint8_t *)edition, strlen(edition), 0xE9, name, sizeof name, &name_len) == TP_STATUS_OK,
               "scalar name");
         check(name_len == 31 && memcmp(name, "LATIN SMALL LETTER E WITH ACUTE", 31) == 0, "scalar name text");
-        check(tp_scalar_name((const uint8_t *)edition, strlen(edition), 0xD800, name, sizeof name, &name_len) ==
+        check(x->scalar_name((const uint8_t *)edition, strlen(edition), 0xD800, name, sizeof name, &name_len) ==
                   TP_STATUS_INVALID_ARGUMENT,
               "a surrogate has no name");
     }
@@ -111,15 +119,13 @@ int main(void) {
     check(strcmp(tp_status_name(TP_STATUS_INPUT_TOO_LARGE), "TP_STATUS_INPUT_TOO_LARGE") == 0, "status name");
     check(strcmp(tp_status_name(99), "unknown status") == 0, "unknown status name");
 
-    /* Negotiate the experimental calls before any of them: the layouts and the result format. */
     const char *format = "inspection-experimental-3";
-    check(tp_experimental_abi_version() == TP_EXPERIMENTAL_ABI_VERSION, "inspection abi version");
     const uint8_t *tag = NULL;
     size_t tag_len = 0;
-    check(tp_inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
+    check(x->inspection_format(&tag, &tag_len) == TP_STATUS_OK, "inspection format");
     check(tag_len == strlen(format) && memcmp(tag, format, tag_len) == 0, "inspection format tag");
     check(tp_admission_outcome(NULL) == TP_OUTCOME_INVALID, "null admission invalid");
-    check(tp_inspection_outcome(NULL) == TP_INSPECTION_INVALID, "null inspection invalid");
+    check(x->inspection_outcome(NULL) == TP_INSPECTION_INVALID, "null inspection invalid");
 
     /* 1. Query the installed editions JSON. */
     size_t ed_len = 0;
@@ -137,36 +143,35 @@ int main(void) {
     TpPolicy *bad_policy = NULL;
     tp_policy_error_t error = TP_POLICY_ERROR_INIT;
     uint8_t err_buf[128];
-    size_t err_len = 0;
+    tp_diagnostic_t diag = TP_DIAGNOSTIC_INIT;
+    diag.buf = err_buf;
+    diag.cap = sizeof err_buf;
     tp_status_t bad_st = tp_policy_parse(
         (const uint8_t *)short_policy,
         strlen(short_policy),
         &bad_policy,
         &error,
-        err_buf,
-        sizeof(err_buf),
-        &err_len
+        &diag
     );
     check(bad_st == TP_STATUS_POLICY_ERROR, "short form refused");
     check(bad_policy == NULL, "refused policy stays null");
     check(error.kind == TP_POLICY_ERROR_INVALID_SYNTAX, "short form is invalid syntax");
     check(error.start <= error.end && error.end <= strlen(short_policy), "short form span");
-    check(err_len > 0, "short form diagnostic non-empty");
+    check(diag.status == TP_STATUS_OK && diag.len > 0, "short form diagnostic non-empty");
     check(error.edition_start == error.edition_end, "a syntax error names no edition");
     check(!tp_policy_error_is_unavailable(error.kind), "invalid syntax is not unavailable");
 
     /* An edition this build does not install: unavailable, and named in the error. */
     const char *later = "tp1:u99.0.0-e99.0-cldr99-r1:any:4edfaeb9ea0ad087";
     check(
-        tp_policy_parse(TP_STR(later), &bad_policy, &error, err_buf, sizeof(err_buf), &err_len)
-            == TP_STATUS_POLICY_ERROR,
+        tp_policy_parse(TP_STR(later), &bad_policy, &error, &diag) == TP_STATUS_POLICY_ERROR,
         "later edition refused"
     );
     check(error.kind == TP_POLICY_ERROR_UNSUPPORTED_EDITION, "unsupported edition kind");
     check(tp_policy_error_is_unavailable(error.kind) == 1, "an unsupported edition is unavailable");
     check(error.edition_start == 4 && error.edition_end == 27, "the pin's edition range");
     check(
-        err_len < sizeof(err_buf) && memmem(err_buf, err_len, "u99.0.0-e99.0-cldr99-r1", 23) != NULL,
+        diag.status == TP_STATUS_OK && memmem(err_buf, diag.len, "u99.0.0-e99.0-cldr99-r1", 23) != NULL,
         "the diagnostic names the edition"
     );
 
@@ -195,12 +200,8 @@ int main(void) {
     );
     TpPolicy *policy = NULL;
     check(tp_policy_builder_bom(builder, TP_BOM_STRIP) == TP_STATUS_OK, "bom strip");
-    check(
-        tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
-        "build prose@1 any"
-    );
+    check(tp_policy_builder_build(builder, &policy) == TP_STATUS_OK, "build prose@1 any");
     check(policy != NULL, "policy non-null");
-    check(err_len == 0, "err_len zero on success");
     tp_policy_builder_free(builder);
 
     /* 4. Admit UTF-8 bytes with a signature and a decomposed letter. */
@@ -295,12 +296,12 @@ int main(void) {
             && explanation == NULL && explanation_len == 0,
         "an ID the catalogue does not know"
     );
-    check(tp_admission_checks_not_run(refused) == (TP_CHECK_REPAIRS | TP_CHECK_RULES | TP_CHECK_NORMALIZATION),
+    check(x->admission_checks_not_run(refused) == (TP_CHECK_REPAIRS | TP_CHECK_RULES | TP_CHECK_NORMALIZATION),
           "an ingress refusal leaves the policy's later checks unrun");
     tp_finding_t finding = TP_FINDING_INIT;
-    check(tp_admission_finding(refused, 0, &finding) == TP_STATUS_OK, "first finding");
+    check(x->admission_finding(refused, 0, &finding) == TP_STATUS_OK, "first finding");
     check(finding.location == TP_LOCATION_EXACT && finding.start == 1 && finding.reasons == 1, "the finding");
-    check(tp_admission_finding(refused, 1, &finding) == TP_STATUS_INVALID_ARGUMENT, "past the last finding");
+    check(x->admission_finding(refused, 1, &finding) == TP_STATUS_INVALID_ARGUMENT, "past the last finding");
     check(tp_admission_violation(refused, 1, &violation) == TP_STATUS_INVALID_ARGUMENT, "past the last");
     char *refusal = admission_json(refused, NULL);
     check(strstr(refusal, "{\"at\":{\"stage\":\"ingress\"}") == refusal, "refused at ingress");
@@ -317,7 +318,7 @@ int main(void) {
     TpPolicy *limited = NULL;
     check(tp_policy_builder_new(TP_STR(edition), &limited_builder) == TP_STATUS_OK, "limited builder");
     check(tp_policy_builder_limit(limited_builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 3) == TP_STATUS_OK, "limit");
-    check(tp_policy_builder_build(limited_builder, &limited, NULL, 0, &err_len) == TP_STATUS_OK, "limited build");
+    check(tp_policy_builder_build(limited_builder, &limited) == TP_STATUS_OK, "limited build");
     tp_policy_builder_free(limited_builder);
     TpAdmission *too_long = NULL;
     check(tp_admit_bytes(limited, TP_ENCODING_UTF8, TP_STR("abcd"), &options, 0, &too_long) == TP_STATUS_OK,
@@ -327,16 +328,15 @@ int main(void) {
     check(limit.reason == TP_REASON_LIMIT && limit.unit == TP_UNIT_GRAPHEMES && limit.bound == 3 && limit.actual == 4
               && limit.reason_id_len == strlen("limit:max") && memcmp(limit.reason_id, "limit:max", 9) == 0,
           "a limit's unit, bound and actual length");
-    /* Experimental: the finding in words, measured first, as a JSON writer is. */
+    /* Experimental: the finding in words, measured first, as every text writer is. */
     size_t words_len = 0;
-    check(tp_admission_finding_describe(too_long, 0, TP_ENCODING_UTF8, TP_STR("abcd"), NULL, 0, &words_len)
-              == TP_STATUS_BUFFER_TOO_SMALL,
+    check(x->admission_finding_describe(too_long, 0, NULL, 0, &words_len) == TP_STATUS_BUFFER_TOO_SMALL,
           "describe measures");
     char words[256];
     const char *numbers = " (4 graphemes, at most 3)";
     check(words_len < sizeof(words)
-              && tp_admission_finding_describe(too_long, 0, TP_ENCODING_UTF8, TP_STR("abcd"), (uint8_t *)words,
-                                               sizeof(words), &words_len) == TP_STATUS_OK
+              && x->admission_finding_describe(too_long, 0, (uint8_t *)words, sizeof(words), &words_len)
+                     == TP_STATUS_OK
               && words_len > strlen(numbers)
               && memcmp(words + words_len - strlen(numbers), numbers, strlen(numbers)) == 0,
           "a limit described with its numbers");
@@ -361,7 +361,6 @@ int main(void) {
     /* One byte over the input cap is not read, malformed from its first byte or not. */
     tp_inspection_request_t request;
     memset(&request, 0, sizeof(request));
-    request.version = TP_EXPERIMENTAL_ABI_VERSION;
     TpInspection *not_inspected = NULL;
     const uint8_t malformed[] = {0xFF, 'a', 'b'};
     tp_options_t two = options;
@@ -372,7 +371,7 @@ int main(void) {
         "malformed input over the cap"
     );
     check(
-        tp_inspect_bytes(
+        x->inspect_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, &request, &two,
             &not_inspected
         ) == TP_STATUS_INPUT_TOO_LARGE && not_inspected == NULL,
@@ -411,7 +410,7 @@ int main(void) {
         "unread units over the cap"
     );
     check(
-        tp_inspect_utf16(
+        x->inspect_utf16(
             (const uint8_t *)edition, strlen(edition), unread, unread_len / 2, &request, &under,
             &not_inspected
         ) == TP_STATUS_INPUT_TOO_LARGE,
@@ -424,21 +423,21 @@ int main(void) {
     TpReview *review = NULL;
     const char *rlo = "a\xE2\x80\xAE" "b";
     check(
-        tp_review_bytes(
+        x->review_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)rlo,
             strlen(rlo), TP_MEDIUM_STRING, 64, &options, &review
         ) == TP_STATUS_OK,
         "review"
     );
-    check(tp_review_outcome(review) == TP_REVIEW_ATTENTION, "review outcome");
+    check(x->review_outcome(review) == TP_REVIEW_ATTENTION, "review outcome");
     char *reviewed = review_json(review);
     check(strstr(reviewed, "\"reason\":\"direction-override\"") != NULL, "review names the override");
     check(strstr(reviewed, "\"classification\":\"review@1\"") != NULL, "review classification");
     free(reviewed);
-    tp_review_free(review);
+    x->review_free(review);
     TpReview *not_reviewed = NULL;
     check(
-        tp_review_bytes(
+        x->review_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, TP_MEDIUM_FILE,
             64, &two, &not_reviewed
         ) == TP_STATUS_INPUT_TOO_LARGE && not_reviewed == NULL,
@@ -456,7 +455,7 @@ int main(void) {
 
     TpPolicy *parsed = NULL;
     check(
-        tp_policy_parse(ps_ptr, ps_len, &parsed, &error, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
+        tp_policy_parse(ps_ptr, ps_len, &parsed, &error, &diag) == TP_STATUS_OK && diag.len == 0,
         "parse pinned string"
     );
     check(error.kind == 0 && error.start == 0 && error.end == 0, "no error on success");
@@ -473,21 +472,21 @@ int main(void) {
     TpPolicy *bad_string = NULL;
     check(
         tp_policy_parse(
-            (const uint8_t *)edited, ps_len, &bad_string, &error, err_buf, sizeof(err_buf), &err_len
+            (const uint8_t *)edited, ps_len, &bad_string, &error, &diag
         ) == TP_STATUS_POLICY_ERROR,
         "edited checksum refused"
     );
     check(bad_string == NULL, "refused string stays null");
     check(error.kind == TP_POLICY_ERROR_CHECKSUM_MISMATCH, "checksum mismatch kind");
     check(error.start == ps_len - 16 && error.end == ps_len, "checksum span");
-    check(err_len > 0 && err_len <= sizeof(err_buf), "checksum diagnostic");
+    check(diag.status == TP_STATUS_OK && diag.len > 0, "checksum diagnostic");
     check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
 
     /* 8. Inspect UTF-8 text: "Caf" U+00E9 " " U+0430 has four Latin scalars and one Cyrillic. */
     const char *mixed = "Caf\xc3\xa9 \xd0\xb0";
     const char *absent = "u99.0.0-e99.0-cldr99-r1";
     check(
-        tp_inspect_bytes(
+        x->inspect_bytes(
             (const uint8_t *)absent, strlen(absent), TP_ENCODING_UTF8, (const uint8_t *)mixed,
             strlen(mixed), &request, &options, &not_inspected
         ) == TP_STATUS_UNSUPPORTED && not_inspected == NULL,
@@ -495,13 +494,13 @@ int main(void) {
     );
     TpInspection *inspected = NULL;
     check(
-        tp_inspect_bytes(
+        x->inspect_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
             strlen(mixed), &request, &options, &inspected
         ) == TP_STATUS_OK,
         "inspect utf8"
     );
-    check(tp_inspection_outcome(inspected) == TP_INSPECTION_COMPLETE, "inspection complete");
+    check(x->inspection_outcome(inspected) == TP_INSPECTION_COMPLETE, "inspection complete");
     char *scripts = inspection_json(inspected);
     check(
         strstr(scripts, "\"scripts\":[{\"scalars\":4,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},"
@@ -511,13 +510,13 @@ int main(void) {
     check(strstr(scripts, "\"format\":\"inspection-experimental-3\"") != NULL, "result carries the format");
     check(strstr(scripts, "\"scalars\":null") != NULL, "no scalar table unless asked for");
     free(scripts);
-    tp_inspection_free(inspected);
+    x->inspection_free(inspected);
 
     /* The three lowest of six distinct scalars, with the exact total. */
     tp_inspection_request_t table = request;
     table.scalars = 3;
     check(
-        tp_inspect_bytes(
+        x->inspect_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
             strlen(mixed), &table, &options, &inspected
         ) == TP_STATUS_OK,
@@ -532,18 +531,7 @@ int main(void) {
         "scalar table"
     );
     free(facts);
-    tp_inspection_free(inspected);
-
-    /* A request of another version is refused without being read further. */
-    tp_inspection_request_t other = request;
-    other.version = TP_EXPERIMENTAL_ABI_VERSION + 1;
-    check(
-        tp_inspect_bytes(
-            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &other, &options, &not_inspected
-        ) == TP_STATUS_UNSUPPORTED && not_inspected == NULL,
-        "another request version"
-    );
+    x->inspection_free(inspected);
 
     /* 8. Clean a pasted command line: the recipe removes END OF TEXT, and prose@1 accepts the rest.
        The proposed text is never accepted text; only the admission the cleaning lends gives that. */
@@ -551,14 +539,13 @@ int main(void) {
     const char *pasted = "echo hi\x03 && rm -rf foo\n";
     TpCleaning *cleaned = NULL;
     check(
-        tp_clean_bytes(
-            policy, TP_STR(recipe), TP_ENCODING_UTF8, TP_STR(pasted), &options, &cleaned, err_buf,
-            sizeof(err_buf), &err_len
-        ) == TP_STATUS_OK && err_len == 0,
+        x->clean_bytes(
+            policy, TP_STR(recipe), TP_ENCODING_UTF8, TP_STR(pasted), &options, &cleaned, &diag
+        ) == TP_STATUS_OK && diag.status == TP_STATUS_OK && diag.len == 0,
         "clean"
     );
-    check(tp_cleaning_outcome(cleaned) == TP_CLEANING_COMPLETE, "cleaning complete");
-    const TpAdmission *cleaned_admission = tp_cleaning_admission(cleaned);
+    check(x->cleaning_outcome(cleaned) == TP_CLEANING_COMPLETE, "cleaning complete");
+    const TpAdmission *cleaned_admission = x->cleaning_admission(cleaned);
     check(tp_admission_outcome(cleaned_admission) == TP_OUTCOME_PASS, "the proposed text is accepted");
     const uint8_t *text = NULL;
     size_t text_len = 0;
@@ -573,69 +560,72 @@ int main(void) {
         "the change, in input bytes"
     );
     free(record);
-    tp_cleaning_free(cleaned);
+    x->cleaning_free(cleaned);
 
     /* A transform of UTF-16 counts the change's original range in code units, past U+1F600. */
     const uint16_t units_in[] = {0xD83D, 0xDE00, 'a', 0x0003, 'b'};
     check(
-        tp_transform_utf16(TP_STR(recipe), units_in, 5, &options, &cleaned, NULL, 0, NULL) == TP_STATUS_OK,
+        x->transform_utf16(TP_STR(recipe), units_in, 5, &options, &cleaned, NULL) == TP_STATUS_OK,
         "transform utf16"
     );
-    check(tp_cleaning_admission(cleaned) == NULL, "a transform admits nothing");
-    check(tp_cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_OK, "proposed");
+    check(x->cleaning_admission(cleaned) == NULL, "a transform admits nothing");
+    check(x->cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_OK, "proposed");
     check(text_len == 6 && memcmp(text, "\xF0\x9F\x98\x80" "ab", 6) == 0, "proposed text");
     record = cleaning_json(cleaned);
     check(strstr(record, "\"original\":[3,4],\"output\":[5,5]") != NULL, "code units in, UTF-8 bytes out");
     free(record);
-    tp_cleaning_free(cleaned);
+    x->cleaning_free(cleaned);
 
     /* A recipe that does not parse is a policy error; malformed input is an outcome, never U+FFFD. */
     check(
-        tp_transform_bytes(
+        x->transform_bytes(
             TP_STR("tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus"), TP_ENCODING_UTF8, TP_STR("ab"),
-            &options, &cleaned, err_buf, sizeof(err_buf), &err_len
-        ) == TP_STATUS_POLICY_ERROR && cleaned == NULL && err_len > 0,
+            &options, &cleaned, &diag
+        ) == TP_STATUS_POLICY_ERROR && cleaned == NULL && diag.status == TP_STATUS_OK && diag.len > 0,
         "recipe syntax error"
     );
     const uint8_t bad_utf8[] = {'a', 0xFF};
     check(
-        tp_transform_bytes(TP_STR(recipe), TP_ENCODING_UTF8, bad_utf8, 2, &options, &cleaned, NULL, 0, NULL)
+        x->transform_bytes(TP_STR(recipe), TP_ENCODING_UTF8, bad_utf8, 2, &options, &cleaned, NULL)
             == TP_STATUS_OK,
         "transform malformed"
     );
-    check(tp_cleaning_outcome(cleaned) == TP_CLEANING_INVALID_ENCODING, "malformed outcome");
-    check(tp_cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_UNSUPPORTED, "no proposed text");
+    check(x->cleaning_outcome(cleaned) == TP_CLEANING_INVALID_ENCODING, "malformed outcome");
+    check(x->cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_UNSUPPORTED, "no proposed text");
     record = cleaning_json(cleaned);
     check(
         strcmp(record, "{\"error\":\"invalid_utf8\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}") == 0,
         "malformed record"
     );
     free(record);
-    tp_cleaning_free(cleaned);
+    x->cleaning_free(cleaned);
 
     /* 9. One-call check (experimental): a refusal's words, and a pass's text and changes. */
     {
         char check_buf[1024];
         size_t check_len = 0;
-        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+        check(x->check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
                              2, &check_len) == TP_STATUS_BUFFER_TOO_SMALL,
               "check sizes its JSON");
-        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
+        check(x->check_bytes(policy, TP_ENCODING_UTF8, TP_STR("a\xE2\x80\xAE" "b"), &options, (uint8_t *)check_buf,
                              sizeof check_buf, &check_len) == TP_STATUS_OK,
               "check a refusal");
         const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
-                              "\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
+                              "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
+                              "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
                               "control: in code it can make the code read differently from how it runs, "
                               "and right-to-left text displays correctly without it.\",\"span\":[1,4],"
                               "\"text\":\"contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'a'\"}],"
                               "\"text\":null}";
         check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
-        check(tp_check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,
+        check(x->check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,
                              sizeof check_buf, &check_len) == TP_STATUS_OK,
               "check a pass");
         const char *passed = "{\"accepted\":true,\"changes\":[{\"operations\":[],\"original\":[2,3],\"output\":[2,2],"
                              "\"precision\":\"exact\",\"removed\":\" \",\"replacement\":\"\",\"rules\":"
-                             "[\"line-end-whitespace@1\"]}],\"checks_not_run\":[],\"messages\":[],"
+                             "[\"line-end-whitespace@1\"]}],\"checks_not_run\":[],"
+                             "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
+                             "\"offset_unit\":\"bytes\"},\"messages\":[],"
                              "\"text\":\"ok\\n\"}";
         check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
     }

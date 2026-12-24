@@ -184,6 +184,34 @@ impl Finding<'_> {
 }
 
 impl Finding<'_> {
+    /// Experimental: this finding in words from what the refusal kept, with no input: the
+    /// catalogue's `found` phrase, the character's [`scalar_label`] when the finding has one, and
+    /// a length limit's numbers, but no quoted text, line or odd letter, which need the input.
+    /// A saved refusal describes itself this way without the caller supplying the input again,
+    /// which no check could tie to the refusal; [`Finding::describe`] adds the context where the
+    /// input is at hand in the same call.
+    pub fn describe_retained(&self, edition: Edition) -> Result<String, DescribeError> {
+        let mut words = String::new();
+        words
+            .try_reserve_exact(CAPACITY)
+            .map_err(|_| DescribeError::AllocationFailed)?;
+        let Some(reason) = self.primary() else {
+            return Ok(words);
+        };
+        let description = Description {
+            finding: self,
+            reason,
+            edition,
+            before: None,
+            letters: None,
+        };
+        // Within the capacity reserved above, so the writes do not allocate.
+        write!(words, "{description}").map_err(|_| DescribeError::AllocationFailed)?;
+        Ok(words)
+    }
+}
+
+impl Finding<'_> {
     /// Experimental: for a word that mixes writing systems, the script most of its letters can
     /// belong to and the letters that cannot, as [`crate::inspection::review`] names them for
     /// the same word; `None` for any other finding. Pass the edition and the input as for
