@@ -1,6 +1,8 @@
 # Field notes: what text does in practice
 
-These are facts about real text that surprised us while building and field-testing text-policy, each with a way to see it for yourself and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check, a command-line tool or a package. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it.
+These are facts about real text that surprised us while building and field-testing text-policy, each with a way to see it for yourself and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check or a command-line tool. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it.
+
+An entry belongs here if it is about how text behaves in practice, in its characters, encodings, normalization, rendering, input or what it does at a destination, and would surprise a careful developer. Facts about one tool's defaults, repository statistics, general git, CI or runtime gotchas and packaging belong elsewhere.
 
 The commands are for bash or zsh, whose `printf` understands `\uXXXX` and `\UXXXXXXXX`. `text-inspect` is this repository's inspector; build it with `cargo build --release --locked -p text-policy --bin text-inspect` and put `target/release` on your `PATH`. Characters are written as U+XXXX and their Unicode name, so this page itself holds only ASCII.
 
@@ -71,19 +73,19 @@ The GNU Library and Lesser GPL version 2.0 and 2.1 texts contain nine U+000C FOR
 - **See it:** `tr -cd '\f' < lgpl-2.1.txt | wc -c` prints `9` for [GNU's copy](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt). `printf 'GNU LGPL\fsection 2\n' | text-inspect --policy source@1` prints `error[controls-except-tab-lf@1]: U+000C FORM FEED (FF)`.
 - **Do:** leave licence files out of the check with a pathspec, as in `git ls-files -z -- . ':(exclude,glob)**/LICENSE*' ':(exclude,glob)**/COPYING*'`. [Scan a repository in CI](../text-policy/docs/recipes.md#scan-a-repository-in-ci)
 
+### XML refuses C0 control characters, even written as `&#12;`
+
+XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written raw or as a character reference. So a U+000C FORM FEED, such as an LGPL page break, pasted into an SVG, a `.docx` or a feed makes the document ill-formed, and a conforming parser refuses the whole file.
+
+- **See it:** `printf '<a>GNU\fLGPL</a>\n' | xmllint --noout -` prints `parser error : PCDATA invalid Char value 12`. [XML 1.0 Fifth Edition, production [2] Char](https://www.w3.org/TR/2008/REC-xml-20081126/#NT-Char)
+- **Do:** remove or replace C0 controls other than TAB, LF and CR before you write XML; escaping them does not help. `controls-except-tab-lf@1` refuses them. [Control characters](../text-policy/docs/policies.md#control-characters)
+
 ### A whole-file check blames the next person who edits the file
 
 A zero-width space pasted into a changelog stays there, invisible, until someone looks for it. A CI check that inspects every changed file then fails each later commit that touches that file, for a character its author never typed. Replaying 300 commits of one large CLI project as pull-request checks, 6 of 299 commits would have failed this way: 3 for U+200B ZERO WIDTH SPACE in the changelog, 2 for a byte-order mark inside a bundled-licence file and 1 for a test file. None of the 6 findings was on a line the commit changed.
 
 - **See it:** `printf -- '- \u200B\u200B**Experimental:** todos\n' | text-inspect` prints `warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)`.
 - **Do:** fail a pull request only for findings on lines it adds, which `git diff -U0 BASE...HEAD` lists, and report the rest as a count so they can be fixed in their own commit.
-
-### Most characters a repository scan refuses are there on purpose
-
-Checking about 30,000 tracked files in 12 repositories, ten of them large open-source projects, with `source@1` refused 35 files. 27 held their characters on purpose: test fixtures and snapshots (12), captured logs (8), licence texts with form feeds (5) and source files that test such characters (2). The other 8 were documentation and notes: 2 with U+FE0F after an emoji, and 6 with a zero-width space, word joiner, variation selector, ideographic space or direction override.
-
-- **See it:** run the CI recipe over your own repository and sort the refused paths by directory.
-- **Do:** exclude fixtures, snapshots, licences and logs by pathspec, then read what remains: it is short, and it is where real debris is. [Scan a repository in CI](../text-policy/docs/recipes.md#scan-a-repository-in-ci)
 
 ### A byte-order mark in the middle of a file comes from concatenation
 
@@ -92,26 +94,26 @@ U+FEFF at the start of a file is a signature that some Windows tools write. In t
 - **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[zero-width-space]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
 - **Do:** strip a leading U+FEFF from each part before you concatenate files. text-inspect reads a leading one as a signature with `--bom strip-encoded-signature` and still reports one inside the text.
 
+### A byte-order mark before `#!` turns a script into a shell script
+
+The kernel runs a script only if its first two bytes are `#!`. With U+FEFF in front, `execve` fails with "Exec format error", and bash then runs the file as a shell script: it reports the first line as a command it cannot find, runs the rest and exits with the status of the last command. A Python script saved with a signature and started from bash is read by bash.
+
+- **See it:** `printf '\uFEFF#!/bin/sh\necho second line ran\n' > bom.sh && chmod +x bom.sh && bash -c ./bom.sh; echo $?` prints `./bom.sh: line 1: #!/bin/sh: No such file or directory`, with an invisible U+FEFF before `#!`, then `second line ran` and `0`. [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html); bash 5.3 manual, [Command Search and Execution](https://www.gnu.org/software/bash/manual/html_node/Command-Search-and-Execution.html)
+- **Do:** save scripts without a signature. `text-inspect --policy source@1` refuses a leading U+FEFF unless you pass `--bom strip-encoded-signature`, so leave that option off for scripts.
+
+### A leading byte-order mark breaks Python's JSON and CSV readers
+
+A file opened with `encoding="utf-8"` keeps a leading U+FEFF as a character. `json.load` then refuses the file with `Unexpected UTF-8 BOM (decode using utf-8-sig)`, although `json.loads` on bytes accepts it. `csv.DictReader` puts it into the first column name, so `row["Name"]` raises `KeyError` while the header looks like `Name`. Python's codec documentation says Microsoft introduced this signature for Notepad.
+
+- **See it:** `printf '\uFEFFName,Age\r\nAda,36\r\n' > b.csv && python3 -c 'import csv; print(list(next(csv.DictReader(open("b.csv", encoding="utf-8", newline="")))))'` prints `['\ufeffName', 'Age']`. [Python 3.14, Encodings and Unicode](https://docs.python.org/3.14/library/codecs.html#encodings-and-unicode)
+- **Do:** open text files that may come from Windows tools with `encoding="utf-8-sig"`, which drops a leading signature and otherwise reads UTF-8.
+
 ### Test snapshots and captured logs hold terminal escape sequences
 
 Snapshot tests of terminal programs store their output, and in two large projects those files hold `ESC ] 8` hyperlink sequences and colour codes; captured logs hold colour codes and carriage returns. `cat` on such a file sends the sequences to your terminal, which acts on them: it can set the window title, change colours or move the cursor.
 
 - **See it:** `printf 'ok \033]0;owned\007 done\n' > t.log && text-inspect target terminal-output t.log` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `cat -v t.log` shows the sequence as `^[]0;owned^G`.
 - **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#fidelity-and-display)
-
-### About 1 in 100 tracked files is larger than 128 KiB
-
-Of 30,573 tracked files in the same 12 repositories, 288 (0.9%) were larger than 131,072 bytes: the median of those was 217 KiB and the largest 5.4 MB. Most were source files; the rest were mostly data such as JSON, CSV and lock files. A checker with a small default input cap stops on them, so a CI run fails on files nobody changed.
-
-- **See it:** `git ls-files -z | xargs -0 du -b 2>/dev/null | awk '$1 > 131072' | wc -l`.
-- **Do:** set the input cap for CI explicitly. text-inspect's default `--input-bytes` is 131,072; a larger file is not evaluated and the run exits 3. [Caps](../text-policy/docs/inspector.md#caps)
-
-### `git ls-files` lists entries that cannot be read as files
-
-`git ls-files` lists the index, not the working tree. That includes symbolic links, a link to a directory among them, links whose target is missing, and files deleted from the working tree but not yet from the index. A loop that opens every listed path fails on each.
-
-- **See it:** in a repository with a tracked link to a directory and a deleted file, `git ls-files -z | text-inspect --files-from - --null` prints `cannot read "skills" (Is a directory (os error 21))` and `cannot read "gone.md" (No such file or directory (os error 2))`, and exits 2.
-- **Do:** list existing regular text files with `git grep -I -l -z -e ''`, which skips links, deleted files, binary files and empty files.
 
 ### U+2028 ends a line in JavaScript source
 
@@ -193,33 +195,3 @@ In MySQL, `utf8` is a deprecated alias for `utf8mb3`, which holds only character
 
 - **See it:** `printf '\u00E9\u00E9 \u200B\n' > col.txt && rg --column "$(printf '\u200B')" col.txt` prints `1:6:`, and `text-inspect col.txt` prints `col.txt:1:4:`. [LSP 3.17, position encodings](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
 - **Do:** state the unit wherever you print or accept a column, and convert at the boundary. [Coordinates](../text-policy/docs/design.md#coordinates)
-
-## Packaging and runtimes
-
-### A Rust program reads a closed stdin as empty and writes to a closed stdout without error
-
-At startup, Rust's runtime on Unix reopens a closed standard descriptor on `/dev/null`, so that no file the program opens takes its number. Its standard streams also treat the error for a closed descriptor as success. So `prog <&- >&-` reads zero bytes and reports every write as done.
-
-- **See it:** `sanitize_standard_fds` in [std's Unix startup](https://github.com/rust-lang/rust/blob/1.95.0/library/std/src/sys/pal/unix/mod.rs) and `handle_ebadf` in [std's stdio.rs](https://github.com/rust-lang/rust/blob/1.95.0/library/std/src/io/stdio.rs), Rust 1.95.0.
-- **Do:** if a closed stdout must be an error, detect it yourself. The runtime opens `/dev/null` read-write, while a shell's `> /dev/null` opens it write-only, so on Linux text-inspect checks `/proc/self/fdinfo/1`, in `closed_at_start` in [text-inspect.rs](../text-policy/src/bin/text-inspect.rs).
-
-### Under WASI, `std::process::id` panics and permissions cannot change
-
-On `wasm32-wasip1`, Rust's `std::process::id()` panics with `unsupported`, so a temporary file named after the process ID stops the program. WASI preview 1 has no call to change permissions: `std::fs::set_permissions` returns `Function not implemented (os error 52)` under Node, so a tool that replaces a file cannot keep its mode. And Node's own documentation says its WASI file system sandbox can be escaped and must not be relied on to run untrusted code.
-
-- **See it:** `getpid` in [std's WASI os.rs](https://github.com/rust-lang/rust/blob/1.95.0/library/std/src/sys/pal/wasi/os.rs), Rust 1.95.0; [Node.js 24 WASI documentation](https://nodejs.org/docs/latest-v24.x/api/wasi.html).
-- **Do:** name temporary files with a counter that skips names in use, as `Temporary::beside` in [write.rs](../text-policy/src/bin/inspector/write.rs) does. Ship native binaries where a tool replaces files.
-
-### A shared library built on a current Linux needs glibc 2.34, and a static binary needs nothing
-
-A library that Python loads must use the interpreter's C library. Built on a current Ubuntu, a Rust `cdylib` asks for `GLIBC_2.34` symbols such as `pthread_key_create`, which glibc moved into libc in 2.34, so RHEL 8 and its rebuilds, with glibc 2.28, cannot load it. That is why wheels carry `manylinux` or `musllinux` tags, and PyPI refuses a plain `linux_x86_64` wheel. A statically linked musl executable uses no C library at all and runs on glibc and musl systems alike.
-
-- **See it:** `objdump -T libfoo.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1`. `is_valid_platform_tag` in [PyPI's wheel.py](https://github.com/pypi/warehouse/blob/7dc151045aed016c70239bed93aee5b565e17406/warehouse/utils/wheel.py) rejects `linux_x86_64`; the [manylinux README](https://github.com/pypa/manylinux/blob/main/README.rst) lists `manylinux_2_28` as AlmaLinux 8 based.
-- **Do:** build libraries in a manylinux or musllinux container. A static executable can carry both tags in one wheel, as text-inspect's wheels do. [Run text-inspect from PyPI or npm](../packaging/README.md)
-
-### An npm package that downloads its binary at install breaks under `--ignore-scripts` and pnpm
-
-Some npm packages fetch a native binary in a `postinstall` script. With `--ignore-scripts`, npm runs no package scripts, so the binary never arrives. pnpm 11 runs a dependency's build scripts only when the project allows that package, and by default fails the install until someone decides.
-
-- **See it:** npm's [`ignore-scripts`](https://docs.npmjs.com/cli/v11/using-npm/config#ignore-scripts); pnpm's [build settings](https://pnpm.io/settings/build), `allowBuilds` and `strictDepBuilds`.
-- **Do:** publish one package per platform, list them as `optionalDependencies` with `os` and `cpu` fields, and let a small launcher run the installed one. Nothing runs at install. [Why installing runs no code](../packaging/README.md#why-installing-runs-no-code)
