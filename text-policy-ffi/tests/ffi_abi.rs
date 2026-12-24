@@ -2518,10 +2518,19 @@ type Declared = (String, Vec<(String, String)>, String);
 
 /// The header's statements without comments or preprocessor lines, split at top-level `;`.
 fn header_statements(header: &str) -> Vec<String> {
+    // The WebAssembly allocator, which the header declares for WebAssembly alone, is no native
+    // export: drop its block.
+    let header = match header.split_once("#if defined(__wasm__)\n") {
+        Some((before, after)) => {
+            let tail = after.split_once("#endif\n").map_or("", |(_, tail)| tail);
+            format!("{before}{tail}")
+        }
+        None => header.to_owned(),
+    };
     // An inline helper, such as `tp_abi_compatible`, is not an export: drop it through the `}`
     // that ends its body.
     let mut kept = String::new();
-    let mut rest = header;
+    let mut rest = header.as_str();
     while let Some((before, after)) = rest.split_once("static inline ") {
         kept.push_str(before);
         rest = after.split_once("\n}\n").map_or("", |(_, tail)| tail);
@@ -2843,6 +2852,17 @@ fn the_header_declares_what_the_library_exports() {
         c_functions.len(),
         source.matches("#[unsafe(no_mangle)]").count()
     );
+    // The WebAssembly allocator is declared for WebAssembly alone, and exported there alone.
+    let (_, wasm) = header
+        .split_once("#if defined(__wasm__)\n")
+        .unwrap_or_default();
+    let (wasm, _) = wasm.split_once("#endif\n").unwrap_or_default();
+    for name in ["tp_wasm_alloc", "tp_wasm_dealloc"] {
+        assert!(wasm.contains(&format!(" *{name}(")) || wasm.contains(&format!(" {name}(")));
+        assert!(source.contains(&format!(
+            "#[cfg_attr(target_arch = \"wasm32\", unsafe(export_name = \"{name}\"))]"
+        )));
+    }
     // Every experimental function is a table member under its name without `tp_`, and nothing
     // else is: on a native target none is exported.
     let table = c_structs

@@ -35,8 +35,6 @@ tp_policy_settings_json 1.0
 tp_policy_string 1.0
 tp_policy_with_edition 1.0
 tp_status_name 1.0
-tp_wasm_alloc 1.0
-tp_wasm_dealloc 1.0
 tp_experimental_v7_t.admission_checks_not_run experimental-7
 tp_experimental_v7_t.admission_finding_count experimental-7
 tp_experimental_v7_t.admission_finding experimental-7

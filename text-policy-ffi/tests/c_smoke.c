@@ -630,11 +630,6 @@ int main(void) {
         check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
     }
 
-    /* 10. WASM allocator sanity check. */
-    uint8_t *z = tp_wasm_alloc(0);
-    check(z != NULL && (((uintptr_t)z) % 8u) == 0u, "wasm alloc(0) aligned non-null");
-    tp_wasm_dealloc(z, 0);
-
     tp_policy_free(policy);
     return 0;
 }

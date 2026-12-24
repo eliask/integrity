@@ -307,8 +307,12 @@ int main(void) {
         fputc('\n', stderr);
         return 1;
     }
-    tp_options_t options = TP_OPTIONS_INIT;
-    tp_policy_options_for_input(policy, 4096, &options); /* from the longest value the field takes */
+    tp_options_t options = TP_OPTIONS_INIT; /* sized from the longest value the field takes */
+    if (tp_policy_options_for_input(policy, 4096, &options) != TP_STATUS_OK) {
+        fprintf(stderr, "no caps for this policy\n");
+        tp_policy_free(policy);
+        return 1;
+    }
     const char *values[] = {"  Caf\xc3\xa9 de Paris  ", "Caf\xc3\xa9\xe2\x80\xae"};
     for (size_t i = 0; i < 2; i++) {
         TpAdmission *admission = NULL;
@@ -518,7 +522,7 @@ Admission is a stable ABI with a major and a minor version, now 1.0; findings, i
 
 **Growable structs.** Every stable struct you pass in or out starts with `uint32_t size`, which its `_INIT` macro sets to `sizeof` the struct your header declares: `TP_OPTIONS_INIT`, `TP_POLICY_ERROR_INIT`, `TP_VIOLATION_INIT`, `TP_DIAGNOSTIC_INIT` and `TP_REFUSAL_INFO_INIT`. The library reads and writes only the members within that size, so a program built against 1.0 keeps working with a 1.2 library whose structs have grown. A struct the library reads, `tp_options_t`, gives a member your size leaves out its default, and refuses a nonzero member past what the library knows with `UNSUPPORTED`, because it cannot honor it; a struct the library writes keeps your values past what it knows. A size below the struct's first published size, its size in 1.0, such as a zeroed struct, is `INVALID_ARGUMENT`. Structs have the target's natural C layout: use `sizeof` and `offsetof`, never a packed copy, and store nothing in their padding. The experimental `tp_finding_t` and inspection request have no `size`: their layout is exact for the tier, and their initializers only set defaults.
 
-**Open constants.** A later minor version can add a status, an outcome, a policy error kind, a stage, a reason kind, a location kind or a check. Treat a status you do not know as a failure with no result, and an outcome you do not know as no decision; a policy error kind as invalid unless `tp_policy_error_is_unavailable()` says otherwise; and a reason or location kind as part of the refusal, showing its range and its `reason_id` as given. A pinned policy string's record never changes, so a value its reader does not know, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown.
+**Open constants.** A later minor version can add a status, an outcome, a policy error kind, a stage, a reason kind, a location kind, an encoding, an offset unit, a length unit or a check. Treat a status you do not know as a failure with no result, and an outcome you do not know as no decision; a policy error kind as invalid unless `tp_policy_error_is_unavailable()` says otherwise; a reason or location kind as part of the refusal, showing its range and its `reason_id` as given; an encoding or offset unit in `tp_refusal_info_t` as an input form you cannot convert, showing ranges as given; a limit's unit by the name the record's JSON gives it; and a `TP_CHECK_` bit as a check still unrun. A constant you pass that the library does not know, such as a later version's encoding, is `INVALID_ARGUMENT`. A pinned policy string's record never changes, so a value its reader does not know, such as a rule ID, a reason, a cause, a match kind, a class or a tag, can come only from a policy string that names an edition or definition newer than the reader. The outcome and the accepted text are still valid; only the explanation is unknown.
 
 **Library names.** The packaged shared library's name carries its major version, so two majors can be installed side by side and a program never loads one it was not built for. On Linux the package's library is `libtext_policy_ffi.so.1`, its SONAME, and `libtext_policy_ffi.so` links to it for the linker. The version check protects struct members, so a program built for 1.0 runs on a later 1.x library; it cannot protect functions. A program that calls a function added in 1.N needs a library of at least 1.N to load at all: the dynamic loader refuses a library without the function before `main` runs, so the check never gets to say why. State the minor version your program needs beside its other dependencies. A library from a plain `cargo build` has no SONAME: a program linked against it loads it as `libtext_policy_ffi.so`, whatever its major version, so ship the package. On macOS it will be `libtext_policy_ffi.1.dylib` with that install name, and on Windows `text_policy_ffi-1.dll` with an import library of the same name; neither is built or tested yet.
 
@@ -608,7 +612,7 @@ To replay the ledger, take consecutive records with the same `rule` as one pass:
 | --- | --- |
 | `at` | The stage that failed: `{"stage":"ingress"}`, `{"stage":"candidate"}`, `{"stage":"output"}`, or `{"rule":"id","stage":"repair"}` for a repair pass. A refusal reports only that stage's violations. |
 | `counts` | The exact number of violations of each subject that has any, in this order: `{"kind":"encoding"}`; each `{"kind":"rule","rule":"id"}` in catalogue order, with `{"kind":"repertoire"}` just before `mixed-script-words@1`; then each `{"direction":X,"kind":"limit","unit":U}` with `X` `max` or `min`, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`. |
-| `diagnostic` | Present only when asked for (`diagnostic` nonzero in C, `diagnostic=True` in Python, `{ diagnostic: true }` in JavaScript), at a `candidate` or `output` refusal, and when the text fits the output cap: `{"at":P,"text":"..."}`, the value that failed at that stage. Python gives `None` and JavaScript `null` when it is absent. It is evidence for a reviewer, never accepted text: storing it would store what the policy refused. |
+| `diagnostic` | Present only when asked for (`keep_refused_text` nonzero in C, `diagnostic=True` in Python, `{ diagnostic: true }` in JavaScript), at a `candidate` or `output` refusal, and when the text fits the output cap: `{"at":P,"text":"..."}`, the value that failed at that stage. Python gives `None` and JavaScript `null` when it is absent. It is evidence for a reviewer, never accepted text: storing it would store what the policy refused. |
 | `ingress` | The input's form, as in a pass: `encoding`, the `offset_unit` every violation's location counts in, and `consumed_signature`. Python adds `ingress` to `Refused`, and JavaScript to the result. |
 | `violations` | The first 64 violations in order. `total` counts all of them, and `truncated` is true when some are left out. |
 
@@ -771,7 +775,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom` | Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone |
 | `tp_policy_builder_message(builder, buf, cap, len)` | Why the most recent setter call was refused; nothing after one that succeeded |
 | `tp_policy_builder_build(builder, policy)` | Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out |
-| `tp_admit_bytes(policy, encoding, input, len, options, diagnostic, admission)`, `tp_admit_utf16(...)` | Admit a value |
+| `tp_admit_bytes(policy, encoding, input, len, options, keep_refused_text, admission)`, `tp_admit_utf16(...)` | Admit a value; `options` is required, and `NULL` is `INVALID_ARGUMENT` |
 | `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`; treat any other value as no decision |
 | `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
 | `tp_admission_refusal_info(admission, info)` | How many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, the input's encoding and offset unit, and the consumed byte-order mark's length; `UNSUPPORTED` for a pass |
@@ -785,7 +789,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `x->check_bytes`, `x->check_utf16` | Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"ingress":I,"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
 | `x->scalar_name(edition, len, scalar, buf, cap, len)` | Experimental: write a scalar's name under an installed edition, such as `LATIN SMALL LETTER E WITH ACUTE`, at most 128 bytes; `UNSUPPORTED` for an edition the library does not install, `INVALID_ARGUMENT` for a surrogate or a value above U+10FFFF |
 | `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free` | Free a handle; `NULL` does nothing |
-| `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | WebAssembly hosts' allocator |
+| `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | A WebAssembly module's allocator, for its host; declared only when compiling for WebAssembly, and not exported by a native library |
 
 ### Handles and ownership
 
@@ -806,11 +810,11 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 
 - A result owns its text, so the input and the policy can be freed or reused once the call returns. `NULL` is a safe no-op for every free function. Borrowed bytes have no NUL terminator, and an empty borrowed text may come with any pointer: test its length first. Handles and the table belong to the library that made them.
 - Inputs are pointer and length and may contain NUL bytes; `TP_STR(s)` gives both for a NUL-terminated string, and needs `<string.h>`. A pointer may be `NULL` only when its length is zero, and UTF-16 units must be 2-byte aligned.
-- Every call that writes text into your buffer, JSON, a name, a description, a builder message or a diagnostic, writes all of it or nothing. Call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len` and writes nothing. Then call it with a buffer of that length, and it returns `OK`. Any other status leaves the buffer unchanged and `*out_len` 0. Write out exactly `*out_len` bytes, never a NUL-terminated string. A diagnostic, `tp_diagnostic_t`, reports the same in its `status` and `len`, and never changes the status of the call it belongs to.
+- Every call that writes text into your buffer, JSON, a name, a description, a builder message or a diagnostic, writes all of it or nothing. To measure, call it with no buffer, `NULL` and capacity 0: it returns `BUFFER_TOO_SMALL` with the length in `*out_len`, then `OK` when you call it again with a buffer of that length. An empty text, such as the builder's message after a setter succeeded, fits in 0 bytes, so measuring it returns `OK` with length 0 at once. Any other status leaves the buffer unchanged and `*out_len` 0. Write out exactly `*out_len` bytes, never a NUL-terminated string. A diagnostic, `tp_diagnostic_t`, reports the same in its `status` and `len`, and never changes the status of the call it belongs to.
 - Discriminants are `uint32_t` constants, never C enums, and zero is never valid: an outcome of 0 is `TP_OUTCOME_INVALID`, and a zero action, unit or BOM mode is `INVALID_ARGUMENT`.
 - A `TpPolicy` is immutable and can be shared across threads; free it after every use has returned. A builder, an admission, an inspection, a review or a cleaning belongs to one thread at a time, readers included ([Threads](#what-stays-fixed)).
 - Every stable struct you pass starts from its `_INIT` macro, which sets its `size` ([Growable structs](#what-stays-fixed)).
-- WebAssembly hosts allocate with `tp_wasm_alloc(size)`, which returns 8-byte aligned memory, a non-null sentinel for size 0, or `NULL`, and free with `tp_wasm_dealloc(ptr, size)`. Any call can grow memory, so take views of `memory.buffer` again after each call.
+- A WebAssembly host allocates in the module with `tp_wasm_alloc(size)`, which returns 8-byte aligned memory, a non-null sentinel for size 0, or `NULL`, and free with `tp_wasm_dealloc(ptr, size)`. Any call can grow memory, so take views of `memory.buffer` again after each call.
 
 ## Python reference
 

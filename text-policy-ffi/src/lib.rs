@@ -1819,7 +1819,7 @@ pub unsafe extern "C" fn tp_policy_builder_free(builder: *mut TpPolicyBuilder) {
     unsafe { free_handle(builder) }
 }
 
-/// Admit `input` under `policy`, keeping the refused text when `diagnostic` asks for it.
+/// Admit `input` under `policy`, keeping the refused text when `keep_refused_text` asks for it.
 ///
 /// # Safety
 /// `policy` and `options` must be `NULL` or valid for reads for the call.
@@ -1827,14 +1827,14 @@ unsafe fn admit(
     policy: *const TpPolicy,
     input: Result<Input<'_>, TpStatus>,
     options: *const tp_options_t,
-    diagnostic: u8,
+    keep_refused_text: u8,
 ) -> Result<*mut TpAdmission, TpStatus> {
     // SAFETY: Upheld by the caller.
     let Some(policy) = (unsafe { policy.as_ref() }) else {
         return Err(TP_STATUS_INVALID_ARGUMENT);
     };
     // SAFETY: Upheld by the caller.
-    let options = unsafe { options_from_ffi(options) }?.with_diagnostic(diagnostic != 0);
+    let options = unsafe { options_from_ffi(options) }?.with_diagnostic(keep_refused_text != 0);
     let input = input?;
     let admission = policy
         .policy
@@ -1866,7 +1866,7 @@ pub unsafe extern "C" fn tp_admit_bytes(
     input_ptr: *const u8,
     input_len: usize,
     options: *const tp_options_t,
-    diagnostic: u8,
+    keep_refused_text: u8,
     out_admission: *mut *mut TpAdmission,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
@@ -1875,7 +1875,7 @@ pub unsafe extern "C" fn tp_admit_bytes(
             let input = slice_from_raw_bytes(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
-            admit(policy, input, options, diagnostic)
+            admit(policy, input, options, keep_refused_text)
         })
     }
 }
@@ -1892,7 +1892,7 @@ pub unsafe extern "C" fn tp_admit_utf16(
     units_ptr: *const u16,
     units_len: usize,
     options: *const tp_options_t,
-    diagnostic: u8,
+    keep_refused_text: u8,
     out_admission: *mut *mut TpAdmission,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
@@ -1901,7 +1901,7 @@ pub unsafe extern "C" fn tp_admit_utf16(
             let input = slice_from_raw_u16(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
-            admit(policy, input, options, diagnostic)
+            admit(policy, input, options, keep_refused_text)
         })
     }
 }
@@ -3674,11 +3674,12 @@ pub extern "C" fn tp_experimental_api(requested_version: u32) -> *const c_void {
     }
 }
 
-/// WebAssembly linear-memory allocator keeping 8-byte alignment.
+/// WebAssembly linear-memory allocator keeping 8-byte alignment, exported by a WebAssembly
+/// module alone: the header declares it only when compiling for WebAssembly.
 ///
 /// Returns a valid non-null 8-byte aligned pointer for `size == 0`, and returns `NULL`
 /// on overflow or allocation failure without aborting.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "tp_wasm_alloc"))]
 pub extern "C" fn tp_wasm_alloc(size: usize) -> *mut u8 {
     catch_unwind(AssertUnwindSafe(|| {
         if size == 0 {
@@ -3699,7 +3700,7 @@ pub extern "C" fn tp_wasm_alloc(size: usize) -> *mut u8 {
 /// # Safety
 /// `ptr` must be `NULL`, the zero-size sentinel returned for `size == 0`, or a live pointer
 /// returned by `tp_wasm_alloc(size)` with the exact same `size`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "tp_wasm_dealloc"))]
 pub unsafe extern "C" fn tp_wasm_dealloc(ptr: *mut u8, size: usize) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if ptr.is_null() || size == 0 {

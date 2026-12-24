@@ -138,10 +138,15 @@ def header_version(header: str) -> Version:
 # Reading the header ------------------------------------------------------------------------
 
 
+# The WebAssembly allocator, which only a WebAssembly module exports and the header declares only
+# for WebAssembly: not part of the native ABI these tables hold.
+WASM_ONLY = re.compile(r"^#if defined\(__wasm__\)\n.*?^#endif\n", re.M | re.S)
+
+
 def statements(code: str) -> list[str]:
-    """The C statements of `code`, without comments, preprocessor lines and inline helpers, split
-    at top-level `;` with whitespace collapsed."""
-    kept, rest = [], code
+    """The C statements of `code`, without comments, preprocessor lines, the WebAssembly-only block
+    and inline helpers, split at top-level `;` with whitespace collapsed."""
+    kept, rest = [], WASM_ONLY.sub("", code)
     while "static inline " in rest:
         before, after = rest.split("static inline ", 1)
         kept.append(before)

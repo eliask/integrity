@@ -116,9 +116,16 @@ extern "C" {
  * publish nothing; an unknown policy error kind is invalid unless
  * `tp_policy_error_is_unavailable()` returns 1; an unknown stage, reason or
  * location kind still belongs to a refusal, so show its range and its
- * `reason_id` as given. A pinned policy string never produces a value its
- * reader's library does not know, so unknown values come only from strings
- * that name a newer edition or definition.
+ * `reason_id` as given; an unknown `tp_encoding_t` or `tp_offset_unit_t` in
+ * `tp_refusal_info_t` is an input form you cannot name, so show its ranges as
+ * given rather than convert them; an unknown `tp_unit_t` of a limit violation
+ * is a unit you cannot name, so show its numbers with the `unit` the record's
+ * JSON spells; and an unknown `TP_CHECK_` bit is a check you cannot name, so
+ * say that checks remain unrun. A value you pass that this library does not
+ * know, such as a later version's encoding, is `TP_STATUS_INVALID_ARGUMENT`.
+ * A pinned policy string never produces a value its reader's library does not
+ * know, so unknown values come only from strings that name a newer edition or
+ * definition, or from calls a later version adds.
  *
  * Ownership and lifetimes:
  *
@@ -216,9 +223,9 @@ extern "C" {
  * `TP_OUTCOME_REFUSE` is a refusal; any other status or outcome means no
  * decision: withhold the text. A failed admission leaves no handle. Never
  * retry a capacity failure with automatically growing caps: size the caps
- * from what the application accepts. A cap above 4294967295 counts as
- * 4294967295; for an inexact capacity failure, the cap plus one is a lower
- * bound on what was needed.
+ * from what the application accepts. An input or output cap above 4294967295
+ * counts as 4294967295, and the storage cap counts as given; for an inexact
+ * capacity failure, the cap plus one is a lower bound on what was needed.
  *
  * Zero is never a valid discriminant: an outcome of 0 is invalid, a zero
  * action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`, and a
@@ -229,8 +236,11 @@ extern "C" {
  * code unit), output (the UTF-8 length of each text the call produces) and
  * working storage. Input and output caps above 4294967295 count as 4294967295,
  * the most this implementation addresses; a larger input is refused before it
- * is read. `tp_options_for_max_input(M)` with `B = min(M, 4294967295)` gives
- * input `B`, output `min(4B, 4294967295)` and storage `72B + 65536`;
+ * is read. The storage cap is never clamped. Every call that takes a
+ * `tp_options_t *` needs one: `NULL` is `TP_STATUS_INVALID_ARGUMENT`, since no
+ * caps are a default. `tp_options_for_max_input(M)` with
+ * `B = min(M, 4294967295)` gives input `B`, output `min(4B, 4294967295)` and
+ * storage `72B + 65536`;
  * `tp_policy_options_for_input()` lowers the output cap for a policy that
  * repairs nothing. A cap is not part of a policy: any caps that let a call
  * finish give the same result.
@@ -251,13 +261,15 @@ extern "C" {
  * edition or definition newer than the reader, and the outcome and accepted
  * text stay valid. Show it as given.
  *
- * WebAssembly: `tp_wasm_alloc()` returns 8-byte aligned memory (a non-null
- * aligned sentinel for size 0) or `NULL`; free it with `tp_wasm_dealloc()` and
- * the same size. Re-read linear-memory views after any call, since a call can
- * grow memory. A WebAssembly module also exports the experimental calls by
- * their `tp_` names, for JavaScript; it exports them exactly when
- * `tp_experimental_api(7)` is not `NULL`. On WebAssembly `size_t` and pointers
- * are 4 bytes, so struct sizes differ from LP64: use `sizeof`.
+ * WebAssembly: a module, and only a module, exports `tp_wasm_alloc()`, which
+ * returns 8-byte aligned memory (a non-null aligned sentinel for size 0) or
+ * `NULL`, and `tp_wasm_dealloc()`, which frees it given the same size; this
+ * header declares them only when compiling for WebAssembly. Re-read
+ * linear-memory views after any call, since a call can grow memory. A
+ * WebAssembly module also exports the experimental calls by their `tp_`
+ * names, for JavaScript; it exports them exactly when `tp_experimental_api(7)`
+ * is not `NULL`. On WebAssembly `size_t` and pointers are 4 bytes, so struct
+ * sizes differ from LP64: use `sizeof`.
  */
 
 #define TP_ABI_VERSION_MAJOR UINT32_C(1)
@@ -578,13 +590,14 @@ tp_status_t tp_explain(
  * short form such as `prose@1:any`; build a policy with `tp_policy_builder_*`
  * instead.
  *
- * On success, writes an owned handle to `*out_policy`, zeroes `*out_error`
- * (if non-null) and returns `TP_STATUS_OK`. On a refused string, sets
- * `*out_policy = NULL`, writes the kind of defect and its byte range in the
- * input to `*out_error` (when non-null) and the words to `*diagnostic` (when
- * non-null), and returns `TP_STATUS_POLICY_ERROR`. The words name the defect
- * and end with its byte range, `(bytes START..END)`; for an unknown ID or
- * edition they name the ID, and for an edition the installed editions too.
+ * On success, writes an owned handle to `*out_policy`, clears `*out_error`
+ * (if non-null) to kind 0 and empty ranges, keeping its `size`, and returns
+ * `TP_STATUS_OK`. On a refused string, sets `*out_policy = NULL`, writes the
+ * kind of defect and its byte range in the input to `*out_error` (when
+ * non-null) and the words to `*diagnostic` (when non-null), and returns
+ * `TP_STATUS_POLICY_ERROR`. The words name the defect and end with its byte
+ * range, `(bytes START..END)`; for an unknown ID or edition they name the ID,
+ * and for an edition the installed editions too.
  */
 tp_status_t tp_policy_parse(
     const uint8_t *str_ptr,
@@ -776,9 +789,9 @@ void tp_policy_builder_free(TpPolicyBuilder *builder);
  * returns `TP_STATUS_UNSUPPORTED`; use `tp_admit_utf16()` for native code units.
  *
  * `input_ptr` may be `NULL` only when `input_len == 0`. `options` caps the
- * call. `diagnostic` nonzero asks a refusal at the candidate or the output to
- * keep the refused text at that stage in its JSON; one longer than the output
- * cap is left out. It is never accepted text.
+ * call. `keep_refused_text` nonzero asks a refusal at the candidate or the
+ * output to keep the refused text at that stage as its record's `diagnostic`;
+ * one longer than the output cap is left out. It is never accepted text.
  * On success, `*out_admission` receives an owned handle whose outcome is
  * `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`. A cap the call needs more than
  * returns its status (`TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY`
@@ -790,7 +803,7 @@ tp_status_t tp_admit_bytes(
     const uint8_t *input_ptr,
     size_t input_len,
     const tp_options_t *options,
-    uint8_t diagnostic,
+    uint8_t keep_refused_text,
     TpAdmission **out_admission
 );
 
@@ -805,7 +818,7 @@ tp_status_t tp_admit_utf16(
     const uint16_t *units_ptr,
     size_t units_len,
     const tp_options_t *options,
-    uint8_t diagnostic,
+    uint8_t keep_refused_text,
     TpAdmission **out_admission
 );
 
@@ -1348,8 +1361,10 @@ static inline const tp_experimental_v7_t *tp_experimental_v7(void) {
     return (const tp_experimental_v7_t *)tp_experimental_api(UINT32_C(7));
 }
 
+#if defined(__wasm__)
 /*
- * WebAssembly linear-memory allocator with 8-byte alignment.
+ * WebAssembly linear-memory allocator with 8-byte alignment, which a native
+ * library does not export.
  * For `size == 0`, returns a valid non-null 8-byte aligned sentinel pointer.
  * Returns `NULL` on overflow or allocation failure without aborting.
  */
@@ -1360,6 +1375,7 @@ uint8_t *tp_wasm_alloc(size_t size);
  * Safe no-op when `ptr == NULL` or `size == 0`.
  */
 void tp_wasm_dealloc(uint8_t *ptr, size_t size);
+#endif
 
 #ifdef __cplusplus
 }
