@@ -201,6 +201,8 @@ Pick the unit from the interface that stores or shows the text, not from the lan
 | UTF-16 code units | `Utf16Units` | JavaScript `s.length`; HTML `maxlength`; Java `String.length()`; C# `string.Length`; SQL Server `nvarchar(n)`, which counts byte pairs |
 | Characters as a reader perceives them | `Graphemes` | Swift `String.count`; JavaScript `Intl.Segmenter` with `granularity: "grapheme"`; a visible character limit in a form |
 
+MySQL's `utf8mb3`, the older `utf8`, stores only characters up to U+FFFF, so it refuses or cuts an emoji whatever the count; no unit or rule checks for it. Use `utf8mb4`, or refuse characters above U+FFFF where the adapter writes to the column.
+
 NFC changes counts in both directions: it composes, decomposes and reorders. Of 997 Hindi sentences in the multilingual corpus, 90 change under NFC and 88 grow, because NFC decomposes the nukta letters U+0958 to U+095F into a letter and U+093C. Limits count the accepted text, after NFC, so set them on what the destination receives. [Normalization and lines](policies.md#normalization-and-lines)
 
 A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` for each bound the output violates, a maximum and a minimum at once included. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
