@@ -1,6 +1,6 @@
 # Field notes: what text does in practice
 
-These are facts about real text that surprised us while building and field-testing text-policy, each with a way to see it for yourself and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check or a command-line tool. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it.
+These are facts about real text that surprised us while building and field-testing text-policy, each with a way to see it for yourself and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check or a command-line tool. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it, and [hidden-text techniques](hidden-text-techniques.md) lists the ways text is hidden from language models and reviewers, with what a character check closes.
 
 An entry belongs here if it is about how text behaves in practice, in its characters, encodings, normalization, rendering, input or what it does at a destination, and would surprise a careful developer. Facts about one tool's defaults, repository statistics, general git, CI or runtime gotchas and packaging belong elsewhere.
 
@@ -12,8 +12,8 @@ The commands are for bash or zsh, whose `printf` understands `\uXXXX` and `\UXXX
 
 U+FE0F VARIATION SELECTOR-16 asks for the emoji form of a character that also has a text form, and Unicode lists those characters in `emoji-variation-sequences.txt`. Real text puts it after emoji that have only one form: the README title of a large open-source project is U+1F99C PARROT, U+FE0F, U+1F517 LINK SYMBOL. A check that refuses every selector outside the registered list refuses that README.
 
-- **See it:** `grep -c '^1F99C' emoji-variation-sequences.txt` prints `0` for the [Unicode 18.0 file](../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt), which does list U+2764 HEAVY BLACK HEART. `printf '# \U0001F99C\uFE0F Parrot\n' | text-inspect --policy source@1` prints `error[invisibles@1]: U+FE0F VARIATION SELECTOR-16`, while `printf '# \u2764\uFE0F Heart\n' | text-inspect --policy source@1` prints `requirements met`.
-- **Do:** accept one U+FE0E or U+FE0F directly after any character with the `Emoji` property. One selector after an emoji hides less than two bits (U+FE0E, U+FE0F or none), within the limit every checker already has (see [hidden text](#hidden-text-needs-only-tag-characters-or-variation-selectors)). text-policy's `source@1` still refuses it, and accepting it is the planned fix. [Invisibles and format characters](../text-policy/docs/policies.md#invisibles-and-format-characters)
+- **See it:** `grep -c '^1F99C' emoji-variation-sequences.txt` prints `0` for the [Unicode 18.0 file](../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt), which does list U+2764 HEAVY BLACK HEART. `printf '# \U0001F99C\uFE0F Parrot\n' | text-inspect --policy source@1` prints `requirements met`, while a second selector, `printf '# \U0001F99C\uFE0F\uFE0F Parrot\n' | text-inspect --policy source@1`, is refused with `error[invisibles@1]: U+FE0F VARIATION SELECTOR-16`.
+- **Do:** accept one U+FE0E or U+FE0F directly after any character with the `Emoji` property. One selector after an emoji hides less than two bits (U+FE0E, U+FE0F or none), within the limit every checker already has (see [hidden text](#hidden-text-needs-only-tag-characters-or-variation-selectors)). text-policy accepts one selector after an emoji and refuses a chain of two or more. [Invisibles and format characters](../text-policy/docs/policies.md#invisibles-and-format-characters)
 
 ### Persian and Bengali spell ordinary words with invisible joiners
 
@@ -40,8 +40,8 @@ A mixed-script check looks for one word that mixes scripts. `\u0430\u0440\u0440\
 
 U+3164 HANGUL FILLER and the other Hangul fillers have the `Default_Ignorable_Code_Point` property, so a renderer may show nothing. U+2800 BRAILLE PATTERN BLANK and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD are ordinary symbols that draw nothing. Each is used for names that look empty, and a "not blank" check that only trims whitespace accepts all of them.
 
-- **See it:** `printf '\u3164' | text-inspect --policy label@1` and `printf '\u2800' | text-inspect --policy label@1` are refused; `printf '\U0001D159' | text-inspect --policy label@1` prints `requirements met`. [Default-ignorable list](../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
-- **Do:** refuse a name whose every character is whitespace, default-ignorable or one of these blank symbols. text-policy's `label@1` refuses the first two and misses U+1D159. [Blank-only fields](failure-classes.md#hidden-whitespace); [Braille blanks](../text-policy/docs/policies.md#braille-blanks)
+- **See it:** `printf '\u3164' | text-inspect --policy label@1`, `printf '\u2800' | text-inspect --policy label@1` and `printf '\U0001D159' | text-inspect --policy label@1` are each refused, the last with `blank field: U+1D159 MUSICAL SYMBOL NULL NOTEHEAD`. [Default-ignorable list](../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
+- **Do:** refuse a name whose every character is whitespace, default-ignorable or one of these blank symbols. text-policy's `label@1` refuses all three, taking the blank symbols from what the Unicode Standard says displays as empty space. [Blank-only fields](failure-classes.md#hidden-whitespace); [Blank characters that are not spaces](../text-policy/docs/policies.md#blank-characters-that-are-not-spaces)
 
 ### Hidden text needs only tag characters or variation selectors
 
@@ -54,8 +54,8 @@ The tag characters U+E0020 to U+E007F mirror ASCII and display as nothing, so a 
 
 U+00B4 ACUTE ACCENT is a spacing symbol; the tone mark that belongs on a letter is U+0301 COMBINING ACUTE ACCENT. 10 of 997 Yoruba sentences in FLORES-200 type U+00B4 after a letter, as in U+1EB9 U+00B4, so a search for the correctly spelled word misses them. NFKC makes it worse: it turns U+00B4 into a space followed by U+0301, which then sits on the space.
 
-- **See it:** `printf '\u1EB9\u00B4\n' | text-inspect` prints `no inspection warnings`. [U+00B4 in UnicodeData.txt](../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) maps it to `<compat> 0020 0301`.
-- **Do:** in fields for languages written with tone marks, replace a letter followed by U+00B4 with the letter and U+0301, then apply NFC. text-policy has no rule for this.
+- **See it:** `printf '\u1EB9\u00B4\n' | text-inspect` prints `no inspection warnings` and only notes `Typography: Compatibility character (1, first U+00B4 ACUTE ACCENT at 1:2)`. [U+00B4 in UnicodeData.txt](../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) maps it to `<compat> 0020 0301`.
+- **Do:** in fields for languages written with tone marks, replace a letter followed by U+00B4 with the letter and U+0301, then apply NFC. text-policy notes the character but has no rule that repairs it.
 
 ### A wrong decoding leaves C1 control characters
 
@@ -91,7 +91,7 @@ A zero-width space pasted into a changelog stays there, invisible, until someone
 
 U+FEFF at the start of a file is a signature that some Windows tools write. In the middle of a file it is almost always a second file appended to the first: in a notices file, a bundled package's licence began with one. There it is an invisible character inside a line, and a check reports it as such.
 
-- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[zero-width-space]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
+- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[joiner]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
 - **Do:** strip a leading U+FEFF from each part before you concatenate files. text-inspect reads a leading one as a signature with `--bom strip-encoded-signature` and still reports one inside the text.
 
 ### A byte-order mark before `#!` turns a script into a shell script
@@ -135,7 +135,7 @@ In GitHub Actions, `${{ github.event.issue.body }}` inside `run:` is pasted into
 
 A carriage return not followed by LF moves a terminal's cursor to the start of the line, and what follows overwrites what was there. CRLF does not hide anything, because the LF moves to the next line first. So a file can show one thing with `cat` and hold another.
 
-- **See it:** `printf 'visible text\rhidden\n'` shows `hiddene text` on a terminal. Plain `text-inspect` only notes `Layout: CR line ending`; `text-inspect --policy source@1` refuses it.
+- **See it:** `printf 'visible text\rhidden\n'` shows `hiddene text` on a terminal. `printf 'visible text\rhidden\n' | text-inspect` prints `warning[lone-carriage-return]: U+000D CARRIAGE RETURN (CR)`, and `text-inspect --policy source@1` refuses it.
 - **Do:** refuse a lone CR in source and in single-line fields, as `controls-except-tab-lf@1` does. [CR and CRLF ambiguity](failure-classes.md#controls-and-layout); [Control characters](../text-policy/docs/policies.md#control-characters)
 
 ### A control character inside a line may stand for a printed character
