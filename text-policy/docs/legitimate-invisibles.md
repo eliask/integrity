@@ -16,7 +16,7 @@ Each writing system has two tables. The first gives each case as its text, with 
 | Deliberate restriction | Legitimate, but outside what the presets are for, so every preset refuses it |
 | Not a documented use | A misuse, or a near miss of a legitimate case |
 
-Repetition in one corpus is not established practice: each FLORES-200 language variety is one translation team's work, so a sequence found in many of its sentences can be one translator's input-method habit. That is why the Kannada, Malayalam, Telugu and Ol Chiki sequences are observed usage.
+Repetition in one corpus is not established practice: each FLORES-200 language variety is one translation team's work, so a sequence found in many of its sentences can be one translator's input-method habit. A spelling becomes established practice only when independent sources use it in the same words, its function is shown, and, where it is contested, a reader of the language confirms it; [the evidence for each observed spelling](#evidence-for-the-observed-spellings) says what is still missing.
 
 The terms: ZWJ is U+200D ZERO WIDTH JOINER, ZWNJ U+200C ZERO WIDTH NON-JOINER, ZWSP U+200B ZERO WIDTH SPACE, WJ U+2060 WORD JOINER, CGJ U+034F COMBINING GRAPHEME JOINER and MVS U+180E MONGOLIAN VOWEL SEPARATOR. A virama is the mark that removes a consonant's inherent vowel in Indic scripts. TUS is The Unicode Standard, version 18.0, linked by chapter; a Unicode Technical Note (UTN) is not normative. Where a source cites a whole sequence, the letters around the invisible character can be ours.
 
@@ -29,6 +29,26 @@ Rows that read differently from their neighbours:
 - **A ZWJ between two joining Arabic letters passes, though two of its IDs end in n.** Between an Arabic letter that joins on both sides and one that joins on its right, a single ZWJ acts as ZWJ ZWNJ ZWJ, for backward compatibility: both letters stay joined and no ligature forms (P5n, P8n, X14). Every preset passes it, as it passes the longer spelling; the IDs are historical.
 - **A byte-order mark inside text is refused, though older text used it as a no-break space.** Until Unicode 3.2, U+FEFF inside text was the only way to keep a line from breaking at a place without a space (X3, X3b); The Unicode Standard now asks for U+2060 WORD JOINER in new text and keeps U+FEFF for the byte-order mark. A byte-order mark left where one file was joined onto another (X3l) looks exactly the same, and no rule can tell the two apart, so every preset refuses it instead of deleting it: use U+2060 where the line must not break, and remove an accidental one. Only a byte-order mark that starts the text is removed, as a signature a paste brought along, never a second one (X3d).
 - **Only one of two zero-width spaces between words is kept.** `prose@1` and `label@1` remove the second of a doubled ZWSP between Southeast Asian words and keep the break (S11, X2); `source@1`, which changes nothing, refuses the second.
+
+## Evidence for the observed spellings
+
+Every preset refuses these spellings and none deletes them: each refusal names the spelling, and suggested cleaning leaves it for a person to judge. No standard, orthographic source or keyboard specification found says what the joiner does in any of them, except the Marathi A ZWJ CANDRA E, which a Government of India contribution to Unicode documents and which every preset now passes (I32). The counts are FLORES-200 dev and devtest sentences and distinct word spellings, and the same spellings in other independently made collections: localization projects, CLDR, and Wikipedia article text, HarfBuzz's 2015 test copy, which predates FLORES-200. A source counts once per lineage, so CLDR and its JSON form are one, and LibreOffice, GNOME and Firefox Kannada, which credit the same translator, may be one too. [Every match with its file and commit](evidence/indic/independent-sources.md) · [What the written sources say](evidence/indic/written-sources.md)
+
+| Spelling | FLORES-200 | Same word elsewhere | Written source |
+| --- | --- | --- | --- |
+| ZWNJ after a virama at the end of a word, Kannada (I38) | 155 spellings in 107 sentences | Wikipedia 121, CLDR 10, LibreOffice 6, Signal 4, GNOME 3 | None; Kannada keyboards and a Kannada normalization profile remove it as doing nothing |
+| The same, Malayalam (I39) | 65 in 54 | Wikipedia 32, Firefox 3, MediaWiki 2, the Universal Declaration of Human Rights 1 | None |
+| The same, Oriya (I40) | 59 in 56 | CLDR 10, Wikipedia 3 | None |
+| The same, Telugu (I41) | 18 in 17 | Wikipedia 14 | None |
+| The same, Bengali and Assamese | 2 in 2 | None | None |
+| The same, Nepali and Sanskrit (X9) | 27 in 39 | None in the same language | None; a Devanagari keyboard types virama and ZWNJ with one key |
+| ZWJ and ZWNJ together after a virama, Kannada (I33) | 100 in 90 | Wikipedia 2 | None; L2/04-279 defines no other ZWNJ function |
+| ZWNJ after a Malayalam chillu, before a letter (I34) or at the end of a word (I42) | 69 in 58, and 17 in 9 | Wikipedia 11 and 5 | None |
+| ZWSP between a virama and a consonant, Telugu (I35) | 42 in 33 | None | None; TUS 12.7 keeps a Telugu virama visible with ZWNJ |
+| ZWNJ after an Ol Chiki letter, at the end of a word (I37, I44) or inside it (I36) | 38 in 38, and 8 in 9 | Firefox 2, and none | None |
+| ZWNJ after a Sinhala vowel sign, once or repeated (I43) | 3 sentences | None | None; the Sri Lankan standard SLS 1134 uses ZWNJ only for stand-alone vowel signs, yansaya and repaya |
+
+What would settle each: for the word-final non-joiners, a function in shaping, segmentation or reading that a reader of the language can explain, since the Kannada, Malayalam and Oriya ones recur across independent sources; for the others, independent use as well.
 
 <!-- BEGIN GENERATED: invisibles-by-writing-system -->
 ## Western and CJK
