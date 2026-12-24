@@ -8,6 +8,7 @@ mod accounting;
 mod admission;
 pub mod catalogue;
 pub mod changes;
+pub mod check;
 mod coordinates;
 pub mod describe;
 mod diagnostics;

@@ -116,7 +116,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
-            (1, 1, 5, "inspection-experimental-3"),
+            (1, 1, 6, "inspection-experimental-3"),
         )
         # The growable structs start with their size, which the binding sets.
         self.assertEqual(ctypes.sizeof(tp.Options), 32)
@@ -1084,6 +1084,51 @@ class TestReference(unittest.TestCase):
         self.assertEqual(len(set(listed)), len(listed), "a parameter is listed twice")
         self.assertEqual(set(listed), named)
 
+    def test_the_tell_the_user_recipe_rejects_every_rule_its_preset_repairs(self) -> None:
+        # A rule the recipe leaves repairing still edits the value silently, as direction-marks@1
+        # did once label@1 began repairing it, so the listed rules must be the catalogue's.
+        text = README.read_text(encoding="utf-8")
+        start = text.index("\n### Tell the user instead of repairing\n")
+        section = text[start : text.index("\n### ", start + 1)]
+        repairing = {
+            preset["id"]: {rule for rule, action in preset["rules"].items() if action == "repair"}
+            for preset in tp.catalogue()["presets"]
+        }
+        listed = re.search(r"For `label@1` these are (.*?), and for `prose@1` (.*?)\.", section, re.S)
+        assert listed, "the recipe no longer lists each preset's repairing rules"
+        self.assertEqual(set(code_spans(listed[1])), repairing["label@1"])
+        self.assertEqual(set(code_spans(listed[2])), repairing["prose@1"])
+
+        (snippet,) = re.findall(r"^```python\n(.*?)^```$", section, re.M | re.S)
+        scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
+        exec(snippet, scope)
+        with scope["policy"] as policy:  # type: ignore[attr-defined]
+            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u200fb", "direction-marks@1", [1, 2])):
+                with self.subTest(value=value):
+                    refused = policy.admit(value, policy.options_for_text(40))
+                    self.assertIsInstance(refused, tp.Refused)
+                    self.assertIn(rule, {v["reason"].get("rule") for v in refused.violations})
+                    self.assertIn(span, [v["location"].get("span") for v in refused.violations])
+
+    def test_the_match_members_follow_the_specification(self) -> None:
+        # The README's copy of core-1.md's match table went stale once; hold its kinds, the kinds
+        # that carry `scalar` and the order of `classes` to the specification.
+        spec = (REPO_ROOT / "text-policy/spec/core-1.md").read_text(encoding="utf-8")
+        table = spec[spec.index("\n### Match kinds\n") : spec.index("\n### Active matchers\n")]
+        rows = [line.strip("|").split(" | ") for line in table.splitlines() if line.startswith("| `")][1:]  # not the header
+        kinds = [code_spans(row[0])[0] for row in rows]
+        with_scalar = {code_spans(row[0])[0] for row in rows if "scalar" in code_spans(row[1])}
+        (spec_order,) = re.findall(r"It lists the scalar's classes in this order: (.*?)\.", table)
+
+        text = README.read_text(encoding="utf-8")
+        members = text[text.index("A match `M` is") : text.index("[Refusals](")]
+        (readme_kinds,) = re.findall(r"- `K` is one of (.*?)\.\n", members)
+        (readme_scalar,) = re.findall(r"- `scalar`, the code point, comes with kinds (.*?)\.", members)
+        (readme_order,) = re.findall(r"It lists them in this order: (.*?)\.\n", members)
+        self.assertEqual(code_spans(readme_kinds), kinds)
+        self.assertEqual(set(code_spans(readme_scalar)), with_scalar)
+        self.assertEqual(code_spans(readme_order), code_spans(spec_order))
+
 
 def c_record(policy: tp.Policy, data: bytes, encoding: int, options: tp.Options) -> dict[str, object]:
     """The record C gets for `data`: the library's own JSON, read through ctypes."""
@@ -1259,6 +1304,29 @@ class TestCleaning(unittest.TestCase):
         assert isinstance(cleaned, tp.Cleaned) and cleaned.changes is not None
         self.assertEqual([(c["original"], c["output"]) for c in cleaned.changes], [([4, 5], [1, 1])])
 
+    def test_scalar_labels_tell_apart_a_change_whose_texts_look_alike(self) -> None:
+        # The field application's normalization change showed removed 'e\u0301' and replacement
+        # '\u00e9' as the same letter.
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            cleaned = policy.clean(f"tx-experimental-1:{EDITION_ID}:", "Jose\u0301", policy.options_for_text(16))
+        assert isinstance(cleaned, tp.Cleaned) and cleaned.changes is not None
+        (change,) = cleaned.changes
+        self.assertEqual(
+            (tp.scalar_labels(EDITION_ID, change["removed"]), tp.scalar_labels(EDITION_ID, change["replacement"])),
+            (["U+0065 LATIN SMALL LETTER E", "U+0301 COMBINING ACUTE ACCENT"], ["U+00E9 LATIN SMALL LETTER E WITH ACUTE"]),
+        )
+        self.assertEqual(
+            tp.scalar_labels(EDITION_ID, "\x00\ue000\u0378\ud800\U0001F600"),
+            ["U+0000 NULL", "U+E000 PRIVATE USE", "U+0378 UNASSIGNED", "U+D800", "U+1F600 GRINNING FACE"],
+        )
+        self.assertEqual(tp.scalar_labels(EDITION_ID, ""), [])
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.scalar_labels("u99.0.0-e99.0-cldr99-r1", "a")
+        self.assertEqual((ctx.exception.status, ctx.exception.requested_edition), (tp.STATUS_UNSUPPORTED, "u99.0.0-e99.0-cldr99-r1"))
+        for edition, text in ((EDITION_ID, b"a"), (None, "a")):
+            with self.subTest(edition=edition, text=text), self.assertRaises(TypeError):
+                tp.scalar_labels(edition, text)  # type: ignore[arg-type]
+
     def test_a_refused_cleaning_gives_the_proposed_text_and_the_refusal_in_it(self) -> None:
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
             cleaned = policy.clean(REMOVE_ETX, "\U0001F600\u0003b\u0007", tp.Options.for_max_input(64))
@@ -1355,6 +1423,87 @@ class _WithoutExperimental:
         return getattr(self._lib, name)
 
 
+# Field-trial texts: hidden characters, direction marks, decomposed accents, emoji, lookalikes,
+# hidden tag text, lengths over and under a limit, and line breaks.
+CHECK_TEXTS = [
+    "Alice",
+    "  Jo\u200bhn\u00a0Smith  ",
+    "a\u200fb",
+    "\u200ex",
+    "Jose\u0301",
+    "Ali\u202ece",
+    "e\u200b\u0301",
+    "",
+    "   ",
+    "a\r\nb",
+    "line\u0003feed",
+    "\U0001F469\u200d\U0001F52C and \U0001F1EB\U0001F1EE",
+    "p\u0430ypal",
+    "x\U000E0041\U000E0042y",
+    "a very long name that is over the limit of twenty graphemes",
+]
+
+
+def check_policies() -> list[tp.Policy]:
+    label = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == "label@1")
+    rejecting = {rule: "reject" for rule, action in label.items() if action == "repair"}
+    return [
+        tp.Policy.build(**LABEL_ANY, limits={"graphemes": {"min": 1, "max": 20}}),
+        tp.Policy.build(edition=EDITION_ID, preset="prose@1"),
+        tp.Policy.build(edition=EDITION_ID, preset="label@1", repertoire=["latin-text@1"]),
+        tp.Policy.build(**LABEL_ANY, actions=rejecting),
+    ]
+
+
+class TestCheck(unittest.TestCase):
+    """`Policy.check` gives exactly what admit, descriptions and an empty-recipe cleaning give."""
+
+    def test_a_check_gives_what_the_three_steps_give(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        for policy in check_policies():
+            empty = f"tx-experimental-1:{EDITION_ID}:"
+            with policy:
+                for text in CHECK_TEXTS:
+                    for data in (text, text.encode("utf-8"), b"a\xffb"):
+                        with self.subTest(policy=policy.policy_string[-16:], data=data):
+                            checked = policy.check(data, options)
+                            admitted = policy.admit(data, options)
+                            if isinstance(admitted, tp.Accepted):
+                                cleaned = policy.clean(empty, data, options)
+                                assert isinstance(cleaned, tp.Cleaned)
+                                expected = tp.Checked(
+                                    accepted=True, text=admitted.text, messages=[], checks_not_run=[],
+                                    changes=cleaned.changes or [],
+                                )
+                            else:
+                                assert admitted.findings is not None and admitted.descriptions is not None
+                                messages: list[tp.CheckMessage] = []
+                                for item, words in zip(admitted.findings["items"], admitted.descriptions, strict=True):
+                                    reason_id = item["reasons"][0]["id"]
+                                    explained = tp.explain(reason_id)
+                                    assert explained is not None
+                                    location = item["location"]
+                                    span = (
+                                        None if location["kind"] == "whole_field"
+                                        else [location["spans"][0][0], location["spans"][-1][1]] if location["kind"] == "disjoint"
+                                        else location["span"]
+                                    )
+                                    messages.append({"id": reason_id, "next_step": explained[1], "span": span, "text": words})
+                                expected = tp.Checked(
+                                    accepted=False, text=None, messages=messages,
+                                    checks_not_run=admitted.findings["checks_not_run"], changes=[],
+                                )
+                            self.assertEqual(checked, expected)
+
+    def test_a_check_refuses_what_admit_refuses(self) -> None:
+        with tp.Policy.build(**LABEL_ANY) as policy:
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                policy.check("too long", policy.options_for_text(2))
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+            with self.assertRaises(TypeError):
+                policy.check("a", None)  # type: ignore[arg-type]
+
+
 class TestCompatibility(unittest.TestCase):
     """The binding refuses a library it was not written for before it makes a call it cannot
     make safely."""
@@ -1391,7 +1540,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to inspect"))
         cases = [
-            ({"tp_experimental_abi_version": lambda: 6}, "the library implements experimental ABI 6; this binding uses 5"),
+            ({"tp_experimental_abi_version": lambda: 7}, "the library implements experimental ABI 7; this binding uses 6"),
             (
                 {"tp_inspection_format": _lending(b"inspection-experimental-4")},
                 "the library writes inspection format 'inspection-experimental-4'; "
@@ -1415,7 +1564,7 @@ class TestCompatibility(unittest.TestCase):
         options = tp.Options.for_max_input(64)
         never = mock.Mock(side_effect=AssertionError("the library was asked to clean"))
         calls = {name: never for name in ("tp_transform_bytes", "tp_transform_utf16", "tp_clean_bytes", "tp_clean_utf16")}
-        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 6, **calls), tp.Policy.build(**NO_RULES) as policy:
+        with mock.patch.multiple(lib, tp_experimental_abi_version=lambda: 7, **calls), tp.Policy.build(**NO_RULES) as policy:
             for clean in (lambda: tp.transform(REMOVE_ETX, "a", options), lambda: policy.clean(REMOVE_ETX, b"a", options)):
                 with self.assertRaises(tp.TextPolicyError) as ctx:
                     clean()

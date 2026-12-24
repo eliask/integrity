@@ -48,7 +48,19 @@ const fn text_cap(bytes: u64) -> u64 {
 ///
 /// The input and output caps are at most 4 GiB less one byte, the most the engine's 32-bit
 /// offsets address; a larger value stands for that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// `Options::default()` has every cap zero, as C's `TP_OPTIONS_INIT` and the bindings' `Options()`
+/// do, and every non-empty input is too large for it. Size the caps from the longest input
+/// the field takes with [`for_max_input`](Self::for_max_input) or
+/// [`Policy::options_for_input`](crate::Policy::options_for_input).
+///
+/// ```
+/// use text_policy::Options;
+///
+/// let none = Options::default();
+/// assert_eq!((none.input_bytes(), none.output_bytes(), none.storage_bytes()), (0, 0, 0));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     input_bytes: u64,
     output_bytes: u64,
