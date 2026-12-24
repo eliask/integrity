@@ -1895,7 +1895,13 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("\u{060C}\u{200C} ب", 2..5, scalar_kind('\u{200C}')),
         ("ا\u{064B}\u{200C} ب", 4..7, scalar_kind('\u{200C}')),
         ("\u{200C}ب", 0..3, scalar_kind('\u{200C}')),
-        ("क्\u{200C} ष", 6..9, scalar_kind('\u{200C}')),
+        // After a virama at the end of a word, a spelling whose purpose is unresolved, it is
+        // refused with a kind that names it, and never debris.
+        (
+            "क्\u{200C} ष",
+            6..9,
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+        ),
         ("👩\u{200C}🔬", 4..7, scalar_kind('\u{200C}')),
         (
             "🏴\u{200C}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
@@ -3071,7 +3077,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     // A non-joiner is a format character, not a combining mark, so detached-marks@1 passes
     // over it wherever it stands.
     type Spans = &'static [(usize, usize)];
-    let cases: [(&str, Spans, &str); 8] = [
+    let cases: [(&str, Spans, &str); 7] = [
         (
             "\u{0628}\u{060C}\u{200C} \u{0645}",
             &[(4, 7)],
@@ -3095,11 +3101,6 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
             "\u{0628}\u{200C}\u{2060}\u{200C}\u{200B} \u{0628}",
             &[(2, 5), (5, 8), (8, 11), (11, 14)],
             "\u{0628} \u{0628}",
-        ),
-        (
-            "\u{0915}\u{094D}\u{200C} \u{0937}",
-            &[(6, 9)],
-            "\u{0915}\u{094D} \u{0937}",
         ),
     ];
     for (input, matches, repaired) in cases {
@@ -3130,6 +3131,15 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         .build()
         .unwrap();
     assert_eq!(accept(&label, shy).as_str(), "\u{0628} \u{0628}");
+
+    // After a virama that follows a consonant, at the end of a word, its purpose is unresolved:
+    // it is no debris, and prose@1 refuses it instead of deleting it.
+    let final_virama = "\u{0915}\u{094D}\u{200C} \u{0937}";
+    assert!(passes(&debris, final_virama));
+    assert_eq!(
+        witnesses(&refuse(&prose, final_virama)),
+        ["invisibles@1 E[6,9)"]
+    );
 
     // Between letters, or beside anything but a space or punctuation, it is not debris.
     for input in [
@@ -3905,4 +3915,116 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
         ["nonstandard-separators@1 E[4,7)"]
     );
+}
+
+/// The joiners and zero-width spaces of spellings that real text uses but no source documents
+/// are refused by every preset under a match kind that names the spelling, and no repair deletes
+/// them, at the end of a word as anywhere else; each occurrence counts, past the ones a refusal
+/// keeps.
+#[test]
+fn unresolved_spellings_are_refused_never_deleted() {
+    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
+    let cases: [(&str, MatchKind, (usize, usize)); 9] = [
+        // Kannada, Malayalam and Telugu: a non-joiner after a virama at the end of a word.
+        (
+            "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (9, 12),
+        ),
+        (
+            "\u{0D28}\u{0D4D}\u{200C}.",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        (
+            "\u{0C32}\u{0C4D}\u{200C} \u{0C15}",
+            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        // Both joiners after a virama are one match, at a word end too.
+        (
+            "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
+            MatchKind::ViramaJoinerPair,
+            (6, 12),
+        ),
+        (
+            "\u{0CB8}\u{0CCD}\u{200C}\u{200D} \u{0C97}",
+            MatchKind::ViramaJoinerPair,
+            (6, 12),
+        ),
+        (
+            "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C}",
+            MatchKind::ChilluNonJoiner { scalar: '\u{200C}' },
+            (12, 15),
+        ),
+        (
+            "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B}",
+            MatchKind::ViramaZeroWidthSpace { scalar: '\u{200B}' },
+            (6, 9),
+        ),
+        (
+            "\u{1C60}\u{1C5A}\u{200C} \u{1C60}",
+            MatchKind::OlChikiNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+        (
+            "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}",
+            MatchKind::SinhalaVowelSignNonJoiner { scalar: '\u{200C}' },
+            (6, 9),
+        ),
+    ];
+    for (text, kind, (start, end)) in cases {
+        assert!(passes(&debris, text), "{text:?}");
+        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1] {
+            let policy = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::unrestricted())
+                .build()
+                .unwrap();
+            let refused = refuse(&policy, text);
+            let first = refused
+                .violations()
+                .iter()
+                .find(|v| {
+                    matches!(
+                        v.reason(),
+                        Reason::Rule {
+                            id: RuleId::INVISIBLES_V1,
+                            ..
+                        }
+                    )
+                })
+                .unwrap_or_else(|| panic!("{preset}: {text:?}: {:?}", witnesses(&refused)));
+            assert_eq!(
+                first.reason(),
+                &Reason::Rule {
+                    id: RuleId::INVISIBLES_V1,
+                    kind
+                },
+                "{preset}: {text:?}"
+            );
+            assert_eq!(
+                Place::location(first.location()),
+                exact(start, end),
+                "{preset}: {text:?}"
+            );
+        }
+    }
+    // A run of non-joiners after a Sinhala vowel sign: each is one occurrence of the spelling.
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(&prose, "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}")),
+        ["invisibles@1 E[6,9)", "invisibles@1 E[9,12)"]
+    );
+    // Every occurrence counts, past the 64 a refusal keeps, and none is deleted.
+    let many = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ".repeat(70);
+    let refused = refuse(&prose, many.as_str());
+    assert_eq!(refused.total(), 70);
+    assert!(refused.is_truncated());
+    // Inside a word, before a consonant, a non-joiner after a virama still passes.
+    assert!(passes(&prose, "\u{0C95}\u{0CCD}\u{200C}\u{0C95}"));
 }

@@ -57,6 +57,36 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "any:invisibles@1=reject",
+        "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
+        &["final_virama_non_joiner"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
+        &["virama_joiner_pair"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{0D2B}\u{0D7D}\u{200C}\u{0D17}",
+        &["chillu_non_joiner"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{0C38}\u{0C4D}\u{200B}\u{0C32}",
+        &["virama_zero_width_space"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{1C66}\u{1C69}\u{200C}\u{1C6D}",
+        &["ol_chiki_non_joiner"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{0DB6}\u{0DDC}\u{200C}\u{0DC4}",
+        &["sinhala_vowel_sign_non_joiner"],
+    ),
+    (
+        "any:invisibles@1=reject",
         "a\u{0301}\u{E0061}",
         &["tag_payload"],
     ),

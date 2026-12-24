@@ -13,8 +13,10 @@ use crate::{Edition, Exhaustion, MatchKind};
 /// one inside the text can be an old no-break space or a signature left by joining files, which
 /// only a person can tell apart, so `invisibles@1` refuses it; every U+2060 outside word-joining
 /// context that does not separate two Hangul compatibility jamo; every U+200B outside a word break or a jamo separation, and each U+200B
-/// after the first of a run there, so the run keeps one; and U+200C beside a space, punctuation
-/// or an end of the text, unless a combining mark directly follows it.
+/// after the first of a run there, so the run keeps one, but not one between a virama and a letter
+/// of its script; and U+200C beside a space, punctuation or an end of the text, unless a combining
+/// mark directly follows it or it is in an unresolved spelling, such as after a virama at the end
+/// of a word.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,
@@ -32,7 +34,9 @@ pub(super) fn paste_debris(
         let debris = match scalar {
             '\u{200B}' => !matches!(
                 spaces.classify(edition, text, end)?,
-                ZeroWidthSpaceContext::WordBreak | ZeroWidthSpaceContext::JamoSeparation
+                ZeroWidthSpaceContext::WordBreak
+                    | ZeroWidthSpaceContext::JamoSeparation
+                    | ZeroWidthSpaceContext::ViramaBoundary
             ),
             '\u{200C}' => non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris,
             '\u{2060}' => !is_word_joining(edition, text, at) && !is_jamo_separation(prev, next),

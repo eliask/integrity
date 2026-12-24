@@ -208,7 +208,7 @@ Rows that read differently from their neighbours:
 | ID | Text | What it is | `prose@1` | `label@1` | `source@1` | Review |
 | --- | --- | --- | --- | --- | --- | --- |
 | I1 | `\u{0915}\u{094D}\u{200C}\u{0937}` | ZWNJ explicit virama k.ssa | Passes | Passes | Passes | Nothing |
-| X9 | `\u{0915}\u{094D}\u{200C} ` | ZWNJ after virama at word end | Removes U+0020 and U+200C (`line-end-whitespace@1`, `paste-debris@1`) | Removes U+0020 and U+200C (`outer-whitespace@1`, `paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner; notes: outer whitespace |
+| I1n | `\u{0915}\u{200C}\u{0937}` | ZWNJ between consonants without a virama, near miss of I1 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I2 | `\u{0915}\u{094D}\u{200D}\u{0937}` | ZWJ half-form k.ssa | Passes | Passes | Passes | Nothing |
 | I2n | `\u{0915}\u{200D}\u{0937}` | ZWJ between consonants without a virama, near miss of I2 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I3 | `\u{0917}\u{094D}\u{200D}` | ZWJ independent half-form ga, word end | Passes | Passes | Passes | Nothing |
@@ -219,18 +219,19 @@ Rows that read differently from their neighbours:
 | X8 | `\u{092E}\u{0939}\u{093E}\u{200C}\u{0930}\u{093E}\u{0937}\u{094D}\u{091F}\u{094D}\u{0930}` | ZWNJ after Devanagari matra | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I6 | `\u{0930}\u{200D}\u{094D}\u{092F}` | RA ZWJ VIRAMA YA: RA with reduced YA (Braj Bhasha) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I6n | `\u{0930}\u{200D}\u{0915}` | ZWJ between consonants, no virama follows, near miss of I6 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| X9 | `\u{0915}\u{094D}\u{200C} ` | ZWNJ after a virama at the end of a word (FLORES-200 Nepali and Sanskrit pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner; notes: outer whitespace |
 | I32 | `\u{0905}\u{200D}\u{0945}\u{0932}` | Marathi A ZWJ candra E (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
 | I1 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Explicit Virama, Figure 12-4 | `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: none |
-| X9 | Not a documented use | None | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Explicit Virama, Figure 12-4 | this sequence: 14 (npi_Deva 10, san_Deva 4) |
 | I2 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Explicit Half-Consonants, Figure 12-5 | `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: none |
 | I3 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Figure 12-6 | `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: 206 (hne_Deva 93, npi_Deva 65, mar_Deva 44, ...) |
 | I4 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Rendering Devanagari, rule R5a | `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: 109 (npi_Deva 57, mar_Deva 44, hne_Deva 8) |
 | I5 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Rendering Devanagari, rule R16 | `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: none |
 | X8 | Not a documented use | None | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari (documents ZWNJ only after a virama) | this sequence: none |
 | I6 | Documented spelling; its context is not implemented yet | None | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Rendering Devanagari, Alternative Forms of Cluster-Initial RA | this sequence: none |
+| X9 | Observed usage | None | No primary source found; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/), Explicit Virama, Figure 12-4 gives ZWNJ after a virama only before a consonant | this sequence: 14 (npi_Deva 10, san_Deva 4) |
 | I32 | Observed usage | None | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Table 12-1 (U+0972 for this vowel) | this sequence: 20 (mar_Deva 20) |
 
 ### Bengali
@@ -293,12 +294,14 @@ Rows that read differently from their neighbours:
 | I16n | `\u{0B13}\u{200D}\u{0B02}` | O ZWJ anusvara, near miss of I16 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I17 | `\u{0B13}\u{200C}\u{0B01}` | O ZWNJ candrabindu: om ligature blocked | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I17n | `\u{0B13}\u{200C}` | O ZWNJ at the end of the text, near miss of I17 | Removes U+200C (`paste-debris@1`) | Removes U+200C (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| I40 | `\u{0B15}\u{0B2E}\u{0B4D}\u{200C}` | ZWNJ after a virama at the end of a word (FLORES-200 pattern; the same word in CLDR) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
 | I15 | Documented spelling; its context is not implemented yet | None | [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Figure 12-7 | this sequence: none |
 | I16 | Documented spelling; its context is not implemented yet | None | [TUS 12.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Oriya, Table 12-27 | this sequence: none |
 | I17 | Documented spelling; its context is not implemented yet | None | [TUS 12.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Oriya, Table 12-27 | this sequence: none |
+| I40 | Observed usage | None | No primary source found | this sequence: none |
 
 ### Tamil
 
@@ -322,14 +325,17 @@ Rows that read differently from their neighbours:
 | I20 | `\u{0C30}\u{0C4D}\u{200D}\u{0C2E}` | RA VIRAMA ZWJ MA: explicit reph | Passes | Passes | Passes | Nothing |
 | I20n | `\u{0C30}\u{200D}\u{0C2E}` | ZWJ between consonants, no virama, near miss of I20 and I21 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I21 | `\u{0C30}\u{200D}\u{0C4D}\u{0C2E}` | RA ZWJ VIRAMA MA: no reph | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
-| I35 | `\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B}` | ZWSP between virama and letter (FLORES-200 pattern) | Refuses: removing it would join letters (`paste-debris@1`) | Refuses: removing it would join letters (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
+| I35 | `\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B}` | ZWSP between virama and letter, before a suffix (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I46 | `\u{0C38}\u{0C4D}\u{200B} \u{0C32}\u{0C4B}` | ZWSP between a virama and a space, near miss of I35 | Removes U+200B (`paste-debris@1`) | Removes U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
+| I41 | `\u{0C07}\u{0C2E}\u{0C46}\u{0C2F}\u{0C3F}\u{0C32}\u{0C4D}\u{200C} \u{0C15}` | ZWNJ after a virama at the end of a word, before a space (FLORES-200 pattern; the same word in Wikipedia) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
 | I19 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.7](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Telugu, Rendering Behavior | `virama-joiner`: 284 of 2,009 Telugu sentences; this sequence: 40 (tel_Telu 40) |
 | I20 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.7](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Telugu, Reph | `virama-joiner`: 284 of 2,009 Telugu sentences; this sequence: none |
 | I21 | Documented spelling; its context is not implemented yet | None | [TUS 12.7](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Telugu, Reph | this sequence: none |
-| I35 | Observed usage | None | No primary source found | this sequence: 17 (tel_Telu 17) |
+| I35 | Observed usage | None | No primary source found; [TUS 12.7](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) gives ZWNJ, not ZWSP, for a visible virama | this sequence: 17 (tel_Telu 17) |
+| I41 | Observed usage | None | No primary source found | this sequence: none |
 
 ### Kannada
 
@@ -337,12 +343,15 @@ Rows that read differently from their neighbours:
 | --- | --- | --- | --- | --- | --- | --- |
 | I22 | `\u{0CB0}\u{200D}\u{0CCD}\u{0C95}` | RA ZWJ VIRAMA KA | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I22n | `\u{0CB0}\u{200D}\u{0C95}` | ZWJ between consonants, no virama, near miss of I22 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
-| I33 | `\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}` | VIRAMA ZWJ ZWNJ (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| I33 | `\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}` | VIRAMA ZWJ ZWNJ before a letter (FLORES-200 pattern, also in Kannada Wikipedia) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I38 | `\u{0C86}\u{0CAB}\u{0CCD}\u{200C}` | ZWNJ after a virama at the end of a word, af (FLORES-200 pattern; the same word in LibreOffice, GNOME, Signal and Wikipedia) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I45 | `\u{0C95}\u{0CBE}\u{200C} \u{0C95}` | ZWNJ at the end of a word after a vowel sign, no virama, near miss of I38 | Removes U+200C (`paste-debris@1`) | Removes U+200C (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
 | I22 | Documented spelling; its context is not implemented yet | None | [TUS 12.8](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Kannada, Consonant Clusters Involving RA | this sequence: none |
-| I33 | Observed usage | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama; none for the others | No primary source found | `virama-joiner`: 553 of 2,009 Kannada sentences; this sequence: 36 (kan_Knda 36) |
+| I33 | Observed usage | None | No primary source found | this sequence: 36 (kan_Knda 36) |
+| I38 | Observed usage | None | No primary source found | this sequence: none |
 
 ### Malayalam
 
@@ -355,7 +364,9 @@ Rows that read differently from their neighbours:
 | I26 | `\u{0D05}\u{0D35}\u{0D28}\u{0D4D}\u{200D}` | legacy chillu n avan (pre-5.1) | Passes | Passes | Passes | Nothing |
 | I26n | `\u{0D05}\u{0D35}\u{0D28}\u{200D}` | ZWJ after a consonant at a word end, no virama, near miss of I26 and I27 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | I27 | `\u{0D0E}\u{0D28}\u{0D4D}\u{200D}\u{0D31}\u{0D46}` | legacy nta na VIRAMA ZWJ rra | Passes | Passes | Passes | Nothing |
-| I34 | `\u{0D2B}\u{0D7D}\u{200C}\u{0D17}` | chillu ZWNJ letter (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| I34 | `\u{0D2B}\u{0D7D}\u{200C}\u{0D17}` | chillu ZWNJ letter (FLORES-200 pattern, also in Malayalam Wikipedia) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I39 | `\u{0D0E}\u{0D28}\u{0D4D}\u{0D28}\u{0D3E}\u{0D23}\u{0D4D}\u{200C}` | ZWNJ after a virama at the end of a word, ennanu (FLORES-200 pattern; the same word in Firefox, MediaWiki and Wikipedia) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I42 | `\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C}` | ZWNJ after a chillu at the end of a word (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
@@ -365,6 +376,8 @@ Rows that read differently from their neighbours:
 | I26 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Malayalam, Legacy Chillu Sequences, Table 12-43 | `virama-joiner`: 407 of 2,009 Malayalam sentences; this sequence: 96 (mal_Mlym 96) |
 | I27 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 12.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Malayalam, Legacy Representations of Conjunct nta | `virama-joiner`: 407 of 2,009 Malayalam sentences; this sequence: 23 (mal_Mlym 23) |
 | I34 | Observed usage | None | No primary source found | this sequence: 1 (mal_Mlym 1) |
+| I39 | Observed usage | None | No primary source found | this sequence: none |
+| I42 | Observed usage | None | No primary source found | this sequence: none |
 
 ### Sinhala
 
@@ -375,6 +388,7 @@ Rows that read differently from their neighbours:
 | I29 | `\u{0DC3}\u{0DAD}\u{0DCA}\u{200D}\u{0DBA}` | yansaya satya | Passes | Passes | Passes | Nothing |
 | I30 | `\u{0D9A}\u{0DBB}\u{0DCA}\u{200D}\u{0DB8}` | repaya karma | Passes | Passes | Passes | Nothing |
 | I31 | `\u{0DAF}\u{200D}\u{0DCA}\u{0DB0}` | touching conjunct d ZWJ al-lakuna dha | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| I43 | `\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9}\u{0DB1}\u{0DC4}\u{0DD2}\u{0DBB}` | two ZWNJ after a vowel sign, before a consonant (FLORES-200 sin_Sinh dev 428) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
@@ -382,6 +396,7 @@ Rows that read differently from their neighbours:
 | I29 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 13.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Sinhala, Table 13-3 | `virama-joiner`: 1,336 of 2,009 Sinhala sentences; this sequence: 661 (sin_Sinh 661) |
 | I30 | Documented spelling | `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama | [TUS 13.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Sinhala, Table 13-3 | `virama-joiner`: 1,336 of 2,009 Sinhala sentences; this sequence: 1 (sin_Sinh 1) |
 | I31 | Documented spelling; its context is not implemented yet | None | [TUS 13.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Sinhala, Virama and Consonant Forms | this sequence: none |
+| I43 | Observed usage | None | No primary source found; SLS 1134 uses ZWNJ only for stand-alone vowel signs, yansaya and repaya | this sequence: none |
 
 ### Thai
 
@@ -507,13 +522,15 @@ Rows that read differently from their neighbours:
 
 | ID | Text | What it is | `prose@1` | `label@1` | `source@1` | Review |
 | --- | --- | --- | --- | --- | --- | --- |
-| I36 | `\u{1C66}\u{1C69}\u{200C}\u{1C6D}` | ZWNJ between letters inside a word (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
-| I37 | `\u{1C68}\u{1C6E}\u{1C6D}\u{1C5F}\u{1C5C}\u{200C} \u{1C70}\u{1C69}` | ZWNJ at the end of a word, before a space (FLORES-200 pattern) | Removes U+200C (`paste-debris@1`) | Removes U+200C (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| I36 | `\u{1C66}\u{1C69}\u{200C}\u{1C6D}` | ZWNJ between letters inside a word (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I37 | `\u{1C68}\u{1C6E}\u{1C6D}\u{1C5F}\u{1C5C}\u{200C} \u{1C70}\u{1C69}` | ZWNJ at the end of a word, before a space (FLORES-200 pattern) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
+| I44 | `\u{1C60}\u{1C5A}\u{200C} \u{1C60}` | ZWNJ at the end of a word (FLORES-200 pattern; the same word in Firefox) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: spelling with an unresolved joiner |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
 | --- | --- | --- | --- | --- |
 | I36 | Observed usage | None | No primary source found | this sequence: 2 (sat_Olck 2) |
 | I37 | Observed usage | None | No primary source found | this sequence: 1 (sat_Olck 1) |
+| I44 | Observed usage | None | No primary source found | this sequence: none |
 
 ### Emoji
 

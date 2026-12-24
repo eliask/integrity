@@ -82,6 +82,12 @@ const VALID_MATCH_KINDS = Object.freeze([
   "mixed_script_word",
   "repeated_word_break",
   "mark_after_joiner",
+  "final_virama_non_joiner",
+  "virama_joiner_pair",
+  "chillu_non_joiner",
+  "virama_zero_width_space",
+  "ol_chiki_non_joiner",
+  "sinhala_vowel_sign_non_joiner",
 ]);
 const VALID_CONFLICT_CAUSES = Object.freeze(["still_matches", "changes_grapheme_segmentation"]);
 const VALID_ENCODING_ERRORS = Object.freeze([

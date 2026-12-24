@@ -406,3 +406,62 @@ fn a_byte_order_mark_inside_the_text_is_a_manual_case_that_no_selector_removes()
     .unwrap();
     assert_eq!(cleaned.transformed().as_str(), "a\u{FEFF}b");
 }
+
+/// A joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner
+/// after a virama at the end of a word, is refused and never removed: not by the preset's repairs
+/// and not by the suggestion's recipe, even when the recipe removes another invisible character
+/// and the spellings are past the violations a refusal keeps.
+#[test]
+fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
+    let kannada = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ";
+    let pair = "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97} ";
+    let telugu = "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B} ";
+    let chillu = "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ";
+    let olck = "\u{1C60}\u{1C5A}\u{200C} ";
+    let sinhala = "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9} ";
+    let all = [kannada, pair, telugu, chillu, olck, sinhala].concat();
+    for policy in [
+        preset(PresetId::PROSE_V1),
+        preset(PresetId::LABEL_V1),
+        preset(PresetId::SOURCE_V1),
+    ] {
+        for text in [
+            all.clone(),
+            // With an unrelated invisible the recipe removes, and 70 copies, past the 64 kept.
+            format!("pay\u{200B}pal {}", kannada.repeat(70)),
+            format!("{}pay\u{2063}pal", all.repeat(12)),
+        ] {
+            let refused = refusal(&policy, &text);
+            assert!(
+                refused.violations().iter().any(|v| v
+                    .reason()
+                    .kind()
+                    .is_some_and(|k| k.is_unresolved_spelling())),
+                "{text:?}"
+            );
+            let suggestion = suggest(&policy, &text);
+            assert!(
+                suggestion.manual().contains(&Manual::UnresolvedSpelling),
+                "{text:?}: {:?}",
+                suggestion.manual()
+            );
+            let controls = |s: &str| {
+                s.chars()
+                    .filter(|c| matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}'))
+                    .count()
+            };
+            let kept = controls(&text) - text.matches("pay\u{200B}pal").count();
+            if let Some(recipe) = suggestion.recipe() {
+                let cleaned = clean(
+                    recipe,
+                    &policy,
+                    text.as_str(),
+                    &Options::for_max_input(1 << 20),
+                )
+                .unwrap();
+                assert_eq!(controls(cleaned.transformed().as_str()), kept, "{text:?}");
+                assert!(matches!(suggestion.trial(), Trial::Refused(_)), "{text:?}");
+            }
+        }
+    }
+}

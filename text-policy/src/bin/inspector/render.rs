@@ -922,6 +922,17 @@ impl fmt::Display for MatchText {
             MatchKind::MarkAfterJoiner { .. } => {
                 out.write_str(" before a vowel mark, which belongs before the joiner")?;
             }
+            MatchKind::FinalViramaNonJoiner { .. } => {
+                out.write_str(" after a virama at the end of a word")?;
+            }
+            MatchKind::ChilluNonJoiner { .. } => out.write_str(" after a Malayalam chillu")?,
+            MatchKind::ViramaZeroWidthSpace { .. } => {
+                out.write_str(" between a virama and a letter, which removing it would join")?;
+            }
+            MatchKind::OlChikiNonJoiner { .. } => out.write_str(" after an Ol Chiki letter")?,
+            MatchKind::SinhalaVowelSignNonJoiner { .. } => {
+                out.write_str(" after a Sinhala vowel sign")?;
+            }
             MatchKind::Scalar {
                 scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                 ..
@@ -2706,6 +2717,13 @@ pub(super) fn admission(
                             Manual::DirectionMarks { action } => {
                                 writeln!(out, "  {}", direction_mark_hint(args, *action, source))?;
                             }
+                            Manual::UnresolvedSpelling => writeln!(
+                                out,
+                                "  a joiner or zero width space in a spelling that real text uses \
+                                 but no source documents is not removed automatically: check the \
+                                 word with someone who writes the language, and remove it only if \
+                                 it does nothing there"
+                            )?,
                             Manual::ByteOrderMarkInText => writeln!(
                                 out,
                                 "  a byte-order mark inside the text can keep a line from \

@@ -414,7 +414,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 20] = [
+pub(crate) static REASONS: [Explanation; 26] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -555,6 +555,48 @@ pub(crate) static REASONS: [Explanation; 20] = [
         noun: "a repeated zero-width space",
         found: "contains a repeated zero-width space",
     },
+    Explanation {
+        id: "match:final_virama_non_joiner",
+        explanation: "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet.",
+        noun: "a non-joiner after a virama at the end of a word",
+        found: "contains a non-joiner after a virama at the end of a word",
+    },
+    Explanation {
+        id: "match:virama_joiner_pair",
+        explanation: "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically.",
+        next_step: "Check the word and keep the one control it needs, if any.",
+        noun: "a joiner and a non-joiner together after a virama",
+        found: "contains a joiner and a non-joiner together after a virama",
+    },
+    Explanation {
+        id: "match:chillu_non_joiner",
+        explanation: "A zero width non-joiner after a Malayalam chillu, a letter that already has no vowel of its own. Real text has it, but no source says what it does there, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it.",
+        noun: "a non-joiner after a Malayalam chillu",
+        found: "contains a non-joiner after a Malayalam chillu",
+    },
+    Explanation {
+        id: "match:virama_zero_width_space",
+        explanation: "A zero width space between a virama and the letter after it. Telugu text has it, but no source says whether it marks a word break, a place to break the line or a typing workaround; removing it would join the two consonants into a conjunct, so it is not removed automatically.",
+        next_step: "Check the word: U+200C ZERO WIDTH NON-JOINER after the virama is the documented way to keep the consonants apart; if they belong together, remove the space.",
+        noun: "a zero width space between a virama and a letter",
+        found: "contains a zero width space between a virama and a letter",
+    },
+    Explanation {
+        id: "match:ol_chiki_non_joiner",
+        explanation: "A zero width non-joiner after an Ol Chiki letter. Santali text has it inside words and at their ends, but no source says what it does there, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiner does nothing there, remove it.",
+        noun: "a non-joiner after an Ol Chiki letter",
+        found: "contains a non-joiner after an Ol Chiki letter",
+    },
+    Explanation {
+        id: "match:sinhala_vowel_sign_non_joiner",
+        explanation: "A zero width non-joiner, sometimes several, after a Sinhala vowel sign. Real text has it, but no source says what it does there, and a renderer can draw the word differently with it, so it is not removed automatically.",
+        next_step: "Check the word: if the non-joiners do nothing there, remove them.",
+        noun: "a non-joiner after a Sinhala vowel sign",
+        found: "contains a non-joiner after a Sinhala vowel sign",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -577,9 +619,15 @@ pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
 pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
 pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
+pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 20;
+pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
+pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
+pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
+pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 24;
+pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 25;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 40] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -649,6 +697,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 40] = [
         next_step: "Remove the joiner.",
         noun: "an invisible joiner",
         found: "contains an invisible joiner",
+    },
+    Explanation {
+        id: "unresolved-spelling",
+        explanation: "An invisible joiner or space in a spelling that real text uses but no source documents yet, so its purpose is unresolved.",
+        next_step: "Check the word with someone who writes the language, and remove the character only if it does nothing there.",
+        noun: "a spelling with an unresolved joiner",
+        found: "contains a spelling with an unresolved joiner",
     },
     Explanation {
         id: "byte-order-mark-in-text",

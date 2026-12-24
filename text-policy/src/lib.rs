@@ -426,9 +426,50 @@ pub enum MatchKind {
     MarkAfterJoiner {
         scalar: char,
     },
+    /// A U+200C after a virama at the end of a word, after a consonant of the virama's script:
+    /// found in real Kannada, Malayalam, Odia, Telugu, Bengali and Devanagari text, with no
+    /// source for its purpose, so it is refused and never removed as paste debris.
+    FinalViramaNonJoiner {
+        scalar: char,
+    },
+    /// U+200D U+200C, or U+200C U+200D, directly after a virama, as one match over both joiners:
+    /// found in real Kannada text, with no source for which of them the word needs.
+    ViramaJoinerPair,
+    /// A U+200C after a Malayalam chillu, a letter that already has no inherent vowel.
+    ChilluNonJoiner {
+        scalar: char,
+    },
+    /// A U+200B between a virama and a letter of its script, which deleting would join into a
+    /// conjunct: found in real Telugu text, with its purpose unresolved.
+    ViramaZeroWidthSpace {
+        scalar: char,
+    },
+    /// A U+200C after an Ol Chiki letter, inside a word or at its end.
+    OlChikiNonJoiner {
+        scalar: char,
+    },
+    /// A U+200C, or each of a run, after a Sinhala vowel sign.
+    SinhalaVowelSignNonJoiner {
+        scalar: char,
+    },
 }
 
 impl MatchKind {
+    /// Whether this is a joiner or zero-width space of a spelling that real text uses but no
+    /// source documents, such as a non-joiner after a virama at the end of a word: its purpose is
+    /// unresolved, so no repair or suggested cleaning removes it.
+    pub const fn is_unresolved_spelling(self) -> bool {
+        matches!(
+            self,
+            Self::FinalViramaNonJoiner { .. }
+                | Self::ViramaJoinerPair
+                | Self::ChilluNonJoiner { .. }
+                | Self::ViramaZeroWidthSpace { .. }
+                | Self::OlChikiNonJoiner { .. }
+                | Self::SinhalaVowelSignNonJoiner { .. }
+        )
+    }
+
     /// The scalar for a single-character finding.
     pub fn scalar(self) -> Option<char> {
         match self {
@@ -437,7 +478,12 @@ impl MatchKind {
             | Self::HardBreak { scalar }
             | Self::OutsideRepertoire { scalar }
             | Self::RepeatedWordBreak { scalar }
-            | Self::MarkAfterJoiner { scalar } => Some(scalar),
+            | Self::MarkAfterJoiner { scalar }
+            | Self::FinalViramaNonJoiner { scalar }
+            | Self::ChilluNonJoiner { scalar }
+            | Self::ViramaZeroWidthSpace { scalar }
+            | Self::OlChikiNonJoiner { scalar }
+            | Self::SinhalaVowelSignNonJoiner { scalar } => Some(scalar),
             Self::Cr => Some('\r'),
             Self::IdeographicSpaceContext => Some('\u{3000}'),
             _ => None,
@@ -475,6 +521,12 @@ impl MatchKind {
             Self::MixedScriptWord => "word with incompatible scripts",
             Self::RepeatedWordBreak { .. } => "repeated zero width space at a word break",
             Self::MarkAfterJoiner { .. } => "joiner before a vowel mark",
+            Self::FinalViramaNonJoiner { .. } => "non-joiner after a virama at the end of a word",
+            Self::ViramaJoinerPair => "joiner and non-joiner together after a virama",
+            Self::ChilluNonJoiner { .. } => "non-joiner after a Malayalam chillu",
+            Self::ViramaZeroWidthSpace { .. } => "zero width space between a virama and a letter",
+            Self::OlChikiNonJoiner { .. } => "non-joiner after an Ol Chiki letter",
+            Self::SinhalaVowelSignNonJoiner { .. } => "non-joiner after a Sinhala vowel sign",
         })
     }
 }

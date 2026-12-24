@@ -237,7 +237,8 @@ pub fn byte_order_mark_inside_text() -> &'static Explanation {
 }
 
 /// The explanation of a match whose kind says more than its rule: a joiner before an Arabic vowel
-/// mark, or a zero-width space after the first of a run at a word break, which
+/// mark, a zero-width space after the first of a run at a word break, or a joiner or zero-width
+/// space in an unresolved Indic, Sinhala or Ol Chiki spelling, which
 /// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.
 #[allow(clippy::indexing_slicing)] // Each index is a generated name for an entry.
 pub fn match_kind(kind: crate::MatchKind) -> Option<&'static Explanation> {
@@ -247,6 +248,22 @@ pub fn match_kind(kind: crate::MatchKind) -> Option<&'static Explanation> {
         }
         crate::MatchKind::RepeatedWordBreak { .. } => {
             Some(&text::REASONS[text::MATCH_REPEATED_WORD_BREAK])
+        }
+        crate::MatchKind::FinalViramaNonJoiner { .. } => {
+            Some(&text::REASONS[text::MATCH_FINAL_VIRAMA_NON_JOINER])
+        }
+        crate::MatchKind::ViramaJoinerPair => Some(&text::REASONS[text::MATCH_VIRAMA_JOINER_PAIR]),
+        crate::MatchKind::ChilluNonJoiner { .. } => {
+            Some(&text::REASONS[text::MATCH_CHILLU_NON_JOINER])
+        }
+        crate::MatchKind::ViramaZeroWidthSpace { .. } => {
+            Some(&text::REASONS[text::MATCH_VIRAMA_ZERO_WIDTH_SPACE])
+        }
+        crate::MatchKind::OlChikiNonJoiner { .. } => {
+            Some(&text::REASONS[text::MATCH_OL_CHIKI_NON_JOINER])
+        }
+        crate::MatchKind::SinhalaVowelSignNonJoiner { .. } => {
+            Some(&text::REASONS[text::MATCH_SINHALA_VOWEL_SIGN_NON_JOINER])
         }
         _ => None,
     }

@@ -31,8 +31,54 @@ pub(crate) enum NonJoinerContext {
     BeforeMark,
     /// Between two letters that share a cursive-joining script, as in Persian spelling.
     Orthographic,
+    /// In a spelling that real text uses but no source documents, so its purpose is unresolved:
+    /// never debris, and `invisibles@1` refuses it with a match kind that names the spelling.
+    Unresolved(Unresolved),
     /// Anywhere else.
     Other,
+}
+
+/// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Unresolved {
+    /// After a virama that follows a letter of its script, at the end of a word.
+    FinalVirama,
+    /// After U+200D after a virama: the second of a joiner pair.
+    ViramaJoinerPair,
+    /// After a Malayalam chillu, U+0D54 to U+0D56 or U+0D7A to U+0D7F.
+    Chillu,
+    /// After an Ol Chiki letter.
+    OlChiki,
+    /// After a Sinhala vowel sign on a Sinhala letter.
+    SinhalaVowelSign,
+}
+
+/// Whether `scalar` is a virama: `Canonical_Combining_Class=9`.
+pub(crate) fn is_virama(edition: Edition, scalar: char) -> bool {
+    edition.unicode().combining_class(scalar) == 9
+}
+
+/// Whether `letter` is a letter of a script that `virama`, a mark, belongs to.
+fn shares_virama_script(edition: Edition, virama: char, letter: char) -> bool {
+    let unicode = edition.unicode();
+    unicode
+        .mark_scripts(virama)
+        .zip(unicode.letter_scripts(letter))
+        .is_some_and(|(mark, letter)| mark.intersects(letter))
+}
+
+/// The Sinhala dependent vowel signs: U+0DCF to U+0DDF, other than U+0DD5, U+0DD7 and the
+/// al-lakuna U+0DCA, and U+0DF2 and U+0DF3.
+const fn is_sinhala_vowel_sign(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{0DCF}'..='\u{0DD4}' | '\u{0DD6}' | '\u{0DD8}'..='\u{0DDF}' | '\u{0DF2}' | '\u{0DF3}'
+    )
+}
+
+/// The Malayalam chillus: U+0D54 to U+0D56 and U+0D7A to U+0D7F.
+const fn is_chillu(scalar: char) -> bool {
+    matches!(scalar, '\u{0D54}'..='\u{0D56}' | '\u{0D7A}'..='\u{0D7F}')
 }
 
 /// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners, U+200B
@@ -56,6 +102,14 @@ fn opens_text(edition: Edition, scalar: char) -> bool {
 pub(crate) struct NonJoinerScan {
     /// The latest scalar that is not a combining mark.
     letter_side: Option<char>,
+    /// The latest two scalars other than U+200C, the latest first, marks included: what a run of
+    /// non-joiners follows.
+    recent: [Option<char>; 2],
+    /// The latest scalar that is neither a combining mark nor U+200C.
+    base: Option<char>,
+    /// The latest scalar that is neither a combining mark nor U+200C before `recent[0]`, when
+    /// that is a mark: the letter a virama follows.
+    mark_base: Option<char>,
     /// The latest scalar the debris test does not look past.
     debris_side: Option<char>,
     /// Where the latest look ahead for the debris test stopped, and whether it found an opening.
@@ -66,6 +120,9 @@ impl NonJoinerScan {
     pub(crate) const fn new() -> Self {
         Self {
             letter_side: None,
+            recent: [None, None],
+            base: None,
+            mark_base: None,
             debris_side: None,
             ahead: None,
         }
@@ -73,7 +130,15 @@ impl NonJoinerScan {
 
     /// Records `scalar` as read, after any classification at its position.
     pub(crate) fn advance(&mut self, edition: Edition, scalar: char) {
-        if edition.unicode().is_mark(scalar) {
+        let mark = edition.unicode().is_mark(scalar);
+        if scalar != '\u{200C}' {
+            self.recent = [Some(scalar), self.recent[0]];
+            self.mark_base = if mark { self.base } else { None };
+            if !mark {
+                self.base = Some(scalar);
+            }
+        }
+        if mark {
             return;
         }
         self.letter_side = Some(scalar);
@@ -96,6 +161,9 @@ impl NonJoinerScan {
             .is_some_and(|next| edition.unicode().is_mark(next))
         {
             return Ok(NonJoinerContext::BeforeMark);
+        }
+        if let Some(unresolved) = self.unresolved(edition, rest) {
+            return Ok(NonJoinerContext::Unresolved(unresolved));
         }
         if self
             .debris_side
@@ -144,6 +212,51 @@ impl NonJoinerScan {
     }
 }
 
+impl NonJoinerScan {
+    /// The unresolved spelling a U+200C before `rest` belongs to, if any.
+    fn unresolved(&self, edition: Edition, rest: &str) -> Option<Unresolved> {
+        let unicode = edition.unicode();
+        let [previous, before] = self.recent;
+        let previous = previous?;
+        if is_virama(edition, previous) {
+            // A virama after a letter of its script, then the end of a word: past further
+            // non-joiners, a space, punctuation or the end of the text.
+            let word_end = rest
+                .chars()
+                .find(|&c| c != '\u{200C}')
+                .is_none_or(|c| opens_text(edition, c));
+            let after_letter = self
+                .mark_base
+                .is_some_and(|letter| shares_virama_script(edition, previous, letter));
+            return (word_end && after_letter).then_some(Unresolved::FinalVirama);
+        }
+        if previous == '\u{200D}' && before.is_some_and(|c| is_virama(edition, c)) {
+            return Some(Unresolved::ViramaJoinerPair);
+        }
+        if is_chillu(previous) {
+            return Some(Unresolved::Chillu);
+        }
+        let olck = resolve_script_set(edition, &["Olck"]);
+        if unicode
+            .letter_scripts(previous)
+            .is_some_and(|scripts| scripts.intersects(olck))
+        {
+            return Some(Unresolved::OlChiki);
+        }
+        let sinh = resolve_script_set(edition, &["Sinh"]);
+        if is_sinhala_vowel_sign(previous)
+            && self.mark_base.is_some_and(|letter| {
+                unicode
+                    .letter_scripts(letter)
+                    .is_some_and(|scripts| scripts.intersects(sinh))
+            })
+        {
+            return Some(Unresolved::SinhalaVowelSign);
+        }
+        None
+    }
+}
+
 /// The scripts a non-joiner's preceding side counts for: a letter's scripts, and Arabic for an
 /// Arabic-Indic or Extended Arabic-Indic digit, after which Persian writes a suffix apart from
 /// the number, as it writes a suffix apart from a word.
@@ -185,6 +298,10 @@ pub(crate) enum ZeroWidthSpaceContext {
     /// The first U+200B of a run between two Hangul compatibility jamo, which it keeps apart
     /// as separate letters.
     JamoSeparation,
+    /// Between a virama and a letter of its script, outside a word break, where deleting it
+    /// would join the two into a conjunct: a spelling real Telugu text uses, its purpose
+    /// unresolved, so never debris; `invisibles@1` refuses it with a match kind of its own.
+    ViramaBoundary,
     /// Anywhere else: paste debris, which both `paste-debris@1` and `invisibles@1` match.
     Debris,
 }
@@ -247,6 +364,13 @@ impl ZeroWidthSpaceScan {
             (true, true) => ZeroWidthSpaceContext::RepeatedWordBreak,
             (false, false) if is_jamo_separation(self.before, after) => {
                 ZeroWidthSpaceContext::JamoSeparation
+            }
+            (false, _)
+                if self.before.zip(after).is_some_and(|(virama, letter)| {
+                    is_virama(edition, virama) && shares_virama_script(edition, virama, letter)
+                }) =>
+            {
+                ZeroWidthSpaceContext::ViramaBoundary
             }
             (false, _) => ZeroWidthSpaceContext::Debris,
         })

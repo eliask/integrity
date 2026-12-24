@@ -247,6 +247,7 @@ reasons! {
     TagPayload => HiddenContent, "tag-payload", "Hidden tag characters";
     VariationSelectors => HiddenContent, "variation-selectors", "Unexplained variation selectors";
     Joiner => HiddenContent, "joiner", "Unjustified joiner";
+    UnresolvedSpelling => HiddenContent, "unresolved-spelling", "Spelling with an unresolved joiner";
     ByteOrderMarkInText => HiddenContent, "byte-order-mark-in-text", "Byte-order mark inside text";
     ZeroWidthSpace => HiddenContent, "zero-width-space", "Hidden spacing";
     Invisible => HiddenContent, "invisible", "Invisible character";
@@ -1214,6 +1215,7 @@ impl Classifier<'_> {
                 MatchKind::Scalar { scalar, classes } => invisible_reason(scalar, classes),
                 MatchKind::RepeatedWordBreak { .. } => Reason::ZeroWidthSpace,
                 MatchKind::MarkAfterJoiner { .. } => Reason::Joiner,
+                kind if kind.is_unresolved_spelling() => Reason::UnresolvedSpelling,
                 _ => Reason::TagPayload,
             },
             RuleId::STYLED_ALPHANUMERICS_V1 => match kind {

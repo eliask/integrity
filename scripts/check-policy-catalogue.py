@@ -86,6 +86,13 @@ REASON_IDS = [
     # A finding's explanation for invisibles@1's two contextual match kinds.
     "match:mark_after_joiner",
     "match:repeated_word_break",
+    # And for the joiners and zero-width spaces of spellings whose purpose is unresolved.
+    "match:final_virama_non_joiner",
+    "match:virama_joiner_pair",
+    "match:chillu_non_joiner",
+    "match:virama_zero_width_space",
+    "match:ol_chiki_non_joiner",
+    "match:sinhala_vowel_sign_non_joiner",
 ]
 # Checks in the order admission runs them, and units in the order of a policy string's limits.
 CHECK_IDS = ["repairs", "rules", "normalization", "limits"]

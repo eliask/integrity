@@ -4,9 +4,9 @@
 use bounded_unicode::{JoiningType, MajorCategory};
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan, is_direction_mark,
-    is_jamo_separation, is_mark_after_joiner, is_registered_variation, is_word_joining,
-    resolve_script_set,
+    NonJoinerContext, NonJoinerScan, Unresolved, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
+    is_direction_mark, is_jamo_separation, is_mark_after_joiner, is_registered_variation,
+    is_virama, is_word_joining, resolve_script_set,
 };
 use super::{Emit, Event, Start, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
@@ -92,10 +92,13 @@ impl InvisibleExemption {
 }
 
 /// Each format or default-ignorable scalar other than U+00AD, the direction marks, the prepended
-/// concatenation marks and a U+2060 that `word-joiners@1` matches that no exemption passes, a run of tag payload scalars inside
-/// one cluster as one occurrence, and each exempted scalar with its exemption. A U+200B after the
-/// first of a run at a word break is a `RepeatedWordBreak` match, and a joiner directly before
-/// an Arabic-script mark after an Arabic letter a `MarkAfterJoiner` match.
+/// concatenation marks and a U+2060 that `word-joiners@1` matches that no exemption passes, a run
+/// of tag payload scalars inside one cluster as one occurrence, and each exempted scalar with its
+/// exemption. A U+200B after the first of a run at a word break is a `RepeatedWordBreak` match,
+/// and a joiner directly before an Arabic-script mark after an Arabic letter a `MarkAfterJoiner`
+/// match. A joiner or zero-width space in a spelling that real text uses but no source documents
+/// has the match kind that names the spelling, such as `FinalViramaNonJoiner`; a ZWJ and a ZWNJ
+/// together after a virama are one `ViramaJoinerPair` match.
 pub(super) fn invisibles(
     edition: Edition,
     text: &str,
@@ -127,6 +130,8 @@ pub(super) fn invisibles(
     };
     // Where the latest Arabic ligature-control sequence ends: its later joiners pass with it.
     let mut control_until = 0usize;
+    // Where the latest joiner pair after a virama ends: its second joiner is in its match.
+    let mut pair_until = 0usize;
     let mut previous = None;
     // The latest scalar that is not a combining mark.
     let mut prev_base: Option<char> = None;
@@ -165,7 +170,29 @@ pub(super) fn invisibles(
                 let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
                 let next = rest.chars().next();
                 let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
-                    && prev_scalar.is_some_and(|c| edition.unicode().combining_class(c) == 9);
+                    && prev_scalar.is_some_and(|c| is_virama(edition, c));
+                // Both joiners after a virama, in either order: which the word needs is
+                // unresolved, so they are one match.
+                let pair = after_virama
+                    && matches!(
+                        (scalar, next),
+                        ('\u{200D}', Some('\u{200C}')) | ('\u{200C}', Some('\u{200D}'))
+                    );
+                let unresolved = match (non_joiner, space) {
+                    (Some(NonJoinerContext::Unresolved(spelling)), _) => Some(match spelling {
+                        Unresolved::FinalVirama => MatchKind::FinalViramaNonJoiner { scalar },
+                        Unresolved::ViramaJoinerPair => MatchKind::ViramaJoinerPair,
+                        Unresolved::Chillu => MatchKind::ChilluNonJoiner { scalar },
+                        Unresolved::OlChiki => MatchKind::OlChikiNonJoiner { scalar },
+                        Unresolved::SinhalaVowelSign => {
+                            MatchKind::SinhalaVowelSignNonJoiner { scalar }
+                        }
+                    }),
+                    (_, Some(ZeroWidthSpaceContext::ViramaBoundary)) => {
+                        Some(MatchKind::ViramaZeroWidthSpace { scalar })
+                    }
+                    _ => None,
+                };
                 // Bengali writes ra-phala as RA, ZWJ, VIRAMA, YA, so that RA keeps its form
                 // instead of becoming a reph; the joiner may stand before the virama after any
                 // consonant (The Unicode Standard, section 12.2, "Interaction of Repha and
@@ -270,6 +297,18 @@ pub(super) fn invisibles(
                     || word_joiner
                     || range_value(edition.tables().prepended_concatenation_marks, scalar)
                 {
+                    continue;
+                }
+                if at < pair_until {
+                    continue;
+                }
+                if pair {
+                    pair_until = end + next.map_or(0, char::len_utf8);
+                    emit(Event::complete(at..pair_until, MatchKind::ViramaJoinerPair))?;
+                    continue;
+                }
+                if let Some(kind) = unresolved {
+                    emit(Event::complete(at..end, kind))?;
                     continue;
                 }
                 // Paste debris matches here too, as U+200B outside a word break does, so a policy

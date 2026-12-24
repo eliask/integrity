@@ -53,6 +53,11 @@ pub enum Manual {
     /// use U+2060 for an intended no-break place, or remove it if it is a signature. No operation
     /// decides which; the recipe leaves it, and the scalar selector U+FEFF removes it on request.
     ByteOrderMarkInText,
+    /// A joiner or zero-width space stands in a spelling that real text uses but no source
+    /// documents, such as a non-joiner after a virama at the end of a word: check the word with
+    /// someone who writes the language. The recipe leaves it; a scalar selector removes it on
+    /// request.
+    UnresolvedSpelling,
 }
 
 /// A control character that stands inside a line, touching a character other than a space,
@@ -186,6 +191,7 @@ struct Wanted {
     shebang: bool,
     marks: bool,
     inner_signature: bool,
+    unresolved: bool,
 }
 
 impl Wanted {
@@ -222,6 +228,10 @@ impl Wanted {
             // leaves it.
             if scalar == Some('\u{FEFF}') && !at_start {
                 self.inner_signature = true;
+                continue;
+            }
+            if kind.is_unresolved_spelling() {
+                self.unresolved = true;
                 continue;
             }
             match *id {
@@ -491,6 +501,9 @@ pub fn suggest_cleaning<'a>(
     // A refusal keeps its first violations, so a byte-order mark past them shows in a trial.
     if wanted.inner_signature {
         suggestion.manual.push(Manual::ByteOrderMarkInText);
+    }
+    if wanted.unresolved {
+        suggestion.manual.push(Manual::UnresolvedSpelling);
     }
     if let Some((added, in_line)) = &proposed {
         for (scalar, at) in occurrences_inside_a_line(text, in_line) {
