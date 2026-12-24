@@ -5019,6 +5019,25 @@ mod hostile {
                     leaks.push(format!("{:?} {stream}: {found}", one.args));
                 }
             }
+            // The content's U+0430 in `paypal` is a finding of inspect and label@1, so every
+            // excerpt of their reports escapes it, even an excerpt of another finding on its
+            // line, as the line break after it.
+            let arg = |word: &str| one.args.iter().any(|arg| arg == word);
+            let finds_the_letter = arg("label@1")
+                || (!arg("--policy")
+                    && ![
+                        "measure", "anatomy", "target", "compare", "clean", "facts", "help",
+                    ]
+                    .iter()
+                    .any(|op| arg(op)));
+            if text_format
+                && arg("--detail")
+                && !arg("--full-source")
+                && finds_the_letter
+                && String::from_utf8_lossy(&one.output.stdout).contains('\u{0430}')
+            {
+                leaks.push(format!("{:?} stdout: a raw U+0430 in an excerpt", one.args));
+            }
         }
         let _ = std::fs::remove_dir_all(dir);
         assert!(runs > 1000, "{runs}");
@@ -5945,7 +5964,8 @@ fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
     let raw = pipe(&["--detail", "--raw-unicode", "-"], line.as_bytes());
     assert!(
         text(&raw).contains(
-            "    caf\u{00E9} \u{05E9}\u{05DC} \u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
+            // The emoji is a note of its own, so it stays escaped in every excerpt.
+            "    caf\u{00E9} \u{05E9}\u{05DC} \\u{1F600} \u{201C}q\u{201D} \u{0416}\u{4E2D} a[[\\u{200B}]]b\n"
         ),
         "{}",
         text(&raw)
@@ -6407,9 +6427,7 @@ fn refusal_lines_name_characters_as_describe_does() {
 #[test]
 fn help_lists_the_repair_order_the_engine_runs() {
     let profile = include_str!("../src/profile.rs");
-    let start = profile
-        .find("PRELIMINARY_REPAIR_ORDER: [RuleId;")
-        .expect("the repair order in profile.rs");
+    let start = profile.find("PRELIMINARY_REPAIR_ORDER: [RuleId;").unwrap();
     let body = &profile[start..];
     let body = &body[body.find('[').unwrap() + 1..];
     let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
@@ -6432,4 +6450,18 @@ fn help_lists_the_repair_order_the_engine_runs() {
         .map(|id| id.split_whitespace().collect::<String>())
         .collect();
     assert_eq!(listed, engine);
+}
+
+#[test]
+fn an_excerpt_escapes_the_characters_of_every_finding() {
+    let detail = pipe(
+        &["--policy", "label@1", "--detail", "-"],
+        "Alice\np\u{0430}ypal\nBob".as_bytes(),
+    );
+    // The line break's excerpt shows the Cyrillic letter, another finding, escaped.
+    assert!(
+        text(&detail).contains("    p\\u{0430}ypal[[\\u{000A}]]\n"),
+        "{}",
+        text(&detail)
+    );
 }

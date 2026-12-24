@@ -89,6 +89,9 @@ pub(super) struct Locator<'a> {
     line: u64,
     column: u64,
     line_start: usize,
+    /// The ranges of every finding in the report, sorted: a character in one is escaped in any
+    /// excerpt, so another finding's characters never read as ordinary text.
+    marked: Vec<Range<usize>>,
 }
 
 /// The most bytes of escaped text an excerpt shows on each side of its finding.
@@ -105,7 +108,26 @@ impl<'a> Locator<'a> {
             line: 1,
             column: 1,
             line_start: 0,
+            marked: Vec::new(),
         }
+    }
+
+    /// Escape the characters of each of `ranges` in every excerpt: the ranges of every finding
+    /// the report lists.
+    pub(super) fn mark(&mut self, ranges: impl IntoIterator<Item = Range<usize>>) {
+        self.marked = ranges
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect();
+        self.marked.sort_by_key(|range| (range.start, range.end));
+    }
+
+    /// Whether byte `offset` is inside a finding's range.
+    fn is_marked(&self, offset: usize) -> bool {
+        self.marked
+            .iter()
+            .take_while(|range| range.start <= offset)
+            .any(|range| offset < range.end)
     }
 
     const fn scalars(&self, at: usize) -> Scalars<'a> {
@@ -135,7 +157,9 @@ impl<'a> Locator<'a> {
     /// The position of byte `offset`.
     pub(super) fn at(&mut self, offset: usize) -> Position {
         if offset < self.at {
+            let marked = std::mem::take(&mut self.marked);
             *self = Self::new(self.encoding, self.input);
+            self.marked = marked;
         }
         let mut scalars = self.scalars(self.at);
         while self.at < offset {
@@ -195,7 +219,8 @@ impl<'a> Locator<'a> {
                 }
                 break;
             }
-            let piece = self.escaped(&item, if finding { None } else { Some(shown) });
+            let escape = finding || self.is_marked(item.range.start);
+            let piece = self.escaped(&item, if escape { None } else { Some(shown) });
             if item.range.start < span.start {
                 before_len += piece.len();
                 before.push_back(piece);

@@ -1792,6 +1792,41 @@ pub(super) fn still_refused(edition: Edition, refused: &Refused) -> Vec<String> 
 }
 
 impl AdmissionReport<'_> {
+    /// The range in the input of each finding the report lists: each refused place, each change
+    /// and the final-newline finding, whose characters every excerpt escapes.
+    fn finding_ranges(&self, args: &Args) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        if let Admission::Refuse(refused) = self.admission {
+            let naming = Naming {
+                edition: self.policy.edition(),
+                text: match self.proposed {
+                    Some(proposed) => Input::str(proposed.as_str()),
+                    None => args.encoding.to_input(self.input),
+                },
+                detail: false,
+                annotation: false,
+            };
+            let (groups, _) = grouped_violations(naming, refused, refused.violations().len(), None);
+            ranges.extend(
+                groups
+                    .into_iter()
+                    .filter_map(|group| group.range)
+                    .map(|range| self.proposed_to_input(args, range)),
+            );
+        }
+        if let Some(changes) = self.changes {
+            ranges.extend(
+                changes
+                    .iter()
+                    .map(|change| self.input_range(args, change.original_range())),
+            );
+        }
+        if let Some((_, Some(found))) = self.checks {
+            ranges.push(found.span.clone());
+        }
+        ranges
+    }
+
     /// Where byte `offset` of the original is in the input, which locations count.
     fn input_offset(&self, args: &Args, offset: usize) -> usize {
         match self.original {
@@ -2458,6 +2493,7 @@ pub(super) fn admission(
     let writes = matches!(args.writing, Writing::File { .. } | Writing::InPlace);
     report(out, args, head, &source.paths(), |out, args, cut| {
         let mut locator = Locator::new(args.encoding, input);
+        locator.mark(report_of.finding_ranges(args));
         if args.format.json() {
             json_admission(
                 out,
@@ -3004,6 +3040,15 @@ pub(super) fn review(
     let edition = request.edition();
     report(out, args, head, &source.paths(), |out, args, cut| {
         let mut locator = Locator::new(args.encoding, input);
+        if let Ok(review) = result {
+            locator.mark(
+                review
+                    .locations()
+                    .items()
+                    .iter()
+                    .map(ReviewLocation::location),
+            );
+        }
         if args.format.json() {
             out.write_str(",\"review\":")?;
             let record = match result {
@@ -3419,6 +3464,7 @@ pub(super) fn terminal(
     report(out, args, head, &source.paths(), |out, args, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
         let mut locator = Locator::new(super::InputEncoding::Utf8, bytes);
+        locator.mark(check.findings.iter().map(|found| found.source.clone()));
         if args.format.json() {
             let omitted = check.total - u64::try_from(kept).unwrap_or(u64::MAX);
             write!(
