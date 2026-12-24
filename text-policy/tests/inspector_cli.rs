@@ -1576,7 +1576,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["-o", "out.txt", "--reject", "cr@1", file, file][..],
-            "--write, -o and --in-place write the result for one input",
+            "--write and -o write the result for one input; --in-place replaces each of several",
         ),
         (
             &["anatomy", file, file][..],
@@ -4017,6 +4017,8 @@ fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Replacing a file needs its links and identity, which this platform shows.
+#[cfg(unix)]
 #[test]
 fn writing_to_a_file_never_loses_text() {
     let dir = scratch(
@@ -6239,5 +6241,77 @@ fn messages_name_what_they_mean_in_one_form() {
     // facts names the file it read.
     let facts = run(&["facts", "ok.txt"], b"");
     assert!(String::from_utf8_lossy(&facts.stdout).contains("\"path\":\"ok.txt\""));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_replaces_each_input_on_its_own_and_says_a_file_was_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch(
+        "in-place-many",
+        &[
+            ("a.txt", b"a  \n"),
+            ("b.txt", b"b\x07\n"),
+            ("c.txt", b"c \n"),
+        ],
+    );
+    std::fs::set_permissions(dir.join("c.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let output = command()
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            "prose@1",
+            "--in-place",
+            "a.txt",
+            "b.txt",
+            "c.txt",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"a\n");
+    // A refused file is left as it was.
+    assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"b\x07\n");
+    assert_eq!(std::fs::read(dir.join("c.txt")).unwrap(), b"c\n");
+    let mode = std::fs::metadata(dir.join("c.txt"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o444);
+    assert!(
+        text(&output).contains(
+            "  wrote 2 bytes to \"c.txt\", which is read-only: it was replaced and stays read-only\n"
+        ),
+        "{}",
+        text(&output)
+    );
+    assert!(text(&output).ends_with("checked 3 inputs: 2 passed, 1 refused\n"));
+    std::fs::set_permissions(dir.join("c.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Where a build cannot see a file's other names, it refuses to replace a file rather than
+// replace it unchecked.
+#[cfg(not(unix))]
+#[test]
+fn a_build_that_cannot_check_a_replacement_refuses_it() {
+    let dir = scratch("no-replace", &[("a.txt", b"a  \n"), ("out.txt", b"old\n")]);
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let in_place = run(&["--policy", "prose@1", "--in-place", "a.txt"]);
+    assert_eq!(in_place.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&in_place.stderr).contains("cannot see a file's other names"));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"a  \n");
+    let overwrite = run(&[
+        "--policy",
+        "prose@1",
+        "-o",
+        "out.txt",
+        "--overwrite",
+        "a.txt",
+    ]);
+    assert_eq!(overwrite.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&overwrite.stderr).contains("cannot see a file's other names"));
+    assert_eq!(std::fs::read(dir.join("out.txt")).unwrap(), b"old\n");
     let _ = std::fs::remove_dir_all(dir);
 }

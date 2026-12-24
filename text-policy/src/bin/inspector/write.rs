@@ -9,6 +9,24 @@ use std::path::{Path, PathBuf};
 
 use super::{Problem, quote};
 
+/// Whether this build can replace a file safely: keep its permissions and see its other names,
+/// so as never to leave a hard link with the old text or write over the input under another
+/// name. Stable Rust shows a file's links and identity only on Unix, so elsewhere, as on Windows
+/// and WASI, replacing is refused rather than done without those checks.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)]
+const fn can_replace() -> Result<(), &'static str> {
+    Ok(())
+}
+
+#[cfg(not(unix))]
+const fn can_replace() -> Result<(), &'static str> {
+    Err(
+        "this build cannot see a file's other names, so it does not replace files; write to a \
+         new file and move it yourself",
+    )
+}
+
 /// What identifies a file whatever name reaches it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Identity {
@@ -75,6 +93,7 @@ pub(super) fn check_destination(
             quote(path)
         ));
     }
+    can_replace().map_err(|why| format!("{option} {} exists, and {why}", quote(path)))?;
     if !existing.is_file() {
         return Err(format!("{option} {} is not a regular file", quote(path)));
     }
@@ -122,6 +141,9 @@ pub(super) fn to_file(path: &OsStr, bytes: &[u8], overwrite: bool) -> Result<(),
 /// The file `--in-place` may replace, read: a regular file that is not a symbolic link and has
 /// one name. Returns its bytes, at most `limit + 1` of them, and its identity.
 pub(super) fn read_in_place(path: &OsStr, limit: usize) -> Result<(Vec<u8>, Identity), Problem> {
+    can_replace().map_err(|why| {
+        Problem::plain(format!("--in-place cannot replace {}: {why}", quote(path)))
+    })?;
     let link = fs::symlink_metadata(path)
         .map_err(|error| Problem::io(format_args!("cannot read {}", quote(path)), &error))?;
     if link.file_type().is_symlink() {

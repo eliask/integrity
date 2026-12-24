@@ -169,8 +169,9 @@ runnable text-inspect clean line to preview it, tried first: it replaces a contr
 line, which may have stood for a character, instead of deleting it, reads a leading U+FEFF as
 the file's signature, and says what it cannot fix. --require-unchanged refuses a text the
 policy would repair (outcome changed), for CI checks that must not rewrite. Writing the
-accepted text, for one input: -o PATH writes a new file (--overwrite replaces an existing
-one, never the input); --in-place replaces the input file atomically; --write puts the bytes
+accepted text: -o PATH writes a new file for one input (--overwrite replaces an existing one,
+never the input); --in-place replaces each input file atomically and on its own, a read-only
+one too, keeping its mode; --write puts the bytes of one input
 alone on standard output, and the headline and change lines on standard error. Nothing is
 written for a refusal. --line-endings crlf writes each line ending of the accepted text as CR LF;
 lf, the default, writes it as accepted. Never redirect onto the input (text-inspect ... f > f): the shell
@@ -289,7 +290,9 @@ Usage:
   text-inspect [inspect] [FILE...]           what in the text deserves attention (review@1)
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
-  text-inspect POLICY [-o PATH] [FILE...]    check the text against a policy
+  text-inspect POLICY [-o PATH | --in-place | --write] [FILE...]
+                                             check the text against a policy, and write
+                                             the accepted text
   text-inspect clean POLICY [TRANSFORM...] [FILE...]
                                              transform the text, then check it: a preview,
                                              or written with -o, --in-place or --write

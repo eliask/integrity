@@ -1686,6 +1686,8 @@ pub(super) enum Written<'a> {
     Unchanged,
     /// The file named and the bytes written.
     File(&'a OsStr, usize),
+    /// `--in-place` replaced the input, and whether it was read-only.
+    Replaced(&'a OsStr, usize, bool),
 }
 
 /// Everything a policy check's report shows.
@@ -2521,13 +2523,16 @@ pub(super) fn admission(
             if writes {
                 out.write_str(",\"written\":")?;
                 match written {
-                    Written::File(path, bytes) => {
+                    Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
                         write!(
                             out,
                             "{{\"bytes\":{bytes},\"line_endings\":\"{}\",\"path\":",
                             if args.crlf { "crlf" } else { "lf" }
                         )?;
                         records::string(out, &path.to_string_lossy(), true)?;
+                        if let Written::Replaced(_, _, read_only) = written {
+                            write!(out, ",\"read_only\":{read_only}")?;
+                        }
                         out.write_char('}')?;
                     }
                     _ => out.write_str("null")?,
@@ -2675,12 +2680,18 @@ pub(super) fn admission(
             return Ok(());
         }
         match written {
-            Written::File(path, bytes) => {
+            Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
+                let read_only = matches!(written, Written::Replaced(_, _, true));
                 writeln!(
                     out,
-                    "  wrote {bytes} byte{} to {}{}",
+                    "  wrote {bytes} byte{} to {}{}{}",
                     s(bytes),
                     super::quote(path),
+                    if read_only {
+                        ", which is read-only: it was replaced and stays read-only"
+                    } else {
+                        ""
+                    },
                     if args.crlf {
                         ", the accepted text with each line ending written as CR LF"
                     } else {

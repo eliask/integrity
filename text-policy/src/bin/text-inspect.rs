@@ -1820,7 +1820,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         let refused = if !batch {
             Some(format!("{operation} takes its own input"))
         } else if options.writing != Writing::None {
-            Some("--write, -o and --in-place write one input, which is chosen".to_owned())
+            Some("--write, -o and --in-place write the inputs they are given, so give text files only".to_owned())
         } else if encoding.is_some_and(|encoding| encoding != InputEncoding::Utf8) {
             Some("UTF-16 text holds NUL bytes".to_owned())
         } else {
@@ -2067,8 +2067,19 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             .map_or(OsStr::new("-"), OsString::as_os_str);
         match &options.writing {
             Writing::None => {}
+            // Each input is replaced on its own, so --in-place takes several.
+            Writing::InPlace if options.inputs.paths.iter().any(|path| path == "-") => {
+                return Err(
+                    "--in-place replaces a file, so it needs a FILE, not standard input".into(),
+                );
+            }
+            Writing::InPlace => {}
             _ if !single => {
-                return Err("--write, -o and --in-place write the result for one input".into());
+                return Err(
+                    "--write and -o write the result for one input; --in-place replaces each of \
+                     several"
+                        .into(),
+                );
             }
             Writing::File { path, overwrite } => {
                 write::check_destination(
@@ -2079,12 +2090,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     "is the input file; to replace the input, use --in-place",
                 )?;
             }
-            Writing::InPlace if input == "-" => {
-                return Err(
-                    "--in-place replaces a file, so it needs a FILE, not standard input".into(),
-                );
-            }
-            _ => {}
+            Writing::Stdout => {}
         }
     }
     Ok(options)
@@ -2805,9 +2811,12 @@ fn run_admission(
             }
             Writing::InPlace => {
                 let identity = identity.ok_or_else(|| CliError::io("lost the input's identity"))?;
-                write::in_place(source.path, &input, identity, bytes)
-                    .map_err(|problem| Failure::Fatal(problem.into()))?;
-                written = render::Written::File(source.name, bytes.len());
+                // A read-only file is replaced too, keeping its mode, and the report says so.
+                let read_only = std::fs::metadata(source.path)
+                    .is_ok_and(|metadata| metadata.permissions().readonly());
+                // Each input is replaced on its own: one that cannot be leaves the others.
+                write::in_place(source.path, &input, identity, bytes).map_err(Failure::Input)?;
+                written = render::Written::Replaced(source.name, bytes.len(), read_only);
             }
         }
     }
