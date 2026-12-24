@@ -1905,12 +1905,17 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
         })
         .map(PackId::as_str)
         .collect();
+    // A character that many writing systems share, such as a comma, has no script to name.
+    let what = match script {
+        "Common" | "Inherited" | "Unknown" => "it",
+        named => named,
+    };
     match covering.as_slice() {
         [] => format!(
-            "; no pack covers {script}, so only a field that accepts any writing system takes it"
+            "; no pack covers {what}, so only a field that accepts any writing system takes it"
         ),
         packs => format!(
-            "; --allow {} adds {script}, or accept any writing system",
+            "; --allow {} adds {what}, or accept any writing system",
             packs.join(" or --allow ")
         ),
     }
