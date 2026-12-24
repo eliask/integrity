@@ -335,14 +335,11 @@ fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
-    let next_ok = rest
-        .chars()
-        .find(|&ch| !matches!(ch, '\u{2060}' | '\u{FEFF}'))
-        .is_some_and(|ch| {
-            edition
-                .letter_scripts(ch)
-                .is_some_and(|s| s.intersects(se_asian))
-        });
+    let next_ok = rest.chars().find(|&ch| ch != '\u{2060}').is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+    });
     prev_ok && next_ok
 }
 
@@ -351,15 +348,18 @@ fn independent_paste_debris_matches(input: &str) -> Vec<Range<usize>> {
     let mut prev = None;
     let mut chars = input.char_indices();
     while let Some((at, ch)) = chars.next() {
+        // A U+FEFF is debris only where it starts the text.
+        let signature = ch == '\u{FEFF}' && at == 0;
         let is_match = match ch {
-            '\u{2060}' | '\u{FEFF}' => true,
+            '\u{2060}' => true,
+            '\u{FEFF}' => signature,
             '\u{200B}' => !is_se_asian_zwsp_context(prev, chars.as_str()),
             _ => false,
         };
         if is_match {
             out.push(at..at + ch.len_utf8());
         }
-        if !matches!(ch, '\u{2060}' | '\u{FEFF}') {
+        if ch != '\u{2060}' && !signature {
             prev = Some(ch);
         }
     }
@@ -1229,7 +1229,7 @@ fn repairs_preflight_output_capacity_before_materialization() {
         (RuleId::NON_NFC_V1, generated.as_str(), 8u64),
         (RuleId::CR_V1, "\ra\r", 2u64),
         (RuleId::SOFT_HYPHENS_V1, "a\u{00AD}bc\u{00AD}", 2u64),
-        (RuleId::PASTE_DEBRIS_V1, "a\u{2060}bc\u{FEFF}", 2u64),
+        (RuleId::PASTE_DEBRIS_V1, "\u{FEFF}a\u{2060}bc", 2u64),
         (RuleId::SPACE_VARIANTS_V1, "\u{00A0}abc\u{2003}", 3u64),
         (RuleId::HYPHEN_VARIANTS_V1, "\u{2010}abc\u{2011}", 3u64),
         (RuleId::LINE_END_WHITESPACE_V1, "a \nb ", 2u64),
@@ -1580,7 +1580,7 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 
     let acc = accept(
         &profile,
-        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
+        "\u{FEFF}\t55\u{2011}12\u{00A0}\r\n\u{3000}\u{958B}\u{59CB}\u{3000}",
     );
     // Beside CJK text the ideographic spaces stay for line-end and outer trimming.
     assert_eq!(acc.as_str(), "55-12\n\u{3000}\u{958B}\u{59CB}");
@@ -2938,11 +2938,6 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             "ไทย\u{200B}ลาว",
             vec![(12, 15), (15, 18)],
         ),
-        (
-            "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
-            "ไทย\u{200B}ลาว",
-            vec![(15, 18)],
-        ),
     ] {
         assert_eq!(accept(&combined, input).as_str(), repaired, "{input:?}");
         assert_eq!(accept(&combined, repaired).as_str(), repaired, "{input:?}");
@@ -2961,6 +2956,17 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             .collect();
         assert_eq!(kinds, repeated, "{input:?}");
     }
+    // A U+FEFF inside the text ends the run: it stays for invisibles@1, which refuses it, and
+    // the zero-width spaces on either side of it stand beside it, at no word break.
+    let refused = refuse(&combined, "ไทย\u{200B}\u{FEFF}\u{200B}ลาว");
+    assert_rule_refusal(
+        &refused,
+        CheckPoint::Candidate,
+        RuleId::INVISIBLES_V1,
+        exact(12, 15),
+        scalar_kind('\u{FEFF}'),
+        "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
+    );
     // Before a space the run is no word break, so all of it goes.
     assert_eq!(
         accept(&combined, "ไทย\u{200B}\u{200B} ลาว").as_str(),
@@ -2986,13 +2992,15 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         );
     }
 
-    // A BOM is deleted even in Thai text, a word joiner between two letters is word-joiners@1's
-    // and stays, and the U+200B context looks past both. A soft hyphen is not paste debris: it
-    // stays, and beside a U+200B it is the neighbour, so that U+200B is no word break.
+    // A BOM that starts the text is deleted even in Thai text, and a word joiner between two
+    // letters is word-joiners@1's and stays. A BOM inside the text is refused. A soft hyphen is
+    // not paste debris: it stays, and beside a U+200B it is the neighbour, so that U+200B is no
+    // word break.
     assert_eq!(
-        accept(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข").as_str(),
+        accept(&combined, "\u{FEFF}ส\u{00AD}ค\u{2060}กข").as_str(),
         "ส\u{00AD}ค\u{2060}กข"
     );
+    refuse(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข");
     // With soft-hyphens@1 repaired as well, its pass runs first, so the paste repair sees the
     // Thai letters on both sides of the U+200B.
     let shy_first = PolicyBuilder::new(Edition::U18_0_2026)
@@ -3005,7 +3013,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     for (input, kept, removed) in [
         ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
-        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
+        ("\u{FEFF}ก\u{2060}\u{200B}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
         // Once the soft hyphen is gone the two U+200B are one run, which keeps one.
         ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
     ] {

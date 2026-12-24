@@ -332,11 +332,14 @@ impl<'a> Finding<'a> {
             Location::Exact(range) | Location::Covering(range) => range.start == 0,
             _ => false,
         };
-        if at_start
-            && let Reason::Rule { kind, .. } = primary
+        if let Reason::Rule { kind, .. } = primary
             && kind.scalar() == Some('\u{FEFF}')
         {
-            return Some(*catalogue::byte_order_mark());
+            return Some(if at_start {
+                *catalogue::byte_order_mark()
+            } else {
+                *catalogue::byte_order_mark_inside_text()
+            });
         }
         if let Some(explanation) = primary.kind().and_then(catalogue::match_kind) {
             return Some(*explanation);

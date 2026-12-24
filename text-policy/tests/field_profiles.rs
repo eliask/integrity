@@ -646,8 +646,8 @@ fn mixed_script_checks_letter_and_mark_words() {
         }
     );
 
-    // The deleted U+FEFF splits the word's original location in two.
-    let refused2 = refuse(&label, "x\u{FEFF}éа");
+    // The deleted U+200B splits the word's original location in two.
+    let refused2 = refuse(&label, "x\u{200B}éа");
     assert_eq!(
         describe(&refused2),
         "candidate: mixed-script-words@1 [0,1)[4,8)"

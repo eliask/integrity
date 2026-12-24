@@ -839,14 +839,34 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     assert_eq!(repairs(&single), [(RuleId::CR_V1, 4..5)]);
 
     // 2. Double BOM on raw bytes: the first, 0..3, is the signature; the second, 3..6, is
-    // decoded text that paste-debris@1 deletes.
-    let double = passed(
+    // decoded text, no signature, which paste-debris@1 leaves and invisibles@1 refuses.
+    let double = refused(
         &strip_prose,
         Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
     );
-    assert_eq!(double.as_str(), "a");
     assert_eq!(signature(double.ingress()), Some(0..3));
-    assert_eq!(repairs(&double), [(RuleId::PASTE_DEBRIS_V1, 3..6)]);
+    let feff = MatchKind::Scalar {
+        scalar: '\u{FEFF}',
+        classes: ED.classes('\u{FEFF}'),
+    };
+    assert_eq!(
+        witnesses(&double),
+        [
+            (
+                Reason::Rule {
+                    id: RuleId::INVISIBLES_V1,
+                    kind: feff,
+                },
+                exact(3, 6)
+            ),
+            (
+                Reason::OutsideRepertoire {
+                    kind: MatchKind::OutsideRepertoire { scalar: '\u{FEFF}' }
+                },
+                exact(3, 6)
+            )
+        ]
+    );
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
     let decoded = passed(&strip_prose, "\u{FEFF}a");
@@ -861,21 +881,30 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         .action(RuleId::PASTE_DEBRIS_V1, Action::Reject)
         .build()
         .unwrap();
-    let feff = MatchKind::Scalar {
-        scalar: '\u{FEFF}',
-        classes: ED.classes('\u{FEFF}'),
-    };
     let debris = Reason::Rule {
         id: RuleId::PASTE_DEBRIS_V1,
         kind: feff,
     };
+    let zwsp = Reason::Rule {
+        id: RuleId::PASTE_DEBRIS_V1,
+        kind: MatchKind::Scalar {
+            scalar: '\u{200B}',
+            classes: ED.classes('\u{200B}'),
+        },
+    };
     let refusal = refused(
         &reject_paste,
-        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+        Input::utf8_bytes(b"\xEF\xBB\xBFa\xE2\x80\x8Bb"),
     );
     assert_eq!(refusal.at(), CheckPoint::Candidate);
     assert_eq!(signature(refusal.ingress()), Some(0..3));
-    assert_eq!(witnesses(&refusal), [(debris, exact(3, 6))]);
+    assert_eq!(witnesses(&refusal), [(zwsp, exact(4, 7))]);
+    // A U+FEFF after the consumed signature is no paste debris.
+    let second = passed(
+        &reject_paste,
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+    );
+    assert_eq!(second.as_str(), "\u{FEFF}a");
 
     let refusal = refused(&reject_paste, "\u{FEFF}a");
     assert_eq!(refusal.ingress().consumed_signature(), None);

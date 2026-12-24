@@ -885,6 +885,9 @@ pub(crate) fn suggestion(
             Manual::SignatureBeforeShebang => {
                 out.write_str("{\"kind\":\"signature-before-shebang\"}")?;
             }
+            Manual::ByteOrderMarkInText => {
+                out.write_str("{\"kind\":\"byte-order-mark-in-text\"}")?;
+            }
             _ => out.write_str("{\"kind\":\"other\"}")?,
         }
     }

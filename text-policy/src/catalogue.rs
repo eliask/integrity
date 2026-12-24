@@ -220,6 +220,14 @@ pub fn byte_order_mark() -> &'static Explanation {
     &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK]
 }
 
+/// The explanation of a U+FEFF anywhere but at the very start of an input, which a rule matched:
+/// an old spelling of a word joiner, or the signature of a file joined onto another. What
+/// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn byte_order_mark_inside_text() -> &'static Explanation {
+    &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT]
+}
+
 /// The explanation of a match whose kind says more than its rule: a joiner before an Arabic vowel
 /// mark, or a zero-width space after the first of a run at a word break, which
 /// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.

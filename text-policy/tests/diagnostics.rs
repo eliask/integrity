@@ -367,11 +367,14 @@ fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
         "{}",
         explanation.next_step
     );
-    // Anywhere else U+FEFF is an invisible character like any other.
+    // Anywhere else U+FEFF is an old no-break space or the signature of a joined file.
     let refused = refuse(&source, "a\u{FEFF}b");
     let findings = refused.findings(source.edition());
-    assert_eq!(
-        findings.get(0).unwrap().explanation().unwrap().id,
-        "invisibles@1"
+    let explanation = findings.get(0).unwrap().explanation().unwrap();
+    assert_eq!(explanation.id, "signature:byte_order_mark_inside_text");
+    assert!(
+        explanation.next_step.contains("U+2060 WORD JOINER"),
+        "{}",
+        explanation.next_step
     );
 }

@@ -414,6 +414,7 @@ mod tests {
         crate::matchers::run(
             Edition::U18_0_2026,
             text,
+            crate::matchers::Start::Input,
             crate::matchers::Matcher::Rule(rule),
             &mut acct,
             |event, _| {

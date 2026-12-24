@@ -38,7 +38,9 @@ pub enum Selector {
     InvalidTags,
     /// What `invisibles@1` matches: format and default-ignorable characters that no context
     /// justifies. Joiners in their scripts, emoji sequences and registered variation sequences
-    /// are kept.
+    /// are kept, and so is a U+FEFF anywhere but at the start of the text, which can be an old
+    /// no-break space or the signature of a joined file: a person decides, and the scalar
+    /// selector U+FEFF removes it.
     UnexpectedInvisibles,
 }
 

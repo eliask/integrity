@@ -79,6 +79,8 @@ REASON_IDS = [
     "resource:storage",
     # A finding's explanation for a rule's match of U+FEFF at the start of the input.
     "signature:byte_order_mark",
+    # And for its match of U+FEFF anywhere else, inside the text.
+    "signature:byte_order_mark_inside_text",
     # A finding's explanation for invisibles@1's two contextual match kinds.
     "match:mark_after_joiner",
     "match:repeated_word_break",

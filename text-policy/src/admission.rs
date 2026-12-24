@@ -18,7 +18,7 @@ use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
-use crate::matchers::{self, Event, Matcher};
+use crate::matchers::{self, Event, Matcher, Start};
 use crate::profile::rewrite;
 use crate::{
     BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion,
@@ -739,6 +739,11 @@ fn run<'a>(
         IngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
     let (decoded, ingress_map, signature) = decoded.into_parts();
+    let start = if signature.is_some() {
+        Start::Later
+    } else {
+        Start::Input
+    };
     let ingress = IngressInfo::of(input, signature);
     let edit_map =
         EditMap::with_ingress(ingress_map, output_info()).ok_or(OperationError::Internal)?;
@@ -748,6 +753,7 @@ fn run<'a>(
         modes,
         witnesses,
         edit_map,
+        start,
         output: TrackedString::new(),
         temporary: TrackedString::new(),
     };
@@ -807,6 +813,9 @@ struct Stages<'p> {
     witnesses: usize,
     /// The repair passes that changed the text, whose records become the ledger.
     edit_map: EditMap,
+    /// Where the current text starts: at the input's first scalar until a consumed signature or
+    /// a repair's edit at its start moves it.
+    start: Start,
     output: TrackedString,
     /// The current text once a repair changed it.
     temporary: TrackedString,
@@ -849,6 +858,7 @@ impl Stages<'_> {
                 edition,
                 rule,
                 candidate,
+                self.start,
                 &mut self.output.inner,
                 &mut self.output.requested_cap,
                 output_limit,
@@ -902,6 +912,9 @@ impl Stages<'_> {
             match outcome {
                 rewrite::PassOutcome::Unchanged => {}
                 rewrite::PassOutcome::Changed(pass) => {
+                    if pass.edits_start() {
+                        self.start = Start::Later;
+                    }
                     self.edit_map.push_pass(pass, acct)?;
                     std::mem::swap(&mut self.output, &mut self.temporary);
                     changed = true;
@@ -928,6 +941,7 @@ impl Stages<'_> {
             plan.candidate_matchers(),
             packs,
             candidate,
+            self.start,
             &self.edit_map,
             pass_idx,
             &mut violations,
@@ -948,6 +962,7 @@ impl Stages<'_> {
                 edition,
                 RuleId::NON_NFC_V1,
                 candidate,
+                self.start,
                 &mut self.output.inner,
                 &mut self.output.requested_cap,
                 output_limit,
@@ -959,6 +974,9 @@ impl Stages<'_> {
             )? {
                 rewrite::PassOutcome::Unchanged => {}
                 rewrite::PassOutcome::Changed(pass) => {
+                    if pass.edits_start() {
+                        self.start = Start::Later;
+                    }
                     self.edit_map.push_pass(pass, acct)?;
                     std::mem::swap(&mut self.output, &mut self.temporary);
                     changed = true;
@@ -990,6 +1008,7 @@ impl Stages<'_> {
                     plan.output_matchers_after_nfc(),
                     packs,
                     output,
+                    self.start,
                     &self.edit_map,
                     pass_idx,
                     &mut violations,
@@ -1001,6 +1020,7 @@ impl Stages<'_> {
                     plan.postcondition_matchers(),
                     packs,
                     output,
+                    self.start,
                     &self.edit_map,
                     pass_idx,
                     &mut violations,
@@ -1083,6 +1103,7 @@ fn check(
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     packs: Option<&crate::PackSet>,
     text: &str,
+    start: Start,
     edit_map: &EditMap,
     pass_idx: usize,
     violations: &mut Violations,
@@ -1090,7 +1111,7 @@ fn check(
 ) -> Result<(), Exhaustion> {
     for entry in matchers {
         let matcher = Matcher::of(entry.matcher, packs)?;
-        matchers::run(edition, text, matcher, acct, |event, _| {
+        matchers::run(edition, text, start, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
                 return Ok(());
             };

@@ -592,9 +592,9 @@ fn joiner_contexts_match_unicode_data() {
     let letter = |c: char| category[c as usize].starts_with('L');
     let mark = |c: char| category[c as usize].starts_with('M');
     // Characters the debris test looks past, and those that open the text beside them. A soft
-    // hyphen is not paste debris, so the test reads it as a neighbour.
-    let passed =
-        |c: char| mark(c) || matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}');
+    // hyphen is not paste debris, so the test reads it as a neighbour; nor is a U+FEFF inside
+    // the text, which stays for invisibles@1.
+    let passed = |c: char| mark(c) || matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}');
     let opens = |c: char| white_space[c as usize] || category[c as usize].starts_with('P');
     let cursive_pair = |a: char, b: char| {
         letter(a)

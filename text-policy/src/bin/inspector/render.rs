@@ -2706,6 +2706,13 @@ pub(super) fn admission(
                             Manual::DirectionMarks { action } => {
                                 writeln!(out, "  {}", direction_mark_hint(args, *action, source))?;
                             }
+                            Manual::ByteOrderMarkInText => writeln!(
+                                out,
+                                "  a byte-order mark inside the text can keep a line from \
+                                 breaking or be the signature of a file joined onto another: \
+                                 use U+2060 WORD JOINER where the line must not break, or, if it \
+                                 is a signature, add --remove U+FEFF to the cleaning"
+                            )?,
                             _ => {}
                         }
                     }

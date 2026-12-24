@@ -6,16 +6,19 @@ use super::context::{
     NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan, is_jamo_separation,
     is_word_joining,
 };
-use super::{Emit, Event};
+use super::{Emit, Event, Start};
 use crate::{Edition, Exhaustion, MatchKind};
 
-/// Every U+FEFF; every U+2060 outside word-joining context that does not separate two Hangul
-/// compatibility jamo; every U+200B outside a word break or a jamo separation, and each U+200B
+/// The U+FEFF that starts the input, an encoding signature a paste brought along, but no other:
+/// one inside the text can be an old no-break space or a signature left by joining files, which
+/// only a person can tell apart, so `invisibles@1` refuses it; every U+2060 outside word-joining
+/// context that does not separate two Hangul compatibility jamo; every U+200B outside a word break or a jamo separation, and each U+200B
 /// after the first of a run there, so the run keeps one; and U+200C beside a space, punctuation
 /// or an end of the text, unless a combining mark directly follows it.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,
+    start: Start,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     let mut prev = None;
@@ -25,6 +28,7 @@ pub(super) fn paste_debris(
     while let Some((at, scalar)) = chars.next() {
         let end = at + scalar.len_utf8();
         let next = chars.peek().map(|&(_, next)| next);
+        let signature = scalar == '\u{FEFF}' && at == 0 && start == Start::Input;
         let debris = match scalar {
             '\u{200B}' => !matches!(
                 spaces.classify(edition, text, end)?,
@@ -32,11 +36,14 @@ pub(super) fn paste_debris(
             ),
             '\u{200C}' => non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris,
             '\u{2060}' => !is_word_joining(edition, text, at) && !is_jamo_separation(prev, next),
-            '\u{FEFF}' => true,
+            '\u{FEFF}' => signature,
             _ => false,
         };
-        non_joiners.advance(edition, scalar);
-        spaces.advance(scalar);
+        // The neighbourhood tests read the text as the repair leaves it, without the signature.
+        if !signature {
+            non_joiners.advance(edition, scalar);
+            spaces.advance(scalar);
+        }
         prev = Some(scalar);
         if debris {
             let classes = edition.classes(scalar);

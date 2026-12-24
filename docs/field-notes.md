@@ -84,7 +84,7 @@ XML 1.0 allows TAB, LF and CR and no other C0 control character, whether written
 
 U+FEFF at the start of a file is a signature that some Windows tools write. In the middle of a file it is almost always a second file appended to the first: in a notices file, a bundled package's licence began with one. There it is an invisible character inside a line, and a check reports it as such.
 
-- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[joiner]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
+- **See it:** `printf '\uFEFFhello\n' | text-inspect` notes `Layout: File signature`; `printf 'end\n\uFEFF# MIT License\n' | text-inspect` prints `2:1: warning[byte-order-mark-in-text]: U+FEFF ZERO WIDTH NO-BREAK SPACE`.
 - **Do:** strip a leading U+FEFF from each part before you concatenate files. `text-inspect --policy source@1` reads a file's leading one as its signature and still refuses one inside the text.
 
 ### A byte-order mark before `#!` turns a script into a shell script

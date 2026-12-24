@@ -644,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn a_byte_order_mark_at_the_start_is_a_signature_not_an_invisible_character() {
+    fn a_byte_order_mark_is_a_signature_at_the_start_and_a_legacy_joiner_or_signature_inside() {
         let all = words(Input::str("\u{FEFF}John"));
         let first = all.first().unwrap().as_ref().unwrap();
         assert!(
@@ -658,7 +658,7 @@ mod tests {
                 .unwrap()
                 .as_ref()
                 .unwrap()
-                .starts_with(found("invisibles@1"))
+                .starts_with(found("signature:byte_order_mark_inside_text"))
         );
     }
 

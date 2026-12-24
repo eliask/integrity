@@ -321,3 +321,88 @@ fn the_guide_example_runs() {
     paste("see [1\u{3} and\n").unwrap();
     paste("plain text\n").unwrap();
 }
+
+/// A byte-order mark inside the text is a case for a person: an old no-break space or the
+/// signature of a joined file. The recipe for another invisible character leaves every one, also
+/// past the violations a refusal keeps, and the scalar selector removes them on request.
+#[test]
+fn a_byte_order_mark_inside_the_text_is_a_manual_case_that_no_selector_removes() {
+    let prose = preset(PresetId::PROSE_V1);
+    let source = preset(PresetId::SOURCE_V1);
+    for (policy, text) in [
+        (&prose, "a\u{FEFF}b".to_owned()),
+        (&source, "pay\u{200C}pal c\u{FEFF}d".to_owned()),
+        // 70 refused zero-width non-joiners, more than a refusal keeps, then the mark.
+        (&source, format!("{}x\u{FEFF}y", "a\u{200C}b ".repeat(70))),
+        (&prose, format!("{}x\u{FEFF}y", "a\u{2063}b ".repeat(70))),
+    ] {
+        let suggestion = suggest(policy, &text);
+        assert_eq!(
+            suggestion.manual(),
+            [Manual::ByteOrderMarkInText],
+            "{text:?}"
+        );
+        let marks = text.matches('\u{FEFF}').count();
+        if let Some(recipe) = suggestion.recipe() {
+            assert!(
+                !suggestion
+                    .added()
+                    .iter()
+                    .any(|operation| matches!(operation, Operation::Remove(Selector::Scalars(s)) if s.contains(&'\u{FEFF}'))),
+                "{text:?}"
+            );
+            let cleaned = clean(
+                recipe,
+                policy,
+                text.as_str(),
+                &Options::for_max_input(1 << 20),
+            )
+            .unwrap();
+            assert_eq!(
+                cleaned.transformed().as_str().matches('\u{FEFF}').count(),
+                marks,
+                "{text:?}"
+            );
+            let Trial::Refused(still) = suggestion.trial() else {
+                panic!("{text:?}: {:?}", suggestion.trial());
+            };
+            assert!(
+                still
+                    .violations()
+                    .iter()
+                    .all(|v| v.reason().kind().and_then(|k| k.scalar()) == Some('\u{FEFF}')),
+                "{text:?}"
+            );
+        }
+        // The explicit request removes them.
+        let explicit =
+            Recipe::new(EDITION, vec![Operation::Remove(scalars(&['\u{FEFF}']))]).unwrap();
+        let cleaned = clean(
+            &explicit,
+            policy,
+            text.as_str(),
+            &Options::for_max_input(1 << 20),
+        )
+        .unwrap();
+        assert!(
+            !cleaned.transformed().as_str().contains('\u{FEFF}'),
+            "{text:?}"
+        );
+    }
+    // The selector itself leaves a U+FEFF inside the text and removes one that starts it.
+    let recipe = Recipe::new(
+        EDITION,
+        vec![Operation::Remove(
+            Selector::from_name("unexpected-invisibles").unwrap(),
+        )],
+    )
+    .unwrap();
+    let cleaned = clean(
+        &recipe,
+        &prose,
+        "\u{FEFF}a\u{200B}\u{FEFF}b",
+        &Options::for_max_input(1 << 20),
+    )
+    .unwrap();
+    assert_eq!(cleaned.transformed().as_str(), "a\u{FEFF}b");
+}

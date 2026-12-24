@@ -700,6 +700,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                 crate::matchers::run(
                     Edition::U18_0_2026,
                     &input,
+                    crate::matchers::Start::Input,
                     crate::matchers::Matcher::Repertoire(&packs),
                     &mut crate::accounting::Accounting::new(None),
                     |event, _| {

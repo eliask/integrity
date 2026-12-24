@@ -27,6 +27,7 @@ Rows that read differently from their neighbours:
 - **Older representations pass.** The Bengali khanda ta written with a ZWJ (X17) and the Malayalam chillu and nta written with one (I26, I27) predate the characters that now encode them, and TUS says text still contains them; every preset passes them.
 - **Some cases that are not documented uses pass every preset.** A ZWNJ after a Tamil pulli outside k.ssa and shrii (X18) passes, because the context after a virama is not limited to the documented consonants; a run of tatweels (X19) passes, because tatweel is a letter, not an invisible character.
 - **A ZWJ between two joining Arabic letters passes, though two of its IDs end in n.** Between an Arabic letter that joins on both sides and one that joins on its right, a single ZWJ acts as ZWJ ZWNJ ZWJ, for backward compatibility: both letters stay joined and no ligature forms (P5n, P8n, X14). Every preset passes it, as it passes the longer spelling; the IDs are historical.
+- **A byte-order mark inside text is refused, though older text used it as a no-break space.** Until Unicode 3.2, U+FEFF inside text was the only way to keep a line from breaking at a place without a space (X3, X3b); The Unicode Standard now asks for U+2060 WORD JOINER in new text and keeps U+FEFF for the byte-order mark. A byte-order mark left where one file was joined onto another (X3l) looks exactly the same, and no rule can tell the two apart, so every preset refuses it instead of deleting it: use U+2060 where the line must not break, and remove an accidental one. Only a byte-order mark that starts the text is removed, as a signature a paste brought along, never a second one (X3d).
 - **Only one of two zero-width spaces between words is kept.** `prose@1` and `label@1` remove the second of a doubled ZWSP between Southeast Asian words and keep the break (S11, X2); `source@1`, which changes nothing, refuses the second.
 
 <!-- BEGIN GENERATED: invisibles-by-writing-system -->
@@ -55,7 +56,10 @@ Rows that read differently from their neighbours:
 | W10 | `a\u{2060}\u{2015}\u{2060}b` | WJ bracketing a horizontal bar | Passes | Removes 2 U+2060 (`word-joiners@1`) | Refuses (`word-joiners@1`) | Notes: word joiner |
 | W10n | `a \u{2060}\u{2015}\u{2060} b` | a bracketed horizontal bar between spaces, near miss of W10 | Removes 2 U+2060 (`paste-debris@1`) | Removes 2 U+2060 (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
 | X1 | `java\u{200B}script` | ZWSP inside the Latin word java-script | Removes U+200B (`paste-debris@1`) | Removes U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
-| X3 | `a\u{FEFF}b` | BOM inside text, as a word joiner | Removes U+FEFF (`paste-debris@1`) | Removes U+FEFF (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner |
+| X3 | `a\u{FEFF}b` | BOM inside text: the zero-width no-break space of older text, refused because a signature left by joining files looks the same | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: byte-order mark inside text |
+| X3b | `a\u{FEFF}\u{2015}\u{FEFF}b` | BOM on both sides of a horizontal bar, as older text kept it from breaking | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: byte-order mark inside text |
+| X3d | `\u{FEFF}\u{FEFF}a` | two BOMs at the start: the second is no signature | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: byte-order mark inside text; notes: file signature |
+| X3l | `a\u{000A}\u{FEFF}b` | a BOM at the start of a later line, where a joined file began | Refuses (`invisibles@1`) | Refuses (`invisibles@1`, `line-breaks@1`) | Refuses (`invisibles@1`) | Warns: byte-order mark inside text |
 | X16 | `\u{034F}` | CGJ as blank name | Refuses (`detached-marks@1`, `invisibles@1`) | Refuses (`blank@1`, `detached-marks@1`, `invisibles@1`) | Refuses (`invisibles@1`) | Warns: invisible character |
 
 | ID | Evidence | Implemented context | Source | FLORES-200 |
@@ -71,7 +75,10 @@ Rows that read differently from their neighbours:
 | W9 | Documented spelling | `space-variants@1`: every no-break or width space; `word-joiners@1`: a WJ between two visible characters, or both WJs bracketing a thin space | [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking, Word Joiner | `space-variants@1`: 1,705 of 255,143 Latin-script sentences; `word-joiners@1`: 0 of 255,143 Latin-script sentences; this sequence: none |
 | W10 | Documented spelling | `word-joiners@1`: a WJ between two visible characters, or both WJs bracketing a thin space | [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking, Word Joiner | `word-joiners@1`: 0 of 255,143 Latin-script sentences; this sequence: none |
 | X1 | Not a documented use | None | [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking, Zero Width Space (for languages without visible word spacing) | this sequence: none |
-| X3 | Not a documented use | None | [TUS 23.8.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Byte Order Mark (use U+2060 instead) | this sequence: none |
+| X3 | Deliberate restriction | None | [TUS 23.8.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Byte Order Mark (use U+2060 instead) | this sequence: none |
+| X3b | Deliberate restriction | None | [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking (U+FEFF before Unicode 3.2) and 23.8.1 Byte Order Mark | this sequence: none |
+| X3d | Not a documented use | None | [TUS 23.8.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Byte Order Mark (a signature starts a file) | this sequence: none |
+| X3l | Not a documented use | None | [TUS 23.8.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Byte Order Mark (a signature starts a file) | this sequence: none |
 | X16 | Not a documented use | None | No primary source found | this sequence: none |
 
 ### CJK
@@ -419,7 +426,7 @@ Rows that read differently from their neighbours:
 | S11 | `\u{1797}\u{17B6}\u{179F}\u{17B6}\u{200B}\u{200B}\u{1781}\u{17D2}\u{1798}\u{17C2}\u{179A}` | doubled ZWSP between words: one break kept | Removes U+200B (`paste-debris@1`) | Removes U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
 | S11n | `\u{1797}\u{17B6}\u{179F}\u{17B6}\u{200B}\u{200B} \u{1781}` | doubled ZWSP before a space, near miss of S11 | Removes 2 U+200B (`paste-debris@1`) | Removes 2 U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
 | S11t | `\u{1797}\u{17B6}\u{200B}\u{200B}\u{200B}\u{1781}` | three ZWSP between words: one break kept, near miss of S11 | Removes 2 U+200B (`paste-debris@1`) | Removes 2 U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
-| S11f | `\u{1797}\u{17B6}\u{200B}\u{FEFF}\u{200B}\u{1781}` | ZWSP, BOM, ZWSP between words: the BOM goes, one break kept, near miss of S11 | Removes U+200B and U+FEFF (`paste-debris@1`) | Removes U+200B and U+FEFF (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner, hidden spacing |
+| S11f | `\u{1797}\u{17B6}\u{200B}\u{FEFF}\u{200B}\u{1781}` | ZWSP, BOM, ZWSP between words: the BOM inside the text stays to be judged, near miss of S11 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: byte-order mark inside text, hidden spacing |
 | S11w | `\u{1797}\u{17B6}\u{2060}\u{200B}\u{200B}\u{1781}` | a WJ between letters joined by a ZWSP run: the word joiner goes, one break kept, near miss of S11 | Removes U+200B and U+2060 (`paste-debris@1`) | Removes U+200B and U+2060 (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: unjustified joiner, hidden spacing |
 | X10 | `\u{1780}\u{17B4}\u{1781}` | Khmer inherent vowel U+17B4 | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: invisible character |
 

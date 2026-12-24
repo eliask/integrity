@@ -8,7 +8,7 @@ use super::context::{
     is_jamo_separation, is_mark_after_joiner, is_registered_variation, is_word_joining,
     resolve_script_set,
 };
-use super::{Emit, Event, emoji};
+use super::{Emit, Event, Start, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 
 /// U+09CD BENGALI SIGN VIRAMA.
@@ -99,6 +99,7 @@ impl InvisibleExemption {
 pub(super) fn invisibles(
     edition: Edition,
     text: &str,
+    start: Start,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     if !edition.unicode().has_emoji_data() {
@@ -146,13 +147,20 @@ pub(super) fn invisibles(
                 } else {
                     None
                 };
-                non_joiners.advance(edition, scalar);
+                // The signature that starts the input is not there for the neighbourhood tests,
+                // as `paste-debris@1` deletes it.
+                let signature = scalar == '\u{FEFF}' && at == 0 && start == Start::Input;
+                if !signature {
+                    non_joiners.advance(edition, scalar);
+                }
                 let space = if scalar == '\u{200B}' {
                     Some(spaces.classify(edition, text, end)?)
                 } else {
                     None
                 };
-                spaces.advance(scalar);
+                if !signature {
+                    spaces.advance(scalar);
+                }
                 let prev_scalar = previous;
                 let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
                 let next = rest.chars().next();

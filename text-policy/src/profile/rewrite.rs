@@ -9,7 +9,7 @@ use bounded_unicode::grapheme;
 use crate::accounting::{Accounting, require_output_bytes};
 use crate::location::{At, Edits, Pass};
 use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
-use crate::matchers::{self, Event, Matcher, Replacement};
+use crate::matchers::{self, Event, Matcher, Replacement, Start};
 use crate::{Exhaustion, Offset, RuleId};
 
 pub(crate) struct ConflictSources {
@@ -161,6 +161,7 @@ pub(crate) fn apply_repair(
     edition: Edition,
     rule: RuleId,
     input: &str,
+    start: Start,
     output: &mut String,
     output_cap: &mut usize,
     limit: u64,
@@ -176,7 +177,7 @@ pub(crate) fn apply_repair(
         limit,
     };
 
-    match run_rewrite(edition, rule, &mut rewrite, acct, conflicts) {
+    match run_rewrite(edition, rule, start, &mut rewrite, acct, conflicts) {
         Ok(()) if rewrite.pass.is_empty() => Ok(PassOutcome::Unchanged),
         Ok(()) => {
             let pass = std::mem::replace(&mut rewrite.pass, Pass::new(rule));
@@ -198,6 +199,7 @@ pub(crate) fn apply_repair(
 fn run_rewrite(
     edition: Edition,
     rule: RuleId,
+    start: Start,
     rewrite: &mut Rewrite<'_>,
     acct: &mut Accounting<'_>,
     conflicts: &mut ConflictSink<'_>,
@@ -206,20 +208,27 @@ fn run_rewrite(
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
         check_line_end_marks(edition, input, acct, conflicts)?;
     }
-    matchers::run(edition, input, Matcher::Rule(rule), acct, |event, acct| {
-        if let Event::Complete {
-            span, replacement, ..
-        } = event
-        {
-            match replacement.ok_or(Exhaustion::Internal)? {
-                Replacement::Text(text) => rewrite.replace(span, text, acct)?,
-                Replacement::Normalized { scalars, utf8_len } => {
-                    rewrite.normalize(span, scalars, utf8_len, acct)?;
+    matchers::run(
+        edition,
+        input,
+        start,
+        Matcher::Rule(rule),
+        acct,
+        |event, acct| {
+            if let Event::Complete {
+                span, replacement, ..
+            } = event
+            {
+                match replacement.ok_or(Exhaustion::Internal)? {
+                    Replacement::Text(text) => rewrite.replace(span, text, acct)?,
+                    Replacement::Normalized { scalars, utf8_len } => {
+                        rewrite.normalize(span, scalars, utf8_len, acct)?;
+                    }
                 }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     rewrite.finish(acct)?;
     // CR and CRLF are already whole line-break clusters. NFC preserves
     // grapheme boundaries under canonical equivalence.

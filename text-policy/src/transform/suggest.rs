@@ -48,6 +48,11 @@ pub enum Manual {
     /// save the file without it. Reading it as the encoding signature would pass a script that
     /// cannot run, so the suggestion never proposes that.
     SignatureBeforeShebang,
+    /// A byte-order mark stands inside the text, where it can keep a line from breaking, as an
+    /// old spelling of U+2060 WORD JOINER, or be the signature of a file joined onto another:
+    /// use U+2060 for an intended no-break place, or remove it if it is a signature. No operation
+    /// decides which; the recipe leaves it, and the scalar selector U+FEFF removes it on request.
+    ByteOrderMarkInText,
 }
 
 /// A control character that stands inside a line, touching a character other than a space,
@@ -180,6 +185,7 @@ struct Wanted {
     signature: bool,
     shebang: bool,
     marks: bool,
+    inner_signature: bool,
 }
 
 impl Wanted {
@@ -210,6 +216,12 @@ impl Wanted {
                 } else {
                     self.signature = true;
                 }
+                continue;
+            }
+            // Anywhere but at the start a U+FEFF is a person's call; the invisibles selector
+            // leaves it.
+            if scalar == Some('\u{FEFF}') && !at_start {
+                self.inner_signature = true;
                 continue;
             }
             match *id {
@@ -475,6 +487,10 @@ pub fn suggest_cleaning<'a>(
         if done {
             break;
         }
+    }
+    // A refusal keeps its first violations, so a byte-order mark past them shows in a trial.
+    if wanted.inner_signature {
+        suggestion.manual.push(Manual::ByteOrderMarkInText);
     }
     if let Some((added, in_line)) = &proposed {
         for (scalar, at) in occurrences_inside_a_line(text, in_line) {

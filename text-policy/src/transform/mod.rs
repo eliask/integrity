@@ -19,7 +19,7 @@ use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, grow_tracked_string};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::SourceId;
-use crate::matchers::{self, Event, Matcher, Replacement};
+use crate::matchers::{self, Event, Matcher, Replacement, Start};
 use crate::{
     Accepted, Admission, BomMode, Edition, EncodingFailure, Exhaustion, IngressConfig, Input,
     OperationError, Options, Policy, Refused, RuleId,
@@ -363,6 +363,13 @@ fn run<'a>(
         .try_reserve_exact(recipe.operations().len())
         .map_err(|_| fail(Exhaustion::AllocationFailed))?;
     let mut current: Option<TrackedString> = None;
+    // Where the current text starts: a U+FEFF at its first byte is a pasted signature only while
+    // no signature was consumed and no operation edited the start.
+    let mut start = if consumed_signature.is_some() {
+        Start::Later
+    } else {
+        Start::Input
+    };
     // collapse-spaces runs after every other operation, so the order a recipe lists them in
     // gives the same text.
     let collapse =
@@ -376,10 +383,20 @@ fn run<'a>(
         let text = current
             .as_ref()
             .map_or(&*original, |text| text.inner.as_str());
-        let (next, mut record) =
-            apply(edition, operation, text, options.output_bytes(), &mut acct).map_err(fail)?;
+        let (next, mut record) = apply(
+            edition,
+            operation,
+            text,
+            start,
+            options.output_bytes(),
+            &mut acct,
+        )
+        .map_err(fail)?;
         record.index = index;
         let changed = !record.edits.is_empty();
+        if record.edits.first().is_some_and(|edit| edit.before.0 == 0) {
+            start = Start::Later;
+        }
         steps.push(record);
         let mut next = Some(next);
         if changed {
@@ -518,26 +535,25 @@ const fn is_collapsed_space(c: char) -> bool {
 
 /// What `collapse-spaces` takes into a run of spaces: the invisible characters that
 /// `paste-debris@1` and `soft-hyphens@1` delete beside a space. A U+200C directly before a
-/// combining mark is not among them, as `paste-debris@1` keeps it.
+/// combining mark is not among them, as `paste-debris@1` keeps it, nor a U+FEFF, which it deletes
+/// only at the start of the text.
 const fn is_deleted_beside_spaces(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}'
-    )
+    matches!(c, '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{2060}')
 }
 
 fn apply(
     edition: Edition,
     operation: &Operation,
     text: &str,
+    start: Start,
     output_cap: u64,
     acct: &mut Accounting<'_>,
 ) -> Result<(TrackedString, StepRecord), Exhaustion> {
     let mut b = Builder::new(text, output_cap);
     match operation {
-        Operation::Remove(selector) => select(edition, selector, text, &mut b, "", acct)?,
+        Operation::Remove(selector) => select(edition, selector, text, start, &mut b, "", acct)?,
         Operation::Replace(selector, replacement) => {
-            select(edition, selector, text, &mut b, replacement, acct)?;
+            select(edition, selector, text, start, &mut b, replacement, acct)?;
         }
         Operation::CollapseSpaces => {
             // A run of spaces and of what a policy's repairs delete or turn into a space
@@ -616,6 +632,7 @@ fn then_nfc(
     matchers::run(
         edition,
         &mapped.inner,
+        Start::Input,
         Matcher::Rule(RuleId::NON_NFC_V1),
         acct,
         |event, acct| {

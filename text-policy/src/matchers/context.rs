@@ -35,15 +35,16 @@ pub(crate) enum NonJoinerContext {
     Other,
 }
 
-/// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners and the
-/// other characters `paste-debris@1` deletes. Every one of them beside a non-joiner is deleted
-/// with it, so a single repair pass leaves no debris behind; a U+2060 the test reaches stands
-/// beside one of them or before a mark, so it is never in word-joining context. A soft hyphen is
-/// not among them: it stays unless `soft-hyphens@1` removed it in an earlier pass, so the test
-/// reads it as text.
+/// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners, U+200B
+/// and U+2060, which `paste-debris@1` deletes beside a non-joiner. Every one of them beside a
+/// non-joiner is deleted with it, so a single repair pass leaves no debris behind; a U+2060 the
+/// test reaches stands beside one of them or before a mark, so it is never in word-joining
+/// context. A U+FEFF is not among them: the scans never see the one that starts the input, which
+/// the repair deletes as a pasted signature, and any other stays as text for `invisibles@1` to
+/// refuse. Nor is a soft hyphen: it stays unless `soft-hyphens@1` removed it in an earlier pass,
+/// so the test reads it as text.
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
-    matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}' | '\u{FEFF}')
-        || edition.unicode().is_mark(scalar)
+    matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}') || edition.unicode().is_mark(scalar)
 }
 
 fn opens_text(edition: Edition, scalar: char) -> bool {
@@ -163,15 +164,16 @@ pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet 
     set
 }
 
-/// Scalars a U+200B's context test looks past on both sides: further U+200B and the
-/// characters `paste-debris@1` deletes wherever they stand next to one. A U+2060 beside a U+200B
-/// is never in word-joining context, so it is always among them.
+/// Scalars a U+200B's context test looks past on both sides: further U+200B and U+2060, which
+/// `paste-debris@1` deletes wherever it stands next to one: a U+2060 beside a U+200B is never in
+/// word-joining context. A U+FEFF inside the text stays for `invisibles@1` to refuse, so it ends
+/// the run.
 const fn in_zero_width_run(scalar: char) -> bool {
-    matches!(scalar, '\u{200B}' | '\u{2060}' | '\u{FEFF}')
+    matches!(scalar, '\u{200B}' | '\u{2060}')
 }
 
-/// Where a U+200B ZERO WIDTH SPACE stands, judged on the maximal run of U+200B, U+2060 and
-/// U+FEFF around it and the scalars on either side of that run.
+/// Where a U+200B ZERO WIDTH SPACE stands, judged on the maximal run of U+200B and U+2060 around
+/// it and the scalars on either side of that run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ZeroWidthSpaceContext {
     /// The first U+200B of a run at a word break: between a Southeast Asian (`Thai`, `Khmr`,
