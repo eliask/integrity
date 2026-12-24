@@ -47,7 +47,7 @@ use crate::matchers::{self, Event, Matcher};
 use crate::policy::check_rule_feature;
 use crate::{
     BuildError, Class, Counts, DecompositionTag, Edition, EncodingFailure, Exhaustion,
-    IngressConfig, Input, MatchKind, OperationError, Options, RuleId, Span,
+    IngressConfig, Input, MatchKind, OperationError, Options, RuleId, Span, range_value,
 };
 
 mod json;
@@ -133,7 +133,8 @@ impl Medium {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ReviewClass {
-    /// Direction formatting controls, ESC and controls other than TAB, LF and CR.
+    /// Direction formatting controls, ESC, controls other than TAB, LF and CR, and a CR with no
+    /// LF after it.
     DirectionAndControls,
     /// Tag payloads, unexplained variation selectors, unjustified joiners, zero-width spacing.
     HiddenContent,
@@ -141,7 +142,7 @@ pub enum ReviewClass {
     DeceptiveSpelling,
     /// Detached or excessive marks, unassigned characters, nonstandard separators.
     UnusualText,
-    /// Direction marks, ordinary typography, emoji, legitimate joiners, non-NFC, private use.
+    /// Direction marks, compatibility characters, emoji, legitimate joiners, non-NFC, private use.
     Typography,
     /// TAB, line endings, repeated spaces, outer and line-end whitespace.
     Layout,
@@ -240,6 +241,7 @@ reasons! {
     DirectionIsolate => DirectionAndControls, "direction-isolate", "Direction isolate";
     DirectionTerminator => DirectionAndControls, "direction-terminator", "End of direction formatting";
     Escape => DirectionAndControls, "escape", "Escape character";
+    LoneCarriageReturn => DirectionAndControls, "lone-carriage-return", "Carriage return without a line feed";
     Control => DirectionAndControls, "control", "Control character";
     TagPayload => HiddenContent, "tag-payload", "Hidden tag characters";
     VariationSelectors => HiddenContent, "variation-selectors", "Unexplained variation selectors";
@@ -256,7 +258,7 @@ reasons! {
     Unassigned => UnusualText, "unassigned", "Unassigned character";
     Separator => UnusualText, "separator", "Nonstandard separator";
     DirectionMark => Typography, "direction-mark", "Direction mark";
-    Typography => Typography, "typography", "Typography";
+    Typography => Typography, "typography", "Compatibility character";
     Emoji => Typography, "emoji", "Emoji";
     BoundaryNonJoiner => Typography, "boundary-non-joiner", "Non-joiner at a word boundary";
     NotNfc => Typography, "not-nfc", "Not in NFC";
@@ -265,7 +267,7 @@ reasons! {
     HyphenVariant => Typography, "hyphen-variant", "Hyphen variant";
     SoftHyphen => Typography, "soft-hyphen", "Soft hyphen";
     Tab => Layout, "tab", "Tab";
-    LineEnding => Layout, "line-ending", "CR line ending";
+    LineEnding => Layout, "line-ending", "CRLF line ending";
     RepeatedSpaces => Layout, "repeated-spaces", "Repeated spaces";
     OuterWhitespace => Layout, "outer-whitespace", "Outer whitespace";
     LineEndWhitespace => Layout, "line-end-whitespace", "Line-end whitespace";
@@ -1131,13 +1133,15 @@ impl Classifier<'_> {
             '\u{2066}'..='\u{2068}' => Reason::DirectionIsolate,
             '\u{202C}' | '\u{2069}' => Reason::DirectionTerminator,
             '\t' => Reason::Tab,
-            '\r' => Reason::LineEnding,
+            // A CR that `cr@1` matches alone, with no LF after it: printed to a terminal it
+            // returns to the start of the line, and the text after it covers the text before.
+            '\r' => Reason::LoneCarriageReturn,
             '\u{1B}' => Reason::Escape,
             '\u{2800}' if !self.inside_braille(at) => Reason::BlankSubstitute,
             '\u{FFFC}' => Reason::ObjectPlaceholder,
             '\u{FEFF}' if at == 0 => match self.medium {
                 Medium::File => Reason::FileSignature,
-                Medium::String => Reason::ZeroWidthSpace,
+                Medium::String => Reason::Invisible,
             },
             _ if scalar != '\n' && self.edition.classes(scalar).contains(Class::Control) => {
                 Reason::Control
@@ -1147,12 +1151,16 @@ impl Classifier<'_> {
     }
 
     /// What the scan of scalar facts reports: the scalars [`Classifier::scalar_reason`] fixes,
-    /// except CR, which `cr@1` reports with its LF.
+    /// except CR, which `cr@1` reports with its LF; and each compatibility character that no
+    /// rule of the review reports, such as a ligature, which NFKC spells with other characters.
     fn scan_reason(&self, scalar: char, at: usize) -> Option<Reason> {
         if scalar == '\r' {
             return None;
         }
-        self.scalar_reason(scalar, at)
+        self.scalar_reason(scalar, at).or_else(|| {
+            range_value(self.edition.tables().compatibility_notes, scalar)
+                .then_some(Reason::Typography)
+        })
     }
 
     /// The reason of a rule's match in its context.
@@ -1361,9 +1369,12 @@ impl Classifier<'_> {
                 .contains(Reason::TagPayload)
                 .then(|| tag_text(extent))
                 .transpose()?;
+            // Selectors that read as no byte, such as Mongolian free variation selectors, give
+            // no reading at all rather than an empty one.
             let bytes = (loc.reason == Reason::VariationSelectors)
                 .then(|| possible_bytes(extent))
-                .transpose()?;
+                .transpose()?
+                .filter(|bytes| bytes.length > 0);
             let word = (loc.reason == Reason::MixedScriptWord)
                 .then(|| {
                     let start = range.start;
@@ -1483,9 +1494,11 @@ fn invisible_reason(scalar: char, classes: crate::Classes) -> Reason {
     {
         Reason::TagPayload
     } else {
+        // U+2060 WORD JOINER and U+FEFF, which inside text works as one, join words rather than
+        // split them, so they are not counted as zero width spaces.
         match scalar {
-            '\u{200C}' | '\u{200D}' => Reason::Joiner,
-            '\u{200B}' | '\u{2060}' | '\u{FEFF}' => Reason::ZeroWidthSpace,
+            '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => Reason::Joiner,
+            '\u{200B}' => Reason::ZeroWidthSpace,
             _ => Reason::Invisible,
         }
     }

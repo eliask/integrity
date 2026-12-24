@@ -62,6 +62,16 @@ pub(super) fn scalar_rule(
                 Event::repair(span, kind, "-")
             }
             RuleId::SOFT_HYPHENS_V1 if scalar == '\u{00AD}' => Event::repair(span, kind, ""),
+            // U+FB00..=U+FB06 become the letters of their compatibility decomposition.
+            RuleId::LATIN_LIGATURES_V1 => match edition
+                .tables()
+                .latin_ligatures
+                .iter()
+                .find(|&&(ligature, _)| ligature == u32::from(scalar))
+            {
+                Some(&(_, letters)) => Event::repair(span, kind, letters),
+                None => continue,
+            },
             _ => continue,
         };
         emit(event)?;

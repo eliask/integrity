@@ -2509,7 +2509,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
     assert_eq!(
         words,
         [
-            "contains a word that mixes writing systems (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'p'"
+            "contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'p'"
         ]
     );
     let described: Vec<&str> = at(&result, &["described"])

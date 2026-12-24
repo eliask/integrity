@@ -2110,6 +2110,16 @@ mod tests {
                 if scalar == '\n' && std::ptr::eq(policy, &label) {
                     continue;
                 }
+                // label@1 repairs the Latin ligatures, so its fast path leaves at them.
+                if std::ptr::eq(policy, &label)
+                    && crate::fast_path::is_latin_ligature(tables, scalar)
+                {
+                    let full = admit_with_modes(policy, Input::str(&wrapped), &options, FULL_PATH);
+                    let fast = admit_with_modes(policy, Input::str(&wrapped), &options, Modes::ALL);
+                    assert!(matches!(&full, Ok(Admission::Pass(a)) if a.repairs().len() == 1));
+                    assert_eq!(fast, full, "{scalar:?}");
+                    continue;
+                }
                 match admit_with_modes(policy, Input::str(&wrapped), &options, FULL_PATH) {
                     Ok(Admission::Pass(accepted)) => {
                         assert_eq!(accepted.as_str(), wrapped);

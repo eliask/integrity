@@ -241,7 +241,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             explanation, next_step = tp.explain(finding["reasons"][0]["id"]) or ("", "")
             self.assertTrue(explanation and next_step.startswith("Remove"))
             # The finding in words, from the catalogue's phrases, quoting the text before it.
-            self.assertEqual(refused.descriptions, [f"{_found('invisibles@1')} (ZERO WIDTH SPACE, U+200B) after 'Al'"])
+            self.assertEqual(refused.descriptions, [f"{_found('invisibles@1')} (U+200B ZERO WIDTH SPACE) after 'Al'"])
             short = policy.admit("ab", policy.options_for_text(40))
             assert isinstance(short, tp.Refused)
             self.assertEqual(short.descriptions, [f"{_found('limit:min')} (2 graphemes, at least 3)"])
@@ -1344,7 +1344,7 @@ class TestCleaning(unittest.TestCase):
         # Its descriptions quote the proposed text.
         self.assertEqual(
             cleaned.admission.descriptions,
-            [f"{_found('controls-except-lf@1')} (BELL, U+0007) after '\U0001F600b'"],
+            [f"{_found('controls-except-lf@1')} (U+0007 BELL) after '\U0001F600b'"],
         )
 
     def test_recipe_errors_unavailable_editions_and_malformed_input_are_told_apart(self) -> None:

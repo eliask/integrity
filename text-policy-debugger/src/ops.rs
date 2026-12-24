@@ -1264,7 +1264,7 @@ pub(crate) fn write_checks_not_run(out: &mut FallibleString, checks: Checks) -> 
 
 /// `[{"location":{...},"words":"..."},...]`: each finding of a refusal in the library's words
 /// ([`text_policy::Finding::describe`]), such as "contains a word that mixes writing systems
-/// (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'", keyed by its
+/// (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Hi p'", keyed by its
 /// location so the page can name what each violation found without words of its own. `input`
 /// is the input the refusal read. A finding the words cannot place in `input` is left out.
 pub(crate) fn write_described(

@@ -181,10 +181,10 @@ A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions tha
 | Preset | `repair` | `reject` |
 | --- | --- | --- |
 | `prose@1` | `cr@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1` | `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1` |
-| `label@1` | `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` | `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
+| `label@1` | `cr@1`, `direction-marks@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` | `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
 | `source@1` | none | `bidi-controls@1`, `blank-substitutes@1`, `controls-except-tab-lf@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `tag-payloads@1`, `unassigned@1` |
 
-Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 611.
+Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 636.
 
 ## Short forms
 

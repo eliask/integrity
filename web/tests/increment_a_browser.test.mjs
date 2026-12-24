@@ -14,7 +14,6 @@ import {
 
 import {
   buildBeforeSegments,
-  presentFieldProfile,
 } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
@@ -68,8 +67,6 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
     segments.map((s) => (s.kind === "token" ? `[${s.token}]` : s.text)),
     ["note", "[ZWSP]", "book"],
   );
-
-  assert.equal(presentFieldProfile("prose@1").name, "Multiline prose");
 
   let st = createInitialState();
   st = reduce(st, { type: "BOOTSTRAP_READY" });

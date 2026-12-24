@@ -114,7 +114,7 @@ REPAIRABLE = {
     "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
     "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
-    "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
+    "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
     "repeated-spaces@1": False, "soft-hyphens@1": True, "space-variants@1": True,
@@ -145,7 +145,10 @@ PRESETS = {
             "reject",
         ),
         **dict.fromkeys(
-            [*PASTE_REPAIRS, *FOLDS, "direction-marks@1", "outer-whitespace@1", "non-nfc@1"],
+            [
+                *PASTE_REPAIRS, *FOLDS, "direction-marks@1", "outer-whitespace@1",
+                "latin-ligatures@1", "non-nfc@1",
+            ],
             "repair",
         ),
     },

@@ -415,7 +415,7 @@ export interface Refusal {
   /**
    * One per item of `findings`, in order: words that complete a sentence whose subject is the
    * field, as in `` `Your display name ${description}.` ``, such as "contains an invisible character
-   * (ZERO WIDTH SPACE, U+200B) after 'Jo'".
+   * (U+200B ZERO WIDTH SPACE) after 'Jo'".
    */
   descriptions: string[] | null;
 }

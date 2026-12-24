@@ -803,9 +803,15 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
     let (whole, found, count) = sections(input)?;
     let first = found[0].unwrap_or(whole);
     if first.text != MARKER {
-        return Err(
-            first.syntax("tp1: and a pinned policy, tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK")
-        );
+        // A short form that a person typed where a stored pin belongs: say so, rather than only
+        // what a pin looks like.
+        let short = Edition::newest().is_some_and(|edition| parse_short(input, edition).is_ok());
+        return Err(first.syntax(if short {
+            "a pinned tp1: string; this is a short form, which only Policy::parse_or_expand and \
+             text-inspect expand"
+        } else {
+            "tp1: and a pinned policy, tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK"
+        }));
     }
     let (edition, repertoire, settings, check) = match (count, found) {
         (4, [_, Some(e), Some(r), Some(c), _, _]) => (e, r, None, c),
@@ -1145,7 +1151,11 @@ mod tests {
             let expanded = Policy::parse_or_expand(short, ED)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(expanded.as_str(), text(entry, "pinned"), "{name}");
-            assert!(Policy::parse(short).is_err(), "{name}");
+            let error = Policy::parse(short).expect_err(name);
+            assert!(
+                error.to_string().contains("this is a short form"),
+                "{name}: {error}"
+            );
         }
         for (name, entry) in group("short_invalid").iter() {
             let short = text(entry, "short");
