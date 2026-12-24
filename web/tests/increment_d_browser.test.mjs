@@ -204,7 +204,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       detail: document.querySelector('[data-part="character-detail"]').textContent,
       decision: document.querySelector('[data-part="decision"]').textContent,
     })`);
-    assert.match(mixedCheck.decision, /\(CYRILLIC SMALL LETTER A, U\+0430, Cyrillic, in a Latin word\)/);
+    assert.match(mixedCheck.decision, /\(U\+0430 CYRILLIC SMALL LETTER A \(Cyrillic\) in a Latin word\)/);
     assert.match(mixedCheck.detail, /U\+0430/);
     assert.match(mixedCheck.detail, /Script: Cyrillic/);
     await checkInvariants("Mixed-script Example #5 1280x800");
