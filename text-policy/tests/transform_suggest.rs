@@ -481,7 +481,7 @@ fn a_documented_indic_joiner_survives_suggested_cleaning() {
         let suggestion = suggest(&source, &text);
         let recipe = suggestion
             .recipe()
-            .expect("a recipe for the zero width space");
+            .unwrap_or_else(|| panic!("{text:?}: no recipe for the zero width space"));
         let cleaned = clean(
             recipe,
             &source,
