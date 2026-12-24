@@ -38,8 +38,6 @@ const MARKDOWN: &[&str] = &[
     "--repair",
     "soft-hyphens@1",
     "--repair",
-    "space-variants@1",
-    "--repair",
     "hyphen-variants@1",
     "--permit",
     "line-end-whitespace@1",
