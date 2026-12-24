@@ -2,11 +2,16 @@
 prove that each one installs and runs outside the repository.
 
     uv run --offline --no-project python -I scripts/package-release.py
+    python3 -I scripts/package-release.py wheel TARGET LIBRARY OUT_DIR
+
+The second form, which release.yml runs once per target, writes the Python wheel for PyPI around
+a shared library built for TARGET, tagged as WHEEL_TARGETS says; release.yml checks each tag.
 
 Packages, each directory with a SHA256SUMS of its files:
 
 - c/: the header, the shared and the static library, the licenses and example.c;
-- python/: a wheel holding the binding, its py.typed marker and the shared library;
+- python/: a wheel holding the binding, its py.typed marker and the shared library, tagged for
+  this machine only (linux_MACHINE), which uv installs for the proof and PyPI refuses;
 - js/: the JavaScript package, with its type declarations, as a directory and as the .tgz npm
   installs;
 - rust-docs/: the text-policy API documentation as HTML, without source pages;
@@ -60,8 +65,18 @@ WORK = ROOT / "target/release-packages-work"
 DOC_TARGET = ROOT / "target/release-packages-doc"
 CARGO_HOME = ROOT / "target/gate/cargo"
 VERSION = tomllib.loads((FFI / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-# The libraries are built for this machine, so the wheel is tagged for it.
-WHEEL_TAG = f"py3-none-linux_{platform.machine()}"
+# Release wheels: each target's shared library and platform tags. The Linux libraries link
+# glibc 2.17 (cargo-zigbuild) or musl dynamically; release.yml confirms each tag with auditwheel,
+# and the macOS minimum with otool.
+WHEEL_TARGETS = {
+    "x86_64-unknown-linux-gnu": ("libtext_policy_ffi.so", "manylinux_2_17_x86_64.manylinux2014_x86_64"),
+    "aarch64-unknown-linux-gnu": ("libtext_policy_ffi.so", "manylinux_2_17_aarch64.manylinux2014_aarch64"),
+    "x86_64-unknown-linux-musl": ("libtext_policy_ffi.so", "musllinux_1_2_x86_64"),
+    "aarch64-unknown-linux-musl": ("libtext_policy_ffi.so", "musllinux_1_2_aarch64"),
+    "x86_64-apple-darwin": ("libtext_policy_ffi.dylib", "macosx_10_12_x86_64"),
+    "aarch64-apple-darwin": ("libtext_policy_ffi.dylib", "macosx_11_0_arm64"),
+    "x86_64-pc-windows-msvc": ("text_policy_ffi.dll", "win_amd64"),
+}
 TOOLS = ["cargo", "strip", "readelf", "gcc", "g++", "node", "npm", "uv", "git"]
 # The guide's Python example names the one edition the default build installs.
 EDITION_LINE = re.compile(r'^EDITION = "([^"]+)"$', re.M)
@@ -223,7 +238,8 @@ def sha256sums(directory: Path) -> None:
 
 
 def stripped(library: Path) -> bytes:
-    """`library` without debug sections; its exported symbols stay."""
+    """`library` without debug sections; its exported symbols stay. The release profile strips the
+    shared library already; a static library keeps the standard library's debug sections."""
     with tempfile.TemporaryDirectory(dir=WORK) as scratch:
         copy = Path(scratch) / library.name
         shutil.copyfile(library, copy)
@@ -261,7 +277,7 @@ def package_c(shared: Path, static: Path, commit: str) -> Path:
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     # The library under its SONAME, the major-version name programs load, and the name the
     # linker takes as a link to it.
-    write(c / f"lib/{SONAME}", stripped(shared), 0o755)
+    write(c / f"lib/{SONAME}", shared.read_bytes(), 0o755)
     if f"Library soname: [{SONAME}]" not in run(["readelf", "-d", str(c / f"lib/{SONAME}")]):
         sys.exit(f"the packaged library's SONAME is not {SONAME}")
     (c / "lib/libtext_policy_ffi.so").symlink_to(SONAME)
@@ -278,8 +294,8 @@ def record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
 
 
-def package_python(shared: Path, commit: str) -> Path:
-    python = RELEASE / "python"
+def package_python(shared: Path, tag: str, commit: str, python: Path) -> Path:
+    """The wheel in `python` holding `shared` under its own name, tagged `tag`."""
     dist = f"text_policy-{VERSION}.dist-info"
     metadata = "\n".join(
         [
@@ -296,18 +312,20 @@ def package_python(shared: Path, commit: str) -> Path:
             released_readme(commit),
         ]
     )
-    wheel = f"Wheel-Version: 1.0\nGenerator: scripts/package-release.py\nRoot-Is-Purelib: false\nTag: {WHEEL_TAG}\n"
+    wheel = "Wheel-Version: 1.0\nGenerator: scripts/package-release.py\nRoot-Is-Purelib: false\n" + "".join(
+        f"Tag: py3-none-{one}\n" for one in tag.split(".")
+    )
     files: list[tuple[str, bytes, int]] = [
         ("text_policy/__init__.py", (FFI / "bindings/python/text_policy.py").read_bytes(), 0o644),
         ("text_policy/py.typed", (FFI / "bindings/python/py.typed").read_bytes(), 0o644),
-        ("text_policy/libtext_policy_ffi.so", stripped(shared), 0o755),
+        (f"text_policy/{shared.name}", shared.read_bytes(), 0o755),
         *[(f"{dist}/licenses/{name}", path.read_bytes(), 0o644) for name, path in LICENSES.items()],
         (f"{dist}/METADATA", metadata.encode("utf-8"), 0o644),
         (f"{dist}/WHEEL", wheel.encode("utf-8"), 0o644),
     ]
     record = "".join(f"{name},{record_hash(data)},{len(data)}\n" for name, data, _ in files) + f"{dist}/RECORD,,\n"
     files.append((f"{dist}/RECORD", record.encode("utf-8"), 0o644))
-    path = python / f"text_policy-{VERSION}-{WHEEL_TAG}.whl"
+    path = python / f"text_policy-{VERSION}-py3-none-{tag}.whl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data, mode in files:
@@ -315,7 +333,6 @@ def package_python(shared: Path, commit: str) -> Path:
             info.external_attr = (0o100000 | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
-    sha256sums(python)
     return path
 
 
@@ -543,10 +560,25 @@ def check_prerequisites() -> None:
         )
 
 
+def release_wheel(target: str, library: Path, out: Path) -> None:
+    """The PyPI wheel for `target` around `library`, built by release.yml."""
+    if target not in WHEEL_TARGETS:
+        sys.exit(f"no wheel target {target!r}; expected one of {sorted(WHEEL_TARGETS)}")
+    name, tag = WHEEL_TARGETS[target]
+    if library.name != name:
+        sys.exit(f"the {target} library is {name}, not {library.name}")
+    print(package_python(library, tag, built_commit(), out))
+
+
 def main() -> None:
-    argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    ).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("wheel", nargs="*", metavar="wheel TARGET LIBRARY OUT_DIR")
+    arguments = parser.parse_args().wheel
+    if arguments:
+        if len(arguments) != 4 or arguments[0] != "wheel":
+            parser.error("give no arguments, or: wheel TARGET LIBRARY OUT_DIR")
+        release_wheel(arguments[1], Path(arguments[2]), Path(arguments[3]))
+        return
     check_prerequisites()
     commit = built_commit()
     edition = guide_edition()
@@ -559,7 +591,8 @@ def main() -> None:
     WORK.mkdir(parents=True)
     release = ROOT / "target/release"
     c = package_c(release / "libtext_policy_ffi.so", release / "libtext_policy_ffi.a", commit)
-    wheel = package_python(release / "libtext_policy_ffi.so", commit)
+    wheel = package_python(release / "libtext_policy_ffi.so", f"linux_{platform.machine()}", commit, RELEASE / "python")
+    sha256sums(RELEASE / "python")
     tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", commit)
     package_docs()
     package_spec_and_guides(commit)

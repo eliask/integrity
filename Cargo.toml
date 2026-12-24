@@ -47,5 +47,5 @@ codegen-units = 1
 incremental = false
 panic = "unwind"
 overflow-checks = true
-debug = "line-tables-only"
-strip = "none"
+debug = false
+strip = "symbols"

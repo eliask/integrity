@@ -19,7 +19,7 @@ if (name === undefined) {
 
 let binary;
 try {
-  binary = require.resolve(`${name}/bin/text-inspect`);
+  binary = require.resolve(`${name}/bin/text-inspect${process.platform === "win32" ? ".exe" : ""}`);
 } catch {
   console.error(
     `npm did not install ${name}, which holds the text-inspect binary for ${platform}. ` +

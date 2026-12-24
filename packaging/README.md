@@ -10,7 +10,7 @@ npx text-inspect FILE
 
 To fix the version, write `uvx text-inspect@0.1.0` or `npx text-inspect@0.1.0`.
 
-Packages exist for Linux on x86_64 and arm64 (any distribution: the binary is static and needs no C library) and for macOS on Apple silicon (macOS 11 or newer).
+Packages exist for Linux on x86_64 and arm64 (any distribution: the binary is static and needs no C library), for macOS on Intel (10.12 or newer) and Apple silicon (11 or newer), and for Windows on x64 (the binary carries its C runtime, so no Visual C++ redistributable is needed).
 
 ## Why installing runs no code
 
@@ -47,7 +47,7 @@ That works on any of these files, from the release page or from a registry, beca
 
 ## How the release builds them
 
-[release.yml](../.github/workflows/release.yml) runs on a version tag. For each target it builds the binary, packs the archive, checks that the Linux binaries are static and that the macOS binary runs on macOS 11, as the wheel tags promise, and then runs:
+[release.yml](../.github/workflows/release.yml) runs on a version tag. For each target it builds the binary, packs the archive, checks what the wheel tags promise (the Linux binaries are static, the macOS binaries need no newer macOS than their tag, and the Windows binary imports only Windows' own DLLs), and then runs:
 
 ```sh
 python3 -I packaging/build.py platform text-inspect-vVERSION-TARGET.tar.gz dist
@@ -57,11 +57,26 @@ That gives `text_inspect-VERSION-py3-none-TAGS.whl` and the platform's npm tarba
 
 Both outputs are byte-reproducible with the same zlib: anyone can rebuild the packages from a release archive and compare.
 
+### The Python library wheels
+
+The same jobs build the `text-policy` Python package, the ctypes binding with the shared library, as one wheel per platform for PyPI, through [library-wheels.sh](library-wheels.sh). The wheels have no dependencies, and `pip install text-policy` takes the one for its platform:
+
+| Wheel tag | Runs on | Built by |
+|---|---|---|
+| `manylinux2014` (glibc 2.17), x86_64 and aarch64 | RHEL 7 and 8, Amazon Linux 2, Ubuntu 18.04 and newer, Debian 10 and newer | cargo-zigbuild, which links glibc 2.17, with the tool versions and hashes in [wheel-tools.txt](wheel-tools.txt) |
+| `musllinux_1_2`, x86_64 and aarch64 | Alpine 3.13 and newer | Rust inside the pypa musllinux image, pinned by digest; auditwheel adds libgcc_s, the unwinder that build links |
+| `macosx_10_12_x86_64`, `macosx_11_0_arm64` | macOS 10.12 and newer on Intel, 11 and newer on Apple silicon | the macOS jobs |
+| `win_amd64` | Windows 10 and newer on x64 | the Windows job, with the C runtime linked in |
+
+The job confirms each Linux tag with `auditwheel show`, checks the macOS minimum and the Windows imports, installs each wheel that the runner can load, and lists the library's editions through it. These wheels are attested and attached beside the others.
+
+Each job, and the Windows job in CI, also runs [check-layout.py](check-layout.py) on its own target: `text_policy.h` must compile as C11 and C++17 with warnings as errors, and its structs must have the offsets and sizes [layout.txt](../text-policy-ffi/abi/layout.txt) records, so a C caller sees the same layout on every platform. The Intel macOS probe runs under Rosetta 2.
+
 ### Publishing to PyPI and npm (written, not enabled)
 
 Both registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.
 
-- **PyPI:** add a pending trusted publisher for the project `text-inspect` (owner `eliask`, repository `integrity`, workflow `release.yml`, environment `pypi`). PyPI creates the project on the first upload. The upload action also makes PyPI's own attestations.
+- **PyPI:** add a pending trusted publisher for each of the projects `text-inspect` and `text-policy` (owner `eliask`, repository `integrity`, workflow `release.yml`, environment `pypi`). PyPI creates each project on its first upload. The upload action also makes PyPI's own attestations.
 - **npm:** add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `npm`) to each of the four packages. npm's documentation doesn't say whether a new package can get a trusted publisher before its first publish; check that when setting up. npm records provenance only for public source repositories. Trusted Publishing needs npm 11.5.1 or newer.
 
 ```yaml
@@ -120,5 +135,4 @@ uv run --offline --no-project python -I packaging/test.py target/debug/text-insp
 ## Still to decide
 
 - The npm scope of the platform packages: `NPM_SCOPE` in [build.py](build.py) is the placeholder `@placeholder`.
-- The registry names `text-inspect` on PyPI and npm, and the accounts that own them.
-- More targets: Windows and macOS on Intel need a build matrix entry, a wheel tag and an npm `os`/`cpu` pair each, and Windows needs `text-inspect.exe` in the launcher.
+- The registry names `text-inspect` on PyPI and npm and `text-policy` on PyPI, and the accounts that own them.

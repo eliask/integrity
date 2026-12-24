@@ -74,15 +74,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The Linux jobs also build the library's manylinux and musllinux wheels for their CPU, the
+          # latter in the pypa image (pinned by digest) with rustup-init checked by its SHA-256.
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
+            musllinux_image: quay.io/pypa/musllinux_1_2_x86_64@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
+            rustup_sha256: a397e77f0ad7c5238e11a33ac1b3dfe93afe226fe58eea5193b137046c9e1fce
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+            musllinux_image: quay.io/pypa/musllinux_1_2_aarch64@sha256:8f1ab723cbb01b40f4be5573a9d27fb342a8f320b8321125d4f55c6c16e33673
+            rustup_sha256: d1a89ace81f633bc00a712e34a95fb4131609ac7f1f1719657742709b18116c7
           - runner: macos-15
             target: aarch64-apple-darwin
+          # Cross-compiled on the arm64 runner; its checks run the binary under Rosetta 2.
+          - runner: macos-15
+            target: x86_64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            program: text-inspect.exe
+            python: python
+            # The C runtime linked in, so the binary needs no Visual C++ redistributable.
+            rustflags: -C target-feature=+crt-static
     env:
       TARGET: ${{ matrix.target }}
+      PROGRAM: ${{ matrix.program || 'text-inspect' }}
+      PYTHON: ${{ matrix.python || 'python3' }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
+      # Byte-exact sources and fixtures: no line-ending conversion on Windows.
+      - name: Keep line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -90,7 +112,15 @@ jobs:
       - name: Build the binary
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET" --no-self-update
+          if [[ "$TARGET" == *-windows-msvc ]]; then
+            rustup component add llvm-tools --toolchain "$RUST_VERSION"
+          fi
           cargo "+$RUST_VERSION" build --release --locked -p text-policy --bin text-inspect --target "$TARGET"
+      # The C library ships for this target: its header must compile and its structs keep the
+      # recorded layout here too.
+      - name: Check the C header and struct layout
+        run: |
+          "$PYTHON" -I packaging/check-layout.py "$TARGET"
       - name: Package and verify the archive
         run: |
           # One Unicode notice per edition input directory.
@@ -101,17 +131,17 @@ jobs:
           fi
           notices=(LICENSE bounded-unicode/src/normalization/LICENSES.md "${unicode_notices[@]}")
           archive="text-inspect-$TAG-$TARGET.tar.gz"
-          tar -czf "$archive" -C "target/$TARGET/release" text-inspect -C "$GITHUB_WORKSPACE" \
+          tar -czf "$archive" -C "target/$TARGET/release" "$PROGRAM" -C "$GITHUB_WORKSPACE" \
             "${notices[@]}"
           shasum -a 256 "$archive" > "$archive.sha256"
           shasum -a 256 -c "$archive.sha256"
           stage=$(mktemp -d target/release-check.XXXXXX)
           trap 'rm -rf -- "$stage"' EXIT
-          tar -xzf "$archive" -C "$stage" text-inspect "${notices[@]}"
+          tar -xzf "$archive" -C "$stage" "$PROGRAM" "${notices[@]}"
           for notice in "${unicode_notices[@]}"; do
             cmp "$notice" "$stage/$notice"
           done
-          binary="$stage/text-inspect"
+          binary="$stage/$PROGRAM"
           # The wheel's platform tags in packaging/build.py promise these.
           case "$TARGET" in
             *-linux-musl)
@@ -124,6 +154,19 @@ jobs:
             aarch64-apple-darwin)
               test "$(otool -l "$binary" | awk '$1 == "minos" { print $2 }')" = 11.0
               ;;
+            x86_64-apple-darwin)
+              test "$(otool -l "$binary" | awk '$1 == "minos" { print $2 }')" = 10.12
+              ;;
+            *-windows-msvc)
+              # Only Windows' own DLLs: no Visual C++ or universal C runtime DLL.
+              readobj="$(rustc "+$RUST_VERSION" --print sysroot)/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-readobj.exe"
+              dlls=$("$readobj" --coff-imports "$binary" | sed -n 's/^ *Name: //p')
+              printf 'Imports:\n%s\n' "$dlls"
+              if grep -Eiq '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' <<<"$dlls"; then
+                echo "The $TARGET binary needs the C runtime DLLs." >&2
+                exit 1
+              fi
+              ;;
           esac
           version=$("$binary" --version)
           test "$version" = "text-inspect ${TAG#v} ($GITHUB_SHA)"
@@ -131,7 +174,13 @@ jobs:
           "$binary" compare text-policy/Cargo.toml text-policy/Cargo.toml
       # The same binary bytes as the archive; build.py fails if they differ.
       - name: Make the wheel and the npm platform package from the archive
-        run: python3 -I packaging/build.py platform "text-inspect-$TAG-$TARGET.tar.gz" dist
+        run: |
+          "$PYTHON" -I packaging/build.py platform "text-inspect-$TAG-$TARGET.tar.gz" dist
+      - name: Make the Python library wheels
+        env:
+          MUSLLINUX_IMAGE: ${{ matrix.musllinux_image }}
+          RUSTUP_SHA256: ${{ matrix.rustup_sha256 }}
+        run: packaging/library-wheels.sh "$TARGET" dist
       - name: Attest the provenance of the archive and the packages
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
