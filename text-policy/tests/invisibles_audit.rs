@@ -130,7 +130,6 @@ fn the_case_list_is_well_formed() {
 }
 
 #[test]
-#[ignore = "the contextual-invisibles corrections of this round land in later commits"]
 fn every_case_has_its_reviewed_outcome() {
     let policies: Vec<Policy> = PRESETS
         .iter()

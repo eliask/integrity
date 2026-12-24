@@ -529,12 +529,14 @@ fn joiner_contexts_match_unicode_data() {
                     alone,
                     number_suffix || cursive_pair(c, beh),
                 ),
+                // BEH ZWJ ZWNJ BEH is the Arabic sequence that shows the first letter joined and
+                // the second alone.
                 (
                     Some(beh),
                     '\u{200C}',
                     Some(beh),
                     solid_open,
-                    number_suffix || mark(c) || cursive_pair(c, beh),
+                    number_suffix || mark(c) || cursive_pair(c, beh) || c == '\u{200D}',
                 ),
                 // Directly before a combining mark a ZWNJ is never debris; only a virama before it
                 // explains it there.

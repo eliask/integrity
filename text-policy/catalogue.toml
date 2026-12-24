@@ -61,7 +61,7 @@ doc_target = "text-policy/docs/policies.md#writing-system-packs"
 id = "prose@1"
 title = "Multiline prose"
 summary = "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break."
-description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants and soft hyphens. For CommonMark bodies, permit line-end whitespace."
+description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -97,7 +97,7 @@ note = "Refuses non-LF ASCII control characters."
 id = "label@1"
 title = "Single-line label"
 summary = "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one."
-description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set."
+description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks and word joiners. An empty result passes unless a minimum length is set."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -135,7 +135,7 @@ note = "Refuses double interior spaces that collapse visually."
 id = "source@1"
 title = "Literal source text"
 summary = "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing."
-description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
+description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -544,12 +544,41 @@ summary = "Invisible formatting characters that can hide data or split words for
 next_step = "Remove the invisible character; if it is inside a word, retyping the word removes it."
 noun = "an invisible character"
 found = "contains an invisible character"
-description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and a U+2060 between two visible characters, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
 location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
 witness = 'a\u{200B}b'
 witness_span = [1, 4]
 docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
 doc_target = "text-policy/docs/policies.md#invisibles-and-format-characters"
+
+[[rules.examples]]
+id = "invisibles-japanese-zwsp-pass"
+label = "Positive: a zero-width space between Japanese words"
+kind = "positive"
+text = "\u65E5\u672C\u8A9E\u200B\u306E\u6587\u7AE0"
+expect_verdict = "pass"
+expect_accepted = "\u65E5\u672C\u8A9E\u200B\u306E\u6587\u7AE0"
+note = "Japanese writes no spaces, so a zero-width space between a Han word and kana marks the word break."
+
+[[rules.examples]]
+id = "invisibles-hebrew-meteg-pass"
+label = "Positive: a non-joiner places a Hebrew meteg"
+kind = "positive"
+text = "\u05D0\u05B2\u200C\u05BD"
+expect_verdict = "pass"
+expect_accepted = "\u05D0\u05B2\u200C\u05BD"
+note = "Between a point and the meteg, the non-joiner puts the meteg to the left of the hataf patah."
+
+[[rules.examples]]
+id = "invisibles-mark-after-joiner-refuse"
+label = "Negative: an Arabic vowel mark after a non-joiner"
+kind = "negative"
+text = "\u0645\u06CC\u200C\u064E\u062E\u0648"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "invisibles@1"
+expect_span = [4, 7]
+note = "The vowel mark belongs before the joiner; after it, its display is undefined."
 
 [[rules.examples]]
 id = "invisibles-persian-zwnj-pass"

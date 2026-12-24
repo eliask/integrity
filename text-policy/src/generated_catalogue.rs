@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 31] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD and the direction marks, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number and a joined form at a word's end), and Southeast Asian word-break contexts",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and a U+2060 between two visible characters, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala, a Persian suffix after a number, a joined form at a word's start or end and Arabic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
@@ -354,19 +354,19 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
-        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks. An empty result passes unless a minimum length is set.",
+        description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, and object placeholders, and removes direction marks and word joiners. An empty result passes unless a minimum length is set.",
     },
     PresetText {
         id: "prose@1",
         title: "Multiline prose",
         summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
-        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants and soft hyphens. For CommonMark bodies, permit line-end whitespace.",
+        description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace.",
     },
     PresetText {
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
-        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
+        description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed and a carriage return before a line feed. Tabs, LF and CRLF line endings pass. No repairs, normalization, trimming, repertoire or length limit.",
     },
 ];
 

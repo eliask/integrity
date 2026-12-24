@@ -1112,12 +1112,19 @@ fn check(
     Ok(())
 }
 
-/// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, the
-/// characters `paste-debris@1` always deletes, U+3000 and U+1680.
+/// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, U+2060,
+/// U+FEFF, U+034F, U+3000 and U+1680.
 pub(crate) const fn is_contextual_trigger(scalar: char) -> bool {
     matches!(
         scalar,
-        '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' | '\u{3000}' | '\u{1680}'
+        '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{2060}'
+            | '\u{FEFF}'
+            | '\u{034F}'
+            | '\u{3000}'
+            | '\u{1680}'
     )
 }
 

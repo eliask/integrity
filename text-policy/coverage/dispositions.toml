@@ -464,8 +464,13 @@ facts = [
     "exempt/invisibles@1/word-break-zwsp",
     "exempt/invisibles@1/registered-variation",
     "exempt/invisibles@1/emoji-sequence",
+    "exempt/invisibles@1/jamo-separator",
+    "exempt/invisibles@1/reordering-cgj",
+    "exempt/invisibles@1/meteg-joiner",
+    "exempt/invisibles@1/arabic-ligature-control",
 ]
 tests = [
+    "every_case_has_its_reviewed_outcome",
     "joiners_in_their_contexts_are_counted_by_exemption",
     "zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match",
     "registered_variation_pair_passes_and_an_unregistered_selector_matches",

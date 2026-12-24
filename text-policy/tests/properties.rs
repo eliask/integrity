@@ -1607,6 +1607,32 @@ fn deleted_before_paste(preset: PresetId, ch: char) -> bool {
     preset == PresetId::LABEL_V1 && matches!(ch, '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
 
+/// Whether the scalars outside a U+200B run make a word break: a Southeast Asian letter or mark
+/// and a Southeast Asian letter, or two Han, hiragana or katakana letters, at least one kana.
+fn is_word_break(before: char, after: char) -> Result<bool, String> {
+    let scripts = |names: &[&str]| {
+        Edition::U18_0_2026
+            .unicode()
+            .script_set_from_names(names)
+            .ok_or_else(|| format!("missing scripts {names:?}"))
+    };
+    let japanese = scripts(&["Hani", "Hira", "Kana"])?;
+    let kana = scripts(&["Hira", "Kana"])?;
+    let unicode = Edition::U18_0_2026.unicode();
+    let before_scripts = unicode
+        .letter_scripts(before)
+        .or_else(|| unicode.mark_scripts(before));
+    let after_scripts = unicode.letter_scripts(after);
+    let japanese_break = before_scripts.zip(after_scripts).is_some_and(|(b, a)| {
+        b.intersects(japanese) && a.intersects(japanese) && (b.intersects(kana) || a.intersects(kana))
+    });
+    Ok(japanese_break || (is_se_asian(before, true)? && is_se_asian(after, false)?))
+}
+
+fn is_jamo(ch: char) -> bool {
+    ('\u{3131}'..='\u{318E}').contains(&ch)
+}
+
 fn is_se_asian(ch: char, marks: bool) -> Result<bool, String> {
     let se_asian = Edition::U18_0_2026
         .unicode()
@@ -1632,7 +1658,8 @@ fn is_word_joining(before: Option<char>, after: Option<char>) -> bool {
                 .classes(ch)
                 .contains(text_policy::Class::DefaultIgnorable)
     };
-    before.is_some_and(visible)
+    !(before.is_some_and(is_jamo) && after.is_some_and(is_jamo))
+        && before.is_some_and(visible)
         && after.is_some_and(|ch| {
             visible(ch) && Edition::U18_0_2026.unicode().major_category(ch) != MajorCategory::Mark
         })
@@ -1678,7 +1705,8 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
         match ch {
             '\u{FEFF}' => {}
             '\u{2060}' => {
-                if preset == PresetId::PROSE_V1 && is_word_joining(before, after) {
+                let jamo = before.is_some_and(is_jamo) && after.is_some_and(is_jamo);
+                if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(before, after)) {
                     out.push(ch);
                 }
             }
@@ -1688,7 +1716,7 @@ fn substitute_declared_spellings(preset: PresetId, raw: &str) -> Result<String, 
                 let outside_before = start.map(|j| body[j]);
                 let outside_after = body[i + 1..].iter().copied().find(|&c| !in_run(c));
                 let word_break = match (outside_before, outside_after) {
-                    (Some(b), Some(a)) => is_se_asian(b, true)? && is_se_asian(a, false)?,
+                    (Some(b), Some(a)) => is_word_break(b, a)? || (is_jamo(b) && is_jamo(a)),
                     _ => false,
                 };
                 if word_break && first {
@@ -2003,7 +2031,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 // 10b. Canonical completeness & soundness over structure-aware fragments.
 #[test]
 fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResult {
-    let base_fragments: [&str; 60] = [
+    let base_fragments: [&str; 74] = [
         // Line break structures (CRLF vs CR+ZWSP+LF vs CR+space+LF)
         "a\r\nb",
         "a\r\u{200B}\nb",
@@ -2045,6 +2073,21 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         "a,\u{200C}b",
         "a\u{0301}\u{200C} b",
         "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        // U+200C directly before a mark, word joiners, Japanese and jamo contexts, runs
+        "\u{05D0}\u{05B2}\u{200C}\u{05BD} b",
+        "a\u{200C}\u{0301} b",
+        "base\u{2060}+delta",
+        "base+delta",
+        "a\u{2060} b",
+        "a\u{2060}\u{2060}b",
+        "\u{3131}\u{2060}\u{314F}",
+        "\u{3131}\u{200B}\u{200B}\u{314F}",
+        "\u{3131}\u{314F}",
+        "\u{8A9E}\u{200B}\u{306E}",
+        "\u{8A9E}\u{200B}\u{200B}\u{306E}",
+        "\u{8A9E}\u{306E}",
+        "\u{65E5}\u{200B}\u{672C}",
+        "\u{1780}\u{200B}\u{200B}\u{1781}",
         // Orthographies across Latin, Greek, Cyrillic, CJK, Hangul
         "Hyvää päivää",
         "Hyva\u{0308}a\u{0308} pa\u{0308}iva\u{0308}a\u{0308}",

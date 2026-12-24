@@ -5,14 +5,23 @@ use bounded_unicode::{JoiningType, MajorCategory};
 
 use super::context::{
     NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
-    is_direction_mark, is_mark_after_joiner, is_registered_variation, is_word_joining,
-    resolve_script_set,
+    is_direction_mark, is_jamo_separation, is_mark_after_joiner, is_registered_variation,
+    is_word_joining, resolve_script_set,
 };
 use super::{Emit, Event, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 
 /// U+09CD BENGALI SIGN VIRAMA.
 const BENGALI_VIRAMA: char = '\u{09CD}';
+/// U+034F COMBINING GRAPHEME JOINER.
+const CGJ: char = '\u{034F}';
+/// U+05BD HEBREW POINT METEG.
+const METEG: char = '\u{05BD}';
+/// U+0644 ARABIC LETTER LAM.
+const LAM: char = '\u{0644}';
+/// The alefs that form a lam-alef ligature with a LAM before them: U+0622, U+0623, U+0625 and
+/// U+0627, whose ligatures are U+FEF5 to U+FEFC.
+const LIGATURE_ALEFS: [char; 4] = ['\u{0622}', '\u{0623}', '\u{0625}', '\u{0627}'];
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,19 +44,38 @@ pub enum InvisibleExemption {
     /// registered variation sequence, and one selector after an emoji carries at most one bit.
     EmojiSequence,
     /// U+200D after a letter that joins on both sides, at the end of a word, where it shows the
-    /// letter's joined form, as in a Persian abbreviation.
+    /// letter's joined form, as in a Persian abbreviation; or U+200D at the start of a word
+    /// before an Arabic letter that joins on its right, which shows that letter's final or medial
+    /// form.
     JoiningFormZwj,
+    /// U+200B or U+2060 between two Hangul compatibility jamo, which it keeps apart as separate
+    /// letters.
+    JamoSeparator,
+    /// U+034F between two combining marks whose canonical combining classes, both nonzero,
+    /// descend, where it keeps them in the order written instead of the one NFC would give.
+    ReorderingCgj,
+    /// U+200C or U+200D between a Hebrew point and U+05BD HEBREW POINT METEG, which places the
+    /// meteg beside the point.
+    MetegJoiner,
+    /// U+200D between LAM and an alef, which connects them without the lam-alef ligature, and
+    /// ZWJ ZWNJ or ZWJ ZWNJ ZWJ between two Arabic letters, which shows the first in its joined
+    /// form and the second alone or in its joined form.
+    ArabicLigatureControl,
 }
 
 impl InvisibleExemption {
     /// Every exemption, in identifier order of the inspection vocabulary.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::ViramaJoiner,
         Self::JoiningZwnj,
         Self::WordBreakZwsp,
         Self::RegisteredVariation,
         Self::EmojiSequence,
         Self::JoiningFormZwj,
+        Self::JamoSeparator,
+        Self::ReorderingCgj,
+        Self::MetegJoiner,
+        Self::ArabicLigatureControl,
     ];
 
     /// Short identifier, as in `exempt/invisibles@1/word-break-zwsp`.
@@ -59,6 +87,10 @@ impl InvisibleExemption {
             Self::RegisteredVariation => "registered-variation",
             Self::EmojiSequence => "emoji-sequence",
             Self::JoiningFormZwj => "joining-form-zwj",
+            Self::JamoSeparator => "jamo-separator",
+            Self::ReorderingCgj => "reordering-cgj",
+            Self::MetegJoiner => "meteg-joiner",
+            Self::ArabicLigatureControl => "arabic-ligature-control",
         }
     }
 }
@@ -77,6 +109,27 @@ pub(super) fn invisibles(
         return Err(Exhaustion::Internal);
     }
     let bengali = resolve_script_set(edition, &["Beng"]);
+    let arabic = resolve_script_set(edition, &["Arab"]);
+    let hebrew = resolve_script_set(edition, &["Hebr"]);
+    let unicode = edition.unicode();
+    let arabic_letter = |c: char| {
+        unicode
+            .letter_scripts(c)
+            .is_some_and(|scripts| scripts.intersects(arabic))
+    };
+    let joins_right = |c: char| {
+        arabic_letter(c)
+            && matches!(
+                unicode.joining_type(c),
+                JoiningType::Dual | JoiningType::Right
+            )
+    };
+    let opens = |c: char| {
+        edition.classes(c).contains(Class::WhiteSpace)
+            || unicode.major_category(c) == MajorCategory::Punctuation
+    };
+    // Where the latest Arabic ligature-control sequence ends: its later joiners pass with it.
+    let mut control_until = 0usize;
     let mut previous = None;
     // The latest scalar that is not a combining mark.
     let mut prev_base: Option<char> = None;
@@ -122,13 +175,64 @@ pub(super) fn invisibles(
                             .is_some_and(|scripts| scripts.intersects(bengali))
                     });
                 // A joiner after a letter that joins on both sides, ending a word, shows that
-                // letter's joined form (section 23.2, "Cursive Connection").
+                // letter's joined form; one starting a word before an Arabic letter that joins on
+                // its right shows that letter's final or medial form (section 23.2, "Cursive
+                // Connection", Figure 23-2).
                 let joining_form = scalar == '\u{200D}'
-                    && prev_base
-                        .is_some_and(|c| edition.unicode().joining_type(c) == JoiningType::Dual)
-                    && rest.chars().next().is_none_or(|next| {
-                        edition.classes(next).contains(Class::WhiteSpace)
-                            || edition.unicode().major_category(next) == MajorCategory::Punctuation
+                    && ((prev_base.is_some_and(|c| unicode.joining_type(c) == JoiningType::Dual)
+                        && next.is_none_or(opens))
+                        || (prev_scalar.is_none_or(opens) && next.is_some_and(joins_right)));
+                // ZWJ between LAM and an alef connects them without the ligature; ZWJ ZWNJ
+                // between two Arabic letters shows the first joined and the second alone, and
+                // ZWJ ZWNJ ZWJ both joined (section 23.2, "Joiner and Non-joiner in Arabic").
+                let control = if at < control_until {
+                    matches!(scalar, '\u{200C}' | '\u{200D}')
+                } else if scalar == '\u{200D}'
+                    && prev_base.is_some_and(|c| {
+                        arabic_letter(c) && unicode.joining_type(c) == JoiningType::Dual
+                    })
+                {
+                    let mut ahead = rest.char_indices();
+                    let sequence = match (ahead.next(), ahead.next()) {
+                        _ if prev_base == Some(LAM) && next.is_some_and(|c| LIGATURE_ALEFS.contains(&c)) => {
+                            Some(0)
+                        }
+                        (Some((_, '\u{200C}')), Some((_, letter))) if arabic_letter(letter) => {
+                            Some('\u{200C}'.len_utf8())
+                        }
+                        (Some((_, '\u{200C}')), Some((_, '\u{200D}')))
+                            if ahead.next().is_some_and(|(_, letter)| joins_right(letter)) =>
+                        {
+                            Some('\u{200C}'.len_utf8() + '\u{200D}'.len_utf8())
+                        }
+                        _ => None,
+                    };
+                    if let Some(len) = sequence {
+                        control_until = end + len;
+                    }
+                    sequence.is_some()
+                } else {
+                    false
+                };
+                // ZWNJ or ZWJ between a Hebrew point and a meteg places the meteg beside that
+                // point (section 9.1, "Meteg").
+                let meteg = matches!(scalar, '\u{200C}' | '\u{200D}')
+                    && next == Some(METEG)
+                    && prev_scalar.is_some_and(|c| {
+                        c != METEG
+                            && unicode.combining_class(c) > 0
+                            && unicode
+                                .mark_scripts(c)
+                                .is_some_and(|scripts| scripts.intersects(hebrew))
+                    });
+                // CGJ between two marks whose nonzero combining classes descend keeps them in
+                // the written order, which NFC would otherwise swap (section 23.2, "Combining
+                // Grapheme Joiner").
+                let reordering = scalar == CGJ
+                    && prev_scalar.zip(next).is_some_and(|(before, after)| {
+                        let (before, after) =
+                            (unicode.combining_class(before), unicode.combining_class(after));
+                        after > 0 && before > after
                     });
                 // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").
                 let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
@@ -167,6 +271,16 @@ pub(super) fn invisibles(
                     Some(InvisibleExemption::ViramaJoiner)
                 } else if joining_form {
                     Some(InvisibleExemption::JoiningFormZwj)
+                } else if control {
+                    Some(InvisibleExemption::ArabicLigatureControl)
+                } else if meteg {
+                    Some(InvisibleExemption::MetegJoiner)
+                } else if reordering {
+                    Some(InvisibleExemption::ReorderingCgj)
+                } else if space == Some(ZeroWidthSpaceContext::JamoSeparation)
+                    || (scalar == '\u{2060}' && is_jamo_separation(prev_scalar, next))
+                {
+                    Some(InvisibleExemption::JamoSeparator)
                 } else if space == Some(ZeroWidthSpaceContext::WordBreak) {
                     Some(InvisibleExemption::WordBreakZwsp)
                 } else if non_joiner == Some(NonJoinerContext::Orthographic) {

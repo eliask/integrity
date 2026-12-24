@@ -3,15 +3,16 @@
 //! that no line break falls there.
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan, is_word_joining,
+    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
+    is_jamo_separation, is_word_joining,
 };
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
 
-/// Every U+FEFF; every U+2060 outside word-joining context; every U+200B outside a word break,
-/// and each U+200B after the first of a run at a word break, so the run keeps one; and U+200C
-/// beside a space, punctuation or an end of the text, unless a combining mark directly follows
-/// it.
+/// Every U+FEFF; every U+2060 outside word-joining context that does not separate two Hangul
+/// compatibility jamo; every U+200B outside a word break or a jamo separation, and each U+200B
+/// after the first of a run there, so the run keeps one; and U+200C beside a space, punctuation
+/// or an end of the text, unless a combining mark directly follows it.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,
@@ -25,13 +26,16 @@ pub(super) fn paste_debris(
         let end = at + scalar.len_utf8();
         let next = chars.peek().map(|&(_, next)| next);
         let debris = match scalar {
-            '\u{200B}' => {
-                spaces.classify(edition, text, end)? != ZeroWidthSpaceContext::WordBreak
-            }
+            '\u{200B}' => !matches!(
+                spaces.classify(edition, text, end)?,
+                ZeroWidthSpaceContext::WordBreak | ZeroWidthSpaceContext::JamoSeparation
+            ),
             '\u{200C}' => {
                 non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris
             }
-            '\u{2060}' => !is_word_joining(edition, prev, next),
+            '\u{2060}' => {
+                !is_word_joining(edition, prev, next) && !is_jamo_separation(prev, next)
+            }
             '\u{FEFF}' => true,
             _ => false,
         };

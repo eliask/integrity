@@ -2,7 +2,7 @@
 "inspection_format":"inspection-experimental-3",
 "edition":"u18.0.0-e18.0-cldr49-r1",
 "edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-"feature_digest":"03425ca989f8c4da93704b9f1645d7f449f6b99756eb06f40cf4912d3112e2bb",
+"feature_digest":"5c4ad4256e40588a898242c9fc3fe97a7ce686177cbe4f33be657dd7514edaa0",
 "scalars":1112064,
 "features":[
 {"id":"prop/gc/Lu@1","scalars":1906,"ranges":673,"fingerprint":"1ee26ccd398349b23329e942795eddffa9552df4406776428ea8b0f94d1c3ab9"},
@@ -441,7 +441,11 @@
 {"id":"exempt/invisibles@1/word-break-zwsp","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
 {"id":"exempt/invisibles@1/registered-variation","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
 {"id":"exempt/invisibles@1/emoji-sequence","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
-{"id":"exempt/invisibles@1/joining-form-zwj","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}}
+{"id":"exempt/invisibles@1/joining-form-zwj","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
+{"id":"exempt/invisibles@1/jamo-separator","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
+{"id":"exempt/invisibles@1/reordering-cgj","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
+{"id":"exempt/invisibles@1/meteg-joiner","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}},
+{"id":"exempt/invisibles@1/arabic-ligature-control","population":"singleton","scalars":0,"ranges":0,"fingerprint":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","by_category":{},"by_class":{}}
 ],
 "classes":[
 {"id":"class/Control","name":"Cc","scalars":65,"ranges":2,"fingerprint":"5a810d50c5ca25c310287b6d4a302b18fc891dbfbdc60c9cf11b0d62816001b5"},

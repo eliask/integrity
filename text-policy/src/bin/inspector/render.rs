@@ -934,11 +934,17 @@ impl fmt::Display for MatchText {
                         ", or letters of one cursive script on both sides or an Arabic-script",
                         " digit before a letter of that script,",
                         " and no space, punctuation or end of text beside it",
+                        ", or a Hebrew point before it and a meteg after it",
+                        ", or a ZWJ before it after an Arabic letter, in ZWJ ZWNJ before an",
+                        " Arabic letter",
                     ))?;
                 } else {
                     out.write_str(concat!(
                         ", or a Bengali letter before it and the Bengali virama after it,",
-                        " or a letter that joins on both sides before it at the end of a word",
+                        " or a letter that joins on both sides before it at the end of a word,",
+                        " or an Arabic letter that joins on its right after it at the start of a",
+                        " word, or LAM before it and an alef after it, or a Hebrew point before",
+                        " it and a meteg after it",
                     ))?;
                 }
                 out.write_char(')')?;

@@ -175,11 +175,15 @@ const fn in_zero_width_run(scalar: char) -> bool {
 /// U+FEFF around it and the scalars on either side of that run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ZeroWidthSpaceContext {
-    /// The first U+200B of a run between a Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`)
-    /// letter or mark and a Southeast Asian letter, where it marks a word break.
+    /// The first U+200B of a run at a word break: between a Southeast Asian (`Thai`, `Khmr`,
+    /// `Laoo`, `Mymr`) letter or mark and a Southeast Asian letter, or between Japanese letters
+    /// (`Hani`, `Hira`, `Kana`, at least one of them kana).
     WordBreak,
     /// A later U+200B of such a run: one break is already marked, so it adds nothing.
     RepeatedWordBreak,
+    /// The first U+200B of a run between two Hangul compatibility jamo, which it keeps apart
+    /// as separate letters.
+    JamoSeparation,
     /// Anywhere else: paste debris, which both `paste-debris@1` and `invisibles@1` match.
     Debris,
 }
@@ -236,39 +240,66 @@ impl ZeroWidthSpaceScan {
                 found.1
             }
         };
-        let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
-        let unicode = edition.unicode();
-        let before_ok = self.before.is_some_and(|ch| {
-            unicode
-                .letter_scripts(ch)
-                .is_some_and(|s| s.intersects(se_asian))
-                || unicode
-                    .mark_scripts(ch)
-                    .is_some_and(|s| s.intersects(se_asian))
-        });
-        let after_ok = after.is_some_and(|next| {
-            unicode
-                .letter_scripts(next)
-                .is_some_and(|s| s.intersects(se_asian))
-        });
-        Ok(match (before_ok && after_ok, self.seen) {
+        let word_break = is_word_break(edition, self.before, after);
+        Ok(match (word_break, self.seen) {
             (true, false) => ZeroWidthSpaceContext::WordBreak,
             (true, true) => ZeroWidthSpaceContext::RepeatedWordBreak,
+            (false, false) if is_jamo_separation(self.before, after) => {
+                ZeroWidthSpaceContext::JamoSeparation
+            }
             (false, _) => ZeroWidthSpaceContext::Debris,
         })
     }
 }
 
+/// Whether a zero-width space between `before` and `after`, the scalars outside its run, marks a
+/// word break: between a Southeast Asian letter or mark and a Southeast Asian letter (The Unicode
+/// Standard, sections 16.1 to 16.4 and 23.2), or between two Japanese letters, Han, hiragana or
+/// katakana, at least one of them kana (section 23.2, "Zero Width Space"). Between two Han
+/// ideographs it marks nothing a reader of Chinese or Japanese can tell, so it is no word break.
+fn is_word_break(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
+    let unicode = edition.unicode();
+    let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
+    let japanese = resolve_script_set(edition, &["Hani", "Hira", "Kana"]);
+    let kana = resolve_script_set(edition, &["Hira", "Kana"]);
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    let before_scripts = unicode
+        .letter_scripts(before)
+        .or_else(|| unicode.mark_scripts(before));
+    let after_scripts = unicode.letter_scripts(after);
+    let (Some(before_scripts), Some(after_scripts)) = (before_scripts, after_scripts) else {
+        return false;
+    };
+    (before_scripts.intersects(se_asian) && after_scripts.intersects(se_asian))
+        || (before_scripts.intersects(japanese)
+            && after_scripts.intersects(japanese)
+            && (before_scripts.intersects(kana) || after_scripts.intersects(kana)))
+}
+
+/// Whether `before` and `after` are both Hangul compatibility jamo (U+3131 to U+318E), between
+/// which a U+200B or U+2060 keeps two letters apart, as when spelling out letters (The Unicode
+/// Standard, section 18.6, Table 18-11).
+pub(crate) const fn is_jamo_separation(before: Option<char>, after: Option<char>) -> bool {
+    matches!(
+        (before, after),
+        (Some('\u{3131}'..='\u{318E}'), Some('\u{3131}'..='\u{318E}'))
+    )
+}
+
 /// Whether a U+2060 WORD JOINER between `before` and `after`, its immediate neighbours, joins two
-/// visible characters: neither is white space or default ignorable, and `after` is not a
-/// combining mark. A run of word joiners, or one beside a space, a line break or an edge of the
-/// text, is not; `paste-debris@1` deletes it.
+/// visible characters: neither is white space or default ignorable, `after` is not a combining
+/// mark, and they are not two Hangul compatibility jamo, which it keeps apart instead. A run of
+/// word joiners, or one beside a space, a line break or an edge of the text, is not;
+/// `paste-debris@1` deletes it.
 pub(crate) fn is_word_joining(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
     let visible = |scalar: char| {
         let classes = edition.classes(scalar);
         !classes.contains(Class::WhiteSpace) && !classes.contains(Class::DefaultIgnorable)
     };
-    before.is_some_and(visible)
+    !is_jamo_separation(before, after)
+        && before.is_some_and(visible)
         && after.is_some_and(|next| visible(next) && !edition.unicode().is_mark(next))
 }
 
