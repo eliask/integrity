@@ -194,8 +194,9 @@ extern "C" {
  *                                needs data the build lacks; and what a pass
  *                                does not have: accepted text of a refusal,
  *                                refusal information, violations and findings
- *                                of a pass. An unavailable experimental tier is
- *                                not a status: its table is `NULL`
+ *                                of a pass, and the name of a finding that has
+ *                                none. An unavailable experimental tier is not
+ *                                a status: its table is `NULL`
  *   TP_STATUS_INPUT_TOO_LARGE    the input, in bytes (two per UTF-16 code unit),
  *                                is longer than the effective input cap; it was
  *                                not read, and the caller knows its exact size
@@ -1075,7 +1076,9 @@ typedef struct tp_experimental_v7_t {
     /*
      * Write the name of finding `index`'s character, such as `ZERO WIDTH SPACE`
      * (`U+XXXX` in a build without names), or for a finding with no single
-     * character what its primary reason matched.
+     * character what its primary reason matched. A finding with neither, a
+     * malformed input's or a length limit's, has no name: `TP_STATUS_UNSUPPORTED`
+     * with `*out_len` 0, as `"name":null` in the findings JSON.
      */
     tp_status_t (*admission_finding_name)(
         const TpAdmission *admission, size_t index, uint8_t *out_buf, size_t out_cap, size_t *out_len);

@@ -2306,7 +2306,8 @@ pub unsafe extern "C" fn tp_admission_finding_reason(
 }
 
 /// Experimental: write the name of finding `index`'s character, or what its primary reason
-/// matched, all of it or nothing, as every text writer does.
+/// matched, all of it or nothing, as every text writer does; `TP_STATUS_UNSUPPORTED` for a
+/// finding with neither, whose findings record says `"name":null`.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
@@ -2339,6 +2340,10 @@ pub unsafe extern "C" fn tp_admission_finding_name(
             label: finding.primary().and_then(Reason::kind),
             edition: handle.edition,
         };
+        // No name, as the findings record's null: a malformed input or a length limit.
+        if name.scalar.is_none() && name.label.is_none() {
+            return TP_STATUS_UNSUPPORTED;
+        }
         // SAFETY: Upheld by the caller.
         unsafe { write_text(out_buf, out_cap, out_len, |sink| write!(sink, "{name}")) }
     })

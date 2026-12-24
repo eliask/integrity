@@ -5,7 +5,7 @@
  *   short, exact and oversized, into sentinel-filled buffers, through texts with multibyte
  *   characters, and a diagnostic never replaces the call's own status;
  * - every failure of a writer, a NULL handle included, leaves the buffer unchanged and
- *   `*out_len` 0;
+ *   `*out_len` 0, and a finding with no name has no name result, as its JSON's null says;
  * - a refusal is enumerated by its count, a missing initializer is an error and never the end of
  *   the list, and 120 violations keep 64 with a total of 120;
  * - the refusal information names each stage as the record's `at` does, and the input's units;
@@ -315,6 +315,37 @@ int main(void) {
                 check(status == failing[i].status && len == 0 && all_sentinel(buf, 0, sizeof buf), what);
             }
         }
+    }
+    /* A finding with no name, a malformed input's or a length limit's, is UNSUPPORTED with length
+       0, as `"name":null` in its JSON; a named one is OK. */
+    {
+        TpPolicy *short_field = build(NULL, 3);
+        static const struct {
+            const char *input;
+            size_t len;
+            tp_status_t status;
+            const char *json;
+        } named[] = {
+            {"ok\xff", 3, TP_STATUS_UNSUPPORTED, "\"name\":null"},
+            {"abcdef", 6, TP_STATUS_UNSUPPORTED, "\"name\":null"},
+            {"\xe2\x80\xae", 3, TP_STATUS_OK, "\"name\":\"RIGHT-TO-LEFT OVERRIDE\""},
+        };
+        for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) {
+            TpAdmission *a = admit(i == 1 ? short_field : prose, TP_ENCODING_UTF8, named[i].input, named[i].len);
+            uint8_t buf[64];
+            char json[2048];
+            size_t len = 12345, json_len = 0;
+            memset(buf, SENTINEL, sizeof buf);
+            tp_status_t status = x->admission_finding_name(a, 0, buf, sizeof buf, &len);
+            check(x->admission_findings_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
+                  "findings json");
+            json[json_len] = '\0';
+            check(status == named[i].status && strstr(json, named[i].json) != NULL
+                      && (status == TP_STATUS_OK ? len > 0 : len == 0 && all_sentinel(buf, 0, sizeof buf)),
+                  "a finding's name result agrees with its JSON name");
+            tp_admission_free(a);
+        }
+        tp_policy_free(short_field);
     }
     TpPolicyBuilder *builder = NULL;
     tp_policy_builder_new(TP_STR(EDITION), &builder);
