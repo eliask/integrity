@@ -58,7 +58,11 @@ fn pairs() -> Vec<Pair<'static>> {
         .map(|line| {
             let cols: Vec<&str> = line.split('|').collect();
             assert_eq!(cols.len(), 7, "{line:?}: seven columns");
-            assert!(seen.insert(cols[0]), "{}: a second row with this id", cols[0]);
+            assert!(
+                seen.insert(cols[0]),
+                "{}: a second row with this id",
+                cols[0]
+            );
             for outcome in &cols[4..7] {
                 let known = ["kept", "kept-repaired", "plain-refused"].contains(outcome)
                     || outcome.starts_with("closed:")
@@ -72,7 +76,11 @@ fn pairs() -> Vec<Pair<'static>> {
                 variant: text(cols[3], cols[0]),
                 expected: [cols[4], cols[5], cols[6]],
             };
-            assert_ne!(pair.plain, pair.variant, "{}: the variant is the plain spelling", pair.id);
+            assert_ne!(
+                pair.plain, pair.variant,
+                "{}: the variant is the plain spelling",
+                pair.id
+            );
             pair
         })
         .collect()
@@ -224,16 +232,15 @@ fn the_page_shows_what_each_preset_does_with_each_choice() {
     let policies = policies();
     let ran: Vec<[String; 3]> = pairs
         .iter()
-        .map(|pair| {
-            [0, 1, 2].map(|p| outcome(&policies[p], pair))
-        })
+        .map(|pair| [0, 1, 2].map(|p| outcome(&policies[p], pair)))
         .collect();
     let failures: Vec<String> = pairs
         .iter()
         .zip(&ran)
         .flat_map(|(pair, outcomes)| {
-            (0..3).filter_map(move |p| {
-                (outcomes[p] != pair.expected[p]).then(|| {
+            (0..3)
+                .filter(move |&p| outcomes[p] != pair.expected[p])
+                .map(move |p| {
                     format!(
                         "{} under {}: expected {}, ran {}",
                         pair.id,
@@ -242,7 +249,6 @@ fn the_page_shows_what_each_preset_does_with_each_choice() {
                         outcomes[p]
                     )
                 })
-            })
         })
         .collect();
     assert!(
