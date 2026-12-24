@@ -102,10 +102,10 @@ export interface Repair {
 /** What a rule or the repertoire found. `scalar` and `name` name one scalar; `name` otherwise describes the match. `classes` comes with kind `scalar`, `tag` with `styled_compatibility`. */
 export interface Match {
   classes?: string[];
-  kind: "scalar" | "styled_compatibility" | "tag_payload" | "emoji" | "non_nfc" | "crlf" | "cr" | "hard_break" | "line_end_whitespace" | "outer_whitespace" | "repeated_spaces" | "outside_repertoire" | "unsupported_spelling" | "invalid_mark_sequence" | "excessive_marks" | "blank_field" | "ideographic_space_context" | "mixed_script_word";
+  kind: "scalar" | "styled_compatibility" | "tag_payload" | "emoji" | "non_nfc" | "crlf" | "cr" | "hard_break" | "line_end_whitespace" | "outer_whitespace" | "repeated_spaces" | "outside_repertoire" | "unsupported_spelling" | "invalid_mark_sequence" | "excessive_marks" | "blank_field" | "ideographic_space_context" | "mixed_script_word" | "repeated_word_break" | "mark_after_joiner";
   name: string;
   scalar?: number;
-  tag?: "<font>" | "<super>" | "<sub>" | "<circle>" | "<square>";
+  tag?: "<font>" | "<super>" | "<sub>" | "<circle>" | "<square>" | "<compat>";
 }
 /** A rejected rule matched. */
 export interface RuleReason {

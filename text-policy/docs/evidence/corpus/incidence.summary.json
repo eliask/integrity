@@ -1,6 +1,6 @@
 {"format":"inspection-summary-experimental-1",
 "edition":"u18.0.0-e18.0-cldr49-r1",
-"feature_digest":"2f92a6f2e9771e605f6c88352ea1c91c59452b6ae9a549c6b5c72116cbfc6428",
+"feature_digest":"03425ca989f8c4da93704b9f1645d7f449f6b99756eb06f40cf4912d3112e2bb",
 "by":"variety",
 "inputs":[{"sha256":"21216e3c2f62755c831ce52c254ae6ed2d7dc973d3f3a73706a07057a8f599ec","bytes":"14349","records":"61"},{"sha256":"e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883","bytes":"5274137","records":"7976"}],
 "spans_per_feature":4,

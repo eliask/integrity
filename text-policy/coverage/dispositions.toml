@@ -218,7 +218,7 @@ kind = "rule"
 definition = "paste-debris@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
-note = "U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text."
+note = "U+200B passes between Southeast Asian letters, the first of a run there. U+200C matches only beside a space, punctuation or an end of the text, with no combining mark directly after it. U+2060 matches outside word-joining context."
 
 [[disposition]]
 predicate = "exempt/invisibles@1/*"
@@ -387,6 +387,14 @@ kind = "rule"
 definition = "latin-ligatures@1"
 relation = "exact"
 note = "U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block."
+
+[[disposition]]
+predicate = "rule/word-joiners@1"
+kind = "rule"
+definition = "word-joiners@1"
+relation = "conditional"
+mechanism = "invisible-contexts"
+note = "U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it."
 
 [[disposition]]
 predicate = "rule/width-forms@1"

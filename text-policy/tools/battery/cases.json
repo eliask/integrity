@@ -478,7 +478,6 @@
    "id": "inv/u2060.txt",
    "text": "U+0061 U+0062 U+2060 U+0063 U+0064 U+000A",
    "refuse": [
-    "prose",
     "label",
     "source"
    ]
@@ -2519,7 +2518,7 @@
   {
    "id": "pes ZWNJ + Arabic marks",
    "lang": "pes",
-   "text": "U+06A9 U+062A U+0627 U+0628 U+200C U+064E U+0647 U+0627",
+   "text": "U+06A9 U+062A U+0627 U+0628 U+064E U+200C U+0647 U+0627",
    "pass": [
     "label"
    ]

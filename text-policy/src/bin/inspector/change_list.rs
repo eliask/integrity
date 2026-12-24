@@ -271,7 +271,9 @@ pub(super) fn suggested_operations(
                 }
                 Some(c) => scalars.push(c),
             },
-            RuleId::OBJECT_REPLACEMENTS_V1 | RuleId::BLANK_SUBSTITUTES_V1 => {
+            RuleId::OBJECT_REPLACEMENTS_V1
+            | RuleId::BLANK_SUBSTITUTES_V1
+            | RuleId::WORD_JOINERS_V1 => {
                 scalars.extend(scalar);
             }
             RuleId::BIDI_CONTROLS_V1 => named.push("direction-controls"),

@@ -79,6 +79,9 @@ REASON_IDS = [
     "resource:storage",
     # A finding's explanation for a rule's match of U+FEFF at the start of the input.
     "signature:byte_order_mark",
+    # A finding's explanation for invisibles@1's two contextual match kinds.
+    "match:mark_after_joiner",
+    "match:repeated_word_break",
 ]
 # Checks in the order admission runs them, and units in the order of a policy string's limits.
 CHECK_IDS = ["repairs", "rules", "normalization", "limits"]
@@ -96,6 +99,7 @@ FIELD_TABLE_ORDER = [
     "cr@1",
     "soft-hyphens@1",
     "paste-debris@1",
+    "word-joiners@1",
     "space-variants@1",
     "hyphen-variants@1",
     "latin-ligatures@1",

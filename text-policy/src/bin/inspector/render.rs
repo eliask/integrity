@@ -915,6 +915,12 @@ impl fmt::Display for MatchText {
             MatchKind::IdeographicSpaceContext => {
                 out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
             }
+            MatchKind::RepeatedWordBreak { .. } => {
+                out.write_str(" repeated at a word break, where one already marks the break")?;
+            }
+            MatchKind::MarkAfterJoiner { .. } => {
+                out.write_str(" before a vowel mark, which belongs before the joiner")?;
+            }
             MatchKind::Scalar {
                 scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                 ..

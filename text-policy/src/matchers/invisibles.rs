@@ -4,8 +4,9 @@
 use bounded_unicode::{JoiningType, MajorCategory};
 
 use super::context::{
-    NonJoinerContext, NonJoinerScan, is_direction_mark, is_registered_variation,
-    is_unconditional_paste_debris, is_word_break, resolve_script_set,
+    NonJoinerContext, NonJoinerScan, ZeroWidthSpaceContext, ZeroWidthSpaceScan,
+    is_direction_mark, is_mark_after_joiner, is_registered_variation, is_word_joining,
+    resolve_script_set,
 };
 use super::{Emit, Event, emoji};
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
@@ -23,7 +24,8 @@ pub enum InvisibleExemption {
     /// U+200C between two letters of one cursive-joining script, or between an Arabic-script
     /// digit and a letter, as before a Persian suffix, past combining marks.
     JoiningZwnj,
-    /// U+200B between Southeast Asian letters, where it marks a word break.
+    /// U+200B between Southeast Asian letters, where it marks a word break; of a run of them
+    /// there, the first.
     WordBreakZwsp,
     /// A variation selector directly after its registered standardized or ideographic base.
     RegisteredVariation,
@@ -61,10 +63,11 @@ impl InvisibleExemption {
     }
 }
 
-/// Each format or default-ignorable scalar other than U+00AD and the direction marks that no
-/// exemption passes, a run of
-/// tag payload scalars inside one cluster as one occurrence, and each exempted scalar with its
-/// exemption.
+/// Each format or default-ignorable scalar other than U+00AD, the direction marks and a U+2060
+/// between two visible characters that no exemption passes, a run of tag payload scalars inside
+/// one cluster as one occurrence, and each exempted scalar with its exemption. A U+200B after the
+/// first of a run at a word break is a `RepeatedWordBreak` match, and a joiner directly before
+/// an Arabic-script mark after an Arabic letter a `MarkAfterJoiner` match.
 pub(super) fn invisibles(
     edition: Edition,
     text: &str,
@@ -75,10 +78,10 @@ pub(super) fn invisibles(
     }
     let bengali = resolve_script_set(edition, &["Beng"]);
     let mut previous = None;
-    let mut prev_zwsp = None;
     // The latest scalar that is not a combining mark.
     let mut prev_base: Option<char> = None;
     let mut non_joiners = NonJoinerScan::new();
+    let mut spaces = ZeroWidthSpaceScan::new();
     edition
         .unicode()
         .grapheme_clusters(text, true, |base, cluster| {
@@ -95,9 +98,15 @@ pub(super) fn invisibles(
                     None
                 };
                 non_joiners.advance(edition, scalar);
+                let space = if scalar == '\u{200B}' {
+                    Some(spaces.classify(edition, text, end)?)
+                } else {
+                    None
+                };
+                spaces.advance(scalar);
                 let prev_scalar = previous;
-                let prev_zwsp_scalar = prev_zwsp;
                 let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
+                let next = rest.chars().next();
                 let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
                     && prev_scalar.is_some_and(|c| edition.unicode().combining_class(c) == 9);
                 // Bengali writes ra-phala as RA, ZWJ, VIRAMA, YA, so that RA keeps its form
@@ -121,6 +130,12 @@ pub(super) fn invisibles(
                         edition.classes(next).contains(Class::WhiteSpace)
                             || edition.unicode().major_category(next) == MajorCategory::Punctuation
                     });
+                // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").
+                let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
+                    && is_mark_after_joiner(edition, prev_base, next);
+                // A word joiner between two visible characters is `word-joiners@1`'s.
+                let word_joiner =
+                    scalar == '\u{2060}' && is_word_joining(edition, prev_scalar, next);
                 // One presentation selector ending the cluster after any emoji, as emoji pickers
                 // write it, registered or not.
                 let emoji_selector = offset > 0
@@ -131,17 +146,16 @@ pub(super) fn invisibles(
                 if !edition.unicode().is_mark(scalar) {
                     prev_base = Some(scalar);
                 }
-                if !is_unconditional_paste_debris(scalar) {
-                    prev_zwsp = Some(scalar);
-                }
                 if !tag_payload && let Some(start) = payload_start.take() {
                     emit(Event::complete(start..at, MatchKind::TagPayload))?;
                 }
-                // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`, and the direction marks
-                // theirs, `direction-marks@1`.
+                // U+00AD SOFT HYPHEN has its own rule, `soft-hyphens@1`, the direction marks
+                // theirs, `direction-marks@1`, and a word joiner between visible characters
+                // `word-joiners@1`.
                 if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                     || scalar == '\u{00AD}'
                     || is_direction_mark(scalar)
+                    || word_joiner
                 {
                     continue;
                 }
@@ -153,7 +167,7 @@ pub(super) fn invisibles(
                     Some(InvisibleExemption::ViramaJoiner)
                 } else if joining_form {
                     Some(InvisibleExemption::JoiningFormZwj)
-                } else if scalar == '\u{200B}' && is_word_break(edition, prev_zwsp_scalar, rest) {
+                } else if space == Some(ZeroWidthSpaceContext::WordBreak) {
                     Some(InvisibleExemption::WordBreakZwsp)
                 } else if non_joiner == Some(NonJoinerContext::Orthographic) {
                     Some(InvisibleExemption::JoiningZwnj)
@@ -178,6 +192,13 @@ pub(super) fn invisibles(
                     None if tag_payload => {
                         payload_start.get_or_insert(at);
                     }
+                    None if space == Some(ZeroWidthSpaceContext::RepeatedWordBreak) => emit(
+                        Event::complete(at..end, MatchKind::RepeatedWordBreak { scalar }),
+                    )?,
+                    None if mark_after_joiner => emit(Event::complete(
+                        at..end,
+                        MatchKind::MarkAfterJoiner { scalar },
+                    ))?,
                     None => emit(Event::complete(
                         at..end,
                         MatchKind::Scalar { scalar, classes },

@@ -64,6 +64,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/blank-substitutes@1` | · | · | · | · | · | · | · | · |
 | `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 | `rule/latin-ligatures@1` | · | · | · | · | · | · | · | · |
+| `rule/word-joiners@1` | · | · | · | · | · | · | · | · |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
 | `repertoire/greek-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |

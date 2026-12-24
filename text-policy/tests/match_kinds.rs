@@ -47,6 +47,16 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ("any:invisibles@1=reject", "a\u{2064}b", &["scalar"]),
     (
         "any:invisibles@1=reject",
+        "\u{0E01}\u{200B}\u{200B}\u{0E02}",
+        &["repeated_word_break"],
+    ),
+    (
+        "any:invisibles@1=reject",
+        "\u{0628}\u{200C}\u{064E}\u{0628}",
+        &["mark_after_joiner"],
+    ),
+    (
+        "any:invisibles@1=reject",
         "a\u{0301}\u{E0061}",
         &["tag_payload"],
     ),
@@ -73,7 +83,8 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ("any:line-breaks@1=reject", "a\rb", &["cr"]),
     ("any:line-breaks@1=reject", "a\nb", &["hard_break"]),
     ("any:soft-hyphens@1=reject", "a\u{00AD}b", &["scalar"]),
-    ("any:paste-debris@1=reject", "a\u{2060}b", &["scalar"]),
+    ("any:paste-debris@1=reject", "a\u{FEFF}b", &["scalar"]),
+    ("any:word-joiners@1=reject", "a\u{2060}b", &["scalar"]),
     ("any:space-variants@1=reject", "a\u{00A0}b", &["scalar"]),
     ("any:hyphen-variants@1=reject", "a\u{2010}b", &["scalar"]),
     ("any:latin-ligatures@1=reject", "a\u{FB02}b", &["scalar"]),

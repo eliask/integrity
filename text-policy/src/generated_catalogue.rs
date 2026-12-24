@@ -4,7 +4,7 @@
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 30] = [
+pub(crate) static RULES: [RuleText; 31] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -195,8 +195,8 @@ pub(crate) static RULES: [RuleText; 30] = [
     RuleText {
         id: "paste-debris@1",
         title: "Hidden paste characters",
-        summary: "Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass.",
-        description: "Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text",
+        summary: "Byte-order marks, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept.",
+        description: "Byte-order marks (U+FEFF); word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the hidden character. Retyping the word removes it.",
@@ -335,6 +335,17 @@ pub(crate) static RULES: [RuleText; 30] = [
         noun: "a Latin ligature",
         found: "contains a Latin ligature",
     },
+    RuleText {
+        id: "word-joiners@1",
+        title: "Word joiners",
+        summary: "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign.",
+        description: "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo",
+        content_label: None,
+        repair_effect: Some("removes them"),
+        next_step: "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word.",
+        noun: "a word joiner",
+        found: "contains a word joiner",
+    },
 ];
 
 /// In `PresetId::ALL` order.
@@ -392,7 +403,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 16] = [
+pub(crate) static REASONS: [Explanation; 18] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -505,6 +516,20 @@ pub(crate) static REASONS: [Explanation; 16] = [
         noun: "a byte-order mark at the start",
         found: "starts with a byte-order mark",
     },
+    Explanation {
+        id: "match:mark_after_joiner",
+        explanation: "An invisible joiner before an Arabic vowel mark: the mark belongs before the joiner, and in this order how it shows is undefined.",
+        next_step: "Type the vowel mark before the joiner, or remove the joiner.",
+        noun: "a joiner before a vowel mark",
+        found: "contains a joiner before a vowel mark",
+    },
+    Explanation {
+        id: "match:repeated_word_break",
+        explanation: "A second zero-width space at a word break, where the first already marks the break.",
+        next_step: "Keep one zero-width space between the words and remove the others.",
+        noun: "a repeated zero-width space",
+        found: "contains a repeated zero-width space",
+    },
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
@@ -523,9 +548,11 @@ pub(crate) const RESOURCE_INPUT: usize = 12;
 pub(crate) const RESOURCE_OUTPUT: usize = 13;
 pub(crate) const RESOURCE_STORAGE: usize = 14;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 15;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 16;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 17;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 38] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 39] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -742,6 +769,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 38] = [
         next_step: "Nothing, unless the text is searched or compared.",
         noun: "a soft hyphen",
         found: "contains a soft hyphen",
+    },
+    Explanation {
+        id: "word-joiner",
+        explanation: "A word joiner between two characters, which asks a renderer not to break the line there.",
+        next_step: "Nothing, if the line must not break there. Otherwise remove it.",
+        noun: "a word joiner",
+        found: "contains a word joiner",
     },
     Explanation {
         id: "tab",

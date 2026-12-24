@@ -415,6 +415,16 @@ pub enum MatchKind {
     BlankField,
     IdeographicSpaceContext,
     MixedScriptWord,
+    /// A U+200B after the first of a run at a Southeast Asian word break, where one already
+    /// marks the break.
+    RepeatedWordBreak {
+        scalar: char,
+    },
+    /// A U+200C or U+200D directly before an Arabic-script combining mark after an Arabic
+    /// letter: the mark belongs before the joiner.
+    MarkAfterJoiner {
+        scalar: char,
+    },
 }
 
 impl MatchKind {
@@ -424,7 +434,9 @@ impl MatchKind {
             Self::Scalar { scalar, .. }
             | Self::StyledCompatibility { scalar, .. }
             | Self::HardBreak { scalar }
-            | Self::OutsideRepertoire { scalar } => Some(scalar),
+            | Self::OutsideRepertoire { scalar }
+            | Self::RepeatedWordBreak { scalar }
+            | Self::MarkAfterJoiner { scalar } => Some(scalar),
             Self::Cr => Some('\r'),
             Self::IdeographicSpaceContext => Some('\u{3000}'),
             _ => None,
@@ -460,6 +472,8 @@ impl MatchKind {
             Self::BlankField => "blank field",
             Self::IdeographicSpaceContext => "ideographic space without CJK context",
             Self::MixedScriptWord => "word with incompatible scripts",
+            Self::RepeatedWordBreak { .. } => "repeated zero width space at a word break",
+            Self::MarkAfterJoiner { .. } => "joiner before a vowel mark",
         })
     }
 }

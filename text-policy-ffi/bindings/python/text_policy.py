@@ -294,6 +294,8 @@ class _MatchKindAndName(TypedDict):
         "blank_field",
         "ideographic_space_context",
         "mixed_script_word",
+        "repeated_word_break",
+        "mark_after_joiner",
     ]
     name: str
 

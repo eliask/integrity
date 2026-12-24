@@ -355,7 +355,7 @@ expect_span = [0, 4]
 note = "Excludes U+20BB7 outside the three Han source lists."
 
 # ---------------------------------------------------------------------------
-# Rules (all 30 RuleId::ALL in core@1 matcher priority order)
+# Rules (all 31 RuleId::ALL in core@1 matcher priority order)
 # ---------------------------------------------------------------------------
 
 [[rules]]
@@ -1063,13 +1063,13 @@ note = "Refuses the soft hyphen at its original UTF-8 byte range."
 [[rules]]
 id = "paste-debris@1"
 title = "Hidden paste characters"
-summary = "Word joiners, byte-order marks and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass."
+summary = "Byte-order marks, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept."
 next_step = "Remove the hidden character. Retyping the word removes it."
 noun = "an invisible character left by copying"
 found = "contains an invisible character left by copying"
-description = "Word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text"
+description = "Byte-order marks (U+FEFF); word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them"
 location = "Each matched scalar"
-witness = 'a\u{2060}b'
+witness = 'a\u{FEFF}b'
 witness_span = [1, 4]
 repair_effect = "removes them"
 docs_data = "Unicode 18.0.0"
@@ -1094,6 +1094,16 @@ text = "note\u200Bbook"
 expect_verdict = "pass"
 expect_accepted = "notebook"
 note = "Deletes hidden zero-width space inside Latin word."
+
+[[rules.examples]]
+id = "paste-debris-khmer-repeated-zwsp-repair-pass"
+label = "Positive (repair): two zero-width spaces between Khmer words keep one"
+kind = "positive"
+action = "repair"
+text = "\u1797\u17B6\u179F\u17B6\u200B\u200B\u1781\u17D2\u1798\u17C2\u179A"
+expect_verdict = "pass"
+expect_accepted = "\u1797\u17B6\u179F\u17B6\u200B\u1781\u17D2\u1798\u17C2\u179A"
+note = "A run of zero-width spaces at a word break marks one break, so the repair keeps the first."
 
 [[rules.examples]]
 id = "paste-debris-persian-zwnj-repair-pass"
@@ -1641,6 +1651,43 @@ expect_rule = "latin-ligatures@1"
 expect_span = [2, 5]
 note = "Flags U+FB01 when set to Refuse."
 
+[[rules]]
+id = "word-joiners@1"
+title = "Word joiners"
+summary = "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign."
+next_step = "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word."
+noun = "a word joiner"
+found = "contains a word joiner"
+description = "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo"
+location = "Each matched scalar"
+witness = 'a\u{2060}b'
+witness_span = [1, 4]
+repair_effect = "removes them"
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+
+[[rules.examples]]
+id = "word-joiners-repair-pass"
+label = "Positive (repair): a word joiner before a plus sign removed"
+kind = "positive"
+action = "repair"
+text = "base\u2060+delta"
+expect_verdict = "pass"
+expect_accepted = "base+delta"
+note = "Removes the no-break request where the field shows one compact line."
+
+[[rules.examples]]
+id = "word-joiners-reject-refuse"
+label = "Negative (when refusing): a word joiner refused"
+kind = "negative"
+action = "reject"
+text = "base\u2060+delta"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "word-joiners@1"
+expect_span = [4, 7]
+note = "Refuses the word joiner at its original UTF-8 byte range."
+
 # ---------------------------------------------------------------------------
 # Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own
 # `summary` and `next_step`. Each `id` joins the record's `kind` and its discriminating member:
@@ -1762,6 +1809,22 @@ explanation = "A byte-order mark at the start of the file, which marks how the f
 next_step = "Have the policy strip it as the encoding signature, as text-inspect --bom strip-encoded-signature does, or save the file without it."
 noun = "a byte-order mark at the start"
 found = "starts with a byte-order mark"
+
+# Not reasons of their own: a finding's explanation when invisibles@1 matched a joiner before an
+# Arabic vowel mark, or a zero-width space after the first of a run at a word break.
+[[reasons]]
+id = "match:mark_after_joiner"
+explanation = "An invisible joiner before an Arabic vowel mark: the mark belongs before the joiner, and in this order how it shows is undefined."
+next_step = "Type the vowel mark before the joiner, or remove the joiner."
+noun = "a joiner before a vowel mark"
+found = "contains a joiner before a vowel mark"
+
+[[reasons]]
+id = "match:repeated_word_break"
+explanation = "A second zero-width space at a word break, where the first already marks the break."
+next_step = "Keep one zero-width space between the words and remove the others."
+noun = "a repeated zero-width space"
+found = "contains a repeated zero-width space"
 
 # ---------------------------------------------------------------------------
 # Checks a refusal can leave unrun, in the order admission runs them. A refusal reports only the
@@ -2033,6 +2096,13 @@ explanation = "An invisible point where a word may break with a hyphen."
 next_step = "Nothing, unless the text is searched or compared."
 noun = "a soft hyphen"
 found = "contains a soft hyphen"
+
+[[review_reasons]]
+id = "word-joiner"
+explanation = "A word joiner between two characters, which asks a renderer not to break the line there."
+next_step = "Nothing, if the line must not break there. Otherwise remove it."
+noun = "a word joiner"
+found = "contains a word joiner"
 
 [[review_reasons]]
 id = "tab"

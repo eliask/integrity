@@ -35,11 +35,12 @@ const HORIZONTAL: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 10] = [
+const ALL_REPAIRS: [RuleId; 11] = [
     RuleId::CR_V1,
     RuleId::SOFT_HYPHENS_V1,
     RuleId::DIRECTION_MARKS_V1,
     RuleId::PASTE_DEBRIS_V1,
+    RuleId::WORD_JOINERS_V1,
     RuleId::SPACE_VARIANTS_V1,
     RuleId::HYPHEN_VARIANTS_V1,
     RuleId::LINE_END_WHITESPACE_V1,
@@ -1402,7 +1403,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     let reject = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
 
     let input =
-        "\u{FEFF}\t hy\u{00AD}phenation\u{2060}: 10\u{00A0}000, call\u{2009}555\u{2011}0123 \n";
+        "\u{FEFF}\t hy\u{00AD}phenation:\u{2060} 10\u{00A0}000, call\u{2009}555\u{2011}0123 \n";
     let acc = accept(&repair, input);
     assert_eq!(acc.as_str(), "hyphenation: 10 000, call 555-0123");
     let ledger_pairs: Vec<_> = acc
@@ -1438,7 +1439,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         [
             "paste-debris@1 E[0,3)",
             "soft-hyphens@1 E[7,9)",
-            "paste-debris@1 E[18,21)",
+            "paste-debris@1 E[19,22)",
             "space-variants@1 E[25,27)",
             "space-variants@1 E[36,39)",
             "hyphen-variants@1 E[42,45)",
@@ -1813,7 +1814,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "\u{1F44D}\u{1F3FD}\u{FE0F}",
         "👩\u{200D}🔬",
         "می\u{200C}خواهم",
-        "ب\u{064E}\u{200C}\u{0650}ا",
         // Persian plural after REH and WAW, which never join to the left.
         "کار\u{200C}ها",
         "تائینو\u{200C}ها",
@@ -1837,9 +1837,24 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("ب\u{200C}a", 2..5, scalar_kind('\u{200C}')),
         ("\u{0710}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
         ("ب\u{200C}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
+        // An Arabic vowel mark after a joiner belongs before it (section 9.2, "Joiners").
+        (
+            "ب\u{064E}\u{200C}\u{0650}ا",
+            4..7,
+            MatchKind::MarkAfterJoiner { scalar: '\u{200C}' },
+        ),
+        (
+            "ب\u{200C}\u{0650}",
+            2..5,
+            MatchKind::MarkAfterJoiner { scalar: '\u{200C}' },
+        ),
+        (
+            "ب\u{200D}\u{064E}ب",
+            2..5,
+            MatchKind::MarkAfterJoiner { scalar: '\u{200D}' },
+        ),
         // Beside a space, punctuation or an end of the text, U+200C is paste debris, which
         // this rule refuses too.
-        ("ب\u{200C}\u{0650}", 2..5, scalar_kind('\u{200C}')),
         ("\u{060C}\u{200C} ب", 2..5, scalar_kind('\u{200C}')),
         ("ا\u{064B}\u{200C} ب", 4..7, scalar_kind('\u{200C}')),
         ("\u{200C}ب", 0..3, scalar_kind('\u{200C}')),
@@ -2811,8 +2826,35 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         assert_eq!(accept(&invis, ok).as_str(), ok);
     }
 
+    // A run of U+200B at a word break keeps its first; invisibles@1 refuses the rest as a
+    // repeated word break.
+    for (input, repaired, repeated) in [
+        ("ไทย\u{200B}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(12, 15)]),
+        ("ไทย\u{200B}\u{200B}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(12, 15), (15, 18)]),
+        ("ไทย\u{200B}\u{FEFF}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(15, 18)]),
+    ] {
+        assert_eq!(accept(&combined, input).as_str(), repaired, "{input:?}");
+        assert_eq!(accept(&combined, repaired).as_str(), repaired, "{input:?}");
+        let refused = refuse(&invis, input);
+        let kinds: Vec<_> = refused
+            .violations()
+            .iter()
+            .filter_map(|violation| match (violation.reason(), violation.location()) {
+                (Reason::Rule { kind, .. }, Location::Exact(range)) => Some((*kind, range)),
+                _ => None,
+            })
+            .filter(|(kind, _)| matches!(kind, MatchKind::RepeatedWordBreak { .. }))
+            .map(|(_, range)| (range.start, range.end))
+            .collect();
+        assert_eq!(kinds, repeated, "{input:?}");
+    }
+    // Before a space the run is no word break, so all of it goes.
+    assert_eq!(
+        accept(&combined, "ไทย\u{200B}\u{200B} ลาว").as_str(),
+        "ไทย ลาว"
+    );
+
     for (input, repaired, first_bad_zwsp) in [
-        ("ไทย\u{200B}\u{200B}ลาว", "ไทยลาว", 9..12),
         ("a\u{200B}b", "ab", 1..4),
         ("ส\u{200B}a", "สa", 3..6),
         ("a\u{200B}ส", "aส", 1..4),
@@ -2831,12 +2873,12 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         );
     }
 
-    // Word joiners and BOMs are deleted even in Thai text, and the U+200B context looks past
-    // them. A soft hyphen is not paste debris: it stays, and beside a U+200B it is the
-    // neighbour, so that U+200B is no word break.
+    // A BOM is deleted even in Thai text, a word joiner between two letters is word-joiners@1's
+    // and stays, and the U+200B context looks past both. A soft hyphen is not paste debris: it
+    // stays, and beside a U+200B it is the neighbour, so that U+200B is no word break.
     assert_eq!(
         accept(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข").as_str(),
-        "ส\u{00AD}คกข"
+        "ส\u{00AD}ค\u{2060}กข"
     );
     // With soft-hyphens@1 repaired as well, its pass runs first, so the paste repair sees the
     // Thai letters on both sides of the U+200B.
@@ -2851,7 +2893,8 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         ("ก\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
         ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข", "ก\u{200B}ข"),
-        ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "กข"),
+        // Once the soft hyphen is gone the two U+200B are one run, which keeps one.
+        ("ก\u{200B}\u{00AD}\u{200B}ข", "ก\u{00AD}ข", "ก\u{200B}ข"),
     ] {
         assert_eq!(accept(&combined, input).as_str(), kept, "{input:?}");
         assert_eq!(accept(&shy_first, input).as_str(), removed, "{input:?}");

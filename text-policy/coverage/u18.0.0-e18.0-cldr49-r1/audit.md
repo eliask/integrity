@@ -93,6 +93,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/blank-substitutes@1` | 4 | 3 | Lo 2, So 2 |
 | `rule/mixed-script-words@1` | 0 | 0 |  |
 | `rule/latin-ligatures@1` | 7 | 1 | Ll 7 |
+| `rule/word-joiners@1` | 0 | 0 |  |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
@@ -142,7 +143,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/Variation_Selector@1` | 260 | rule | `invisibles@1` | subset |  |
 | `prop/gc/Cf@1` | 170 | rule | `soft-hyphens@1` | superset | Only U+00AD. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+200B, U+200C, U+2060 and U+FEFF. |
-| `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text. |
+| `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters, the first of a run there. U+200C matches only beside a space, punctuation or an end of the text, with no combining mark directly after it. U+2060 matches outside word-joining context. |
 | `exempt/invisibles@1/*` | 6 populations | described |  | [invisible-contexts](#mechanisms) | Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context. |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | exact |  |
 | `scalar/tag-payload@1` | 95 | rule | `tag-payloads@1` | conditional: [tag-runs](#mechanisms) |  |
@@ -167,6 +168,7 @@ A relation compares the predicate's population with the rule's population above.
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
 | `rule/blank-substitutes@1` | 4 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
 | `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
+| `rule/word-joiners@1` | 0 | rule | `word-joiners@1` | conditional: [invisible-contexts](#mechanisms) | U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it. |
 | `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
 
