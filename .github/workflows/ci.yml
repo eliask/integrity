@@ -44,3 +44,32 @@ jobs:
           echo GATE_ARGS=--full >> "$GITHUB_ENV"
       - name: Run the offline gate
         run: ./scripts/gate.sh ${GATE_ARGS:-}
+
+  # The release builds text-inspect for Windows; this shows a Windows break before a tag does.
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Byte-exact sources and fixtures: no line-ending conversion.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --no-self-update
+      # The table-reproduction tests run the generators through uv.
+      - name: Install uv
+        run: |
+          pipx install uv==0.13.7
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      - name: Build text-inspect and test text-policy
+        run: |
+          cargo build --locked -p text-policy --bin text-inspect
+          cargo test --locked -p text-policy
+      # clang compiles with the MSVC ABI that Windows callers of the C library use.
+      - name: Check the C header and struct layout
+        run: python -I packaging/check-layout.py x86_64-pc-windows-msvc
