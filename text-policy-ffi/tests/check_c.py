@@ -32,6 +32,10 @@ TESTS = FFI / "tests"
 INCLUDE = FFI / "include"
 README = FFI / "README.md"
 SONAME = "libtext_policy_ffi.so.1"
+# The copy of the library behind each stand-in, renamed so that the stand-in, not the copy, answers
+# to the SONAME: the name has the SONAME's length, so a packaged library's SONAME is rewritten in
+# place in the copy's string table.
+ENGINE = "libtext_policy_eng.so.1"
 CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", f"-I{INCLUDE}"]
 SANITIZE = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 STUBS = {"replaced": ["-DTIER=8"], "tierless": ["-DTIER=0"], "odd": ["-DTIER=0", "-DODD_OUTCOME"]}
@@ -98,10 +102,10 @@ def check(library: Path, scratch: Path) -> None:
     for name, flags in STUBS.items():
         place = places[name] = scratch / name
         place.mkdir()
-        shutil.copyfile(library, place / "libtext_policy_engine.so")
+        (place / ENGINE).write_bytes(library.read_bytes().replace(f"{SONAME}\0".encode(), f"{ENGINE}\0".encode()))
         run(["gcc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags, str(TESTS / "tier_stub.c"),
              "-o", str(place / SONAME), f"-Wl,-soname,{SONAME}", f"-L{place}", "-Wl,--no-as-needed",
-             "-l:libtext_policy_engine.so",
+             f"-l:{ENGINE}",
              "-Wl,-rpath,$ORIGIN"], cwd=scratch)
     link = [f"-L{places['library']}", f"-l:{SONAME}"]
 
