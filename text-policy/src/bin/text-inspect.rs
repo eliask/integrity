@@ -28,6 +28,8 @@ use render::{Head, Stop};
 mod anatomy;
 #[path = "inspector/change_list.rs"]
 mod change_list;
+#[path = "inspector/changed_lines.rs"]
+mod changed_lines;
 #[path = "inspector/diagnostic.rs"]
 mod diagnostic;
 #[path = "inspector/diff.rs"]
@@ -75,9 +77,13 @@ const DEFAULT_FINDINGS: usize = 100;
 /// The longest policy file read. A pinned string with every rule and limit set is under 1 KiB.
 const POLICY_FILE_BYTES: usize = 65_536;
 
-const DEFAULT_INPUT_BYTES: u64 = 131_072;
-/// The default report cap per byte of the input cap: 2 MiB at the default input cap.
+/// The default input cap, 8 MiB: above every text file of a sample of 12 repositories, whose
+/// largest was 5.4 MB. A policy check of a 16 MiB file peaked at 21 to 85 MB of memory.
+const DEFAULT_INPUT_BYTES: u64 = 8_388_608;
+/// The default report cap per byte of the input cap.
 const REPORT_BYTES_PER_INPUT_BYTE: u64 = 16;
+/// The smallest default report cap, whatever the input cap.
+const REPORT_BYTES_FLOOR: u64 = 2_097_152;
 
 /// The longest entry a `--files-from` list may hold, far beyond any path a system accepts.
 const LIST_ENTRY_BYTES: usize = 65_536;
@@ -303,6 +309,9 @@ struct Args {
     github_level: &'static str,
     /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
     skip_binary: bool,
+    /// `--changed-lines DIFF`: the inputs are the files the diff changes, and only findings on
+    /// the lines it adds are reported.
+    changed_lines: Option<OsString>,
 }
 
 /// What each input is checked by.
@@ -372,6 +381,13 @@ impl Inputs {
     /// Whether the report is a batch: a list, or more than one path.
     fn is_batch(&self) -> bool {
         self.list.is_some() || self.paths.len() > 1
+    }
+}
+
+impl Args {
+    /// Whether the report is a batch: a list of inputs, a diff's files or more than one path.
+    fn is_batch(&self) -> bool {
+        self.inputs.is_batch() || self.changed_lines.is_some()
     }
 }
 
@@ -492,6 +508,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--version", false),
     ("--final-newline", false),
     ("--files-from", true),
+    ("--changed-lines", true),
     ("--null", false),
     ("--skip-binary", false),
     ("--stdin-filename", true),
@@ -621,12 +638,21 @@ fn did_you_mean<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -
 }
 
 fn unknown_option(arg: &OsStr) -> String {
+    // A file whose name starts with a dash reads as an option unless -- comes first.
+    if Path::new(arg).exists() {
+        return format!(
+            "unknown option {}; for the file of that name, put -- before it: text-inspect -- {}",
+            quote(arg),
+            change_list::shell_line(&[arg.as_encoded_bytes()])
+        );
+    }
     let suggestion = arg.to_str().map_or_else(String::new, |name| {
         let name = name.split_once('=').map_or(name, |(name, _)| name);
         did_you_mean(name, OPTIONS.iter().map(|&(option, _)| option))
     });
     format!(
-        "unknown option {}{suggestion} (text-inspect --help lists the options)",
+        "unknown option {}{suggestion} (text-inspect --help lists the options; put -- before a \
+         file name that starts with -)",
         quote(arg)
     )
 }
@@ -638,6 +664,7 @@ fn missing_value(option: &str) -> String {
         "--github-level" => "warning or error",
         "--output" => "a path",
         "--files-from" => "a path, or - for standard input",
+        "--changed-lines" => "a diff file, or - for standard input",
         "--stdin-filename" => "a name",
         "--range" => "START..END",
         "--encoding" => "utf8, utf16le or utf16be",
@@ -1125,11 +1152,14 @@ fn read_policy_file(path: &OsStr) -> Result<Policy, CliError> {
 }
 
 /// The default report cap: [`REPORT_BYTES_PER_INPUT_BYTE`] per byte of the input cap, never
-/// less than at the default input cap.
+/// less than [`REPORT_BYTES_FLOOR`].
 const fn default_report_bytes(input_bytes: u64) -> u64 {
     let scaled = input_bytes.saturating_mul(REPORT_BYTES_PER_INPUT_BYTE);
-    let floor = DEFAULT_INPUT_BYTES * REPORT_BYTES_PER_INPUT_BYTE;
-    if scaled > floor { scaled } else { floor }
+    if scaled > REPORT_BYTES_FLOOR {
+        scaled
+    } else {
+        REPORT_BYTES_FLOOR
+    }
 }
 
 /// Why `operation`, which works without storage the engine counts, does not take
@@ -1171,6 +1201,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         transform_labels: Vec::new(),
         github_level: "warning",
         skip_binary: false,
+        changed_lines: None,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1295,6 +1326,14 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             "--write" => write = true,
             "--output" => {
                 once(output.is_some())?;
+                if value == "-" {
+                    return Err(
+                        "-o - would write a file named \"-\"; to put the accepted text on \
+                         standard output, use --write, and for a file of that name, write \
+                         -o ./-"
+                            .into(),
+                    );
+                }
                 output = Some(value);
             }
             "--overwrite" => overwrite = true,
@@ -1320,10 +1359,21 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(files_from.is_some())?;
                 files_from = Some(value);
             }
+            "--changed-lines" => {
+                once(options.changed_lines.is_some())?;
+                options.changed_lines = Some(value);
+            }
             "--null" => null = true,
             "--skip-binary" => options.skip_binary = true,
             "--stdin-filename" => {
                 once(options.stdin_name.is_some())?;
+                if value.is_empty() {
+                    return Err(
+                        "--stdin-filename names standard input in reports, but its name \
+                         is empty"
+                            .into(),
+                    );
+                }
                 options.stdin_name = Some(value);
             }
             "--range" => {
@@ -1571,6 +1621,26 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         )
         .into());
     }
+    if options.changed_lines.is_some() {
+        let refused = if !(operation.is_empty() && has_policy) {
+            Some(
+                "filters the findings of a policy check: text-inspect --policy PRESET --changed-lines DIFF",
+            )
+        } else if !paths.is_empty() || files_from.is_some() {
+            Some("takes its inputs from the diff, so it takes no FILE and no --files-from")
+        } else if writes {
+            Some("checks files where they are and writes nothing")
+        } else if options.require_unchanged {
+            Some(
+                "reports what the policy refuses on the added lines; --require-unchanged would fail on repairs anywhere in the file",
+            )
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            return Err(format!("--changed-lines {why}").into());
+        }
+    }
     if options.skip_binary {
         let refused = if !batch {
             Some(format!("{operation} takes its own input"))
@@ -1637,15 +1707,23 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         return Err("facts takes its options after it: text-inspect facts --help".into());
     }
     // Standard input can be read once, which is checked before the policy file is read.
-    let implicit_stdin = paths.len() <= usize::from(operation == "target") && files_from.is_none();
+    let implicit_stdin = paths.len() <= usize::from(operation == "target")
+        && files_from.is_none()
+        && options.changed_lines.is_none();
     let stdin_uses = paths.iter().filter(|path| *path == "-").count()
         + usize::from(implicit_stdin && operation != "compare")
         + usize::from(files_from.as_ref().is_some_and(|path| path == "-"))
+        + usize::from(
+            options
+                .changed_lines
+                .as_ref()
+                .is_some_and(|path| path == "-"),
+        )
         + usize::from(policy_stdin);
     if stdin_uses > 1 && operation != "compare" {
         return Err(
-            "standard input can be read once: as one input, as the --files-from list or as the \
-             policy file"
+            "standard input can be read once: as one input, as the --files-from list, as the \
+             --changed-lines diff or as the policy file"
                 .into(),
         );
     }
@@ -1766,10 +1844,17 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     .to_str()
                     .is_some_and(|word| !word.contains(['.', '/', '\\']) && word != "-")
             {
-                let suggestion = did_you_mean(
-                    first.to_str().unwrap_or_default(),
-                    OPERATIONS.iter().copied(),
-                );
+                let word = first.to_str().unwrap_or_default();
+                // A preset where the operation goes: the policy needs its option.
+                if PresetId::from_id(word).is_some() {
+                    return Err(format!(
+                        "{} is a preset, not an operation; give it with --policy: text-inspect \
+                         --policy {word} FILE...",
+                        quote(first)
+                    )
+                    .into());
+                }
+                let suggestion = did_you_mean(word, OPERATIONS.iter().copied());
                 return Err(format!(
                     "unknown operation {}{suggestion} (operations: {}); a file of that name does \
                      not exist either",
@@ -1782,7 +1867,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
     };
     if let Operation::Batch(_) = options.operation {
-        if paths.is_empty() && files_from.is_none() {
+        if paths.is_empty() && files_from.is_none() && options.changed_lines.is_none() {
             paths.push(OsString::from("-"));
         }
         options.inputs = Inputs {
@@ -1831,6 +1916,13 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
         Ok(bytes)
     }
     if path == "-" {
+        // With no file named, a run waiting on the terminal looks frozen.
+        if io::IsTerminal::is_terminal(&io::stdin()) {
+            warn(
+                "text-inspect: reading the text from the terminal: type or paste it, then press \
+                 Ctrl+D at the start of a line; to check a file, give its name",
+            );
+        }
         read_bounded(io::stdin().lock(), limit)
     } else {
         read_bounded(File::open(Path::new(path))?, limit)
@@ -1845,6 +1937,8 @@ enum Status {
     Pass,
     /// `inspect` completed and found nothing that warns.
     Clear,
+    /// With `--changed-lines`, the policy refuses the input only on lines the diff did not add.
+    ChangedLinesPass,
     /// The policy accepts the input only with repairs, and `--require-unchanged` forbids them.
     Changed,
     /// The policy refuses the input, including malformed input it refuses at ingress.
@@ -1864,7 +1958,7 @@ enum Status {
 impl Status {
     const fn exit(self) -> u8 {
         match self {
-            Self::Pass | Self::Clear => 0,
+            Self::Pass | Self::Clear | Self::ChangedLinesPass => 0,
             Self::Refuse | Self::Changed | Self::Different | Self::Attention | Self::Invalid => 1,
             Self::Stopped(_) => 3,
         }
@@ -1874,6 +1968,7 @@ impl Status {
         match self {
             Self::Pass => "pass",
             Self::Clear => "clear",
+            Self::ChangedLinesPass => "pass-on-changed-lines",
             Self::Changed => "changed",
             Self::Refuse => "refuse",
             Self::Different => "different",
@@ -2110,6 +2205,20 @@ fn range_inside_scalar(
     }
 }
 
+/// What `path` is when it is no file to read: a directory, or a symbolic link to one or to
+/// nothing.
+fn not_a_file(path: &OsStr) -> Option<&'static str> {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() && link => Some("a symbolic link to a directory"),
+        Ok(meta) if meta.is_dir() => Some("a directory"),
+        Err(error) if link && error.kind() == io::ErrorKind::NotFound => {
+            Some("a symbolic link to a file that does not exist")
+        }
+        _ => None,
+    }
+}
+
 /// One input of a batch: the path it was given as, the name reports give it and the name a
 /// reader sees.
 pub(crate) struct Source<'a> {
@@ -2122,6 +2231,10 @@ pub(crate) struct Source<'a> {
     display: String,
     /// Whether an input that is not text is skipped: `--skip-binary`.
     skip_binary: bool,
+    /// Whether a `--files-from` list or a diff named the input.
+    listed: bool,
+    /// With `--changed-lines`, the input's entry in the diff.
+    changed: Option<&'a changed_lines::ChangedFile>,
 }
 
 impl<'a> Source<'a> {
@@ -2132,6 +2245,7 @@ impl<'a> Source<'a> {
         listed: bool,
         stdin_name: Option<&'a OsStr>,
         skip_binary: bool,
+        changed: Option<&'a changed_lines::ChangedFile>,
     ) -> Self {
         let stdin = !listed && path == "-";
         let name = match stdin_name {
@@ -2149,6 +2263,8 @@ impl<'a> Source<'a> {
             name,
             display,
             skip_binary,
+            listed,
+            changed,
         }
     }
 
@@ -2160,7 +2276,49 @@ impl<'a> Source<'a> {
         } else {
             self.path
         };
-        let bytes = read(path, limit)?;
+        // A link's lines in a diff are the name it points to, not the text of a file.
+        if self.changed.is_some_and(|file| file.symlink)
+            || (self.changed.is_some()
+                && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()))
+        {
+            return Err(Failure::Skipped(
+                "a symbolic link, whose lines in the diff are the name it points to".to_owned(),
+            ));
+        }
+        if let Some(what) = not_a_file(path) {
+            if self.skip_binary {
+                return Err(Failure::Skipped(what.to_owned()));
+            }
+            let advice = if what.ends_with("directory") {
+                "text-inspect reads files and does not search directories: list the files with \
+                 git ls-files -z or find -type f -print0 and give the list to --files-from - \
+                 --null, or add --skip-binary to skip what is not a file"
+            } else {
+                "add --skip-binary to skip what is not a file"
+            };
+            return Err(Failure::Input(format!(
+                "cannot read {} ({what}); {advice}",
+                quote(path)
+            )));
+        }
+        let bytes = match read_input(path, limit) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let mut message = format!("cannot read {} ({error})", quote(path));
+                if error.kind() == io::ErrorKind::NotFound && self.changed.is_some() {
+                    message.push_str(
+                        "; git diff names each file from the top of the repository, so run \
+                         text-inspect there",
+                    );
+                } else if error.kind() == io::ErrorKind::NotFound && self.listed {
+                    message.push_str(
+                        "; the list names a file that does not exist, as git diff --name-only \
+                         names deleted files unless given --diff-filter=d",
+                    );
+                }
+                return Err(Failure::Input(message));
+            }
+        };
         if self.skip_binary {
             if let Some(at) = bytes.iter().position(|&b| b == 0) {
                 return Err(Failure::Skipped(format!("a NUL byte at byte {at}")));
@@ -2195,10 +2353,12 @@ impl<'a> Source<'a> {
     }
 }
 
-/// What one input of a batch gave: its status, and whether a file check found something.
+/// What one input of a batch gave: its status, whether a file check found something, and with
+/// `--changed-lines` the places it left out because they are on other lines.
 struct Checked {
     status: Status,
     file_finding: bool,
+    other: usize,
 }
 
 impl Checked {
@@ -2246,6 +2406,7 @@ fn run_admission(
         Ok(Checked {
             status,
             file_finding: false,
+            other: 0,
         })
     };
     let cleaned_slot;
@@ -2316,12 +2477,28 @@ fn run_admission(
         Some(_) => signature > 0 || original.is_none_or(|original| original != accepted.as_str()),
         None => !accepted.repairs().is_empty(),
     };
+    let changed = source
+        .changed
+        .map(|file| render::changed_lines(args, policy.edition(), admission, &input, file));
     let status = match admission {
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
+        Admission::Refuse(_)
+            if changed.is_some_and(|changed| changed.reported == 0 && !changed.undecided) =>
+        {
+            Status::ChangedLinesPass
+        }
         Admission::Refuse(_) => Status::Refuse,
     };
-    let checks = file_check(args, &input);
+    let mut checks = file_check(args, &input);
+    let mut other = changed.map_or(0, |changed| changed.other);
+    // On a change, a finding about how the file ends counts only on a changed line.
+    if let (Some(file), Some((mode, Some(found)))) = (source.changed, &checks)
+        && !render::LineFilter::new(file, args.encoding, &input).touches(Some(&found.span))
+    {
+        checks = Some((*mode, None));
+        other += 1;
+    }
     let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
     let mut written = render::Written::Nothing;
     if status == Status::Pass
@@ -2377,6 +2554,7 @@ fn run_admission(
                         signature,
                         changes: net.as_ref(),
                         hint: None,
+                        changed: None,
                     };
                     let summary = render::write_summary(args, &line, &report);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -2384,6 +2562,7 @@ fn run_admission(
                 return Ok(Checked {
                     status,
                     file_finding,
+                    other: 0,
                 });
             }
             Writing::File { path, overwrite } => {
@@ -2427,11 +2606,13 @@ fn run_admission(
         signature,
         changes: net.as_ref(),
         hint: hint.as_ref(),
+        changed,
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
+        other,
     })
 }
 
@@ -2576,12 +2757,14 @@ fn run_review(
             return Ok(Checked {
                 status: stop(out, args, head, &source.paths(), source.measured(error))?,
                 file_finding: false,
+                other: 0,
             });
         }
     };
     Ok(Checked {
         status,
         file_finding,
+        other: 0,
     })
 }
 
@@ -2644,6 +2827,7 @@ fn run_one(
     let plain = |status| Checked {
         status,
         file_finding: false,
+        other: 0,
     };
     match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition),
@@ -2667,6 +2851,10 @@ struct Tally {
     outcomes: Vec<(&'static str, u64)>,
     file_findings: u64,
     exit: Option<u8>,
+    /// With `--changed-lines`, the places left out because they are on other lines, and the
+    /// inputs that had any.
+    other_places: u64,
+    other_inputs: u64,
 }
 
 impl Tally {
@@ -2713,7 +2901,10 @@ impl<'a> Paths<'a> {
                     Box::new(BufReader::new(io::stdin()))
                 } else {
                     Box::new(BufReader::new(File::open(path).map_err(|error| {
-                        CliError::io(format!("cannot read {} ({error})", quote(path)))
+                        CliError::io(format!(
+                            "cannot read --files-from {} ({error})",
+                            quote(path)
+                        ))
                     })?))
                 };
                 Some((reader, if *null { 0 } else { b'\n' }, path.clone()))
@@ -2732,36 +2923,44 @@ impl<'a> Paths<'a> {
         let (reader, separator, name) = self.list.as_mut()?;
         let mut entry = Vec::new();
         let limit = u64::try_from(LIST_ENTRY_BYTES + 1).unwrap_or(u64::MAX);
-        match reader
-            .by_ref()
-            .take(limit)
-            .read_until(*separator, &mut entry)
-        {
-            Ok(0) => None,
-            Ok(_) => {
-                if entry.last() == Some(separator) {
-                    entry.pop();
-                } else if entry.len() > LIST_ENTRY_BYTES {
-                    return Some(Err(CliError::usage(format!(
-                        "--files-from {}: an entry is longer than {LIST_ENTRY_BYTES} bytes, \
+        // An empty entry, such as a blank line, names no file and is passed over.
+        while entry.is_empty() {
+            match reader
+                .by_ref()
+                .take(limit)
+                .read_until(*separator, &mut entry)
+            {
+                Ok(0) => return None,
+                Ok(_) => {
+                    if entry.last() == Some(separator) {
+                        entry.pop();
+                        // A line of a list made on Windows ends in CR LF.
+                        if *separator == b'\n' && entry.last() == Some(&b'\r') {
+                            entry.pop();
+                        }
+                    } else if entry.len() > LIST_ENTRY_BYTES {
+                        return Some(Err(CliError::usage(format!(
+                            "--files-from {}: an entry is longer than {LIST_ENTRY_BYTES} bytes, \
                          longer than any path; is the list NUL-separated (--null) or not a list?",
+                            quote(name)
+                        ))));
+                    }
+                }
+                Err(error) => {
+                    return Some(Err(CliError::io(format!(
+                        "cannot read --files-from {} ({error})",
                         quote(name)
                     ))));
                 }
-                Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
-                    CliError::usage(format!(
-                        "--files-from {}: the entry {} is not UTF-8, which this platform's paths \
-                         need",
-                        quote(name),
-                        text_policy::escape(&entry)
-                    ))
-                }))
             }
-            Err(error) => Some(Err(CliError::io(format!(
-                "cannot read --files-from {} ({error})",
-                quote(name)
-            )))),
         }
+        Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
+            CliError::usage(format!(
+                "--files-from {}: the entry {} is not UTF-8, which this platform's paths need",
+                quote(name),
+                text_policy::escape(&entry)
+            ))
+        }))
     }
 }
 
@@ -2782,7 +2981,12 @@ fn entry_path(entry: Vec<u8>) -> Result<OsString, Vec<u8>> {
 /// Check every input with `check`, write each report as it is made, and return the batch's
 /// exit status.
 fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliError> {
-    let envelope = args.format == Format::Json && args.inputs.is_batch();
+    let envelope = args.format == Format::Json && args.is_batch();
+    let changed = match &args.changed_lines {
+        Some(diff) => Some(changed_lines::read(diff)?),
+        None => None,
+    };
+    let mut changed_files = changed.iter().flatten();
     let mut paths = Paths::open(&args.inputs)?;
     let mut tally = Tally::default();
     let fatal = |error: Failure| match error {
@@ -2795,7 +2999,17 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             .map_err(fatal)?;
     }
     let mut stopped: Option<CliError> = None;
-    while let Some(entry) = paths.next() {
+    loop {
+        let (entry, file) = match &changed {
+            Some(_) => match changed_files.next() {
+                Some(file) => (Ok((file.path.clone(), true)), Some(file)),
+                None => break,
+            },
+            None => match paths.next() {
+                Some(entry) => (entry, None),
+                None => break,
+            },
+        };
         let (path, listed) = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -2803,14 +3017,25 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 break;
             }
         };
-        let source = Source::new(&path, listed, args.stdin_name.as_deref(), args.skip_binary);
+        let source = Source::new(
+            &path,
+            listed,
+            args.stdin_name.as_deref(),
+            args.skip_binary,
+            file,
+        );
         let mut out = render::Output::new(args.report_bytes);
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
-            Ok(checked) => (
-                outcome_id(checked.status, checked.file_finding),
-                checked.exit(),
-                checked.file_finding,
-            ),
+            Ok(checked) => {
+                let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
+                tally.other_places = tally.other_places.saturating_add(other);
+                tally.other_inputs += u64::from(other > 0);
+                (
+                    outcome_id(checked.status, checked.file_finding),
+                    checked.exit(),
+                    checked.file_finding,
+                )
+            }
             Err(Failure::Skipped(reason)) => {
                 out = render::Output::new(usize::MAX);
                 render::skipped(&mut out, args, check, &source, &reason);
@@ -2858,7 +3083,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     }
     if envelope {
         let mut end = String::from("]");
-        let _ = render::batch_totals(&mut end, &tally);
+        let _ = render::batch_totals(&mut end, args, &tally);
         if let Some(error) = &stopped {
             end.push(',');
             let _ = render::error_field(&mut end, error);
@@ -2874,10 +3099,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     } else if let Some(error) = stopped {
         return Err(error);
     }
-    if args.inputs.is_batch() && !args.quiet && matches!(args.format, Format::Text | Format::Github)
-    {
+    if args.is_batch() && !args.quiet && matches!(args.format, Format::Text | Format::Github) {
         let mut line = String::new();
-        let _ = render::batch_summary(&mut line, &tally);
+        let _ = render::changed_lines_tally(&mut line, args, &tally);
+        let _ = render::batch_summary(&mut line, args, &tally);
         stdout.send(line.as_bytes()).map_err(fatal)?;
     }
     Ok(tally.exit())

@@ -175,12 +175,16 @@ alone on standard output, and the headline and change lines on standard error. N
 written for a refusal. Never redirect onto the input (text-inspect ... f > f): the shell
 empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
+--changed-lines DIFF takes the inputs from a unified diff (git diff -U0 BASE...HEAD, or - for
+standard input), checks each changed file whole and lists and fails only the places on lines
+the diff adds; places on other lines are counted in one line, and a file refused only there
+passes (outcome pass-on-changed-lines, exit 0). Run it at the top of the repository.
 
 Examples:
   text-inspect --policy prose@1 notes.txt
   text-inspect --policy label@1 --allow latin-text@1 --limit graphemes=1..64 name.txt
   text-inspect --policy prose@1 -o clean.txt draft.txt
-  text-inspect --print-policy-string --policy label@1 --allow latin-text@1 > name.policy
+  git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 
@@ -298,11 +302,13 @@ Usage:
 POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --reject,
 --repair, --permit, --limit and --bom, or those modifiers alone (text-inspect help policy).
 
-Inputs: each FILE in order, then each path --files-from PATH lists, one per line, or ended by
-NUL with --null; - is standard input, also when there is no FILE. A list entry is a literal
-path. --stdin-filename NAME names standard input in reports. --skip-binary skips and lists
-each input with a NUL byte or bytes that are not UTF-8 (outcome skipped, exit 0). Put --
-before a FILE that starts with -. Each input is checked on its own, with its own caps; one that cannot be read is
+Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
+blank lines are passed over), or ended by NUL with --null; - is standard input, also when
+there is no FILE. A list entry is a literal path. --stdin-filename NAME names standard input
+in reports. --skip-binary skips and lists each input with a NUL byte or bytes that are not
+UTF-8, and each that is not a file, such as a directory (outcome skipped, exit 0). Put --
+before a FILE that starts with -. --changed-lines DIFF checks the files a diff changes and
+reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
@@ -352,7 +358,9 @@ candidate before NFC and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag
-  skipped        0  --skip-binary: the input holds a NUL byte or is not UTF-8
+  pass-on-changed-lines
+                 0  --changed-lines: the policy refuses only lines the diff does not add
+  skipped        0  --skip-binary: the input holds a NUL byte, is not UTF-8 or is not a file
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
   changed        1  --require-unchanged and the policy would repair or a cleaning change it

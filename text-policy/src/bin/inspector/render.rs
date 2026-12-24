@@ -21,6 +21,7 @@ use text_policy::{
     Subject, Unit, Violation, catalogue, escape,
 };
 
+use super::changed_lines::ChangedFile;
 use super::diagnostic::{self, Locator, Position};
 use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
@@ -564,6 +565,7 @@ fn verdict(
         // A policy check says how it passed after the head: requirements met, or repaired.
         Status::Pass if matches!(head.operation, "admit" | "clean") => return Ok(()),
         Status::Clear => "no inspection warnings",
+        Status::ChangedLinesPass => "nothing refused on the changed lines",
         Status::Changed => "refused by --require-unchanged",
         Status::Attention if head.operation == "inspect" => "review recommended",
         Status::Pass if head.operation == "measure" => {
@@ -1077,8 +1079,22 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
 /// out, since the line names the rule. A refusal that kept only its first violations counts at
 /// least the places among them, or the matches of its most frequent rule, which matches once per
 /// place.
-fn refusal_places(out: &mut impl Write, refused: &Refused, groups: &[Grouped]) -> fmt::Result {
+fn refusal_places(
+    out: &mut impl Write,
+    refused: &Refused,
+    groups: &[Grouped],
+    changed: Option<&Changed>,
+) -> fmt::Result {
     let mut places: usize = groups.iter().map(|group| group.places).sum();
+    // On a change, the places on its lines and those elsewhere; what each rule matched counts
+    // both, so it is left out.
+    if let Some(changed) = changed {
+        write!(out, ": {places} place{} on the changed lines", s(places))?;
+        if changed.other > 0 {
+            write!(out, "; {} on other lines", changed.other)?;
+        }
+        return Ok(());
+    }
     let at_least = if refused.is_truncated() {
         let most = refused
             .counts()
@@ -1497,6 +1513,47 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) changes: Option<&'a Changes<'a>>,
     /// A refusal's next step.
     pub(super) hint: Option<&'a Hint>,
+    /// With `--changed-lines`, what the report leaves out.
+    pub(super) changed: Option<Changed>,
+}
+
+/// With `--changed-lines`, how a refusal's places fall on `file`'s changed lines: the places on
+/// other lines, and whether places past the refusal's first violations may fall on changed lines,
+/// which then fail the file.
+pub(super) fn changed_lines(
+    args: &Args,
+    edition: Edition,
+    admission: &Admission<'_>,
+    input: &[u8],
+    file: &ChangedFile,
+) -> Changed {
+    let Admission::Refuse(refused) = admission else {
+        return Changed {
+            reported: 0,
+            other: 0,
+            undecided: false,
+        };
+    };
+    let naming = Naming {
+        edition,
+        text: args.encoding.to_input(input),
+        detail: false,
+        annotation: false,
+    };
+    let lines = LineFilter::new(file, args.encoding, input);
+    let (groups, other) =
+        grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
+    let undecided = refused.is_truncated()
+        && refused
+            .violations()
+            .last()
+            .and_then(|last| location_range(&last.location()))
+            .is_none_or(|range| file.adds_from(lines.line(range.start)));
+    Changed {
+        reported: groups.len(),
+        other,
+        undecided,
+    }
 }
 
 /// A refusal's next step: a command to run as it stands, and what a reader needs to know about
@@ -1929,11 +1986,18 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
 /// length limit gets its own entry, and the characters outside the repertoire one entry per
 /// script, at the first of them; a refusal that kept only its first violations counts a script's
 /// characters among those.
-fn grouped_violations(naming: Naming<'_>, refused: &Refused, kept: usize) -> Vec<Grouped> {
+fn grouped_violations(
+    naming: Naming<'_>,
+    refused: &Refused,
+    kept: usize,
+    lines: Option<&LineFilter<'_>>,
+) -> (Vec<Grouped>, usize) {
     let edition = naming.edition;
     let kept = refused.violations().get(..kept).unwrap_or_default();
     let findings = refused.findings(edition);
     let mut groups: Vec<Grouped> = Vec::new();
+    // The places left out because no line of theirs is a changed line.
+    let mut other = 0;
     // Each script outside the repertoire: its name, its group's index, how many characters it
     // holds, and its first character.
     let mut scripts: Vec<(String, usize, usize, char)> = Vec::new();
@@ -1945,6 +2009,10 @@ fn grouped_violations(naming: Naming<'_>, refused: &Refused, kept: usize) -> Vec
         let Some(primary) = members.first() else {
             continue;
         };
+        if lines.is_some_and(|lines| !lines.touches(location_range(&found.location()).as_ref())) {
+            other += 1;
+            continue;
+        }
         // Limits share the whole text as their location; each says what it measured.
         if matches!(primary.reason(), Reason::Limit { .. }) {
             for member in &members {
@@ -2029,7 +2097,56 @@ fn grouped_violations(naming: Naming<'_>, refused: &Refused, kept: usize) -> Vec
             .push_str(&repertoire_remedy(edition, first, &script));
     }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
-    groups
+    (groups, other)
+}
+
+/// The lines a change added to one file, to tell which findings are on them.
+pub(super) struct LineFilter<'a> {
+    file: &'a ChangedFile,
+    locator: std::cell::RefCell<Locator<'a>>,
+}
+
+impl<'a> LineFilter<'a> {
+    pub(super) fn new(
+        file: &'a ChangedFile,
+        encoding: super::InputEncoding,
+        input: &'a [u8],
+    ) -> Self {
+        Self {
+            file,
+            locator: std::cell::RefCell::new(Locator::new(encoding, input)),
+        }
+    }
+
+    /// The line byte `offset` is on.
+    fn line(&self, offset: usize) -> u64 {
+        self.locator.borrow_mut().at(offset).line
+    }
+
+    /// Whether any line `range` covers is a changed line. A finding about the whole text, such as
+    /// a length limit, is on every line.
+    pub(super) fn touches(&self, range: Option<&Range<usize>>) -> bool {
+        let Some(range) = range else {
+            return true;
+        };
+        let first = self.line(range.start);
+        let last = if range.end > range.start {
+            self.line(range.end - 1)
+        } else {
+            first
+        };
+        self.file.touches(first, last)
+    }
+}
+
+/// What a check of a change left out: the places on lines it did not add, and whether a refusal
+/// that kept only its first violations may hold others on changed lines.
+#[derive(Clone, Copy)]
+pub(super) struct Changed {
+    /// The places on changed lines.
+    pub(super) reported: usize,
+    pub(super) other: usize,
+    pub(super) undecided: bool,
 }
 
 /// One finding as a diagnostic line, and with `--detail` in a text report its excerpt.
@@ -2128,6 +2245,13 @@ pub(super) fn admission(
         let mut locator = Locator::new(args.encoding, input);
         if args.format.json() {
             json_admission(out, args, cut, policy, admission, input, args.detail)?;
+            if let Some(changed) = report_of.changed {
+                write!(
+                    out,
+                    ",\"changed_lines\":{{\"reported\":{},\"other\":{},\"undecided\":{}}}",
+                    changed.reported, changed.other, changed.undecided
+                )?;
+            }
             json_cleaning(out, args, cut, edition, report_of)?;
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if writes {
@@ -2164,6 +2288,13 @@ pub(super) fn admission(
                     )?;
                 }
             }
+            // Refused only on lines the change did not add.
+            Admission::Refuse(_) if head.status == Status::ChangedLinesPass => {
+                let other = report_of.changed.map_or(0, |changed| changed.other);
+                if text(args) {
+                    writeln!(out, "; {other} place{} refused on other lines", s(other))?;
+                }
+            }
             Admission::Refuse(refused) => {
                 let violations = refused.violations();
                 let located = match proposed {
@@ -2176,7 +2307,11 @@ pub(super) fn admission(
                     detail: args.detail,
                     annotation: args.format == Format::Github,
                 };
-                let groups = grouped_violations(naming, refused, violations.len());
+                let lines = source
+                    .changed
+                    .map(|file| LineFilter::new(file, args.encoding, input));
+                let (groups, _) =
+                    grouped_violations(naming, refused, violations.len(), lines.as_ref());
                 if text(args) {
                     if proposed.is_some() {
                         out.write_str(" after cleaning")?;
@@ -2191,7 +2326,7 @@ pub(super) fn admission(
                         out.write_str(" at ")?;
                         stage_words(out, refused.at())?;
                     }
-                    refusal_places(out, refused, &groups)?;
+                    refusal_places(out, refused, &groups, report_of.changed.as_ref())?;
                     // The checks the refusal never reached, so the reader does not take the text
                     // to meet them.
                     let not_run = refused.checks_not_run(policy);
@@ -2229,7 +2364,18 @@ pub(super) fn admission(
                         writeln!(out, "    what to do: {}", group.next_step)?;
                     }
                 }
-                for message in places_left_out(refused, &groups, kept, args.findings_cap) {
+                let mut left_out = places_left_out(refused, &groups, kept, args.findings_cap);
+                if report_of
+                    .changed
+                    .is_some_and(|changed| changed.undecided && groups.is_empty())
+                {
+                    left_out.push(format!(
+                        "a refusal keeps its first {} rule matches, and none is on a changed line, \
+                         but later ones may be, so the file fails; check it whole to see them",
+                        text_policy::WITNESSES
+                    ));
+                }
+                for message in left_out {
                     if text(args) {
                         writeln!(out, "  {message}")?;
                     } else if args.format == Format::Github {
@@ -3475,28 +3621,90 @@ pub(super) fn skipped(
     };
 }
 
-/// `,"inputs":N,"outcomes":{"pass":N,...},"exit":N`: the totals that end a batch envelope.
-pub(super) fn batch_totals(out: &mut impl Write, tally: &Tally) -> fmt::Result {
+/// `,"inputs":N,"outcomes":{"pass":N,...},"exit":N`: the totals that end a batch envelope, and
+/// with `--changed-lines` the places it left out on other lines.
+pub(super) fn batch_totals(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
     write!(out, ",\"inputs\":{},\"outcomes\":{{", tally.inputs)?;
     for (i, (outcome, count)) in tally.outcomes.iter().enumerate() {
         comma(out, i)?;
         write!(out, "\"{outcome}\":{count}")?;
     }
-    write!(out, "}},\"exit\":{}", tally.exit())
+    out.write_char('}')?;
+    if args.changed_lines.is_some() {
+        write!(
+            out,
+            ",\"changed_lines\":{{\"other\":{},\"other_inputs\":{}}}",
+            tally.other_places, tally.other_inputs
+        )?;
+    }
+    write!(out, ",\"exit\":{}", tally.exit())
 }
 
-/// `checked 3 inputs: 2 pass, 1 refuse`: the last line of a batch's text report.
-pub(super) fn batch_summary(out: &mut impl Write, tally: &Tally) -> fmt::Result {
+/// What an outcome says of the inputs that had it, each in the same form, as a summary counts
+/// them: `2 passed`, `1 refused`.
+const fn outcome_words(outcome: &str) -> &str {
+    match outcome.as_bytes() {
+        b"pass" => "passed",
+        b"pass-on-changed-lines" => "passed on the changed lines",
+        b"refuse" => "refused",
+        b"attention" => "flagged",
+        b"invalid" => "malformed",
+        b"not-evaluated" => "not evaluated",
+        b"error" => "unreadable",
+        // clear, changed, skipped, stopped and different already say it.
+        _ => outcome,
+    }
+}
+
+/// With `--changed-lines`, the one line that counts the places left out because they are on
+/// lines the diff did not add: in text, and as a GitHub notice, so a reviewer knows the files
+/// hold more.
+pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
+    if args.changed_lines.is_none() || tally.other_places == 0 {
+        return Ok(());
+    }
+    let message = format!(
+        "{} place{} in {} file{} on lines the diff did not add {} not reported; check the whole \
+         files to see them",
+        tally.other_places,
+        s(tally.other_places),
+        tally.other_inputs,
+        s(tally.other_inputs),
+        if tally.other_places == 1 {
+            "was"
+        } else {
+            "were"
+        }
+    );
+    match args.format {
+        Format::Github => {
+            out.write_str("::notice title=text-inspect::")?;
+            writeln!(out, "{message}")
+        }
+        _ => writeln!(out, "{message}"),
+    }
+}
+
+/// `checked 3 inputs: 2 passed, 1 refused`: the last line of a batch's text report.
+pub(super) fn batch_summary(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
     write!(out, "checked {} input{}", tally.inputs, s(tally.inputs))?;
     if tally.inputs == 0 {
-        return writeln!(out, " (the --files-from list is empty)");
+        return writeln!(
+            out,
+            "{}",
+            if args.changed_lines.is_some() {
+                " (the diff adds no lines to any file)"
+            } else {
+                " (the --files-from list is empty)"
+            }
+        );
     }
     out.write_str(": ")?;
     for (i, (outcome, count)) in tally.outcomes.iter().enumerate() {
         if i > 0 {
             out.write_str(", ")?;
         }
-        write!(out, "{count} {outcome}")?;
+        write!(out, "{count} {}", outcome_words(outcome))?;
     }
     if tally.file_findings > 0 {
         write!(

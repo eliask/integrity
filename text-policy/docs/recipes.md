@@ -26,6 +26,50 @@ trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERR
 
 `source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
 
+## Check a pull request
+
+Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds and fails the check; findings on lines the pull request did not touch are counted in one notice and do not fail it, so an old file never blocks an unrelated change. Its core is two commands, run from the top of the repository:
+
+```sh
+git diff -U0 "$BASE"...HEAD > change.diff
+text-inspect --policy source@1 --skip-binary --changed-lines change.diff --format github
+```
+
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow also writes the summary line to the job's summary page. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+
+To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. Write it with `text-inspect --print-policy-string --policy source@1 --permit direction-marks@1 > .text-policy`, for example, for a repository with right-to-left text.
+
+## Leave out files that hold such characters on purpose
+
+Some files carry controls and hidden characters on purpose. Leave them out with git pathspecs, in `git diff` or `git ls-files`, rather than weaken the policy for everything:
+
+| Files | Why | Pathspec |
+| --- | --- | --- |
+| Test fixtures | Inputs that test hidden characters | `':(exclude,glob)**/fixtures/**'` |
+| Snapshots | Recorded output, with its escape sequences | `':(exclude,glob)**/__snapshots__/**'` `':(exclude,glob)**/*.snap'` |
+| Licence texts | The GPL and others separate pages with FORM FEED | `':(exclude,glob)**/COPYING*'` `':(exclude,glob)**/LICENSE*'` |
+| Captured logs | Terminal output with colour codes | `':(exclude,glob)**/*.log'` |
+
+```sh
+git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/LICENSE*' |
+  text-inspect --policy source@1 --skip-binary --files-from - --null --format github
+```
+
+## Check files before each commit
+
+With [pre-commit](https://pre-commit.com), add the hook this repository defines; it runs the `text-inspect` on your `PATH` over the staged text files, whole:
+
+```yaml
+repos:
+  - repo: https://github.com/eliask/integrity
+    rev: COMMIT
+    hooks:
+      - id: text-inspect
+        # For the repository's policy file: args: [--policy, .text-policy, --]
+```
+
+Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
+
 ## Scan a repository in CI
 
 One process checks every tracked file and annotates each finding on the pull request:
@@ -41,7 +85,7 @@ In a GitHub Actions workflow, after checking out the repository and installing R
 - run: git ls-files -z | target/release/text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
-`--skip-binary` skips and lists each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, such as test fixtures, add a pathspec: `git ls-files -z -- . ':!:tests/fixtures'`. A file longer than 131,072 bytes is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
+`--skip-binary` skips and lists each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text, and each entry that is not a file, such as a symbolic link to a directory. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
 
 ## Check a display name
 

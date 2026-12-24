@@ -3381,7 +3381,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
-         checked 3 inputs: 1 pass, 1 error, 1 refuse\n"
+         checked 3 inputs: 1 passed, 1 unreadable, 1 refused\n"
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
@@ -3534,7 +3534,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
          ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory (os error 2))\n\
-         checked 3 inputs: 1 refuse, 1 pass, 1 error\n"
+         checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n"
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log.
     let output = pipe(
@@ -4307,7 +4307,7 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         "{report}"
     );
     assert!(
-        report.ends_with("checked 4 inputs: 1 pass, 2 skipped, 1 refuse\n"),
+        report.ends_with("checked 4 inputs: 1 passed, 2 skipped, 1 refused\n"),
         "{report}"
     );
     let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..3]].concat());
@@ -4593,6 +4593,24 @@ mod hostile {
             ],
         );
         std::fs::write(dir.join(&name), CONTENT).unwrap();
+        // A diff that changes the hostile file on its first line and ok.txt, with the name in
+        // git's C quoting.
+        let mut quoted = b"\"b/".to_vec();
+        for &byte in name.as_bytes() {
+            match byte {
+                b'"' | b'\\' => quoted.extend([b'\\', byte]),
+                b' '..=b'~' => quoted.push(byte),
+                _ => quoted.extend(format!("\\{byte:03o}").into_bytes()),
+            }
+        }
+        quoted.push(b'"');
+        let change = [
+            &b"--- a/x\n+++ "[..],
+            &quoted,
+            b"\n@@ -1 +1 @@\n-x\n+y\n--- a/ok.txt\n+++ b/ok.txt\n@@ -1 +1 @@\n-x\n+ok\n",
+        ]
+        .concat();
+        std::fs::write(dir.join("change.diff"), change).unwrap();
         let mut groups: Vec<Vec<Run>> = Vec::new();
         let mut group = |dir: &Path, base: Vec<OsString>, stdin: &[u8], formats: &[&str]| {
             groups.push(
@@ -4641,6 +4659,19 @@ mod hostile {
                 os(&[b"ok.txt"]),
             ],
             vec![os(&[b"--files-from"]), os(&[b"/dev/null"])],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--changed-lines"]),
+                os(&[b"change.diff"]),
+            ],
+            vec![
+                os(&[b"--policy"]),
+                os(&[b"source@1"]),
+                os(&[b"--detail"]),
+                os(&[b"--changed-lines"]),
+                os(&[b"change.diff"]),
+            ],
             vec![
                 os(&[b"--policy"]),
                 os(&[b"source@1"]),
@@ -4964,7 +4995,11 @@ mod hostile {
                     let mut found = Vec::new();
                     outcomes(&doc, &mut found);
                     for (outcome, exit) in found {
-                        if matches!(outcome, "pass" | "clear" | "skipped") != (exit == 0) {
+                        if matches!(
+                            outcome,
+                            "pass" | "clear" | "skipped" | "pass-on-changed-lines"
+                        ) != (exit == 0)
+                        {
                             faults.push(format!(
                                 "{:?}: outcome {outcome} with exit {exit}",
                                 one.args
@@ -5561,4 +5596,201 @@ fn near_misses_get_a_suggestion_and_labels_and_anatomy_say_only_what_adds() {
             .count(),
         2
     );
+}
+
+/// A diff that adds line 3 of `a.rs` and line 1 of `b.rs`, and touches `c.rs` only on line 2.
+const CHANGE: &[u8] = b"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3 +3 @@\n-x\n+y\n\
+diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+z\n\
+diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+w\n\
+diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-v\n";
+
+#[test]
+fn changed_lines_report_and_fail_only_what_the_diff_adds() {
+    let dir = scratch(
+        "changed-lines",
+        &[
+            ("change.diff", CHANGE),
+            // A zero width space on line 1, which the diff does not touch, and an override on
+            // line 3, which it adds.
+            ("a.rs", "a\u{200B}b\nok\nc\u{202E}d\n".as_bytes()),
+            ("b.rs", "e\u{200B}f\n".as_bytes()),
+            ("c.rs", "g\u{200B}h\nok\n".as_bytes()),
+        ],
+    );
+    let run = |format: &str| {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", "source@1", "--changed-lines", "change.diff"])
+            .args(["--format", format])
+            .output()
+            .unwrap()
+    };
+    let out = run("text");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out),
+        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n\
+         a.rs:3:2: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
+         \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls --remove unexpected-invisibles a.rs\n\
+         b.rs: source@1: refused: 1 place on the changed lines\n\
+         b.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n\
+         \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove unexpected-invisibles b.rs\n\
+         c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
+         2 places in 2 files on lines the diff did not add were not reported; check the whole files to see them\n\
+         checked 3 inputs: 2 refused, 1 passed on the changed lines\n"
+    );
+    let github = run("github");
+    assert_eq!(github.status.code(), Some(1));
+    let lines: Vec<&str> = text(&github).lines().collect();
+    assert_eq!(lines.len(), 4, "{}", text(&github));
+    assert!(lines[0].starts_with("::warning file=a.rs,line=3,col=2,"));
+    assert!(lines[1].starts_with("::warning file=b.rs,line=1,col=2,"));
+    assert!(lines[2].starts_with("::notice title=text-inspect::2 places in 2 files"));
+    let json = run("json");
+    let doc = Json::parse(&json.stdout);
+    let results = doc.field("results").list();
+    let outcomes: Vec<&str> = results
+        .iter()
+        .map(|result| result.field("outcome").text())
+        .collect();
+    assert_eq!(outcomes, ["refuse", "refuse", "pass-on-changed-lines"]);
+    assert_eq!(results[2].field("exit").num(), 0);
+    let changed = results[0].field("changed_lines");
+    assert_eq!(changed.field("reported").num(), 1);
+    assert_eq!(changed.field("other").num(), 1);
+    assert_eq!(doc.field("changed_lines").field("other").num(), 2);
+    assert_eq!(
+        doc.field("changed_lines").field("other_inputs").num(),
+        1 + 1
+    );
+    // The diff from standard input gives the same report.
+    let piped = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "-"])
+        .stdin(std::fs::File::open(dir.join("change.diff")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(piped.stdout, out.stdout);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line() {
+    // 70 zero width spaces on line 1, untouched; the diff adds line 2, which holds nothing the
+    // policy refuses, but the refusal kept only 64 matches, all before it.
+    let many = "\u{200B}".repeat(70);
+    let file = format!("{many}\nok\n");
+    let early = format!("ok\n{many}\n");
+    let diff = b"--- a/f.rs\n+++ b/f.rs\n@@ -2 +2 @@\n-x\n+y\n";
+    let first = b"--- a/f.rs\n+++ b/f.rs\n@@ -1 +1 @@\n-x\n+y\n";
+    let dir = scratch(
+        "changed-lines-cut",
+        &[
+            ("f.rs", file.as_bytes()),
+            ("late.diff", diff),
+            ("first.diff", first),
+        ],
+    );
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "late.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("a refusal keeps its first 64 rule matches, and none is on a changed line, but later ones may be"),
+        "{}",
+        text(&out)
+    );
+    // When the changed line comes before the last kept match, the rest are after it.
+    std::fs::write(dir.join("f.rs"), early).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "first.diff"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
+    let dir = scratch(
+        "lists",
+        &[
+            ("ok.txt", b"ok\n"),
+            ("list", b"ok.txt\r\n\nok.txt\n\ndir\ndangling\ndirlink\n"),
+            ("missing-list", b"missing.txt\n"),
+        ],
+    );
+    std::fs::create_dir(dir.join("dir")).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.join("dangling")).unwrap();
+    std::os::unix::fs::symlink("dir", dir.join("dirlink")).unwrap();
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let skipped = run(&[
+        "--policy",
+        "source@1",
+        "--skip-binary",
+        "--files-from",
+        "list",
+    ]);
+    assert_eq!(skipped.status.code(), Some(0));
+    assert_eq!(
+        text(&skipped),
+        "ok.txt: source@1: requirements met\n\
+         ok.txt: source@1: requirements met\n\
+         dir: skipped: not text (a directory)\n\
+         dangling: skipped: not text (a symbolic link to a file that does not exist)\n\
+         dirlink: skipped: not text (a symbolic link to a directory)\n\
+         checked 5 inputs: 2 passed, 3 skipped\n"
+    );
+    let unread = run(&["--policy", "source@1", "--files-from", "list"]);
+    assert_eq!(unread.status.code(), Some(2));
+    let errors = String::from_utf8(unread.stderr).unwrap();
+    assert!(
+        errors.contains("cannot read \"dir\" (a directory); text-inspect reads files and does not search directories: list the files with git ls-files -z or find -type f -print0"),
+        "{errors}"
+    );
+    assert!(errors.contains("cannot read \"dangling\" (a symbolic link to a file that does not exist); add --skip-binary"), "{errors}");
+    let missing = run(&["--files-from", "missing-list"]);
+    let errors = String::from_utf8(missing.stderr).unwrap();
+    assert!(errors.contains("the list names a file that does not exist, as git diff --name-only names deleted files unless given --diff-filter=d"), "{errors}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn near_miss_arguments_say_what_was_meant() {
+    let dir = scratch("near-miss", &[("-dash.txt", b"ok\n"), ("ok.txt", b"ok\n")]);
+    let error = |args: &[&str]| {
+        let out = command().current_dir(&dir).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert_eq!(
+        error(&["-dash.txt"]),
+        "text-inspect: unknown option \"-dash.txt\"; for the file of that name, put -- before it: text-inspect -- -dash.txt\n"
+    );
+    assert!(error(&["-nofile.txt"]).contains("put -- before a file name that starts with -"));
+    assert_eq!(
+        error(&["prose@1", "ok.txt"]),
+        "text-inspect: \"prose@1\" is a preset, not an operation; give it with --policy: text-inspect --policy prose@1 FILE...\n"
+    );
+    assert!(error(&["--policy", "prose@1", "-o", "-", "ok.txt"]).contains("use --write"));
+    assert!(error(&["--stdin-filename", "", "-"]).contains("its name is empty"));
+    assert!(
+        error(&["--changed-lines", "x.diff"])
+            .contains("--changed-lines filters the findings of a policy check")
+    );
+    assert!(
+        error(&[
+            "--policy",
+            "source@1",
+            "--changed-lines",
+            "x.diff",
+            "ok.txt"
+        ])
+        .contains("takes its inputs from the diff")
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
